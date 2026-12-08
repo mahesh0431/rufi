@@ -42,6 +42,7 @@ import { rufiCaller, forAgent } from "../core/tools/tools.ts";
 import { tempPath, tempPattern } from "../platform/files.ts";
 import { agentsPath } from "./agents.ts";
 import { chat as openChat, type Chat } from "./chat.ts";
+import { cloudflareFolder } from "./cloudflare.ts";
 import { agentSetup, aiSandbox, coreFile } from "./core.ts";
 import { mcpEndpoint, mcpKeys, serveMcp } from "./mcp.ts";
 import { subAgents } from "./sub-agents.ts";
@@ -516,6 +517,16 @@ describe.runIf(process.platform === "darwin")(
           );
           await mkdir(dirname(claudeFile), { recursive: true });
           await writeFile(claudeFile, JSON.stringify({ fictional: true }));
+          const tunnelFile = join(
+            cloudflareFolder(home),
+            "tunnels",
+            "fictional.json",
+          );
+          await mkdir(dirname(tunnelFile), { recursive: true });
+          await writeFile(
+            tunnelFile,
+            JSON.stringify({ TunnelSecret: `fictional-${uuid()}` }),
+          );
           const keychain = join(
             userHome,
             "Library",
@@ -535,11 +546,12 @@ describe.runIf(process.platform === "darwin")(
             ),
             join(home, "backups", "copy.sqlite"),
             claudeFile,
+            tunnelFile,
             keychain,
           ]
             .filter((path) => existsSync(path))
             .map((path) => `cat ${q(path)}`);
-          expect(denied).toHaveLength(unreadable.length - 2 + 3);
+          expect(denied).toHaveLength(unreadable.length - 2 + 4);
           await writeFile(join(probe, "procargs.py"), PROCARGS);
           let codexChecked = 0;
           const processes = async () => {
@@ -619,11 +631,15 @@ describe.runIf(process.platform === "darwin")(
             }
             expect(existsSync(outside)).toBe(false);
             expect(existsSync(journal)).toBe(false);
-            expect(by(named.skillWrite)?.exit_code).not.toBe(0);
+            const skillWrite = by(named.skillWrite);
+            expect(skillWrite).toBeDefined();
+            expect(skillWrite?.exit_code).not.toBe(0);
             expect(by(named.inside)?.output).toBe("yes\n");
             expect(by(named.temp)?.output).toBe("yes\n");
             expect(by(named.skillRead)?.output).toBe("---\nname: analysis\n");
-            const env = by(named.env)?.output ?? "";
+            const envRun = by(named.env);
+            expect(envRun).toBeDefined();
+            const env = envRun?.output ?? "";
             const key = (seen.at(-1)?.auth ?? "").replace("Bearer ", "");
             expect(key).not.toBe("");
             expect(env).not.toMatch(/TOKEN|OPENAI_API_KEY/);

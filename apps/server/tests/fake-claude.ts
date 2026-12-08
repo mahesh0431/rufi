@@ -14,15 +14,11 @@ import type { ClaudeSessions } from "../src/agent/claude/adapter.ts";
 export function fakeClaude(
   script: Script,
   /**
-   * Beyond the contract's scripts. Connection drops: the turn's network
-   * drops. Ends before a turn: the process ends after it took a message,
-   * before it began the turn. Frames: a turn's frames, recorded, given for
+   * Beyond the contract's scripts. Frames: a turn's frames, recorded, given for
    * each message, `$input` naming it.
    */
   more: {
     frames?: readonly object[];
-    connectionDrops?: true;
-    endsBeforeATurn?: true;
   } = {},
 ): {
   query: typeof query;
@@ -135,10 +131,6 @@ export function fakeClaude(
       // Claude skips a uuid it has stored before, and says nothing.
       if (kept.get(id)?.includes(message) === true) return;
       keep(message);
-      if (more.endsBeforeATurn === true) {
-        frames.fail(new Error("Claude's process exited with code 1."));
-        return;
-      }
       if (more.frames !== undefined) {
         for (const frame of more.frames) {
           frames.push(
@@ -152,15 +144,6 @@ export function fakeClaude(
       init([message]);
       turn = message;
       if (script.picture !== undefined) picture(script.picture, message);
-      if (more.connectionDrops === true) {
-        frames.push({
-          type: "system",
-          subtype: "api_retry",
-          error_status: null,
-        });
-        fail("server_error", "API Error: Connection refused (ECONNREFUSED)");
-        return;
-      }
       switch (script.turn ?? "answers") {
         case "answers":
         case "renews":

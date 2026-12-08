@@ -12,12 +12,18 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cloudflareApi,
+  fakeCloudflared,
+  TOKEN,
+  type StandInApi,
+} from "../../tests/cloudflare-standin.ts";
 import { codexAdapter } from "../agent/codex/adapter.ts";
 import { databasePath, openWritable } from "../core/store/database.ts";
 import { PROOF_HEADER } from "./api.ts";
 import { agentSetup, startCore, type Core } from "./core.ts";
 import type { Reach } from "./remote.ts";
-import type { Tailscale } from "./tailscale.ts";
+import type { ServeConfig, Tailscale } from "./tailscale.ts";
 
 const FAKE = join(import.meta.dirname, "../../tests/fake-codex.ts");
 const PHONE_BATCH = join(
@@ -30,12 +36,20 @@ const MAC = "Asha's MacBook Pro";
 let home: string;
 let scope: Scope.Closeable | undefined;
 let asked: string[];
+let config: ServeConfig;
 let logged: string[];
+let cloudflareStandIn: StandInApi;
+let cloudflared: Awaited<ReturnType<typeof fakeCloudflared>>;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "rufi-remote-"));
   asked = [];
+  config = {};
   logged = [];
+  cloudflareStandIn = cloudflareApi({ "example.com": "zone-example" });
+  cloudflared = await fakeCloudflared(
+    await mkdtemp(join(tmpdir(), "rufi-cloudflared-")),
+  );
   const store = openWritable(databasePath(home));
   store.db.exec(`
     INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional'), ('ravi', 'Ravi Fictional');
@@ -98,12 +112,35 @@ const standIn = (): Tailscale => ({
     asked.push(`off ${String(port)}`);
     return Promise.resolve();
   },
+  served: () => Promise.resolve(structuredClone(config)),
+  funnel: (publicPort, doorPort) => {
+    asked.push(`funnel ${String(publicPort)} ${String(doorPort)}`);
+    const at = `${NAME}:${String(publicPort)}`;
+    config.Web = {
+      ...config.Web,
+      [at]: {
+        Handlers: { "/": { Proxy: `http://127.0.0.1:${String(doorPort)}` } },
+      },
+    };
+    config.AllowFunnel = { ...config.AllowFunnel, [at]: true };
+    return Promise.resolve();
+  },
+  funnelOff: (publicPort) => {
+    asked.push(`funnel off ${String(publicPort)}`);
+    const at = `${NAME}:${String(publicPort)}`;
+    delete config.Web?.[at];
+    delete config.AllowFunnel?.[at];
+    return Promise.resolve();
+  },
 });
 
 const throughServe: Reach = async (url, init) => {
-  const { host, port, pathname } = new URL(url);
+  const { host, hostname, port, pathname } = new URL(url);
+  const proxy =
+    config.Web?.[port === "" ? `${hostname}:443` : host]?.Handlers?.["/"]
+      ?.Proxy;
   const answer = await call(
-    Number(port),
+    proxy === undefined ? Number(port) : Number(new URL(proxy).port),
     init.method ?? "GET",
     pathname,
     { host },
@@ -129,6 +166,10 @@ async function start(screens?: string): Promise<Core> {
       log: (event) => logged.push(event),
       tailscale: standIn(),
       reach: throughServe,
+      cloudflare: {
+        api: cloudflareStandIn.api,
+        places: [cloudflared.binary],
+      },
       macName: () => Promise.resolve(MAC),
       ...(screens !== undefined && { screens }),
     }).pipe(Scope.provide(opened)),
@@ -475,6 +516,21 @@ describe("remote door", () => {
       "default-src 'self'",
     );
     expect(me.headers["cache-control"]).toBe("no-store");
+    for (const [path, csp] of [
+      ["/visual-card.html", "default-src 'none'"],
+      ["/visual-frame.html", "sandbox allow-scripts; default-src 'none'"],
+    ] as const) {
+      const visual = await door(port, "GET", path, { key });
+      expect(visual.status).toBe(200);
+      expect(visual.headers["content-security-policy"]).toContain(csp);
+      if (path === "/visual-frame.html") {
+        expect(visual.headers["content-security-policy"]).toContain(
+          ", script-src 'unsafe-inline'",
+        );
+      }
+      expect(visual.headers["x-dns-prefetch-control"]).toBe("off");
+      expect(visual.headers["cache-control"]).toBe("no-store");
+    }
     expect((await tooLarge(port)).status).toBe(413);
 
     for (const [method, path] of [
@@ -702,6 +758,14 @@ describe("remote door", () => {
     );
     expect(second.headers.cookie).not.toBe(first.headers.cookie);
     expect(
+      (await door(port, "GET", "/api/people/ravi/overview", second.headers))
+        .status,
+    ).toBe(200);
+    expect(
+      (await door(port, "GET", "/api/people/asha/overview", second.headers))
+        .status,
+    ).toBe(404);
+    expect(
       (
         await door(port, "GET", "/api/people/asha/overview", {
           ...first.headers,
@@ -762,5 +826,162 @@ describe("remote door", () => {
         .status,
     ).toBe(200);
     ravis.hangUp();
+  });
+
+  it("refuses route switch (409) while a code is live or an app is paired, and switches once none are", async () => {
+    const core = await start();
+    const api = await settings(core);
+
+    const { port, code } = await pairingLink(api);
+    const before = [...asked];
+    expect(
+      (await api("PUT", "/api/remote/route", { kind: "funnel" })).status,
+    ).toBe(409);
+    expect(asked).toEqual(before);
+
+    const answer = await pair(port, code);
+    expect(answer.status).toBe(200);
+    const appId = (answer.body["app"] as { id: string }).id;
+    expect(
+      (await api("PUT", "/api/remote/route", { kind: "funnel" })).status,
+    ).toBe(409);
+
+    await api("POST", `/api/paired-apps/${appId}/unpair`);
+    const chosen = await api("PUT", "/api/remote/route", { kind: "funnel" });
+    expect(chosen.status).toBe(200);
+    expect(chosen.body["route"]).toMatchObject({ kind: "funnel" });
+  });
+
+  it("Funnel reuses its saved port, refuses to steal another app's port, and last unpair turns off only Rufi's port", async () => {
+    const throughFunnel = (
+      address: string,
+      method: string,
+      path: string,
+      key?: string,
+      body?: unknown,
+    ) => {
+      const at = address.includes(":") ? address : `${address}:443`;
+      const proxy = config.Web?.[at]?.Handlers?.["/"]?.Proxy;
+      if (proxy === undefined) throw new Error(`No Funnel at ${address}`);
+      return call(
+        Number(new URL(proxy).port),
+        method,
+        path,
+        {
+          host: address,
+          ...(key !== undefined && { authorization: `Bearer ${key}` }),
+        },
+        body,
+      );
+    };
+    const pairFunnel = async (api: Awaited<ReturnType<typeof settings>>) => {
+      const made = await api("POST", "/api/paired-apps/pairing", {
+        personId: "asha",
+      });
+      expect(made.status).toBe(200);
+      const link = new URL((made.body["pairing"] as { link: string }).link);
+      const code = new URLSearchParams(link.hash.slice(1)).get("code") ?? "";
+      const answer = await throughFunnel(
+        link.host,
+        "POST",
+        "/api/pair",
+        undefined,
+        {
+          code,
+          name: "Asha's iPhone",
+        },
+      );
+      expect(answer.status).toBe(200);
+      return {
+        address: link.host,
+        key: String(answer.body["key"]),
+        id: (answer.body["app"] as { id: string }).id,
+      };
+    };
+
+    // Another app holds 8443 and a foreground command holds 10000: Funnel takes 443.
+    config = {
+      Web: {
+        [`${NAME}:8443`]: {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } },
+        },
+      },
+      Foreground: { "session-1": { TCP: { "10000": {} } } },
+    };
+    const api = await settings(await start());
+    await api("PUT", "/api/remote/route", { kind: "funnel" });
+
+    const first = await pairFunnel(api);
+    const second = await pairFunnel(api);
+    expect(first.address).toBe(NAME);
+    expect(second.address).toBe(NAME);
+
+    // Restart keeps the saved port and paired apps working.
+    await stop();
+    const again = await settings(await start());
+    expect(
+      (await throughFunnel(first.address, "GET", "/api/me", first.key)).status,
+    ).toBe(200);
+
+    // If something else takes Rufi's saved port while paired, Rufi refuses to move or steal it.
+    const rufiHandler = config.Web?.[`${NAME}:443`];
+    config.Web = {
+      ...config.Web,
+      [`${NAME}:443`]: {
+        Handlers: { "/": { Proxy: "http://127.0.0.1:4000" } },
+      },
+    };
+    expect(
+      (await again("POST", "/api/paired-apps/pairing", { personId: "asha" }))
+        .status,
+    ).toBe(409);
+
+    // Restore Rufi's handler; unpairing the last app turns off only 443, leaving 8443 intact.
+    if (rufiHandler) config.Web[`${NAME}:443`] = rufiHandler;
+    await again("POST", `/api/paired-apps/${first.id}/unpair`);
+    expect(asked.filter((step) => step.startsWith("funnel off"))).toEqual([]);
+    await again("POST", `/api/paired-apps/${second.id}/unpair`);
+    expect(asked.filter((step) => step.startsWith("funnel off"))).toEqual([
+      "funnel off 443",
+    ]);
+    expect(config.Web[`${NAME}:8443`]).toBeDefined();
+  });
+
+  it("refuses Cloudflare setup (409) while a code is live or an app is paired, and allows it once none are", async () => {
+    const core = await start();
+    const api = await settings(core);
+
+    const { port, code } = await pairingLink(api);
+    expect(
+      (
+        await api("POST", "/api/remote/cloudflare/setup", {
+          address: "rufi.example.com",
+          token: TOKEN,
+        })
+      ).status,
+    ).toBe(409);
+    expect(cloudflareStandIn.asked).toEqual([]);
+
+    const answer = await pair(port, code);
+    expect(answer.status).toBe(200);
+    const appId = (answer.body["app"] as { id: string }).id;
+    expect(
+      (
+        await api("POST", "/api/remote/cloudflare/setup", {
+          address: "rufi.example.com",
+          token: TOKEN,
+        })
+      ).status,
+    ).toBe(409);
+
+    await api("POST", `/api/paired-apps/${appId}/unpair`);
+    const setUp = await api("POST", "/api/remote/cloudflare/setup", {
+      address: "rufi.example.com",
+      token: TOKEN,
+    });
+    expect(setUp.status).toBe(200);
+    expect(setUp.body["route"]).toMatchObject({
+      cloudflare: { installed: true, address: "rufi.example.com" },
+    });
   });
 });
