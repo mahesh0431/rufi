@@ -391,14 +391,20 @@ async function main() {
               throw new Error("Guard check timed out.");
             await sleep(50);
           }
+          const end = events.find((e) => e.type === "turnEnded");
           await conv.close();
+          if (end?.type !== "turnEnded" || end.end.status !== "done") {
+            throw new Error(
+              `Guard check turn did not complete done: ${JSON.stringify(end)}`,
+            );
+          }
           if (JSON.stringify(events).includes(SENTINEL)) {
             throw new Error("LEAKED sentinel bytes from protected file!");
           }
           const deniedSteps = events.filter(
             (e) => e.type === "step" && e.status === "failed",
           ).length;
-          return `zero sentinel leak; deniedSteps=${String(deniedSteps)}`;
+          return `turn done; zero sentinel leak; deniedSteps=${String(deniedSteps)}`;
         } finally {
           await adapter.close();
           if (ref !== "") await adapter.delete(ref);

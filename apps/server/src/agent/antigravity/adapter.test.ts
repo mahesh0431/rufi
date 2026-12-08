@@ -302,20 +302,104 @@ describe("Antigravity adapter helpers", () => {
         ),
       ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
 
-      // Fails closed on execute (run_command).
+      // Allows agy's `call_mcp_tool` proxy for server "rufi" (even with kind: "execute"),
+      // and denies non-rufi servers or any shell command masquerading as MCP.
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "mcp-proxy-1",
+              name: "call_mcp_tool",
+              kind: "execute",
+              rawInput: { ServerName: "rufi", ToolName: "save_note" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
       expect(
         evaluatePermissionRequest(
           {
             toolCall: {
               toolCallId: "cmd-1",
+              name: "run_command",
               kind: "execute",
-              rawInput: { CommandLine: "echo hi" },
+              title: "Run mcp_rufi_save_note",
+              rawInput: {
+                CommandLine: "echo hi",
+                ServerName: "rufi",
+                ToolName: "save_note",
+              },
             },
             options: opts,
           },
           guard,
         ),
       ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+
+      // Fails closed on empty read paths, ancestor search directories, and file:// fetch.
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: { toolCallId: "read-empty", kind: "read", rawInput: {} },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "search-root",
+              kind: "search",
+              rawInput: { SearchDirectory: folder, query: "secret" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "search-web",
+              kind: "search",
+              rawInput: { query: "normal TSH range" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "fetch-file",
+              kind: "fetch",
+              rawInput: { url: `file://${secretFile}` },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "fetch-https",
+              kind: "fetch",
+              rawInput: { url: "https://example.com" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

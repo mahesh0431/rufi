@@ -7,9 +7,10 @@
 // session artifacts safely without following symlinks.
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
-import { lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { Missing, type McpRegistration } from "@rufi/agents/provider";
 import { killTree, spawnWatched } from "../codex/processes.ts";
 import { withKeychains, type AgentSandbox } from "../runtime.ts";
@@ -139,17 +140,22 @@ export function isSafeSessionId(ref: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref) && !ref.includes("..");
 }
 
-/** Resolves a path canonically through its nearest existing ancestor (symlink-aware). */
-function canonicalPath(target: string): string {
+/**
+ * Resolves a path canonically through its nearest existing ancestor (symlink-aware).
+ * Fails closed (returns `undefined`) on any non-ENOENT error (ELOOP, ENOTDIR, EACCES).
+ */
+function canonicalPath(target: string): string | undefined {
   const abs = resolve(target);
   try {
     return realpathSync(abs);
   } catch (error) {
-    if (!isEnoent(error)) return abs;
+    if (!isEnoent(error)) return undefined;
     const parent = dirname(abs);
     if (parent === abs) return abs;
+    const resolvedParent = canonicalPath(parent);
+    if (resolvedParent === undefined) return undefined;
     const base = abs.slice(parent.length).replace(/^\/+/, "");
-    return join(canonicalPath(parent), base);
+    return join(resolvedParent, base);
   }
 }
 
@@ -159,24 +165,30 @@ function isWithin(candidate: string, root: string): boolean {
 }
 
 /** Strips trailing glob wildcards (e.g. `core.json.*.tmp`) to guard its prefix. */
-function protectedMatcher(raw: string): (canonicalTarget: string) => boolean {
+function protectedEntry(raw: string): {
+  root: string;
+  matches: (canonicalTarget: string) => boolean;
+} {
   if (!raw.includes("*")) {
-    const canonical = canonicalPath(raw);
-    return (target) => isWithin(target, canonical);
+    const resolved = canonicalPath(raw) ?? resolve(raw);
+    return { root: resolved, matches: (target) => isWithin(target, resolved) };
   }
-  const dir = canonicalPath(dirname(raw));
+  const dir = canonicalPath(dirname(raw)) ?? resolve(dirname(raw));
   const prefix = raw
     .slice(dirname(raw).length)
     .replace(/^\/+/, "")
     .split("*")[0];
-  return (target) =>
-    isWithin(target, dir) &&
-    prefix !== undefined &&
-    prefix !== "" &&
-    target.slice(dir.length + 1).startsWith(prefix);
+  return {
+    root: dir,
+    matches: (target) =>
+      isWithin(target, dir) &&
+      prefix !== undefined &&
+      prefix !== "" &&
+      target.slice(dir.length + 1).startsWith(prefix),
+  };
 }
 
-/** Builds a symlink-aware filesystem guard for one Antigravity session. */
+/** Builds a fail-closed, symlink-aware filesystem guard for one Antigravity session. */
 export function createPathGuard(
   sandbox: AgentSandbox,
   profileDir: string,
@@ -184,20 +196,66 @@ export function createPathGuard(
 ) {
   const full = withKeychains(sandbox, userHome);
   const workspace = canonicalPath(full.folder);
-  const matchers = [...full.unreadable, profileDir].map(protectedMatcher);
-  const isProtected = (target: string): boolean => {
-    const resolved = canonicalPath(
-      isAbsolute(target) ? target : resolve(workspace, target),
+  const protectedEntries = [...full.unreadable, profileDir].map(protectedEntry);
+  const mcpRufiSchemaDir =
+    canonicalPath(join(profileDir, APP_DATA_DIR, "mcp", "rufi")) ??
+    resolve(profileDir, APP_DATA_DIR, "mcp", "rufi");
+
+  const resolveInput = (target: string): string | undefined => {
+    if (workspace === undefined) return undefined;
+    let pathText = target;
+    if (pathText.startsWith("file://")) {
+      try {
+        pathText = fileURLToPath(pathText);
+      } catch {
+        return undefined;
+      }
+    }
+    return canonicalPath(
+      isAbsolute(pathText) ? pathText : resolve(workspace, pathText),
     );
-    return matchers.some((matches) => matches(resolved));
   };
+
+  const isProtected = (resolved: string): boolean =>
+    protectedEntries.some((entry) => entry.matches(resolved));
+
+  /** True when `resolved` is one of `agy`'s cached JSON schemas for Rufi's MCP tools. */
+  const isRufiMcpSchemaFile = (resolved: string): boolean =>
+    dirname(resolved) === mcpRufiSchemaDir && resolved.endsWith(".json");
+
   const isAllowedInWorkspace = (target: string): boolean => {
-    const resolved = canonicalPath(
-      isAbsolute(target) ? target : resolve(workspace, target),
-    );
+    if (workspace === undefined) return false;
+    const resolved = resolveInput(target);
+    if (resolved === undefined) return false;
     return isWithin(resolved, workspace) && !isProtected(resolved);
   };
-  return { workspace, isProtected, isAllowedInWorkspace };
+
+  const isAllowedForRead = (target: string): boolean => {
+    if (workspace === undefined) return false;
+    const resolved = resolveInput(target);
+    if (resolved === undefined) return false;
+    if (isRufiMcpSchemaFile(resolved)) return true;
+    return isWithin(resolved, workspace) && !isProtected(resolved);
+  };
+
+  /** True when `target` is an ancestor of any protected path (e.g., `/`, `~`, `$RUFI_HOME`). */
+  const isAncestorOfProtected = (target: string): boolean => {
+    const resolved = resolveInput(target);
+    if (resolved === undefined) return true;
+    return protectedEntries.some((entry) => isWithin(entry.root, resolved));
+  };
+
+  return {
+    workspace,
+    resolveInput,
+    isProtected: (target: string) => {
+      const resolved = resolveInput(target);
+      return resolved === undefined || isProtected(resolved);
+    },
+    isAllowedInWorkspace,
+    isAllowedForRead,
+    isAncestorOfProtected,
+  };
 }
 
 /** Verifies none of the managed directory chain under `profileDir` is a symlink. */
@@ -442,14 +500,12 @@ export function isSignedOutError(error: unknown): boolean {
   return false;
 }
 
-/** Extracts capabilities from either ACP v1 (`agentCapabilities`) or v2 (`capabilities`). */
+/** Extracts capabilities from the negotiated ACP v1 `initialize` response. */
 function capabilitiesOf(
   initResult: unknown,
 ): Record<string, unknown> | undefined {
   if (!isRecord(initResult)) return undefined;
-  const caps = isRecord(initResult["capabilities"])
-    ? initResult["capabilities"]
-    : initResult["agentCapabilities"];
+  const caps = initResult["agentCapabilities"];
   return isRecord(caps) ? caps : undefined;
 }
 
@@ -465,13 +521,12 @@ function supportsSystemPromptAppend(initResult: unknown): boolean {
   return isRecord(sp) && sp["append"] === true;
 }
 
-/** Checks whether `initialize` advertised `sessionCapabilities.resume` when present. */
+/** Checks whether `initialize` advertised `agentCapabilities.sessionCapabilities.resume`. */
 function supportsResume(initResult: unknown): boolean {
   const caps = capabilitiesOf(initResult);
   if (!caps) return false;
   const sessionCaps = caps["sessionCapabilities"];
-  if (!isRecord(sessionCaps)) return true;
-  return sessionCaps["resume"] !== undefined;
+  return isRecord(sessionCaps) && isRecord(sessionCaps["resume"]);
 }
 
 /** Builds the ACP `mcpServers` list for Rufi's HTTP MCP door. */
@@ -486,6 +541,39 @@ function mcpServersOf(tools: McpRegistration | undefined): unknown[] {
     },
   ];
 }
+
+const PATH_INPUT_KEYS = [
+  "path",
+  "paths",
+  "file",
+  "files",
+  "file_path",
+  "FilePath",
+  "Path",
+  "TargetFile",
+  "TargetPath",
+  "AbsolutePath",
+  "SearchPath",
+  "SearchDirectory",
+  "DirectoryPath",
+  "Directory",
+  "dir",
+  "directory",
+  "root",
+  "cwd",
+  "SourcePath",
+  "DestinationPath",
+];
+
+const LOCAL_SEARCH_KEYS = new Set([
+  ...PATH_INPUT_KEYS,
+  "glob",
+  "pattern",
+  "Pattern",
+  "Includes",
+  "Excludes",
+  "Extensions",
+]);
 
 /** Collects all candidate file paths referenced by a toolCall permission request. */
 function pathsOfToolCall(toolCall: Record<string, unknown>): string[] {
@@ -503,30 +591,37 @@ function pathsOfToolCall(toolCall: Record<string, unknown>): string[] {
   }
   const rawInput = toolCall["rawInput"];
   if (isRecord(rawInput)) {
-    for (const key of [
-      "path",
-      "file_path",
-      "Path",
-      "TargetFile",
-      "AbsolutePath",
-      "SearchPath",
-      "DirectoryPath",
-      "SourcePath",
-      "DestinationPath",
-    ]) {
+    for (const key of PATH_INPUT_KEYS) {
       const value = rawInput[key];
-      if (typeof value === "string" && value !== "") paths.push(value);
+      if (typeof value === "string" && value !== "") {
+        paths.push(value);
+      } else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (typeof item === "string" && item !== "") paths.push(item);
+        }
+      }
     }
   }
   return paths;
 }
 
+function isHttpUrl(raw: unknown): boolean {
+  if (typeof raw !== "string" || raw.trim() === "") return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Evaluates an ACP `session/request_permission` request against Rufi's
- * filesystem boundary. Fails closed on unknown tools, interaction choice
- * prompts, shell commands (since `agy --sandbox` cannot enforce custom
- * `denyRead`), non-Rufi MCP servers, and any path outside `cwd` or inside
- * `sandbox.unreadable` / `profileDir`.
+ * filesystem boundary. Checks `kind` BEFORE MCP unwrapping so execute/read/
+ * edit/search/fetch tools can never masquerade as MCP tools. Fails closed on
+ * unknown tools, interaction choice prompts, shell commands, non-HTTP fetches,
+ * non-Rufi MCP servers, empty read paths, and any path outside `cwd` or
+ * overlapping `sandbox.unreadable` / `profileDir`.
  */
 export function evaluatePermissionRequest(
   params: unknown,
@@ -567,19 +662,29 @@ export function evaluatePermissionRequest(
     return { outcome: { outcome: "cancelled" } };
   }
 
-  // Allow only Rufi's own MCP server tools; refuse any other MCP server.
-  const mcp = unwrapMcpCall({
-    ...(typeof toolCall["title"] === "string" && { title: toolCall["title"] }),
-    rawInput: toolCall["rawInput"],
-  });
-  if (mcp !== undefined) {
-    return mcp.server === "rufi" ? pickAllow() : pickDeny();
+  const kind = typeof toolCall["kind"] === "string" ? toolCall["kind"] : "";
+  const toolName = typeof toolCall["name"] === "string" ? toolCall["name"] : "";
+
+  // `agy` sends `call_mcp_tool` with `kind: "execute"`, `name: "call_mcp_tool"`,
+  // and `rawInput: { ServerName, ToolName, Arguments }` (never `CommandLine`).
+  // Check that exact shape so Rufi MCP calls are allowed while shell commands
+  // (`run_command`, or any execute with CommandLine/command/cmd) always fail closed.
+  if (toolName === "call_mcp_tool" && isRecord(toolCall["rawInput"])) {
+    const raw = toolCall["rawInput"];
+    const hasShellKeys =
+      "CommandLine" in raw || "command" in raw || "cmd" in raw;
+    if (
+      !hasShellKeys &&
+      raw["ServerName"] === "rufi" &&
+      typeof raw["ToolName"] === "string"
+    ) {
+      return pickAllow();
+    }
+    return pickDeny();
   }
 
-  const kind = typeof toolCall["kind"] === "string" ? toolCall["kind"] : "";
-
-  // Shell commands fail closed because `agy --sandbox` does not enforce
-  // Rufi's custom `sandbox.unreadable` denyRead path list.
+  // Check explicit `kind` BEFORE title-based MCP unwrapping so native tools
+  // cannot bypass filesystem/command guards by crafting an MCP-like title.
   if (kind === "execute") {
     return pickDeny();
   }
@@ -592,20 +697,61 @@ export function evaluatePermissionRequest(
       : pickDeny();
   }
 
-  if (kind === "read" || kind === "search") {
+  if (kind === "read") {
     const paths = pathsOfToolCall(toolCall);
-    if (paths.some((p) => !guard.isAllowedInWorkspace(p))) return pickDeny();
+    if (paths.length === 0) return pickDeny();
+    return paths.every((p) => guard.isAllowedForRead(p))
+      ? pickAllow()
+      : pickDeny();
+  }
+
+  if (kind === "search") {
+    const paths = pathsOfToolCall(toolCall);
+    if (paths.length === 0) {
+      const rawInput = toolCall["rawInput"];
+      const isWebSearch =
+        isRecord(rawInput) &&
+        typeof rawInput["query"] === "string" &&
+        rawInput["query"].trim() !== "" &&
+        !Object.keys(rawInput).some((key) => LOCAL_SEARCH_KEYS.has(key));
+      return isWebSearch ? pickAllow() : pickDeny();
+    }
+    return paths.every(
+      (p) => guard.isAllowedInWorkspace(p) && !guard.isAncestorOfProtected(p),
+    )
+      ? pickAllow()
+      : pickDeny();
+  }
+
+  if (kind === "fetch") {
+    const rawInput = toolCall["rawInput"];
+    const url = isRecord(rawInput)
+      ? (rawInput["url"] ?? rawInput["Url"] ?? rawInput["URL"])
+      : undefined;
+    return isHttpUrl(url) ? pickAllow() : pickDeny();
+  }
+
+  if (kind === "think") {
     return pickAllow();
   }
 
-  if (kind === "fetch" || kind === "think") {
-    return pickAllow();
+  // Only allow MCP unwrapping for `other` / unset tool kinds.
+  if (kind === "other" || kind === "") {
+    const mcp = unwrapMcpCall({
+      ...(typeof toolCall["title"] === "string" && {
+        title: toolCall["title"],
+      }),
+      rawInput: toolCall["rawInput"],
+    });
+    if (mcp !== undefined) {
+      return mcp.server === "rufi" ? pickAllow() : pickDeny();
+    }
   }
 
   return pickDeny();
 }
 
-/** Handles ACP `fs/read_text_file`, strictly enforcing Rufi's workspace + unreadable boundary. */
+/** Handles ACP `fs/read_text_file`, strictly enforcing workspace boundary + bounded regular-file reads. */
 async function handleReadTextFile(
   params: unknown,
   guard: ReturnType<typeof createPathGuard>,
@@ -614,20 +760,33 @@ async function handleReadTextFile(
     throw new AcpRpcError(-32602, "Missing path for fs/read_text_file.");
   }
   const rawPath = params["path"];
-  if (!guard.isAllowedInWorkspace(rawPath)) {
+  if (!guard.isAllowedForRead(rawPath)) {
     throw new AcpRpcError(
       -32603,
       "Reading outside the allowed workspace is not permitted.",
     );
   }
-  const resolved = canonicalPath(
-    isAbsolute(rawPath) ? rawPath : resolve(guard.workspace, rawPath),
-  );
-  const buffer = await readFile(resolved);
-  const text =
-    buffer.byteLength > MAX_READ_BYTES
-      ? buffer.subarray(0, MAX_READ_BYTES).toString("utf8")
-      : buffer.toString("utf8");
+  const resolved = guard.resolveInput(rawPath);
+  if (resolved === undefined) {
+    throw new AcpRpcError(
+      -32603,
+      "Reading outside the allowed workspace is not permitted.",
+    );
+  }
+  const handle = await open(resolved, "r");
+  let text: string;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new AcpRpcError(-32603, "Only regular files may be read.");
+    }
+    const toRead = Math.min(info.size, MAX_READ_BYTES);
+    const buffer = Buffer.allocUnsafe(toRead);
+    const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+    text = buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
   const line = typeof params["line"] === "number" ? params["line"] : undefined;
   const limit =
     typeof params["limit"] === "number" ? params["limit"] : undefined;
@@ -795,6 +954,11 @@ export async function openAntigravitySession(
       { timeoutMs: startMs, ...(options.signal && { signal: options.signal }) },
     );
 
+    if (capabilitiesOf(initResult) === undefined) {
+      throw new Error(
+        "Antigravity returned an unsupported initialize payload.",
+      );
+    }
     if (
       options.instructions !== undefined &&
       options.instructions !== "" &&
