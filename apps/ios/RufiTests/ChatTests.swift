@@ -38,6 +38,7 @@ struct ChatTests {
         let chat = ChatModel(door: Door(origin: URL(string: "https://chat.test")!, key: "a-key"), person: "asha",
                              pending: pending)
         chat.take(.update(revision: 1, entries: [card], turns: [], chat: nil))
+        #expect(chat.openQuestion?.id == card.id)
         pending.clear()
         chat.answer(0, on: card)
         #expect(pending.messages.isEmpty)

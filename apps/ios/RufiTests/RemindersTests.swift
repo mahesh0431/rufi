@@ -70,4 +70,22 @@ struct RemindersTests {
         #expect(kept.allSatisfy { $0.takenAt == "2026-11-02T07:40:00.000Z" })
         #expect(center.delivered.isEmpty)
     }
+
+    @Test func medicineNamesStayOffNoticesUnlessChosen() {
+        let dose = ReminderPlan.Dose(
+            at: "2026-11-02T21:00",
+            medicines: [.init(id: "mu-amox", name: "Amoxicillin", strength: "500 mg", amount: "1 capsule")],
+            logged: []
+        )
+        for show in [ReminderPlan.Show.time, .count] {
+            let notice = Notices.of(ReminderPlan(show: show, ring: .iphone, doses: [dose]),
+                                    now: Self.now, calendar: Self.calendar).first
+            #expect(notice != nil)
+            #expect(notice?.body.isEmpty == true)
+            #expect(notice?.title.contains("Amoxicillin") == false && notice?.title.contains("500 mg") == false)
+        }
+        let named = Notices.of(ReminderPlan(show: .names, ring: .iphone, doses: [dose]),
+                               now: Self.now, calendar: Self.calendar).first
+        #expect(named?.body.contains("Amoxicillin") == true)
+    }
 }

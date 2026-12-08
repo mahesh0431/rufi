@@ -18,16 +18,21 @@ struct RecordTests {
 
         // Every stored record row decodes cleanly except cond-a3 ("13/2025"),
         // which stays marked as unreadable so the rest still show.
+        var sawBadRow = false
         for page in ["record-condition", "record-allergy", "record-symptom", "record-care_event",
                      "record-measurement", "record-medicine_use", "record-visit"] {
-            for row in try read(page, as: RecordPage.self).groups.flatMap(\.rows.rows) {
+            let rows = try read(page, as: RecordPage.self).groups.flatMap(\.rows.rows)
+            #expect(!rows.isEmpty, "\(page) had no rows")
+            for row in rows {
                 if row.id == "cond-a3" {
+                    sawBadRow = true
                     #expect(row.problem != nil)
                 } else {
                     #expect(row.problem == nil && !Words.cells(row).title.isEmpty, "\(page): \(row.id)")
                 }
             }
         }
+        #expect(sawBadRow)
 
         for detail in ["detail-condition", "detail-medicine", "detail-none_known",
                        "detail-result-amended", "detail-result-current", "detail-test-tsh", "detail-visit"] {
@@ -46,7 +51,8 @@ struct RecordTests {
         _ = try read("document-reading-older", as: ReadingView.self)
         _ = try read("document-delete", as: DeletePreview.self)
 
-        _ = try read("chat", as: ChatPage.self)
+        let chat = try read("chat", as: ChatPage.self)
+        #expect(!chat.entries.isEmpty)
         _ = try read("chat-draft", as: Draft.self)
         _ = try read("chat-queue", as: Queue.self)
     }
