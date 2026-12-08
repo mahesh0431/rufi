@@ -9,7 +9,7 @@
 // tests/fake-provider.ts stands in for one in the package's own tests.
 
 /** The family of models a provider runs; a change of family starts afresh. */
-export type Family = "openai" | "anthropic";
+export type Family = "openai" | "anthropic" | "google";
 
 export interface ProviderModel {
   id: string;
