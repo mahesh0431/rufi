@@ -178,9 +178,6 @@ const inTurn = <T>(
     .build(client, { scope: { id: scope }, mutationFn: run })
     .execute(undefined);
 
-/** A send has the text: the box can't be changed. */
-export const held = (state: BoxState) => state.sending;
-
 /** Whether the core answered the request that failed (it refused it). */
 const answered = (error: unknown) =>
   typeof error === "object" &&
