@@ -173,7 +173,7 @@ type Db = Kysely<Tables> | Transaction<Tables>;
  * turns: the latest page opens the chat, and each older one is read as the
  * person scrolls up.
  */
-export const PAGE_ROWS = 60;
+const PAGE_ROWS = 60;
 
 type EntryRow = Selectable<Tables["transcript_entries"]>;
 type TurnRow = Selectable<Tables["turns"]>;

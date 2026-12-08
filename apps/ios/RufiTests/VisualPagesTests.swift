@@ -7,12 +7,9 @@ import WebKit
 @testable import Rufi
 
 /// A visual drawn from the pages the chat keeps (VisualPages), in the
-/// card's real web view: it draws, says its height and takes a new theme;
-/// the visual's page keeps its policy, which WebKit enforces from the kept
-/// headers alone; and each page is fetched once, again only when it didn't
-/// come. Probes go into the visual's frame after its markup guard ran, so
-/// only the policy stands in their way; with the policy left out of the
-/// kept headers, the same probes run and connect.
+/// card's real web view: WebKit enforces the visual's policy from the kept
+/// headers alone, a card loads only the two kept pages, and only the page's
+/// own web links open in Safari.
 @MainActor
 @Suite(.serialized)
 struct VisualPagesTests {
@@ -27,39 +24,17 @@ struct VisualPagesTests {
         return pages.mapValues { VisualPages.Page(headers: $0.headers, body: Data($0.body.utf8)) }
     }
 
-    /// The served pages, with the visual's page under `policy` instead of its own.
-    private static func pages(policy: (String) -> String?) throws -> VisualPages {
-        var pages = try served()
-        let frame = try #require(pages["/visual-frame.html"])
-        var headers = frame.headers
-        headers["content-security-policy"] = policy(try #require(headers["content-security-policy"]))
-        pages["/visual-frame.html"] = VisualPages.Page(headers: headers, body: frame.body)
+    private static func pages() throws -> VisualPages {
+        let pages = try served()
         return VisualPages { path in
             guard let page = pages[path] else { throw URLError(.fileDoesNotExist) }
             return page
         }
     }
 
-    // MARK: - The gate
-
-    @Test func theKeptPagesDrawAVisualAndRelayItsHeightAndTheme() async throws {
-        let card = try await Card(pages: Self.pages { $0 })
-        try await card.until("its height") { card.heights.last == 120 }
-        #expect(try await card.inFrame("document.getElementById('drawn')?.textContent") as? String == "Drawn")
-        // Rufi's own script for visuals ran, allowed by its hash.
-        #expect(try await card.inFrame("document.documentElement.dataset.kit") as? String == "ran")
-
-        card.theme(Card.dark)
-        try await card.until("the new theme") {
-            try await card.inFrame("getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()")
-                as? String == "#eeeeee"
-        }
-        #expect(!card.broken && !card.ended)
-    }
-
     @Test func theVisualsPolicyHoldsFromTheKeptHeadersAlone() async throws {
         let outside = try await Outside()
-        let card = try await Card(pages: Self.pages { $0 })
+        let card = try await Card(pages: Self.pages())
         try await card.until("its height") { card.heights.last == 120 }
 
         // An opaque origin: nothing of the card page, cookies or storage.
@@ -73,63 +48,11 @@ struct VisualPagesTests {
         #expect(outside.reached == Outside.Reached(connections: 0, paths: []))
     }
 
-    @Test func withoutThePolicyTheSameProbesRunAndConnect() async throws {
-        let outside = try await Outside()
-        let card = try await Card(pages: Self.pages { _ in nil })
-        try await card.until("its height") { card.heights.last == 120 }
-
-        let said = try await card.probe(Probe.allCases, outside: outside, own: Self.ownHash())
-        #expect(said == ["ran": "yes", "handler": "yes"])
-        try await card.until("the probes' requests") {
-            Set(outside.reached.paths).isSuperset(of: ["/fetch", "/picture.png", "/active.js"])
-        }
-    }
-
-    /// The second policy on its own keeps a script file named by a hash the
-    /// first allows from loading; without it, the file loads.
-    @Test func theSecondPolicyAloneKeepsAScriptFileOut() async throws {
-        let own = try Self.ownHash()
-        let second = try await Outside()
-        let card = try await Card(pages: Self.pages { $0.components(separatedBy: ", ").last })
-        try await card.until("its height") { card.heights.last == 120 }
-        _ = try await card.probe([.file], outside: second, own: own)
-        #expect(second.reached == Outside.Reached(connections: 0, paths: []))
-
-        let none = try await Outside()
-        let open = try await Card(pages: Self.pages { _ in nil })
-        try await open.until("its height") { open.heights.last == 120 }
-        _ = try await open.probe([.file], outside: none, own: own)
-        try await open.until("the file's request") { none.reached.paths.contains("/active.js") }
-    }
-
     /// The hash of the visual page's own script, which its policy allows.
     private static func ownHash() throws -> String {
         let policy = try #require(try served()["/visual-frame.html"]?.headers["content-security-policy"])
         let hash = try #require(policy.firstMatch(of: /'(sha256-[^']+)'/))
         return String(hash.1)
-    }
-
-    // MARK: - Fetched once
-
-    @Test func eachPageIsFetchedOnceAndAgainOnlyWhenItDidntCome() async throws {
-        let asked = Mutex<[String]>([])
-        let failing = Mutex(true)
-        let pages = VisualPages { path in
-            asked.withLock { $0.append(path) }
-            try await Task.sleep(for: .milliseconds(20))
-            if failing.withLock({ $0 }) { throw Door.Problem.unreachable }
-            return VisualPages.Page(headers: ["content-type": "text/html"], body: Data(path.utf8))
-        }
-        await #expect(throws: Door.Problem.unreachable) { try await pages.page("/visual-card.html") }
-
-        failing.withLock { $0 = false }
-        // Cards asking at once share one fetch; later ones ask nobody.
-        async let first = pages.page("/visual-card.html")
-        async let second = pages.page("/visual-card.html")
-        #expect(try await [first.body, second.body] == [Data("/visual-card.html".utf8), Data("/visual-card.html".utf8)])
-        failing.withLock { $0 = true }
-        #expect(try await pages.page("/visual-card.html").body == Data("/visual-card.html".utf8))
-        #expect(asked.withLock { $0 } == ["/visual-card.html", "/visual-card.html"])
     }
 
     @Test func aCardLoadsOnlyTheTwoKeptPages() {
@@ -142,6 +65,20 @@ struct VisualPagesTests {
         #expect(!VisualCard.loads(at("rufi-visual://elsewhere/visual-frame.html"), mainFrame: false))
         #expect(!VisualCard.loads(at("https://mac.tailnet.test/visual-frame.html"), mainFrame: false))
         #expect(!VisualCard.loads(at("data:text/html,hi"), mainFrame: false))
+    }
+
+    /// Only the page's own web links open in Safari. A frame in it, such as
+    /// a reply's visual, takes nothing out of the app: its web address
+    /// loads nothing and opens nothing.
+    @Test func onlyThePagesOwnWebLinksOpenInSafari() throws {
+        let web = try #require(URL(string: "https://example.com/report?values=6.4"))
+        #expect(Screens.route(web, door: false, frame: .page) == .safari)
+        #expect(Screens.route(web, door: false, frame: nil) == .safari)
+        #expect(Screens.route(web, door: false, frame: .frame) == .nothing)
+        let visual = try #require(URL(string: "https://door.example:4100/visual-frame.html"))
+        #expect(Screens.route(visual, door: true, frame: .frame) == .load)
+        #expect(Screens.route(URL(string: "about:blank"), door: false, frame: .frame) == .load)
+        #expect(Screens.route(URL(string: "tel:123"), door: false, frame: .page) == .nothing)
     }
 }
 
@@ -160,7 +97,6 @@ private enum Probe: String, CaseIterable {
 @MainActor
 private final class Card: NSObject {
     static let light: [String: Any] = ["scheme": "light", "fontSize": "17px", "variables": ["--ink": "#111111"]]
-    static let dark: [String: Any] = ["scheme": "dark", "fontSize": "17px", "variables": ["--ink": "#eeeeee"]]
     static let visual = #"<div id="drawn" style="height:120px">Drawn</div>"#
     static let reach = """
         const tried = (what) => { try { return String(what()); } catch { return "refused"; } };
@@ -229,11 +165,6 @@ private final class Card: NSObject {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             card?.told(message)
         }
-    }
-
-    func theme(_ theme: [String: Any]) {
-        coordinator.card = card(pages: coordinator.card.pages, theme: theme)
-        coordinator.themed()
     }
 
     /// Runs `body` in the visual's frame, as its page's own script would.

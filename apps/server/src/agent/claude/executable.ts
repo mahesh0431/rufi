@@ -53,7 +53,7 @@ export interface InstalledClaude {
 }
 
 /** No Claude on this Mac. */
-export class ClaudeMissing extends Error {
+class ClaudeMissing extends Error {
   constructor() {
     super(
       "Claude Code isn't installed on this Mac. Install it, then try again.",
@@ -62,7 +62,7 @@ export class ClaudeMissing extends Error {
 }
 
 /** A Claude older than Rufi's floor. */
-export class ClaudeTooOld extends Error {
+class ClaudeTooOld extends Error {
   constructor(version: string) {
     super(
       `Claude Code ${version} is older than Rufi needs (${CLAUDE_FLOOR}). Update it with: claude update`,
