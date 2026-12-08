@@ -127,6 +127,8 @@ describe("save_reading", () => {
     ];
     expect(refused.map((answer) => answer.ok)).toEqual([false, false, false]);
     expect(rows(rufi.store, "SELECT * FROM jobs")).toEqual(before.jobs);
-    expect(rows(rufi.store, "SELECT * FROM page_copies")).toEqual(before.copies);
+    expect(rows(rufi.store, "SELECT * FROM page_copies")).toEqual(
+      before.copies,
+    );
   });
 });

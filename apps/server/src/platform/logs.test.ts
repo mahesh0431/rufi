@@ -114,9 +114,9 @@ describe("the log file", () => {
     expect(
       errorCode(Object.assign(new Error(), { code: "rt-fictional-short" })),
     ).toBe("Error");
-    expect(
-      errorCode(Object.assign(new Error(), { name: "Metformin" })),
-    ).toBe("other");
+    expect(errorCode(Object.assign(new Error(), { name: "Metformin" }))).toBe(
+      "other",
+    );
     expect(errorCode(HEALTH_TEXT)).toBe("other");
   });
 

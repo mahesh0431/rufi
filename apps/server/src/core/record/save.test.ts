@@ -94,13 +94,15 @@ async function enter(
     id = "asha",
   }: { form?: FormOrigin; sending?: string; person?: string; id?: string } = {},
 ) {
-  return store.query.transaction().execute((trx) =>
-    saveChanges(
-      trx,
-      { personId: person, form, callId: sending, now: SUNDAY_10AM },
-      { changes: [{ kind: "profile", action: "change", id, fields }] },
-    ),
-  );
+  return store.query
+    .transaction()
+    .execute((trx) =>
+      saveChanges(
+        trx,
+        { personId: person, form, callId: sending, now: SUNDAY_10AM },
+        { changes: [{ kind: "profile", action: "change", id, fields }] },
+      ),
+    );
 }
 
 const row = (table: string, id: string) =>
@@ -110,7 +112,9 @@ const row = (table: string, id: string) =>
   >;
 const rows = (sql: string) => store.db.prepare(sql).all();
 const receipts = () =>
-  rows("SELECT text FROM transcript_entries WHERE kind = 'receipt' ORDER BY seq");
+  rows(
+    "SELECT text FROM transcript_entries WHERE kind = 'receipt' ORDER BY seq",
+  );
 
 const written = () => ({
   operations: rows("SELECT * FROM operations"),

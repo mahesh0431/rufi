@@ -170,7 +170,7 @@ async function startChat(
           reader,
           transcripts,
           log,
-          pages(reader, home),
+          reader && pages(reader, home),
           { run: sorting(store).sort, done: () => undefined },
           subAgents({
             agents: system.agents,
@@ -409,7 +409,8 @@ describe("chat security, auditability, and provider isolation", () => {
         },
         ignoreInterrupt: true,
       },
-      waitFor: (tool) => (tool === "save_changes" ? release.promise : undefined),
+      waitFor: (tool) =>
+        tool === "save_changes" ? release.promise : undefined,
       deadlines: { interruptAckMs: 1_000, interruptEndMs: 1_000 },
     });
     const c = await chatRow();
@@ -482,7 +483,9 @@ describe("chat security, auditability, and provider isolation", () => {
       .all() as { tool: string; ok: number; answer: string }[];
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ tool: "save_changes", ok: 0 });
-    expect(calls[0]?.answer).toContain("This turn has no message of the user's");
+    expect(calls[0]?.answer).toContain(
+      "This turn has no message of the user's",
+    );
     expect(store.db.prepare("SELECT * FROM symptoms").all()).toEqual([]);
     expect(await waiting()).toEqual([]);
   });

@@ -116,7 +116,13 @@ describe("dose tools", () => {
 
     // Conflict on same callId, cross-person medicine, and taken_at on skipped all refused.
     expect(
-      (await call("log_dose", { ...night, state: "skipped", taken_at: undefined })).ok,
+      (
+        await call("log_dose", {
+          ...night,
+          state: "skipped",
+          taken_at: undefined,
+        })
+      ).ok,
     ).toBe(false);
     expect(
       (
@@ -128,13 +134,8 @@ describe("dose tools", () => {
       ).ok,
     ).toBe(false);
     expect(
-      (
-        await call(
-          "log_dose",
-          { ...night, state: "skipped" },
-          "agent-1/1/c-3",
-        )
-      ).ok,
+      (await call("log_dose", { ...night, state: "skipped" }, "agent-1/1/c-3"))
+        .ok,
     ).toBe(false);
 
     expect(

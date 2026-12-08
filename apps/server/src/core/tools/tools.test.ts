@@ -8,11 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Result, Schema } from "effect";
 import { TABLES_TS, tablesTs } from "../../../scripts/db-types.ts";
 import { TOOLS_JSON } from "../../../scripts/tools-json.ts";
-import {
-  databasePath,
-  openReadOnly,
-  type Store,
-} from "../store/database.ts";
+import { databasePath, openReadOnly, type Store } from "../store/database.ts";
 import {
   defineTool,
   NoInput,

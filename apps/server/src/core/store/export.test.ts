@@ -181,7 +181,9 @@ second line', NULL, '');
       ),
     ) as { rows: { body: string }[] };
     expect(
-      new Uint8Array(gunzipSync(Buffer.from(batches.rows[0]?.body ?? "", "base64"))),
+      new Uint8Array(
+        gunzipSync(Buffer.from(batches.rows[0]?.body ?? "", "base64")),
+      ),
     ).toEqual(page);
   });
 });

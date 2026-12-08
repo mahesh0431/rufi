@@ -198,7 +198,9 @@ describe("sort_documents", () => {
     ).rejects.toMatchObject({
       issues: [
         expect.objectContaining({
-          fix: expect.stringContaining("Page 3 is a source of results saved") as unknown,
+          fix: expect.stringContaining(
+            "Page 3 is a source of results saved",
+          ) as unknown,
         }),
       ],
     });

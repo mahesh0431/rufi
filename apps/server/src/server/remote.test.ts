@@ -363,9 +363,9 @@ describe("remote door", () => {
     ]);
     const winner = both.find((r) => r.status === 200);
     const key = String(winner?.body["key"]);
-    expect((await door(fresh.port, "GET", "/api/me", { key })).body).toMatchObject(
-      { person: { id: "asha" }, place: "phone" },
-    );
+    expect(
+      (await door(fresh.port, "GET", "/api/me", { key })).body,
+    ).toMatchObject({ person: { id: "asha" }, place: "phone" });
     expect((await pair(fresh.port, fresh.code)).status).toBe(410);
   });
 
@@ -376,7 +376,8 @@ describe("remote door", () => {
     const second = await paired(api);
 
     expect(
-      (await door(first.port, "POST", "/api/unpair", { key: first.key })).status,
+      (await door(first.port, "POST", "/api/unpair", { key: first.key }))
+        .status,
     ).toBe(200);
     expect(
       (await door(first.port, "GET", "/api/me", { key: first.key })).status,
@@ -400,8 +401,13 @@ describe("remote door", () => {
     const batch = await readFile(PHONE_BATCH, "utf8");
 
     expect(
-      (await tooLarge(asha.port, { path: "/api/batches", bytes: 4 * 1024 * 1024, key: asha.key }))
-        .status,
+      (
+        await tooLarge(asha.port, {
+          path: "/api/batches",
+          bytes: 4 * 1024 * 1024,
+          key: asha.key,
+        })
+      ).status,
     ).toBe(413);
 
     for (const [key, answer] of [
@@ -409,7 +415,13 @@ describe("remote door", () => {
       [asha.key, "already_got"],
       [ravi.key, "got_it"],
     ] as const) {
-      const sent = await door(asha.port, "POST", "/api/batches", { key }, batch);
+      const sent = await door(
+        asha.port,
+        "POST",
+        "/api/batches",
+        { key },
+        batch,
+      );
       expect(sent.status).toBe(200);
       expect(sent.body).toEqual({ answer });
     }
@@ -459,7 +471,9 @@ describe("remote door", () => {
     ).toBe(403);
 
     const me = await door(port, "GET", "/api/me", { key });
-    expect(me.headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(me.headers["content-security-policy"]).toContain(
+      "default-src 'self'",
+    );
     expect(me.headers["cache-control"]).toBe("no-store");
     expect((await tooLarge(port)).status).toBe(413);
 
@@ -499,8 +513,11 @@ describe("remote door", () => {
     const page = await webView(port, await launchOf(port, key));
 
     expect(
-      (await door(port, "GET", "/api/people/asha/briefs/brief-asha/pdf", { key }))
-        .status,
+      (
+        await door(port, "GET", "/api/people/asha/briefs/brief-asha/pdf", {
+          key,
+        })
+      ).status,
     ).toBe(200);
     for (const by of [{ key }, page.headers]) {
       for (const [method, path, body] of [
@@ -539,7 +556,9 @@ describe("remote door", () => {
       for (const table of ["chat_queue", "turns", "documents", "dose_log"]) {
         expect(
           db
-            .prepare(`SELECT count(*) AS n FROM ${table} WHERE person_id = 'ravi'`)
+            .prepare(
+              `SELECT count(*) AS n FROM ${table} WHERE person_id = 'ravi'`,
+            )
             .get(),
         ).toEqual({ n: 0 });
       }
@@ -619,7 +638,8 @@ describe("remote door", () => {
     expect(page.set).toContain("HttpOnly");
     expect(page.set).toContain("SameSite=Strict");
     expect(
-      (await door(port, "GET", "/api/people/asha/overview", page.headers)).status,
+      (await door(port, "GET", "/api/people/asha/overview", page.headers))
+        .status,
     ).toBe(200);
 
     const { origin: _origin, ...noOrigin } = page.headers;
@@ -631,7 +651,8 @@ describe("remote door", () => {
       ).status,
     ).toBe(403);
     expect(
-      (await door(port, "POST", "/api/open", page.headers, { path: "/" })).status,
+      (await door(port, "POST", "/api/open", page.headers, { path: "/" }))
+        .status,
     ).toBe(404);
     expect(
       (

@@ -474,7 +474,7 @@ describe("the local API", () => {
     const core = await start();
     const page = await session(core);
     const saveCount = () => {
-      const db = openReadOnly(databasePath(home));
+      const db = openWritable(databasePath(home));
       try {
         return (
           db.db.prepare("SELECT COUNT(*) AS n FROM operations").get() as {
@@ -532,15 +532,15 @@ describe("the local API", () => {
     const b = { path: "/api/people/ravi/chat" };
 
     const id = randomUUID();
-    expect((await page.say(a.path, "Fictional A private text", id)).status).toBe(
-      202,
-    );
-    expect(await page.say(b.path, "Fictional B private text", id)).toMatchObject(
-      {
-        status: 409,
-        body: { error: "That message id is already used." },
-      },
-    );
+    expect(
+      (await page.say(a.path, "Fictional A private text", id)).status,
+    ).toBe(202);
+    expect(
+      await page.say(b.path, "Fictional B private text", id),
+    ).toMatchObject({
+      status: 409,
+      body: { error: "That message id is already used." },
+    });
     const entriesOf = async (path: string) =>
       (
         (await page.api("GET", path)).body["entries"] as {
@@ -719,15 +719,8 @@ describe("opening Rufi again", () => {
       "launch",
     );
     expect(
-      (
-        await call(
-          core.port,
-          "POST",
-          "/api/session",
-          { origin },
-          { launch },
-        )
-      ).status,
+      (await call(core.port, "POST", "/api/session", { origin }, { launch }))
+        .status,
     ).toBe(200);
 
     expect(
@@ -793,9 +786,9 @@ describe("the screens", () => {
     expect(page.headers["content-security-policy"]).toContain(
       "script-src 'self'",
     );
-    expect((await get("/assets/app-1a2b.js")).headers["cache-control"]).toContain(
-      "immutable",
-    );
+    expect(
+      (await get("/assets/app-1a2b.js")).headers["cache-control"],
+    ).toContain("immutable");
 
     for (const path of [
       "/assets/gone.js",
@@ -1004,17 +997,17 @@ describe("first run", () => {
     });
     expect(added.status).toBe(201);
     const id = (added.body["person"] as { id: string }).id;
-    expect((await page.api("GET", `/api/people/${id}/profile`)).body).toMatchObject(
-      {
-        values: {
-          name: "Asha Fictional",
-          birth_date: { date: "1990-03", words: "March 1990" },
-          sex_for_ranges: "female",
-          blood_group: null,
-          height: null,
-        },
+    expect(
+      (await page.api("GET", `/api/people/${id}/profile`)).body,
+    ).toMatchObject({
+      values: {
+        name: "Asha Fictional",
+        birth_date: { date: "1990-03", words: "March 1990" },
+        sex_for_ranges: "female",
+        blood_group: null,
+        height: null,
       },
-    );
+    });
   });
 });
 
@@ -1105,9 +1098,9 @@ describe("documents over the API", () => {
     const rendered = await page.api("GET", `${at(person)}/pages/1`);
     expect(rendered.status).toBe(200);
     expect(rendered.headers["content-type"]).toBe("image/png");
-    expect((await page.api("GET", `${at(person)}/items`)).body["items"]).toMatchObject(
-      [{ id: "i1", version: 1 }],
-    );
+    expect(
+      (await page.api("GET", `${at(person)}/items`)).body["items"],
+    ).toMatchObject([{ id: "i1", version: 1 }]);
 
     const fix = (version: number) =>
       page.api("POST", `${at(person)}/items/i1/fix`, {

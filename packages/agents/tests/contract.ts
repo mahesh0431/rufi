@@ -62,7 +62,8 @@ export interface Setup {
 
 const CASES = {
   turn: "a turn's events come between its start and end, and it ends done with its answer",
-  resume: "resumes a conversation by its reference, and a missing one is Missing",
+  resume:
+    "resumes a conversation by its reference, and a missing one is Missing",
   signedOut: "signed out, an input is never delivered, and the reason says so",
   steer: "delivers a steer into a running turn, and refuses one after it ended",
   stop: "Stop ends a turn as stopped, even when the provider ignores the interrupt",
@@ -191,7 +192,9 @@ export function providerContract(name: string, harness: Harness): void {
         inputs: ["message-1"],
       });
       expect(mine.at(-1)).toEqual({ type: "turnEnded", turn, end });
-      expect(mine.filter((event) => event.type === "turnEnded")).toHaveLength(1);
+      expect(mine.filter((event) => event.type === "turnEnded")).toHaveLength(
+        1,
+      );
     });
 
     test("resume", async () => {

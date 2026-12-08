@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { databasePath, openWritable, type Store } from "../store/database.ts";
-import type { ToolContext } from "../tools/registry.ts";
 import { forAgent } from "../tools/tools.ts";
 import { documents, type NewFile } from "./documents.ts";
 import { pages, type PageView } from "./pages.ts";
@@ -79,7 +78,7 @@ describe("document pages", () => {
 
     const call = async (personId: string, input: unknown) => {
       const answer = await forAgent(
-        () => ({ store, pages: service, personId }) as ToolContext,
+        () => ({ store, pages: service, personId }),
         () => undefined,
       ).call("get_documents", input);
       return {

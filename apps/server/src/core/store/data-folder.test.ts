@@ -78,9 +78,9 @@ describe("data folder selection", () => {
     const alias = join(userHome, "alias");
     await symlink(old, alias);
     for (const path of [old, join(old, "records"), join(alias, "new")]) {
-      await expect(
-        findDataFolder(place({ RUFI_HOME: path })),
-      ).rejects.toThrow("aren't this Rufi's home");
+      await expect(findDataFolder(place({ RUFI_HOME: path }))).rejects.toThrow(
+        "aren't this Rufi's home",
+      );
     }
     expect((await readdir(old)).sort()).toEqual([
       MOVING_OUT,

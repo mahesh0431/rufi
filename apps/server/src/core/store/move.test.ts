@@ -126,7 +126,13 @@ describe("move-data", () => {
     expect(await readdir(backupsPath(to))).toEqual(
       await readdir(backupsPath(from)),
     );
-    for (const secret of ["codex", "claude", "ai", "agents.sqlite", "core.json"]) {
+    for (const secret of [
+      "codex",
+      "claude",
+      "ai",
+      "agents.sqlite",
+      "core.json",
+    ]) {
       expect(await readdir(to)).not.toContain(secret);
     }
     const db = new DatabaseSync(databasePath(to), { readOnly: true });
@@ -140,42 +146,59 @@ describe("move-data", () => {
   });
 
   it("refuses lock, non-empty, self-nested, iCloud/cloud, network disk, and RUFI_HOME without changing anything", async () => {
-    const cases: [string, () => Promise<string>, NodeJS.ProcessEnv, string][] = [
+    const cases: [string, () => Promise<string>, NodeJS.ProcessEnv, string][] =
       [
-        "non-empty",
-        async () => {
-          const dir = join(userHome, "non-empty");
-          await mkdir(dir);
-          await writeFile(join(dir, "mine.txt"), "mine");
-          return dir;
-        },
-        {},
-        "isn't empty",
-      ],
-      ["self-nested", () => Promise.resolve(join(from, "inside")), {}, "outside it"],
-      [
-        "iCloud Drive",
-        () =>
-          Promise.resolve(
-            join(userHome, "Library/Mobile Documents/com~apple~CloudDocs/Rufi"),
-          ),
-        {},
-        "cloud folder",
-      ],
-      [
-        "cloud folder",
-        () => Promise.resolve(join(userHome, "Library/CloudStorage/Dropbox/Rufi")),
-        {},
-        "cloud folder",
-      ],
-      [
-        "network disk",
-        () => Promise.resolve(join(userHome, "Health/Rufi")),
-        {},
-        "network disk",
-      ],
-      ["RUFI_HOME", () => Promise.resolve(to), { RUFI_HOME: from }, "Unset RUFI_HOME"],
-    ];
+        [
+          "non-empty",
+          async () => {
+            const dir = join(userHome, "non-empty");
+            await mkdir(dir);
+            await writeFile(join(dir, "mine.txt"), "mine");
+            return dir;
+          },
+          {},
+          "isn't empty",
+        ],
+        [
+          "self-nested",
+          () => Promise.resolve(join(from, "inside")),
+          {},
+          "outside it",
+        ],
+        [
+          "iCloud Drive",
+          () =>
+            Promise.resolve(
+              join(
+                userHome,
+                "Library/Mobile Documents/com~apple~CloudDocs/Rufi",
+              ),
+            ),
+          {},
+          "cloud folder",
+        ],
+        [
+          "cloud folder",
+          () =>
+            Promise.resolve(
+              join(userHome, "Library/CloudStorage/Dropbox/Rufi"),
+            ),
+          {},
+          "cloud folder",
+        ],
+        [
+          "network disk",
+          () => Promise.resolve(join(userHome, "Health/Rufi")),
+          {},
+          "network disk",
+        ],
+        [
+          "RUFI_HOME",
+          () => Promise.resolve(to),
+          { RUFI_HOME: from },
+          "Unset RUFI_HOME",
+        ],
+      ];
     for (const [label, target, env, says] of cases) {
       await expect(
         moveData(place(env), await target(), disks),
@@ -183,7 +206,9 @@ describe("move-data", () => {
       ).rejects.toThrow(says);
     }
     releases.push(await holdRufiLock(from, () => undefined));
-    await expect(moveData(place(), to, disks)).rejects.toThrow("already running");
+    await expect(moveData(place(), to, disks)).rejects.toThrow(
+      "already running",
+    );
     expect(await location()).toEqual({ version: 1, dataFolder: from });
     expect(await readdir(from)).not.toContain(MOVING_OUT);
   });

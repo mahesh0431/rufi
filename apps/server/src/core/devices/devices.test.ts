@@ -132,9 +132,9 @@ describe("device data", () => {
   it("receives idempotently and refuses reused batch_id with different bytes, oversized batches, and unknown sources", async () => {
     const bytes = page("p-1", [resting("v-1", "2026-10-20", 54)]);
     const first = await got(phone, bytes);
-    expect(new Uint8Array(gunzipSync(batchRow(first).body as Uint8Array))).toEqual(
-      bytes,
-    );
+    expect(
+      new Uint8Array(gunzipSync(batchRow(first).body as Uint8Array)),
+    ).toEqual(bytes);
     expect(await device.receive(phone, bytes)).toEqual({
       answer: "already_got",
       batch: first,
@@ -144,14 +144,18 @@ describe("device data", () => {
     });
 
     expect(
-      await device.receive(phone, page("p-1", [resting("v-1", "2026-10-20", 55)])),
+      await device.receive(
+        phone,
+        page("p-1", [resting("v-1", "2026-10-20", 55)]),
+      ),
     ).toEqual({ answer: "refused", problems: ["batch_id_reused"] });
     expect(
       await device.receive(phone, new Uint8Array(MAX_BATCH_BYTES + 1).fill(32)),
     ).toEqual({ answer: "refused", problems: ["too_big"] });
-    expect(
-      await device.receive("no-such-source", page("p-1", [])),
-    ).toEqual({ answer: "refused", problems: ["no_such_source"] });
+    expect(await device.receive("no-such-source", page("p-1", []))).toEqual({
+      answer: "refused",
+      problems: ["no_such_source"],
+    });
   });
 
   it("rolls back a batch conversion atomically on mid-batch error", async () => {
@@ -217,11 +221,7 @@ describe("device data", () => {
     );
     await got(
       phone,
-      page(
-        "p-2",
-        [resting("v-2", "2026-10-21", 57)],
-        [{ id: "v-1" }],
-      ),
+      page("p-2", [resting("v-2", "2026-10-21", 57)], [{ id: "v-1" }]),
     );
     await got(watch, page("p-3", [resting("v-1", "2026-10-20", 54)]));
 

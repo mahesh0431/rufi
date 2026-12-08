@@ -108,37 +108,41 @@ describe("schema person scope and constraints", () => {
       chat_id: "c-nanna",
     });
     const cross = [
-      () =>
+      () => {
         insert("turns", {
           ...turn,
           id: "t-x",
           agent_turn_id: "t-x",
           person_id: "amma",
           chat_id: "c-nanna",
-        }),
-      () =>
+        });
+      },
+      () => {
         insert("transcript_entries", {
           ...entry,
           id: "e-x",
           person_id: "amma",
           chat_id: "c-nanna",
-        }),
-      () =>
+        });
+      },
+      () => {
         insert("transcript_entries", {
           ...entry,
           id: "e-y",
           person_id: "amma",
           chat_id: "c-amma",
           turn_id: "t-nanna",
-        }),
-      () =>
+        });
+      },
+      () => {
         insert("drafts", {
           person_id: "amma",
           chat_id: "c-nanna",
           text: "x",
           updated_at: now,
-        }),
-      () =>
+        });
+      },
+      () => {
         insert("chat_queue", {
           id: "q-1",
           person_id: "nanna",
@@ -148,7 +152,8 @@ describe("schema person scope and constraints", () => {
           position: 1,
           created_at: now,
           updated_at: now,
-        }),
+        });
+      },
     ];
     for (const run of cross) {
       expect(run).toThrow("FOREIGN KEY constraint failed");
@@ -175,20 +180,29 @@ describe("schema person scope and constraints", () => {
       entered_at: now,
     };
     const cross = [
-      () =>
+      () => {
         insert("reports", {
           id: "rep-x",
           person_id: "amma",
           document_id: "doc-nanna",
-        }),
-      () =>
-        insert("results", { ...baseResult, id: "r-1", report_id: "rep-nanna" }),
-      () =>
-        insert("results", { ...baseResult, id: "r-2", person_id: "nobody" }),
-      () =>
-        insert("results", { ...baseResult, id: "r-3", replaces_id: "res-nanna" }),
-      () =>
-        insert("results", { ...baseResult, id: "r-4", test_id: "tst-nanna" }),
+        });
+      },
+      () => {
+        insert("results", { ...baseResult, id: "r-1", report_id: "rep-nanna" });
+      },
+      () => {
+        insert("results", { ...baseResult, id: "r-2", person_id: "nobody" });
+      },
+      () => {
+        insert("results", {
+          ...baseResult,
+          id: "r-3",
+          replaces_id: "res-nanna",
+        });
+      },
+      () => {
+        insert("results", { ...baseResult, id: "r-4", test_id: "tst-nanna" });
+      },
     ];
     for (const run of cross) {
       expect(run).toThrow("FOREIGN KEY constraint failed");

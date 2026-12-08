@@ -224,12 +224,13 @@ describe("visit briefs", () => {
     const made = await briefPdf(store.query, "asha", id);
     expect(made?.name).toBe("Visit brief – Asha Fictional – 4 Oct 2026.pdf");
 
-    const task = getDocument({ data: (made?.bytes ?? new Uint8Array()).slice(), verbosity: 0 });
+    const task = getDocument({
+      data: (made?.bytes ?? new Uint8Array()).slice(),
+      verbosity: 0,
+    });
     const pdf = await task.promise;
     const { items } = await (await pdf.getPage(1)).getTextContent();
-    const text = items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
+    const text = items.map((item) => ("str" in item ? item.str : "")).join(" ");
     await task.destroy();
     expect(text).toContain("Metformin 500 mg");
     expect(text).toContain("HbA1c 6.8 %");

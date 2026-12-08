@@ -104,13 +104,6 @@ export async function initialize(
   return answer;
 }
 
-export const listTools = (server: McpServerConfig) =>
-  post(
-    server,
-    { id: nextId++, method: "tools/list", params: {} },
-    { "mcp-protocol-version": PROTOCOL },
-  );
-
 /** The `_meta` Codex gives a call to an MCP tool: its id, thread and turn. */
 export const codexMeta = (call: {
   callId: string;

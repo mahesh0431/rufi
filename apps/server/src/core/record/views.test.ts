@@ -142,7 +142,8 @@ describe("record views", () => {
   });
 
   it("today doses excludes stopped, paused, removed, and another person's medicines", async () => {
-    store.db.exec(`INSERT INTO medicine_uses (id, person_id, name, strength, directions, status, times, days, started, until, remind, removed) VALUES
+    store.db
+      .exec(`INSERT INTO medicine_uses (id, person_id, name, strength, directions, status, times, days, started, until, remind, removed) VALUES
       ('m-amox', 'asha', 'Amoxicillin', '500 mg', 'twice daily', 'current', '["08:00","21:00"]', NULL, '2026-11-01T21:00', '2026-11-06T08:00', 1, 0),
       ('m-stop', 'asha', 'Ibuprofen', '400 mg', 'twice daily', 'stopped', '["08:00"]', NULL, NULL, NULL, 1, 0),
       ('m-pause', 'asha', 'Folic acid', '5 mg', 'once daily', 'paused', '["08:00"]', NULL, NULL, NULL, 1, 0),

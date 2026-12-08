@@ -124,7 +124,10 @@ function copyOf(entry: Entry): string {
   return [
     "| Test | Result | Unit |",
     "| --- | --- | --- |",
-    ...rows.map((item) => `| ${item.test_name} | ${item.value_text} | ${item.unit ?? ""} |`),
+    ...rows.map(
+      (item) =>
+        `| ${item.test_name} | ${item.value_text} | ${item.unit ?? ""} |`,
+    ),
   ].join("\n");
 }
 
@@ -154,16 +157,18 @@ async function read(pages: Record<number, Entry> = PAGES) {
   const drafts = Object.entries(pages).flatMap(([position, entry]) =>
     entry.outcome !== "read"
       ? []
-      : entry.items.map(({ unsure: _u, column, from_page: _f, date, ...item }) => {
-          const when = date ?? (column === "earlier" ? undefined : COLLECTED);
-          return {
-            page: Number(position),
-            reading: jobId,
-            ...item,
-            ...(when !== undefined && { date: when }),
-            quote: `${item.test_name} ${item.value_text}`,
-          };
-        }),
+      : entry.items.map(
+          ({ unsure: _u, column, from_page: _f, date, ...item }) => {
+            const when = date ?? (column === "earlier" ? undefined : COLLECTED);
+            return {
+              page: Number(position),
+              reading: jobId,
+              ...item,
+              ...(when !== undefined && { date: when }),
+              quote: `${item.test_name} ${item.value_text}`,
+            };
+          },
+        ),
   );
   const sorted = await call("sort_documents", {
     document: documentId,
@@ -396,7 +401,10 @@ describe("draft items save and dismiss", () => {
     expect(saved.ok, JSON.stringify(saved)).toBe(true);
     const [amendedId = "", ldlId = ""] = saved.result.changes.map((c) => c.id);
     expect(
-      one("SELECT replaces_id, value_text FROM results WHERE id = ?", amendedId),
+      one(
+        "SELECT replaces_id, value_text FROM results WHERE id = ?",
+        amendedId,
+      ),
     ).toEqual({ replaces_id: "res-a1", value_text: "7.1" });
 
     await say("Undo the LDL");
@@ -448,7 +456,8 @@ describe("draft items save and dismiss", () => {
       ],
     });
     expect(
-      (await call("dismiss_items", { items: [{ item: HbA1c, version: 1 }] })).ok,
+      (await call("dismiss_items", { items: [{ item: HbA1c, version: 1 }] }))
+        .ok,
     ).toBe(false);
   });
 });
