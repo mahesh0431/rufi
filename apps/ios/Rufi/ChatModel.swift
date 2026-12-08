@@ -153,10 +153,14 @@ final class ChatModel {
         self.cache = cache
         self.pairing = pairing
         generation = pending.generation
-        pages = VisualPages(door: door, cacheFolder: cache?.folder)
+        pages = VisualPages(door: door, cache: cache, pairing: pairing)
         if let cache, let pairing, let page = cache.load(for: pairing) {
             transcript.apply(.snapshot(page))
             cached = true
+        }
+        pages.preferDisk = { [weak self] in
+            guard let self else { return false }
+            return self.readOnly || self.away
         }
     }
 
@@ -181,6 +185,7 @@ final class ChatModel {
         ended = true
         cacheSave?.cancel()
         cacheSave = nil
+        pages.invalidate()
         close()
         loading?.cancel()
         pause?.cancel()
@@ -218,6 +223,7 @@ final class ChatModel {
                     cached = false
                     cacheSave?.cancel()
                     cacheSave = nil
+                    pages.invalidate()
                     cache?.clear()
                     return
                 }
@@ -265,6 +271,7 @@ final class ChatModel {
             status = .open
             cached = false
             older = .idle
+            pages.resetFallbacks()
             saveCache(now: true)
             Task { await readQueue() }
             Task { await readAgents() }
@@ -303,8 +310,9 @@ final class ChatModel {
         guard cacheSave == nil else { return }
         cacheSave = Task {
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             cacheSave = nil
-            guard !Task.isCancelled, !ended, status == .open, let page = transcript.page() else { return }
+            guard !ended, status == .open, let page = transcript.page() else { return }
             cache.save(page, for: pairing)
         }
     }
@@ -442,7 +450,7 @@ final class ChatModel {
         if accepted.contains(where: { known.contains($0.id) }) { accepted.removeAll { known.contains($0.id) } }
         let key: String?
         var since = Date.now
-        if let turn = transcript.running {
+        if !readOnly, let turn = transcript.running {
             key = turn.id
             since = Words.instant(turn.startedAt) ?? .now
             // A reply that follows its own start keeps the start's time.
@@ -517,7 +525,7 @@ final class ChatModel {
 
     /// The person typed: kept on the Mac once they pause.
     func typed(_ text: String) {
-        guard loaded, text != self.text else { return }
+        guard loaded, !readOnly, text != self.text else { return }
         self.text = text
         notice = nil
         said = nil
@@ -578,7 +586,7 @@ final class ChatModel {
 
     /// Send: kept on the iPhone first, then sent; the box empties at once.
     func send() {
-        guard loaded, hasText else { return }
+        guard loaded, !readOnly, hasText else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // While a reply runs: as the Mac's setting says.
         let kind = transcript.running == nil ? nil : whileReplying
@@ -760,6 +768,7 @@ final class ChatModel {
 
     /// Stop: the reply ends with "Stopped."
     func stop() async {
+        guard !readOnly else { return }
         do {
             try await door.stop(for: person)
         } catch .unpaired {
@@ -785,7 +794,7 @@ final class ChatModel {
     /// at once. Refused, with the box's line, until its draft is read.
     @discardableResult
     func append(_ words: String = "", _ added: [Chip]) -> Bool {
-        guard loaded else {
+        guard loaded, !readOnly else {
             notice = "The chat box is still loading. Add this again in a moment."
             return false
         }
@@ -823,7 +832,7 @@ final class ChatModel {
     /// Takes a chip out. A file added from the box and never sent leaves Rufi
     /// first; one already sent stays in Rufi.
     func remove(_ chip: Chip) async {
-        guard loaded else { return }
+        guard loaded, !readOnly else { return }
         if chip.ref.type == "document" {
             do {
                 try await door.unsent(chip.ref.id, for: person)

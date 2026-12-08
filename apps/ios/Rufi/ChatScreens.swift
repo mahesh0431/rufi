@@ -211,7 +211,7 @@ private struct EntryView: View {
         case "agent":
             AgentBubble(entry: entry, chat: chat)
         case "reply":
-            ReplyView(entry: entry, streaming: live && chat.transcript.streaming(entry), chat: chat)
+            ReplyView(entry: entry, streaming: chat.transcript.streaming(entry), animate: live, chat: chat)
         case "question":
             // The open card is the question panel; a quote opens any. A card
             // of a kind the iPhone doesn't draw shows its words.

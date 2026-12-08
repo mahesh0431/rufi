@@ -9,12 +9,12 @@ nonisolated struct ChatCache: Sendable {
 
     private static let version = 1
 
-    private struct Snapshot: Codable {
+    private struct Scoped<Value: Codable>: Codable {
         let version: Int
         let app: String
         let person: String
         let folder: String
-        let page: ChatPage
+        let page: Value
     }
 
     let folder: URL
@@ -24,11 +24,36 @@ nonisolated struct ChatCache: Sendable {
         self.folder = folder
     }
 
-    /// Reads the kept page if it belongs to `pairing`; any mismatch or
+    /// Reads the kept chat page if it belongs to `pairing`; any mismatch or
     /// unreadable file is removed and returns none.
     func load(for pairing: Pairing) -> ChatPage? {
+        load(ChatPage.self, from: file, for: pairing)
+    }
+
+    /// Writes `page` for `pairing`, replacing the file atomically.
+    func save(_ page: ChatPage, for pairing: Pairing) {
+        save(page, to: file, for: pairing)
+    }
+
+    /// Reads a kept visual page (`visual-card.html.json` or `visual-frame.html.json`)
+    /// if it belongs to `pairing`; any mismatch or unreadable file is removed.
+    func loadVisual(named name: String, for pairing: Pairing) -> VisualPages.Page? {
+        load(VisualPages.Page.self, from: folder.appending(path: name), for: pairing)
+    }
+
+    /// Writes a visual page for `pairing`, replacing the file atomically.
+    func saveVisual(_ page: VisualPages.Page, named name: String, for pairing: Pairing) {
+        save(page, to: folder.appending(path: name), for: pairing)
+    }
+
+    /// Removes the whole cache folder, including kept visual pages.
+    func clear() {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func load<Value: Codable>(_ type: Value.Type, from file: URL, for pairing: Pairing) -> Value? {
         guard let data = try? Data(contentsOf: file) else { return nil }
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+        guard let snapshot = try? JSONDecoder().decode(Scoped<Value>.self, from: data),
               snapshot.version == Self.version,
               snapshot.app == pairing.app,
               snapshot.person == pairing.person.id,
@@ -40,17 +65,11 @@ nonisolated struct ChatCache: Sendable {
         return snapshot.page
     }
 
-    /// Writes `page` for `pairing`, replacing the file atomically.
-    func save(_ page: ChatPage, for pairing: Pairing) {
-        let snapshot = Snapshot(version: Self.version, app: pairing.app, person: pairing.person.id,
-                                folder: pairing.folder, page: page)
+    private func save<Value: Codable>(_ value: Value, to file: URL, for pairing: Pairing) {
+        let snapshot = Scoped(version: Self.version, app: pairing.app, person: pairing.person.id,
+                              folder: pairing.folder, page: value)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? Self.write(data, to: file)
-    }
-
-    /// Removes the whole cache folder, including kept visual pages.
-    func clear() {
-        try? FileManager.default.removeItem(at: folder)
     }
 
     /// Writes `data` to `file` atomically, keeping its folder out of backups.

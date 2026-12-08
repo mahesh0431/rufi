@@ -20,34 +20,79 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
     static let card = URL(string: "\(scheme)://card/visual-card.html")!
     static let frame = URL(string: "\(scheme)://card/visual-frame.html")!
 
+    /// When true, prefer an already-cached disk copy immediately instead of
+    /// waiting on a dead network fetch.
+    var preferDisk: () -> Bool = { false }
+
     private let fetch: (String) async throws -> Page
-    private let cacheFolder: URL?
+    private let cache: ChatCache?
+    private let pairing: Pairing?
     private var kept: [String: Task<Page, any Error>] = [:]
+    /// Paths served from disk fallback rather than a live fetch in this session.
+    private var fallbacks: Set<String> = []
+    /// Incremented on invalidation so in-flight fetches never write after clear.
+    private var generation = 0
+    private var ended = false
     /// The web view's requests not answered yet and not stopped.
     private var waiting: Set<ObjectIdentifier> = []
 
-    /// Pages that `fetch` gives, by their path on the door; when `cacheFolder`
-    /// is set, each fetched page is kept there so visuals still draw offline.
-    init(cacheFolder: URL? = nil, fetch: @escaping (String) async throws -> Page) {
-        self.cacheFolder = cacheFolder
+    /// Pages that `fetch` gives, by their path on the door; when `cache` and
+    /// `pairing` are set, each fetched page is kept scoped to `pairing` so
+    /// visuals still draw offline.
+    init(cache: ChatCache? = nil, pairing: Pairing? = nil, fetch: @escaping (String) async throws -> Page) {
+        self.cache = cache
+        self.pairing = pairing
         self.fetch = fetch
     }
 
-    convenience init(door: Door, cacheFolder: URL? = nil) {
-        self.init(cacheFolder: cacheFolder) { try await door.page($0) }
+    convenience init(door: Door, cache: ChatCache? = nil, pairing: Pairing? = nil) {
+        self.init(cache: cache, pairing: pairing) { try await door.page($0) }
+    }
+
+    /// Ends this pairing's page fetches: cancels in-flight fetches and ensures
+    /// none that finishes late writes to disk or populates `kept`.
+    func invalidate() {
+        generation += 1
+        ended = true
+        for task in kept.values { task.cancel() }
+        kept.removeAll()
+        fallbacks.removeAll()
+    }
+
+    /// Drops disk-fallback entries so the next visual load fetches fresh pages
+    /// from the Mac once reconnected.
+    func resetFallbacks() {
+        for path in fallbacks { kept[path] = nil }
+        fallbacks.removeAll()
     }
 
     /// The page at `path`: the one kept, or the door's (kept on disk too),
     /// falling back to disk while Rufi can't be reached. Cards asking at once
     /// share one fetch.
     func page(_ path: String) async throws -> Page {
-        let task = kept[path] ?? Task {
+        guard !ended else { throw CancellationError() }
+        if let task = kept[path] {
+            return try await task.value
+        }
+        if preferDisk(), let cached = load(for: path) {
+            fallbacks.insert(path)
+            let task = Task<Page, any Error> { cached }
+            kept[path] = task
+            return cached
+        }
+        let run = generation
+        let task = Task {
             do {
                 let page = try await fetch(path)
+                guard !ended, generation == run, !Task.isCancelled else { throw CancellationError() }
                 save(page, for: path)
                 return page
             } catch {
-                if let cached = load(for: path) { return cached }
+                guard !ended, generation == run, !Task.isCancelled else { throw CancellationError() }
+                if (error as? Door.Problem) == .unreachable, let cached = load(for: path) {
+                    fallbacks.insert(path)
+                    return cached
+                }
                 throw error
             }
         }
@@ -60,22 +105,20 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private func file(for path: String) -> URL? {
-        guard let cacheFolder else { return nil }
-        let name = path == Self.card.path() ? "visual-card.html.json"
+    private func cacheName(for path: String) -> String? {
+        path == Self.card.path() ? "visual-card.html.json"
             : path == Self.frame.path() ? "visual-frame.html.json"
             : nil
-        return name.map { cacheFolder.appending(path: $0) }
     }
 
     private func save(_ page: Page, for path: String) {
-        guard let file = file(for: path), let data = try? JSONEncoder().encode(page) else { return }
-        try? ChatCache.write(data, to: file)
+        guard let cache, let pairing, let name = cacheName(for: path) else { return }
+        cache.saveVisual(page, named: name, for: pairing)
     }
 
     private func load(for path: String) -> Page? {
-        guard let file = file(for: path), let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode(Page.self, from: data)
+        guard let cache, let pairing, let name = cacheName(for: path) else { return nil }
+        return cache.loadVisual(named: name, for: pairing)
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {

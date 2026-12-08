@@ -84,23 +84,84 @@ struct VisualPagesTests {
     @Test func offlineFallbackServesCachedPagesWhenFetchIsUnreachable() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "visual-cache-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = ChatTests.pairing()
         let served = try Self.served()
 
-        let online = VisualPages(cacheFolder: folder) { path in
+        let online = VisualPages(cache: cache, pairing: asha) { path in
             guard let page = served[path] else { throw URLError(.fileDoesNotExist) }
             return page
         }
         let card = try await online.page("/visual-card.html")
         let frame = try await online.page("/visual-frame.html")
 
-        let offline = VisualPages(cacheFolder: folder) { _ in throw Door.Problem.unreachable }
+        // Offline fallback serves exact cached pages on `.unreachable` and refreshes after `resetFallbacks()`.
+        var calls = 0
+        var fresh = false
+        let updatedCard = VisualPages.Page(headers: card.headers, body: Data("<!-- refreshed -->".utf8))
+        let offline = VisualPages(cache: cache, pairing: asha) { path in
+            calls += 1
+            if fresh { return path == "/visual-card.html" ? updatedCard : frame }
+            throw Door.Problem.unreachable
+        }
+        offline.preferDisk = { !fresh }
         #expect(try await offline.page("/visual-card.html") == card)
         #expect(try await offline.page("/visual-frame.html") == frame)
+        #expect(calls == 0)
 
-        ChatCache(folder: folder).clear()
-        let wiped = VisualPages(cacheFolder: folder) { _ in throw Door.Problem.unreachable }
+        fresh = true
+        offline.resetFallbacks()
+        #expect(try await offline.page("/visual-card.html") == updatedCard)
+        #expect(calls == 1)
+
+        // Definitive door refusals never fall back to disk.
+        let refused = VisualPages(cache: cache, pairing: asha) { _ in throw Door.Problem.refused("No") }
+        await #expect(throws: Door.Problem.refused("No")) {
+            _ = try await refused.page("/visual-card.html")
+        }
+
+        // Another pairing cannot read Asha's cached visual pages and clears the mismatched file.
+        let other = VisualPages(cache: cache, pairing: ChatTests.pairing(person: "ravi")) { _ in throw Door.Problem.unreachable }
         await #expect(throws: Door.Problem.unreachable) {
-            _ = try await wiped.page("/visual-card.html")
+            _ = try await other.page("/visual-card.html")
+        }
+        #expect(cache.loadVisual(named: "visual-card.html.json", for: asha) == nil)
+    }
+
+    @Test func invalidatedFetchNeverResurrectsCacheOrPoisonsReplacement() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-cache-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = ChatTests.pairing()
+        let served = try Self.served()
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+
+        let old = VisualPages(cache: cache, pairing: asha) { path in
+            enter.yield()
+            enter.finish()
+            var wait = release.makeAsyncIterator()
+            _ = await wait.next()
+            return try #require(served[path])
+        }
+
+        let inFlight = Task { try await old.page("/visual-card.html") }
+        var started = entered.makeAsyncIterator()
+        _ = await started.next()
+
+        old.invalidate()
+        cache.clear()
+        resume.yield()
+        resume.finish()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await inFlight.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+        let replacement = VisualPages(cache: cache, pairing: asha) { _ in throw Door.Problem.unreachable }
+        await #expect(throws: Door.Problem.unreachable) {
+            _ = try await replacement.page("/visual-card.html")
         }
     }
 }
