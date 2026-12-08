@@ -53,7 +53,10 @@ function chosenFace(state: Live): Face | undefined {
 
 export function SidebarDog({ person }: { person: Person }) {
   const connection = useConnection();
-  const account = useStatus().data?.codex.state;
+  const status = useStatus().data;
+  const signedIn =
+    status === undefined ||
+    Object.values(status).some((provider) => provider.state === "signed_in");
   const live = liveStore(person.id);
   const working = useStore(live, isRunning);
   const turn = useStore(live, lastTurn);
@@ -94,8 +97,7 @@ export function SidebarDog({ person }: { person: Person }) {
   }, [working, reading, live]);
 
   const mood = moodOf({
-    away:
-      connection !== "ok" || (account !== undefined && account !== "signed_in"),
+    away: connection !== "ok" || !signedIn,
     failed:
       turn !== undefined &&
       (turn.status === "failed" ||

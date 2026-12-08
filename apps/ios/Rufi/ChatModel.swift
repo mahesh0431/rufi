@@ -92,8 +92,8 @@ final class ChatModel {
     private(set) var whileReplying = "steer"
     /// How a reply shows while it is written.
     private(set) var replyFlow = ReplyFlow.paragraphs
-    /// Which providers are signed in on the Mac: codex, claude.
-    private(set) var signedIn: Set<String> = ["codex", "claude"]
+    /// Which providers are signed in on the Mac: codex, claude, antigravity.
+    private(set) var signedIn: Set<String> = ["codex", "claude", "antigravity"]
 
     /// A visual's height as last drawn, by its entry and place, so a card
     /// drawn again is its height at once.

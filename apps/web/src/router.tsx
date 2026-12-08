@@ -383,7 +383,8 @@ const signIn = createRoute({
     if (onPhone) {
       return (
         <p className="mx-auto max-w-[620px] px-gutter py-8">
-          Sign in to ChatGPT or Claude in Rufi on your Mac, in Settings.
+          Sign in to ChatGPT, Claude or Antigravity in Rufi on your Mac, in
+          Settings.
         </p>
       );
     }
@@ -396,6 +397,10 @@ const signIn = createRoute({
         <section>
           <h2 className="mb-2 font-semibold">Claude</h2>
           <SignIn provider="claude" />
+        </section>
+        <section>
+          <h2 className="mb-2 font-semibold">Antigravity</h2>
+          <SignIn provider="antigravity" />
         </section>
       </div>
     );

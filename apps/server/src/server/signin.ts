@@ -3,7 +3,18 @@
 // sign-in in its folder in the data folder. The core starts the provider's
 // sign-in and waits for it; the screens ask how it goes. One sign-in at a
 // time, for up to 5 minutes.
-import type { Provider, ProviderStatus, SignInState } from "@rufi/contracts";
+import {
+  PROVIDERS,
+  type Provider,
+  type ProviderStatus,
+  type SignInState,
+} from "@rufi/contracts";
+import {
+  antigravityFolder,
+  antigravityLogIn,
+  antigravitySignedIn,
+  findAntigravity,
+} from "../agent/antigravity/executable.ts";
 import {
   claudeLogIn,
   claudeSignedIn,
@@ -145,7 +156,7 @@ export function keptSignIns(
       });
     return one.asking;
   };
-  for (const provider of ["codex", "claude"] as const) {
+  for (const provider of PROVIDERS) {
     const one: Kept = { status: SIGNED_OUT, first: Promise.resolve() };
     one.first = ask(provider, one);
     kept.set(provider, one);
@@ -240,3 +251,40 @@ export const claudeSignIn = (env: Record<string, string>): ProviderSignIn => ({
     await claudeLogIn(await findClaude(), env, handlers);
   },
 });
+
+/**
+ * Antigravity's sign-in, as `agy acp` reports it; `agy acp --login`.
+ * `env` comes from `antigravityEnvironment`.
+ */
+export const antigravitySignIn = (
+  home: string,
+  env: Record<string, string>,
+): ProviderSignIn => {
+  const profileDir = antigravityFolder(home);
+  return {
+    status: (signal) =>
+      findAntigravity()
+        .then((binary) =>
+          antigravitySignedIn(binary, {
+            profileDir,
+            cwd: home,
+            env,
+            signal,
+          }),
+        )
+        .then(
+          (signedIn): ProviderStatus => ({
+            state: signedIn ? "signed_in" : "signed_out",
+            account: null,
+            text: null,
+          }),
+          unavailable,
+        ),
+    start: async (handlers) => {
+      await antigravityLogIn(await findAntigravity(), env, {
+        profileDir,
+        ...handlers,
+      });
+    },
+  };
+};

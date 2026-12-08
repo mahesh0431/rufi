@@ -44,6 +44,7 @@ export const effortName = (effort: string) =>
 export const SIGN_IN: Record<Provider, string> = {
   codex: "Sign in with ChatGPT",
   claude: "Sign in to Claude",
+  antigravity: "Sign in to Antigravity",
 };
 
 const POPUP =

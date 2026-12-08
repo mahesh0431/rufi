@@ -2914,9 +2914,11 @@
               "gpt-6-astra",
               "gpt-6.1-sol",
               "claude-fable-5-1",
-              "claude-opus-5-5"
+              "claude-opus-5-5",
+              "gemini-4-neon",
+              "gemini-4-hydrogen"
             ],
-            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5). Leave it out for yours."
+            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5), gemini-4-neon (Gemini 4 Neon), gemini-4-hydrogen (Gemini 4 Hydrogen). Leave it out for yours."
           },
           "effort": {
             "type": "string",
@@ -3223,9 +3225,11 @@
               "gpt-6-astra",
               "gpt-6.1-sol",
               "claude-fable-5-1",
-              "claude-opus-5-5"
+              "claude-opus-5-5",
+              "gemini-4-neon",
+              "gemini-4-hydrogen"
             ],
-            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5)."
+            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5), gemini-4-neon (Gemini 4 Neon), gemini-4-hydrogen (Gemini 4 Hydrogen)."
           },
           "effort": {
             "type": "string",

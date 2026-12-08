@@ -30,6 +30,14 @@ const WORDS = {
       "Your browser opens Claude's sign-in. Sign in there; this page goes on by itself.",
     button: "Sign in to Claude",
   },
+  antigravity: {
+    about:
+      "Antigravity signs in with your Google account, for the AI on Antigravity.",
+    signedIn: () => "Antigravity is signed in.",
+    waiting:
+      "Your browser opens Antigravity's sign-in. Sign in there; this page goes on by itself.",
+    button: "Sign in to Antigravity",
+  },
 } as const;
 
 /** How the sign-in goes: asked again each second while it waits. */

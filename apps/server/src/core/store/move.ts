@@ -79,6 +79,7 @@ const NOT_COPIED = new Set([
   "rufi.sqlite-journal",
   "codex",
   "claude",
+  "antigravity",
   "sub-agents",
   "ai",
   "agents.sqlite",

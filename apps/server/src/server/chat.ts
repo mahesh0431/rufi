@@ -9,10 +9,9 @@
 // calls Rufi's tools through Rufi's MCP server, with a key for its chat;
 // each call is bound to the reply it was made in.
 import {
-  CLAUDE_SIGNED_OUT,
   MODELS,
   modelOf,
-  SIGNED_OUT,
+  signedOutMessage,
   type Chip,
   type Effort,
   type ModelId,
@@ -434,10 +433,7 @@ export function chat(deps: ChatDeps) {
       if (provider === undefined) return;
       const { state } = await deps.signIn(provider);
       if (state === "signed_out") {
-        await queue.signedOut(
-          fresh,
-          provider === "claude" ? CLAUDE_SIGNED_OUT : SIGNED_OUT,
-        );
+        await queue.signedOut(fresh, signedOutMessage(provider));
         return;
       }
       if (state !== "signed_in") return;
@@ -782,9 +778,7 @@ export function chat(deps: ChatDeps) {
     if (provider === undefined) throw new ChatRefusal(UNKNOWN_PROVIDER);
     const { state, text } = await deps.signIn(provider);
     if (state === "signed_out") {
-      throw new ChatRefusal(
-        provider === "claude" ? CLAUDE_SIGNED_OUT : SIGNED_OUT,
-      );
+      throw new ChatRefusal(signedOutMessage(provider));
     }
     if (state === "unavailable") {
       throw new ChatRefusal(

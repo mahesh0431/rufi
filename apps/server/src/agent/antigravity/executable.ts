@@ -6,12 +6,14 @@
 // and reads quota windows via `agy usage --json`.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { access, constants, stat } from "node:fs/promises";
+import { access, constants, mkdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import type { UsageWindow } from "@rufi/agents/provider";
+import { killTree, spawnWatched } from "../codex/processes.ts";
 import { usageWindowsOf } from "./items.ts";
+import { connectAcp } from "./rpc.ts";
 import {
   APP_DATA_DIR,
   AntigravitySignedOut,
@@ -263,6 +265,61 @@ export function antigravityLogIn(
       }
     });
   });
+}
+
+/**
+ * Signs Antigravity out via ACP v1 `logout` RPC without touching credential files.
+ */
+export async function antigravityLogOut(
+  antigravity: InstalledAntigravity,
+  options: {
+    profileDir: string;
+    cwd: string;
+    env: Readonly<Record<string, string>>;
+  },
+): Promise<void> {
+  await mkdir(options.profileDir, { recursive: true, mode: 0o700 });
+  const child = spawnWatched(
+    "rufi-antigravity-logout",
+    antigravity.path,
+    [
+      ...(antigravity.args ?? []),
+      "acp",
+      "--gemini-dir",
+      options.profileDir,
+      "--app-data-dir",
+      APP_DATA_DIR,
+      "--disable-telemetry",
+    ],
+    {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["pipe", "pipe", "ignore"],
+    },
+  );
+  if (!child.stdout || !child.stdin) {
+    if (child.pid !== undefined) await killTree(child.pid, [], 2_000);
+    throw new Error("Antigravity started without stdio pipes.");
+  }
+  const rpc = connectAcp(child.stdout, child.stdin, {
+    request: () => Promise.reject(new Error("Unsupported request.")),
+    notification: () => undefined,
+  });
+  try {
+    await rpc.request(
+      "initialize",
+      {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: "rufi", version: "1.0.0" },
+      },
+      { timeoutMs: USAGE_MS },
+    );
+    await rpc.request("logout", {}, { timeoutMs: USAGE_MS });
+  } finally {
+    rpc.close(new Error("Antigravity logout finished."));
+    if (child.pid !== undefined) await killTree(child.pid, [], 2_000);
+  }
 }
 
 /**
