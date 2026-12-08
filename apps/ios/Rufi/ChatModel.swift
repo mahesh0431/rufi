@@ -55,6 +55,8 @@ final class ChatModel {
     private let door: Door
     private let person: String
     let pending: Pending
+    private let cache: ChatCache?
+    private let pairing: Pairing?
     /// Rufi couldn't be reached, or answered again.
     @ObservationIgnored var lost: () -> Void = {}
     @ObservationIgnored var reached: () -> Void = {}
@@ -63,6 +65,10 @@ final class ChatModel {
 
     private(set) var transcript = Transcript()
     private(set) var status = Status.loading
+    /// Loaded from the local cache before the live stream opened.
+    private(set) var cached = false
+    /// Showing cached chat before the live stream opens: read-only until synced.
+    var readOnly: Bool { cached && status != .open }
     private(set) var older = Older.idle
     private(set) var queue: [QueueItem] = []
     /// Why the queue couldn't be read, or a change to it didn't go.
@@ -131,19 +137,31 @@ final class ChatModel {
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// The pairing this chat is for (the outbox's generation then): only
     /// it sends the messages kept on the iPhone.
-    @ObservationIgnored private let pairing: Int
+    @ObservationIgnored private let generation: Int
     /// Its pairing ended: it does nothing more.
     @ObservationIgnored private var ended = false
+    /// Waiting to write the cache while a reply streams.
+    @ObservationIgnored private var cacheSave: Task<Void, Never>?
 
     static let maxText = 10_000
     static let maxChips = 100
 
-    init(door: Door, person: String, pending: Pending) {
+    init(door: Door, person: String, pending: Pending, cache: ChatCache? = nil, pairing: Pairing? = nil) {
         self.door = door
         self.person = person
         self.pending = pending
-        pairing = pending.generation
-        pages = VisualPages(door: door)
+        self.cache = cache
+        self.pairing = pairing
+        generation = pending.generation
+        pages = VisualPages(door: door, cache: cache, pairing: pairing)
+        if let cache, let pairing, let page = cache.load(for: pairing) {
+            transcript.apply(.snapshot(page))
+            cached = true
+        }
+        pages.preferDisk = { [weak self] in
+            guard let self else { return false }
+            return self.readOnly || self.away
+        }
     }
 
     // MARK: - The stream
@@ -165,6 +183,9 @@ final class ChatModel {
     /// and nothing it was waiting for acts any more.
     func end() {
         ended = true
+        cacheSave?.cancel()
+        cacheSave = nil
+        pages.invalidate()
         close()
         loading?.cancel()
         pause?.cancel()
@@ -177,6 +198,7 @@ final class ChatModel {
 
     /// Closes the stream: Rufi went to the background, or unpaired.
     func close() {
+        if !ended, status == .open { saveCache(now: true) }
         stream?.cancel()
         stream = nil
         connected = false
@@ -196,7 +218,13 @@ final class ChatModel {
         while !Task.isCancelled {
             do {
                 guard let bytes = try await door.chat(for: person) else {
+                    transcript = Transcript()
                     status = .missing
+                    cached = false
+                    cacheSave?.cancel()
+                    cacheSave = nil
+                    pages.invalidate()
+                    cache?.clear()
                     return
                 }
                 try await read(bytes) {
@@ -241,7 +269,10 @@ final class ChatModel {
         case .snapshot:
             transcript.apply(line)
             status = .open
+            cached = false
             older = .idle
+            pages.resetFallbacks()
+            saveCache(now: true)
             Task { await readQueue() }
             Task { await readAgents() }
             changed(.saved)
@@ -249,6 +280,7 @@ final class ChatModel {
             if failed { save() }
         case let .update(_, entries, turns, _):
             transcript.apply(line)
+            if status == .open { saveCache(now: transcript.running == nil) }
             if entries.contains(where: { $0.kind == "receipt" }) { changed(.saved) }
             if turns.contains(where: { $0.endReason == "sign_in" }) { Task { await readStatus() } }
         case .queue:
@@ -265,23 +297,44 @@ final class ChatModel {
         settle()
     }
 
+    /// Writes the current transcript to the cache: at once when idle or
+    /// closing, or after a brief pause while a reply streams.
+    private func saveCache(now: Bool) {
+        guard !ended, status == .open, let cache, let pairing else { return }
+        if now {
+            cacheSave?.cancel()
+            cacheSave = nil
+            if let page = transcript.page() { cache.save(page, for: pairing) }
+            return
+        }
+        guard cacheSave == nil else { return }
+        cacheSave = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            cacheSave = nil
+            guard !ended, status == .open, let page = transcript.page() else { return }
+            cache.save(page, for: pairing)
+        }
+    }
+
     /// Reads what waits; only the last read started is kept.
     private func readQueue() async {
+        guard !ended else { return }
         queueReads += 1
         let read = queueReads
         do throws(Door.Problem) {
             let answer: Queue = try await door.read("chat/queue", for: person)
-            guard read == queueReads else { return }
+            guard !ended, read == queueReads else { return }
             queue = answer.items
             queueProblem = nil
             settle()
         } catch {
-            if read == queueReads, error != .unreachable { queueProblem = error.shown }
+            if !ended, read == queueReads, error != .unreachable { queueProblem = error.shown }
         }
     }
 
     private func readAgents() async {
-        guard let answer: SubAgents = try? await door.read("chat/agents", for: person) else { return }
+        guard !ended, let answer: SubAgents = try? await door.read("chat/agents", for: person), !ended else { return }
         agents = answer.agents
         agentReads += 1
     }
@@ -397,7 +450,7 @@ final class ChatModel {
         if accepted.contains(where: { known.contains($0.id) }) { accepted.removeAll { known.contains($0.id) } }
         let key: String?
         var since = Date.now
-        if let turn = transcript.running {
+        if !readOnly, let turn = transcript.running {
             key = turn.id
             since = Words.instant(turn.startedAt) ?? .now
             // A reply that follows its own start keeps the start's time.
@@ -472,7 +525,7 @@ final class ChatModel {
 
     /// The person typed: kept on the Mac once they pause.
     func typed(_ text: String) {
-        guard loaded, text != self.text else { return }
+        guard loaded, !readOnly, text != self.text else { return }
         self.text = text
         notice = nil
         said = nil
@@ -533,7 +586,7 @@ final class ChatModel {
 
     /// Send: kept on the iPhone first, then sent; the box empties at once.
     func send() {
-        guard loaded, hasText else { return }
+        guard loaded, !readOnly, hasText else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // While a reply runs: as the Mac's setting says.
         let kind = transcript.running == nil ? nil : whileReplying
@@ -639,7 +692,7 @@ final class ChatModel {
     /// iPhone first as a send from the box is; the box keeps its words and
     /// chips. Once, while the card is open; only for this chat's pairing.
     func answer(_ index: Int?, own: String = "", on card: Entry) {
-        guard !ended, pairing == pending.generation, let question = card.question,
+        guard !ended, !readOnly, generation == pending.generation, let question = card.question,
               openQuestion?.id == card.id else { return }
         let words: String
         if let index {
@@ -676,7 +729,7 @@ final class ChatModel {
         delivering = true
         defer { delivering = false }
         do {
-            let back = try await pending.send(for: pairing, skipping: restoring) { message throws(Door.Problem) in
+            let back = try await pending.send(for: generation, skipping: restoring) { message throws(Door.Problem) in
                 do throws(Door.Problem) {
                     try await door.send(message, for: person)
                 } catch {
@@ -715,6 +768,7 @@ final class ChatModel {
 
     /// Stop: the reply ends with "Stopped."
     func stop() async {
+        guard !readOnly else { return }
         do {
             try await door.stop(for: person)
         } catch .unpaired {
@@ -740,7 +794,7 @@ final class ChatModel {
     /// at once. Refused, with the box's line, until its draft is read.
     @discardableResult
     func append(_ words: String = "", _ added: [Chip]) -> Bool {
-        guard loaded else {
+        guard loaded, !readOnly else {
             notice = "The chat box is still loading. Add this again in a moment."
             return false
         }
@@ -778,7 +832,7 @@ final class ChatModel {
     /// Takes a chip out. A file added from the box and never sent leaves Rufi
     /// first; one already sent stays in Rufi.
     func remove(_ chip: Chip) async {
-        guard loaded else { return }
+        guard loaded, !readOnly else { return }
         if chip.ref.type == "document" {
             do {
                 try await door.unsent(chip.ref.id, for: person)

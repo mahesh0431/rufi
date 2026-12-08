@@ -20,7 +20,7 @@ What a sync sends goes into this iPhone's own device source on the Mac, made at 
 
 When a sync stops, the page says why in one line:
 
-- **Can't reach your Mac.** Check Rufi is open there, the Mac is awake, and Tailscale is on, on both. Then tap Sync again.
+- **Can't reach Rufi.** Check Rufi is open on your Mac and your connection is up, then tap Sync again.
 - **Unlock your iPhone to sync.** iOS doesn't let apps read Apple Health while the iPhone is locked.
 - **A heart-rate value from 14 Mar 2024 is too large for Rufi on your Mac.** One value, such as a very long workout's readings, is larger than Rufi takes at once (4 MB). Sync stops at it each time; nothing is cut or skipped.
 - **Rufi lost its place in Apple Health.** Tap **Read History Again**.

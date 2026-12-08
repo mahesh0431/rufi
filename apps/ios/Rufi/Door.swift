@@ -384,7 +384,8 @@ nonisolated struct Door: Sendable {
     /// Unpairs this iPhone on the Mac.
     func unpair() async throws(Problem) {
         struct Nothing: Decodable {}
-        let _: Nothing = try await Self.call(origin: origin, key: key, method: "POST", path: "/api/unpair", body: [String: String]())
+        let _: Nothing = try await Self.call(origin: origin, key: key, method: "POST", path: "/api/unpair",
+                                             body: [String: String](), wait: Self.unpairSeconds)
     }
 
     /// One of the door's two pages a visual draws in, with its headers; it
@@ -449,6 +450,8 @@ nonisolated struct Door: Sendable {
 
     /// How long opening Rufi, or asking whether it can be reached, waits.
     static let openSeconds: TimeInterval = 10
+    /// How long unpairing waits for the Mac to hear it.
+    private static let unpairSeconds: TimeInterval = 5
 
     private static func call<Answer: Decodable>(
         origin: URL, key: String?, method: String, path: String, query: [String: String] = [:],

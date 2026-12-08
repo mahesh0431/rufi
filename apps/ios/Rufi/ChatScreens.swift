@@ -28,7 +28,7 @@ struct ChatView: View {
         let outgoing = chat.outgoing
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if transcript.before != nil { earlier }
+                if transcript.before != nil, chat.status == .open, !shell.away { earlier }
                 ForEach(lines, id: \.self) { line in
                     LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
                 }
@@ -58,7 +58,7 @@ struct ChatView: View {
                 ContentUnavailableView("There is no chat here.", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             case .open where lines.isEmpty && outgoing.isEmpty && chat.clock == nil:
                 Image("Dog").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
-            case .loading where lines.isEmpty:
+            case .loading where lines.isEmpty && outgoing.isEmpty:
                 if shell.away {
                     Image("Resting").resizable().scaledToFit().frame(width: 72).accessibilityLabel("Rufi, resting")
                 }
@@ -143,6 +143,7 @@ private struct LineView: View {
 
     var body: some View {
         let transcript = chat.transcript
+        let live = chat.status == .open && !shell.away
         switch line {
         case let .day(id):
             if let entry = transcript.entries[id] { DayLine(words: Words.dayLine(entry.createdAt)) }
@@ -154,11 +155,12 @@ private struct LineView: View {
             QuietLine(words: "Chat history compacted")
         case let .entry(id):
             if let entry = transcript.entries[id] {
-                EntryView(entry: entry, shell: shell, chat: chat, sheet: sheet, open: open)
+                EntryView(entry: entry, shell: shell, chat: chat, live: live, sheet: sheet, open: open)
             }
         case let .activity(id):
             if let turn = transcript.turns[id] {
-                ActivityView(turn: turn, steps: transcript.steps(of: id), since: chat.clock?.key == id ? chat.clock?.since : nil,
+                ActivityView(turn: turn, steps: transcript.steps(of: id), running: live && turn.running,
+                             since: chat.clock?.key == id ? chat.clock?.since : nil,
                              shown: chat.activity, open: open)
             }
         case let .ending(id):
@@ -174,6 +176,7 @@ private struct EntryView: View {
     let entry: Entry
     let shell: Shell
     let chat: ChatModel
+    let live: Bool
     /// Shown as a sheet over a page: Open goes as a reply's links do.
     let sheet: Bool
     let open: (Step) -> Void
@@ -208,7 +211,7 @@ private struct EntryView: View {
         case "agent":
             AgentBubble(entry: entry, chat: chat)
         case "reply":
-            ReplyView(entry: entry, streaming: chat.transcript.streaming(entry), chat: chat)
+            ReplyView(entry: entry, streaming: chat.transcript.streaming(entry), animate: live, chat: chat)
         case "question":
             // The open card is the question panel; a quote opens any. A card
             // of a kind the iPhone doesn't draw shows its words.
@@ -457,6 +460,7 @@ struct ThinkingLine: View {
 private struct ActivityView: View {
     let turn: Turn
     let steps: [Entry]
+    let running: Bool
     /// When its working clock started, when it is the one working.
     let since: Date?
     /// The Mac's setting: working, shown or hidden.
@@ -466,7 +470,6 @@ private struct ActivityView: View {
     @State private var tapped: (running: Bool, open: Bool)?
 
     var body: some View {
-        let running = turn.running
         let unfolded = tapped.flatMap { $0.running == running ? $0.open : nil }
             ?? (running ? shown != "hidden" : shown == "shown")
         if running, steps.isEmpty {
@@ -480,21 +483,12 @@ private struct ActivityView: View {
                 Button {
                     tapped = (running, !unfolded)
                 } label: {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        HStack(spacing: 8) {
-                            if running {
-                                Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
-                            } else {
-                                Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
-                                    .font(.caption.weight(.semibold))
-                            }
-                            Text(label(running: running, open: unfolded, now: context.date)).lineLimit(1)
-                            if running, !unfolded, let newest = steps.last {
-                                Text(newest.kind == "reasoning" ? Words.heading(newest.text) : Words.step(newest))
-                                    .lineLimit(1).truncationMode(.middle)
-                                    .font(newest.activity == "note" || newest.kind == "reasoning" ? .subheadline : .footnote.monospaced())
-                            }
+                    if running {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            header(unfolded: unfolded, now: context.date)
                         }
+                    } else {
+                        header(unfolded: unfolded, now: .now)
                     }
                 }
                 .buttonStyle(.plain)
@@ -506,6 +500,23 @@ private struct ActivityView: View {
                     }
                     .padding(.leading, 12)
                 }
+            }
+        }
+    }
+
+    private func header(unfolded: Bool, now: Date) -> some View {
+        HStack(spacing: 8) {
+            if running {
+                Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
+            } else {
+                Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
+                    .font(.caption.weight(.semibold))
+            }
+            Text(label(running: running, open: unfolded, now: now)).lineLimit(1)
+            if running, !unfolded, let newest = steps.last {
+                Text(newest.kind == "reasoning" ? Words.heading(newest.text) : Words.step(newest))
+                    .lineLimit(1).truncationMode(.middle)
+                    .font(newest.activity == "note" || newest.kind == "reasoning" ? .subheadline : .footnote.monospaced())
             }
         }
     }
