@@ -44,7 +44,91 @@ struct ChatTests {
         #expect(pending.messages.isEmpty)
     }
 
+    @Test func chatCacheRoundTripsExcludesBackupsAndIsolatesPairings() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-cache-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = Self.pairing()
+        let known = try Self.card(Self.visit, id: "q-known", seq: 2)
+        let unknown = try Self.card(#"{"kind":"date","key":"Next scan","question":"Which day?"}"#, id: "q-unknown", seq: 3)
+        let page = Self.page(entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "Hello"), known, unknown],
+                             turns: [Self.turn(id: "t-1", status: "completed")], before: 1)
+
+        cache.save(page, for: asha)
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+
+        let loaded = try #require(cache.load(for: asha))
+        #expect(loaded.revision == page.revision)
+        #expect(loaded.chat == page.chat)
+        #expect(loaded.turns == page.turns)
+        #expect(loaded.before == page.before)
+        #expect(loaded.entries.map(\.id) == ["m-1", "q-known", "q-unknown"])
+        #expect(loaded.entries[1].question == known.question)
+        #expect(loaded.entries[2].question == nil)
+
+        for other in [Self.pairing(app: "app-other"), Self.pairing(person: "ravi"), Self.pairing(folder: "folder-other")] {
+            cache.save(page, for: asha)
+            #expect(cache.load(for: other) == nil)
+            #expect(cache.load(for: asha) == nil)
+        }
+    }
+
+    @Test func offlineColdOpenShowsCachedChatReadOnlyAndUnpairWipesWithoutResurrection() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-cache-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let pending = Pending(file: PendingTests.file())
+        let asha = Self.pairing()
+        let question = try Self.card(Self.visit, id: "q-visit", seq: 2)
+        let page = Self.page(entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "How is my HbA1c?"), question],
+                             turns: [], before: nil)
+        cache.save(page, for: asha)
+
+        let chat = ChatModel(door: Door(origin: asha.origin, key: "a-key"), person: asha.person.id,
+                             pending: pending, cache: cache, pairing: asha)
+        #expect(!chat.transcript.lines().isEmpty)
+        #expect(chat.status == .loading && !chat.loaded && chat.readOnly)
+        #expect(chat.openQuestion?.id == question.id)
+
+        // Cached question card cannot be answered until the live stream syncs.
+        chat.answer(0, on: question)
+        #expect(pending.messages.isEmpty)
+
+        // Live snapshot opens and arms a streaming save; unpair wipes without resurrecting the file.
+        chat.take(.snapshot(page))
+        #expect(chat.status == .open && !chat.readOnly)
+        chat.take(.update(revision: 2, entries: [], turns: [Self.turn(id: "t-live", status: "running")], chat: nil))
+        chat.end()
+        cache.clear()
+        chat.close()
+        chat.take(.update(revision: 3, entries: [], turns: [Self.turn(id: "t-live", status: "completed")], chat: nil))
+        #expect(cache.load(for: asha) == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
+
+    static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
+        Pairing(origin: URL(string: "https://chat.test")!, app: app,
+                person: .init(id: person, name: "Asha Fictional"), mac: "Asha's Mac", folder: folder)
+    }
+
+    static func page(entries: [Entry], turns: [Turn], before: Int?) -> ChatPage {
+        ChatPage(revision: 1, chat: ChatInfo(model: "gpt-6-astra", effort: "medium", context: .init(tokens: 1200, window: 200_000)),
+                 entries: entries, turns: turns, before: before)
+    }
+
+    static func entry(id: String, seq: Double, kind: String, text: String) -> Entry {
+        Entry(id: id, seq: seq, turnId: nil, kind: kind, text: text, activity: nil, detail: nil, status: nil,
+              createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z", refs: nil, link: nil,
+              agent: nil, from: nil, card: nil, answer: nil)
+    }
+
+    static func turn(id: String, status: String) -> Turn {
+        Turn(id: id, model: "gpt-6-astra", effort: "medium", before: nil, status: status, endReason: nil,
+             endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
+             endedAt: status == "running" ? nil : "2026-10-10T09:00:05Z", stepsGone: nil)
+    }
 
     /// A question entry with `card`, as the Mac's stream gives it.
     static func card(_ card: String, id: String = "q-visit", seq: Int = 3) throws -> Entry {

@@ -50,8 +50,8 @@ nonisolated struct Draft: Decodable, Equatable, Sendable {
 }
 
 /// The chat's model and effort, and how much of the AI's memory it uses.
-nonisolated struct ChatInfo: Decodable, Equatable, Sendable {
-    struct Context: Decodable, Equatable, Sendable {
+nonisolated struct ChatInfo: Codable, Equatable, Sendable {
+    struct Context: Codable, Equatable, Sendable {
         let tokens: Int
         let window: Int
     }
@@ -62,7 +62,7 @@ nonisolated struct ChatInfo: Decodable, Equatable, Sendable {
 }
 
 /// A question card Rufi AI asked with (docs/adr/0036): the words Rufi draws it from.
-nonisolated struct QuestionCard: Decodable, Equatable, Sendable {
+nonisolated struct QuestionCard: Codable, Equatable, Sendable {
     let kind: String
     /// What it is about, a few words.
     let key: String
@@ -73,7 +73,7 @@ nonisolated struct QuestionCard: Decodable, Equatable, Sendable {
 
     /// One answer: what the person taps, a short line under it when the
     /// label alone isn't enough, and whether Rufi AI recommends it.
-    nonisolated struct Answer: Decodable, Equatable, Sendable {
+    nonisolated struct Answer: Codable, Equatable, Sendable {
         let label: String
         let description: String?
         let recommended: Bool?
@@ -83,30 +83,39 @@ nonisolated struct QuestionCard: Decodable, Equatable, Sendable {
 /// An entry's card as it came: one of a kind the iPhone draws, else none,
 /// and the chat shows the card's text. A kind added later never stops the
 /// iPhone reading the chat.
-nonisolated struct CardWords: Decodable, Equatable, Sendable {
+nonisolated struct CardWords: Codable, Equatable, Sendable {
     let drawn: QuestionCard?
 
     init(from decoder: any Decoder) throws {
         let card = try? QuestionCard(from: decoder)
         drawn = card?.kind == "choice" ? card : nil
     }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let drawn {
+            try container.encode(drawn)
+        } else {
+            try container.encodeNil()
+        }
+    }
 }
 
 /// The first answer that reached Rufi AI: its message and the answer's place.
-nonisolated struct CardAnswer: Decodable, Equatable, Sendable {
+nonisolated struct CardAnswer: Codable, Equatable, Sendable {
     let message: String
     let index: Int
 }
 
 /// One item of the transcript, in order by `seq`.
-nonisolated struct Entry: Decodable, Equatable, Identifiable, Sendable {
-    struct Link: Decodable, Equatable, Sendable {
+nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
+    struct Link: Codable, Equatable, Sendable {
         let document: String
         /// open or retry.
         let action: String
     }
 
-    struct From: Decodable, Equatable, Sendable {
+    struct From: Codable, Equatable, Sendable {
         let title: String
         let about: String
     }
@@ -149,8 +158,8 @@ nonisolated struct Entry: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// One reply the AI ran: how it went, and how it ended.
-nonisolated struct Turn: Decodable, Equatable, Identifiable, Sendable {
-    struct RanOn: Decodable, Equatable, Sendable {
+nonisolated struct Turn: Codable, Equatable, Identifiable, Sendable {
+    struct RanOn: Codable, Equatable, Sendable {
         let model: String
         let effort: String?
     }
@@ -179,7 +188,7 @@ nonisolated struct Turn: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// A page of the transcript, each of its turns whole.
-nonisolated struct ChatPage: Decodable, Equatable, Sendable {
+nonisolated struct ChatPage: Codable, Equatable, Sendable {
     let revision: Int
     let chat: ChatInfo
     let entries: [Entry]
@@ -297,6 +306,7 @@ nonisolated struct AgentLog: Decodable, Equatable, Sendable {
 /// entry and turn keeps the chat's revision it was read at, so a read that
 /// comes late never replaces a newer one.
 nonisolated struct Transcript: Equatable, Sendable {
+    private(set) var revision = 0
     private(set) var chat: ChatInfo?
     private(set) var entries: [String: Entry] = [:]
     /// Entry ids, in order.
@@ -313,6 +323,7 @@ nonisolated struct Transcript: Equatable, Sendable {
     mutating func apply(_ line: StreamLine) {
         switch line {
         case let .snapshot(page):
+            revision = page.revision
             chat = page.chat
             entries = Dictionary(page.entries.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             order = Self.ordered(Array(entries.values))
@@ -322,6 +333,7 @@ nonisolated struct Transcript: Equatable, Sendable {
             before = page.before
             window += 1
         case let .update(revision, entries, turns, chat):
+            self.revision = max(self.revision, revision)
             merge(entries, turns, revision)
             if let chat { self.chat = chat }
         default:
@@ -332,8 +344,21 @@ nonisolated struct Transcript: Equatable, Sendable {
     /// An older page asked for in `window`; after a reconnect it changes nothing.
     mutating func addOlder(_ page: ChatPage, window: Int) {
         guard window == self.window else { return }
+        revision = max(revision, page.revision)
         merge(page.entries, page.turns, page.revision)
         before = page.before
+    }
+
+    /// The current transcript as one page, for caching on this iPhone.
+    func page() -> ChatPage? {
+        guard let chat else { return nil }
+        return ChatPage(
+            revision: revision,
+            chat: chat,
+            entries: order.compactMap { entries[$0] },
+            turns: turns.values.sorted { $0.startedAt < $1.startedAt },
+            before: before
+        )
     }
 
     private mutating func merge(_ entries: [Entry], _ turns: [Turn], _ revision: Int) {

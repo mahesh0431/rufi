@@ -100,7 +100,7 @@ struct RemindersView: View {
 
     private func words(_ problem: Door.Problem) -> String {
         switch problem {
-        case .unreachable: "Can't reach your Mac. Check Rufi is open there and Tailscale is on, on both."
+        case .unreachable: "Can't reach Rufi"
         case .unpaired: "This iPhone was unpaired on your Mac."
         case let .refused(words): words
         case .codeExpired, .mismatch: "Update Rufi on your iPhone (or on your Mac) so they match."

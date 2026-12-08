@@ -240,7 +240,7 @@ final class HealthSync {
 
     private static func words(_ problem: Door.Problem) -> String {
         switch problem {
-        case .unreachable: "Can't reach your Mac. Check Rufi is open there and Tailscale is on, on both."
+        case .unreachable: "Can't reach Rufi"
         case .unpaired: "This iPhone was unpaired on your Mac. Pair again to sync."
         case let .refused(words): words
         case .codeExpired, .mismatch: "Update Rufi on your iPhone (or on your Mac) so they match."

@@ -45,6 +45,38 @@ struct RemindersTests {
         #expect(told)
     }
 
+    @Test func stoppingCancelsAnInFlightRefreshAndRemovesNotices() async {
+        let center = StandInCenter()
+        center.pending["dose:2026-11-02T21:00"] = Self.notice("2026-11-02T21:00")
+        center.delivered = [Self.notice("2026-11-02T08:00")]
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        var cancelled = false
+        var told = false
+        let reminders = Reminders(center: center, calendar: Self.calendar, now: { Self.now }) { _ throws(Door.Problem) in
+            enter.yield()
+            enter.finish()
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                cancelled = Task.isCancelled
+                throw .unreachable
+            }
+            return ReminderPlan(show: .count, ring: .iphone, doses: [])
+        } unpaired: { told = true }
+
+        let refreshing = Task { await reminders.refresh() }
+        var iterator = entered.makeAsyncIterator()
+        _ = await iterator.next()
+
+        await reminders.stop()
+        await refreshing.value
+
+        #expect(cancelled)
+        #expect(center.pending.isEmpty && center.delivered.isEmpty)
+        #expect(reminders.until == nil)
+        #expect(!told)
+    }
+
     @Test func takenOnANoticeWritesItsWholeGroupToTheOutboxBeforeTheNoticeGoes() throws {
         let center = StandInCenter()
         let notice = Self.notice("2026-11-02T21:00", ["mu-amox", "mu-met"])

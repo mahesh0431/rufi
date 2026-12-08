@@ -115,7 +115,7 @@ final class Shell {
         self.seen = seen
         self.door = Door(origin: pairing.origin, key: key)
         self.unpaired = unpaired
-        chat = ChatModel(door: door, person: pairing.person.id, pending: pending)
+        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing)
         screens = Screens(origin: pairing.origin)
         let navigator = Navigator(person: pairing.person.id, at: .chat)
         self.navigator = navigator
@@ -398,7 +398,7 @@ final class Shell {
         } catch .unpaired {
             unpaired()
         } catch .unreachable {
-            addProblem = "Can't reach your Mac. Add them again when it's awake and Rufi is open."
+            addProblem = "Can't reach Rufi"
         } catch let .refused(words) {
             addProblem = words
         } catch {
@@ -455,7 +455,7 @@ final class Shell {
             Originals.shown.delete(copies)
             switch error as? Door.Problem {
             case .unpaired: unpaired()
-            case .unreachable: originalProblem = "Can't reach your Mac. Try again when it's awake and Rufi is open."
+            case .unreachable: originalProblem = "Can't reach Rufi"
             case let .refused(words): originalProblem = words
             case .codeExpired, .mismatch: originalProblem = "Update Rufi on your iPhone (or on your Mac) so they match."
             case nil: originalProblem = "Rufi couldn't keep a copy to show. Try again."

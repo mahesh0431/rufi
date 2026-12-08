@@ -43,6 +43,7 @@ export type { GetConversationSummaryResponse } from "./GetConversationSummaryRes
 export type { GitDiffToRemoteParams } from "./GitDiffToRemoteParams.ts";
 export type { GitDiffToRemoteResponse } from "./GitDiffToRemoteResponse.ts";
 export type { GitSha } from "./GitSha.ts";
+export type { GuardianAssessmentOutcome } from "./GuardianAssessmentOutcome.ts";
 export type { ImageDetail } from "./ImageDetail.ts";
 export type { ImageGenerationFailure } from "./ImageGenerationFailure.ts";
 export type { ImageGenerationInputImage } from "./ImageGenerationInputImage.ts";
