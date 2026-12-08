@@ -49,8 +49,7 @@ struct DoorTests {
     }
 
     @Test func unpairUsesItsShortWait() async throws {
-        try await Door(origin: URL(string: "https://unpair-default.test")!, key: "a-key").unpair()
-        try await Door(origin: URL(string: "https://unpair-custom.test")!, key: "a-key").unpair(wait: 2)
+        try await Door(origin: URL(string: "https://unpair.test")!, key: "a-key").unpair()
     }
 }
 
@@ -72,12 +71,8 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
         case ("/api/pair", _): (410, #"{"error":"That code was used or is too old.","problem":"code_expired"}"#)
         case ("/api/me", _): (401, #"{"error":"This iPhone isn't paired.","problem":"unpaired"}"#)
         case ("/api/open", _): (403, #"{"error":"That page isn't Asha Fictional's."}"#)
-        case ("/api/unpair", "unpair-default.test"):
-            request.timeoutInterval == Door.unpairSeconds
-                ? (200, "{}")
-                : (400, #"{"error":"unexpected timeout: \#(request.timeoutInterval)"}"#)
-        case ("/api/unpair", "unpair-custom.test"):
-            request.timeoutInterval == 2
+        case ("/api/unpair", "unpair.test"):
+            request.timeoutInterval == 5
                 ? (200, "{}")
                 : (400, #"{"error":"unexpected timeout: \#(request.timeoutInterval)"}"#)
         default: (200, "<html>not the door</html>")
