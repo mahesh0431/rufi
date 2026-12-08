@@ -80,6 +80,29 @@ struct VisualPagesTests {
         #expect(Screens.route(URL(string: "about:blank"), door: false, frame: .frame) == .load)
         #expect(Screens.route(URL(string: "tel:123"), door: false, frame: .page) == .nothing)
     }
+
+    @Test func offlineFallbackServesCachedPagesWhenFetchIsUnreachable() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-cache-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let served = try Self.served()
+
+        let online = VisualPages(cacheFolder: folder) { path in
+            guard let page = served[path] else { throw URLError(.fileDoesNotExist) }
+            return page
+        }
+        let card = try await online.page("/visual-card.html")
+        let frame = try await online.page("/visual-frame.html")
+
+        let offline = VisualPages(cacheFolder: folder) { _ in throw Door.Problem.unreachable }
+        #expect(try await offline.page("/visual-card.html") == card)
+        #expect(try await offline.page("/visual-frame.html") == frame)
+
+        ChatCache(folder: folder).clear()
+        let wiped = VisualPages(cacheFolder: folder) { _ in throw Door.Problem.unreachable }
+        await #expect(throws: Door.Problem.unreachable) {
+            _ = try await wiped.page("/visual-card.html")
+        }
+    }
 }
 
 /// What the test puts into the visual's frame, past its markup guard.

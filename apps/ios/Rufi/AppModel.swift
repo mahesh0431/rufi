@@ -41,6 +41,7 @@ final class AppModel {
         // A first launch after installing: a key left from before is removed.
         if !UserDefaults.standard.bool(forKey: "installed") {
             Keychain.forget()
+            ChatCache.shared.clear()
             UserDefaults.standard.set(true, forKey: "installed")
         }
         // Copies of originals left from a Rufi that ended while showing one.
@@ -50,6 +51,8 @@ final class AppModel {
             health = newHealth(pairing, key)
             // Paired, but the lock's offer wasn't answered: it comes again.
             stage = UserDefaults.standard.bool(forKey: "setup.done") ? .open(shell(pairing, key)) : .paired(pairing)
+        } else {
+            ChatCache.shared.clear()
         }
     }
 
@@ -221,6 +224,7 @@ final class AppModel {
         if outbox.logs.isEmpty { lock.forget() }
         // The chat of the pairing that ends stops first: nothing of it sends after.
         if case let .open(shell) = stage { shell.chat.end() }
+        ChatCache.shared.clear()
         pending.clear()
         reminders = nil
         health = nil
