@@ -215,7 +215,7 @@ What a person's devices measure comes in without a chat and stays outside the re
 
 ## Paired apps and the remote door
 
-An app such as Rufi on an iPhone pairs with the Mac and reaches Rufi through the remote door. See [ADR 0032](adr/0032-paired-apps-reach-rufi-through-the-remote-door.md) and [ADR 0036](adr/0036-paired-apps-reach-the-door-by-one-route.md).
+An app such as Rufi on an iPhone pairs with the Mac and reaches Rufi through the remote door. See [ADR 0032](adr/0032-paired-apps-reach-rufi-through-the-remote-door.md) and [ADR 0038](adr/0038-paired-apps-reach-the-door-by-one-route.md).
 
 - **Keys.** `core/paired/paired-apps.ts` pairs an app for one person in one transaction (`paired_apps`, with the data folder's id made at the first pairing), finds an app by its key's hash, and revokes it. The record never holds a key. A restore revokes every app (`core/store/restore.ts`).
 - **The door.** `server/remote.ts` is a second Hono listener on `127.0.0.1` at the port kept in `remote.port`. It has the shared setup of `server/http.ts` with its own guard: Host must be `remote.host` (the address its route gave, such as the Mac's tailnet name and the port), and an Origin, when sent, that address. It opens at the start when an app is paired, and closes when no app is paired and no code is live. Opening, closing and the route's changes happen one at a time.
