@@ -17,6 +17,7 @@ import {
   type Store,
 } from "../store/database.ts";
 import { rufiCaller } from "../tools/tools.ts";
+import { claimNotices } from "./notices.ts";
 import { recordViews, type RecordViews } from "./views.ts";
 import { turnScope } from "../../../tests/scope.ts";
 
@@ -163,6 +164,54 @@ describe("record views", () => {
     expect(await on(new Date(2026, 10, 7, 12))).toEqual([]);
     expect(await on(new Date(2026, 10, 2, 12), "ravi")).toEqual([
       ["07:00", "Amlodipine"],
+    ]);
+  });
+
+  it("Mac notices hide follow-up titles and medicine names by default, show names only when opted in, and exclude iPhone-only reminders", async () => {
+    store.db.exec(`
+      INSERT INTO follow_ups (id, person_id, title, due, status, removed)
+        VALUES ('fu-priv', 'asha', 'Secret thyroid biopsy', '2026-11-02', 'open', 0);
+      INSERT INTO medicine_uses (id, person_id, name, strength, status, times, remind, removed) VALUES
+        ('m-priv', 'asha', 'Amoxicillin', '500 mg', 'current', '["08:00"]', 1, 0),
+        ('m-ravi-phone', 'ravi', 'Atorvastatin', '20 mg', 'current', '["08:00"]', 1, 0);
+      INSERT INTO paired_apps (id, person_id, kind, name, key_sha256, paired_at)
+        VALUES ('app-r1', 'ravi', 'iphone', 'Ravi''s iPhone', 'hash-r1', '2026-10-01T09:00:00Z');
+      INSERT INTO reminder_settings (person_id, show, ring)
+        VALUES ('ravi', 'names', 'iphone');
+    `);
+
+    const defaultNotices = await claimNotices(
+      store.query,
+      new Date(2026, 10, 2, 8, 10),
+    );
+    expect(JSON.stringify(defaultNotices)).not.toContain("Secret thyroid");
+    expect(JSON.stringify(defaultNotices)).not.toContain("Amoxicillin");
+    expect(JSON.stringify(defaultNotices)).not.toContain("Atorvastatin");
+    expect(defaultNotices).toEqual([
+      expect.objectContaining({
+        personId: "asha",
+        due: 1,
+        medicines: 1,
+        show: "count",
+      }),
+    ]);
+
+    store.db.exec(`
+      DELETE FROM medicine_notices;
+      INSERT OR REPLACE INTO reminder_settings (person_id, show, ring)
+        VALUES ('asha', 'names', 'mac');
+    `);
+    const namedNotices = await claimNotices(
+      store.query,
+      new Date(2026, 10, 2, 8, 15),
+    );
+    expect(namedNotices).toEqual([
+      expect.objectContaining({
+        personId: "asha",
+        medicines: 1,
+        show: "names",
+        names: ["Amoxicillin 500 mg"],
+      }),
     ]);
   });
 });

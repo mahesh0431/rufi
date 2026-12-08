@@ -105,6 +105,14 @@ describe("person scope and boundaries", () => {
       (await call({ store, personId: undefined }, "get_overview")).ok,
     ).toBe(false);
 
+    // get_records returns only Asha's rows, never Ravi's.
+    const ashaRecords = await call({ store, personId: "asha" }, "get_records", {
+      kind: "result",
+    });
+    expect(ashaRecords.ok).toBe(true);
+    expect(JSON.stringify(ashaRecords.body)).toContain("HbA1c");
+    expect(JSON.stringify(ashaRecords.body)).not.toContain("LDL");
+
     // get_records rejects AI-supplied person and cross-person test/report/ids.
     const spoofed = await call({ store, personId: "asha" }, "get_records", {
       kind: "result",

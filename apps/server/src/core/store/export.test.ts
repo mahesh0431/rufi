@@ -76,6 +76,18 @@ describe("open export", () => {
     await mkdir(join(home, "logs"));
     await writeFile(join(home, "logs", "rufi.log"), sentinel);
 
+    const store = openWritable(databasePath(home));
+    const expectedTables = [
+      ...store.db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .all()
+        .map((row) => String(row["name"])),
+      "device_types",
+    ].toSorted();
+    store.close();
+
     const files = await unzipped();
 
     const names = Object.keys(files);
@@ -83,12 +95,22 @@ describe("open export", () => {
       `${FOLDER}/README.md`,
       `${FOLDER}/export.json`,
     ]);
-    expect(names.filter((n) => n.includes("/json/"))).toContain(
-      `${FOLDER}/json/record_changes.json`,
-    );
-    expect(names.filter((n) => n.includes("/json/"))).toHaveLength(
-      names.filter((n) => n.includes("/csv/")).length,
-    );
+    expect(
+      names
+        .filter((n) => n.includes("/json/"))
+        .map((n) => n.replace(`${FOLDER}/json/`, "").replace(/\.json$/, ""))
+        .toSorted(),
+    ).toEqual(expectedTables);
+    expect(
+      names
+        .filter((n) => n.includes("/csv/"))
+        .map((n) => n.replace(`${FOLDER}/csv/`, "").replace(/\.csv$/, ""))
+        .toSorted(),
+    ).toEqual(expectedTables);
+    const manifest = JSON.parse(
+      strFromU8(files[`${FOLDER}/export.json`] ?? new Uint8Array()),
+    ) as { tables: Record<string, number> };
+    expect(Object.keys(manifest.tables).toSorted()).toEqual(expectedTables);
     for (const bytes of Object.values(files)) {
       expect(strFromU8(bytes)).not.toContain(sentinel);
     }
@@ -185,5 +207,11 @@ second line', NULL, '');
         gunzipSync(Buffer.from(batches.rows[0]?.body ?? "", "base64")),
       ),
     ).toEqual(page);
+    const deviceTypes = JSON.parse(
+      strFromU8(files[`${FOLDER}/json/device_types.json`] ?? new Uint8Array()),
+    ) as { rows: Record<string, unknown>[] };
+    expect(deviceTypes.rows).toContainEqual(
+      expect.objectContaining({ key: "resting_heart_rate", unit: "/min" }),
+    );
   });
 });

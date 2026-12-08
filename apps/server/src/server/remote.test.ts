@@ -475,6 +475,21 @@ describe("remote door", () => {
       "default-src 'self'",
     );
     expect(me.headers["cache-control"]).toBe("no-store");
+    for (const [path, csp] of [
+      ["/visual-card.html", "default-src 'none'"],
+      ["/visual-frame.html", "sandbox allow-scripts; default-src 'none'"],
+    ] as const) {
+      const visual = await door(port, "GET", path, { key });
+      expect(visual.status).toBe(200);
+      expect(visual.headers["content-security-policy"]).toContain(csp);
+      if (path === "/visual-frame.html") {
+        expect(visual.headers["content-security-policy"]).toContain(
+          ", script-src 'unsafe-inline'",
+        );
+      }
+      expect(visual.headers["x-dns-prefetch-control"]).toBe("off");
+      expect(visual.headers["cache-control"]).toBe("no-store");
+    }
     expect((await tooLarge(port)).status).toBe(413);
 
     for (const [method, path] of [
@@ -701,6 +716,14 @@ describe("remote door", () => {
       first.headers.cookie,
     );
     expect(second.headers.cookie).not.toBe(first.headers.cookie);
+    expect(
+      (await door(port, "GET", "/api/people/ravi/overview", second.headers))
+        .status,
+    ).toBe(200);
+    expect(
+      (await door(port, "GET", "/api/people/asha/overview", second.headers))
+        .status,
+    ).toBe(404);
     expect(
       (
         await door(port, "GET", "/api/people/asha/overview", {
