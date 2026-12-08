@@ -1,10 +1,11 @@
 // Google Antigravity behind the provider boundary (@rufi/agents/provider):
 // Rufi's agents on the `agy` CLI installed on this Mac, speaking ACP v1 over
 // NDJSON stdio (rpc.ts, session.ts). Keeps one warm `agy acp` process per open
-// conversation with an idle timer, attaches Rufi's HTTP MCP tools natively,
-// maps streaming thinking/text/tool updates and Gemini token counts (items.ts),
-// checks Antigravity's SQLite conversation DB for silent API errors, and reads
-// MCP call IDs from `_meta.progressToken`.
+// conversation with an idle timer, enforces Rufi's filesystem sandbox via
+// explicit ACP permissions and `fs/read_text_file`, attaches Rufi's HTTP MCP
+// tools natively, maps streaming thinking/text/tool updates and Gemini token
+// counts (items.ts), checks Antigravity's SQLite conversation DB for silent
+// API errors, and reads MCP call IDs from `_meta.progressToken`.
 import { randomUUID } from "node:crypto";
 import {
   Missing,
@@ -17,6 +18,7 @@ import {
   type TurnEnd,
   type UsageWindow,
 } from "@rufi/agents/provider";
+import type { AgentSandbox } from "../runtime.ts";
 import { antigravityUsage, type InstalledAntigravity } from "./executable.ts";
 import {
   buildProviderModels,
@@ -25,6 +27,7 @@ import {
   stepOf,
   thoughtLevelOf,
   turnUsageOf,
+  withoutImages,
   type AcpToolCall,
   type AcpToolCallUpdate,
 } from "./items.ts";
@@ -41,7 +44,7 @@ import {
   type AntigravitySession,
 } from "./session.ts";
 
-/** How long Stop waits for `session/prompt` to settle after `session/cancel`. */
+/** How long Stop waits for in-flight prompts to settle after `session/cancel`. */
 const STOP_MS = 15_000;
 /** How long an idle conversation keeps its `agy` process warm (30 min). */
 const IDLE_MS = 30 * 60_000;
@@ -53,14 +56,16 @@ export interface AntigravityAdapterOptions {
   antigravity: () => Promise<InstalledAntigravity>;
   /** Private `--gemini-dir` folder (`antigravityFolder(home)`). */
   profileDir: string;
-  /** Default working directory used when listing models. */
-  cwd: string;
+  /** Rufi AI's sandbox: working folder + protected unreadable paths. */
+  sandbox: AgentSandbox;
   /** Scrubbed environment from `antigravityEnvironment()`. */
   env: Readonly<Record<string, string>>;
-  /** Whether to pass `--sandbox` to `agy acp`. */
-  sandbox?: boolean;
+  /** Whether to pass `--sandbox` to `agy acp` (defaults to true). */
+  terminalSandbox?: boolean;
   /** Startup timeout in ms (defaults to 90 s). */
   startMs?: number;
+  /** Per-prompt deadline in ms (defaults to 30 min). */
+  promptMs?: number;
   /** Stop cancel wait bound in ms (defaults to 15 s). */
   stopMs?: number;
   /** Idle close timeout in ms (defaults to 30 min). */
@@ -81,6 +86,7 @@ export function antigravityAdapter(
   const conversations = new Set<Conversation>();
   const usageCacheMs = options.usageCacheMs ?? USAGE_CACHE_MS;
   let cachedUsage: { at: number; windows: UsageWindow[] } | undefined;
+  let inFlightUsage: Promise<UsageWindow[]> | undefined;
 
   return {
     id: "antigravity",
@@ -90,7 +96,12 @@ export function antigravityAdapter(
       return discoverModels(binary, options, signal);
     },
     open: async (open) => {
-      const binary = await options.antigravity();
+      let binary: InstalledAntigravity;
+      try {
+        binary = await options.antigravity();
+      } catch (error) {
+        throw new NotOpened("Antigravity isn't available.", { cause: error });
+      }
       const conversation = await openConversation(binary, options, open);
       conversations.add(conversation);
       const close = conversation.close;
@@ -108,16 +119,21 @@ export function antigravityAdapter(
       if (cachedUsage && now - cachedUsage.at < usageCacheMs) {
         return cachedUsage.windows;
       }
-      let binary: InstalledAntigravity;
-      try {
-        binary = await options.antigravity();
-      } catch {
-        // Binary missing or unusable: report no usage windows cleanly.
-        return [];
-      }
-      const windows = await antigravityUsage(binary, options.env);
-      cachedUsage = { at: Date.now(), windows };
-      return windows;
+      if (inFlightUsage) return inFlightUsage;
+      inFlightUsage = (async () => {
+        let binary: InstalledAntigravity;
+        try {
+          binary = await options.antigravity();
+        } catch {
+          return [];
+        }
+        const windows = await antigravityUsage(binary, options.env);
+        cachedUsage = { at: Date.now(), windows };
+        return windows;
+      })().finally(() => {
+        inFlightUsage = undefined;
+      });
+      return inFlightUsage;
     },
     callOf: (meta) => {
       if (!isRecord(meta)) return undefined;
@@ -143,9 +159,11 @@ async function discoverModels(
   const session = await openAntigravitySession({
     binary,
     profileDir: options.profileDir,
-    cwd: options.cwd,
+    sandbox: options.sandbox,
     env: options.env,
-    ...(options.sandbox !== undefined && { sandbox: options.sandbox }),
+    ...(options.terminalSandbox !== undefined && {
+      terminalSandbox: options.terminalSandbox,
+    }),
     ...(options.startMs !== undefined && { startMs: options.startMs }),
     ...(signal && { signal }),
   });
@@ -160,12 +178,12 @@ async function discoverModels(
       effortsByModel.set(parsed.current, thoughtLevelOf(session.configOptions));
     }
     for (const item of parsed.items) {
+      if (signal?.aborted) break;
       if (effortsByModel.has(item.id)) continue;
       try {
-        const updated = await session.setModel(item.id);
+        const updated = await session.setModel(item.id, signal);
         effortsByModel.set(item.id, thoughtLevelOf(updated));
       } catch {
-        // If switching to one model fails, still keep it listed with no efforts.
         effortsByModel.set(item.id, { efforts: [] });
       }
     }
@@ -173,21 +191,30 @@ async function discoverModels(
   } finally {
     await session.close();
     await deleteAntigravitySession(options.profileDir, sessionId).catch(() => {
-      // Best-effort cleanup of the disposable model-listing session.
+      return undefined;
     });
   }
+}
+
+interface PromptEntry {
+  primary: boolean;
+  settled: boolean;
 }
 
 interface ActiveTurn {
   ref: string;
   stopping: boolean;
   settled: boolean;
+  /** True once a mid-turn steer has been sent in this turn. */
+  steered: boolean;
   /** Resolves once `turnEnded` has been emitted for this turn. */
   done: PromiseWithResolvers<undefined>;
-  /** Number of in-flight `session/prompt` RPCs (primary + any mid-turn steers). */
-  pendingPrompts: number;
+  /** Resolves once every in-flight prompt RPC in `prompts` has settled. */
+  allSettled: PromiseWithResolvers<undefined>;
+  /** All prompts belonging to this turn (primary + any mid-turn steers). */
+  prompts: Set<PromptEntry>;
   /** SQLite step index before this turn started, for silent error detection. */
-  stepIdxBefore: number;
+  stepIdxBefore: number | undefined;
   /** Tool call state merged across incremental updates by `toolCallId`. */
   tools: Map<string, AcpToolCall>;
   /** Active streaming text item id and accumulated text in the current segment. */
@@ -200,8 +227,8 @@ interface ActiveTurn {
   thinkingItem?: string;
   thinkingText: string;
   thinkingCount: number;
-  /** Latest prompt response received before all prompts settle. */
-  lastResponse?: AcpPromptResponse;
+  /** If a prompt failed with a fatal reason while another prompt is draining. */
+  fatalEnd?: TurnEnd;
 }
 
 async function openConversation(
@@ -211,16 +238,22 @@ async function openConversation(
 ): Promise<Conversation> {
   const stopMs = options.stopMs ?? STOP_MS;
   const idleMs = options.idleMs ?? IDLE_MS;
+  const conversationSandbox: AgentSandbox = {
+    folder: open.cwd,
+    unreadable: options.sandbox.unreadable,
+  };
 
   let model = open.model;
   let effort = open.effort;
   let session: AntigravitySession | undefined;
   let sessionId = open.resume ?? "";
   let sentFirstTurn = open.resume !== undefined;
+  let poisoned = false;
+  let conversationClosed = false;
   let running: ActiveTurn | undefined;
   let lastTurnRef = "";
   let resting: NodeJS.Timeout | undefined;
-  let closingProcess = false;
+  const closingSessions = new WeakSet<AntigravitySession>();
 
   const emit = (event: ProviderEvent) => {
     open.onEvent(event);
@@ -228,6 +261,7 @@ async function openConversation(
 
   const rest = () => {
     clearTimeout(resting);
+    if (conversationClosed) return;
     resting = setTimeout(() => {
       if (running === undefined) void closeProcess();
     }, idleMs);
@@ -260,6 +294,13 @@ async function openConversation(
     turn.textSegment = "";
   };
 
+  const allPromptsSettled = (turn: ActiveTurn) => {
+    for (const entry of turn.prompts) {
+      if (!entry.settled) return false;
+    }
+    return true;
+  };
+
   const finishTurn = (turn: ActiveTurn, end: TurnEnd) => {
     if (turn.settled) return;
     turn.settled = true;
@@ -275,7 +316,12 @@ async function openConversation(
     rest();
   };
 
-  const handleUpdate = (update: AcpSessionUpdate) => {
+  const handleUpdate = (
+    owner: AntigravitySession,
+    update: AcpSessionUpdate,
+  ) => {
+    // Ignore late updates from retired processes.
+    if (session !== owner) return;
     const kind = update.sessionUpdate;
     if (kind === "usage_update") {
       const used = update["used"];
@@ -288,6 +334,12 @@ async function openConversation(
           tokens: used,
           window: typeof size === "number" && size > 0 ? size : null,
         });
+      }
+      // `usage_update` marks the end of a model reply: start a fresh text item
+      // for a follow-up answer when a steer is pending.
+      if (running !== undefined && running.steered && !running.settled) {
+        flushThinking(running);
+        flushText(running);
       }
       return;
     }
@@ -379,34 +431,40 @@ async function openConversation(
         title: "compaction",
         ...(summary !== undefined && { detail: summary }),
         status,
-        payload: update,
+        payload: withoutImages(update),
       });
     }
   };
 
+  const retireSession = (owner: AntigravitySession | undefined) => {
+    if (owner !== undefined && session === owner) {
+      session = undefined;
+    }
+  };
+
   const handleExit = (
-    current: AntigravitySession | undefined,
+    owner: AntigravitySession | undefined,
     info: {
       code: number | null;
       signal: NodeJS.Signals | null;
       stderr: string;
     },
   ) => {
-    if (session !== undefined && current !== undefined && session !== current) {
+    if (owner !== undefined && session !== undefined && session !== owner) {
       return;
     }
-    session = undefined;
+    const intentional = owner !== undefined && closingSessions.has(owner);
+    retireSession(owner);
     const turn = running;
     if (!turn || turn.settled) return;
-    if (turn.stopping || closingProcess) {
+    if (turn.stopping || intentional) {
       finishTurn(turn, { status: "stopped" });
       return;
     }
     const detail =
-      info.stderr.trim().split("\n").at(-1) ||
-      (info.code !== null
+      info.code !== null
         ? `Antigravity exited with code ${String(info.code)}.`
-        : "Antigravity exited unexpectedly.");
+        : "Antigravity exited unexpectedly.";
     finishTurn(turn, {
       status: "failed",
       reason: "process_died",
@@ -417,27 +475,47 @@ async function openConversation(
   const ensureSession = async (
     resumeId?: string,
   ): Promise<AntigravitySession> => {
-    if (session) return session;
+    if (session && !session.isClosed) return session;
+    session = undefined;
     const holder: { current?: AntigravitySession } = {};
     const opened = await openAntigravitySession({
       binary,
       profileDir: options.profileDir,
-      cwd: open.cwd,
+      sandbox: conversationSandbox,
       env: options.env,
       instructions: open.instructions,
       tools: open.tools,
       ...(resumeId !== undefined && { resume: resumeId }),
       model,
       effort,
-      ...(options.sandbox !== undefined && { sandbox: options.sandbox }),
+      ...(options.terminalSandbox !== undefined && {
+        terminalSandbox: options.terminalSandbox,
+      }),
       ...(options.startMs !== undefined && { startMs: options.startMs }),
+      ...(options.promptMs !== undefined && { promptMs: options.promptMs }),
       ...(open.signal && { signal: open.signal }),
-      onUpdate: handleUpdate,
+      onUpdate: (update) => {
+        if (holder.current) handleUpdate(holder.current, update);
+      },
+      onClose: () => {
+        // Retire dead RPC transport immediately so no later input hits a closed pipe.
+        // Do NOT mark as intentional close so an unexpected crash still reports process_died.
+        const current = holder.current;
+        if (current && session === current && !closingSessions.has(current)) {
+          session = undefined;
+          void current.close();
+        }
+      },
       onExit: (info) => {
         handleExit(holder.current, info);
       },
     });
     holder.current = opened;
+    if (conversationClosed) {
+      closingSessions.add(opened);
+      await opened.close();
+      throw new Error("Conversation closed while opening.");
+    }
     session = opened;
     sessionId = opened.sessionId;
     return opened;
@@ -448,29 +526,22 @@ async function openConversation(
     const current = session;
     if (!current) return;
     session = undefined;
-    closingProcess = true;
-    try {
-      await current.close();
-    } finally {
-      closingProcess = false;
-    }
+    closingSessions.add(current);
+    await current.close();
   };
 
-  const settlePromptSuccess = (
-    turn: ActiveTurn,
-    response: AcpPromptResponse,
-  ) => {
+  const finalizeIfDone = (turn: ActiveTurn, response?: AcpPromptResponse) => {
+    if (!allPromptsSettled(turn)) return;
+    turn.allSettled.resolve(undefined);
     if (turn.settled) return;
-    turn.lastResponse = response;
-    turn.pendingPrompts -= 1;
-    if (turn.pendingPrompts > 0) return;
 
-    if (response.usage !== undefined) {
-      emit(turnUsageOf(turn.ref, response.usage));
+    if (turn.stopping || response?.stopReason === "cancelled") {
+      finishTurn(turn, { status: "stopped" });
+      return;
     }
 
-    if (turn.stopping || response.stopReason === "cancelled") {
-      finishTurn(turn, { status: "stopped" });
+    if (turn.fatalEnd !== undefined) {
+      finishTurn(turn, turn.fatalEnd);
       return;
     }
 
@@ -480,23 +551,24 @@ async function openConversation(
       turn.stepIdxBefore,
     );
     if (silent !== undefined) {
+      if (silent.poisoned === true) {
+        poisoned = true;
+        void closeProcess();
+      }
       finishTurn(turn, {
         status: "failed",
         reason: silent.reason,
         text: silent.text,
         ...(silent.resetsAt !== undefined && { resetsAt: silent.resetsAt }),
       });
-      if (silent.poisoned === true) {
-        void closeProcess();
-      }
       return;
     }
 
-    if (response.stopReason === "refusal") {
+    if (response?.stopReason === "refusal") {
       finishTurn(turn, {
         status: "failed",
-        reason: "other",
-        text: turn.lastAnswer || "Antigravity refused the turn.",
+        reason: "usage_limit",
+        text: turn.lastAnswer || "Antigravity reached its usage limit.",
       });
       return;
     }
@@ -504,42 +576,80 @@ async function openConversation(
     finishTurn(turn, { status: "done", answer: turn.lastAnswer });
   };
 
-  const settlePromptFailure = (turn: ActiveTurn, error: unknown) => {
-    if (turn.settled) return;
-    turn.pendingPrompts -= 1;
-    if (turn.stopping || closingProcess) {
-      finishTurn(turn, { status: "stopped" });
+  const settlePromptSuccess = (
+    turn: ActiveTurn,
+    entry: PromptEntry,
+    raw: AcpPromptResponse | null | undefined,
+  ) => {
+    entry.settled = true;
+    const response = isRecord(raw) ? (raw as AcpPromptResponse) : undefined;
+    if (!turn.settled && isRecord(response?.usage)) {
+      emit(turnUsageOf(turn.ref, response.usage));
+    }
+    finalizeIfDone(turn, response);
+  };
+
+  const settlePromptFailure = (
+    turn: ActiveTurn,
+    entry: PromptEntry,
+    owner: AntigravitySession,
+    error: unknown,
+  ) => {
+    entry.settled = true;
+    const intentional = closingSessions.has(owner);
+    if (turn.stopping || intentional) {
+      if (allPromptsSettled(turn)) {
+        turn.allSettled.resolve(undefined);
+        finishTurn(turn, { status: "stopped" });
+      }
       return;
     }
-    if (isSignedOutError(error)) {
-      finishTurn(turn, {
-        status: "failed",
-        reason: "signed_out",
-        text: messageOf(error),
+
+    // If a mid-turn steer RPC was explicitly refused while the primary prompt
+    // is still running, let the primary prompt complete rather than killing it.
+    if (
+      !entry.primary &&
+      error instanceof AcpRpcError &&
+      !isSignedOutError(error) &&
+      !owner.isClosed
+    ) {
+      finalizeIfDone(turn);
+      return;
+    }
+
+    const end: TurnEnd = isSignedOutError(error)
+      ? {
+          status: "failed",
+          reason: "signed_out",
+          text: messageOf(error),
+        }
+      : session !== owner || owner.isClosed
+        ? {
+            status: "failed",
+            reason: "process_died",
+            text: messageOf(error),
+          }
+        : error instanceof AcpRpcError
+          ? {
+              status: "failed",
+              reason: "other",
+              text: error.message,
+            }
+          : {
+              status: "failed",
+              reason: "process_died",
+              text: messageOf(error),
+            };
+    turn.fatalEnd ??= end;
+    if (allPromptsSettled(turn)) {
+      turn.allSettled.resolve(undefined);
+      finishTurn(turn, turn.fatalEnd);
+    } else {
+      // Tear down the process so no lingering sibling prompt survives a fatal error.
+      void closeProcess().then(() => {
+        finishTurn(turn, turn.fatalEnd ?? end);
       });
-      return;
     }
-    if (session === undefined) {
-      finishTurn(turn, {
-        status: "failed",
-        reason: "process_died",
-        text: messageOf(error),
-      });
-      return;
-    }
-    if (error instanceof AcpRpcError) {
-      finishTurn(turn, {
-        status: "failed",
-        reason: "other",
-        text: error.message,
-      });
-      return;
-    }
-    finishTurn(turn, {
-      status: "failed",
-      reason: "process_died",
-      text: messageOf(error),
-    });
   };
 
   const stop = async (turnRef: string) => {
@@ -548,20 +658,20 @@ async function openConversation(
     turn.stopping = true;
     session?.cancel();
     let timer: NodeJS.Timeout | undefined;
-    const settledInTime = await Promise.race([
-      turn.done.promise.then(() => true),
-      new Promise<boolean>((resolve) => {
+    const allDoneInTime = await Promise.race([
+      turn.allSettled.promise.then(() => true),
+      new Promise<boolean>((resolveTimer) => {
         timer = setTimeout(() => {
-          resolve(false);
+          resolveTimer(false);
         }, stopMs);
       }),
     ]).finally(() => {
       clearTimeout(timer);
     });
-    if (!settledInTime || !turn.settled) {
+    if (!allDoneInTime || !allPromptsSettled(turn)) {
       await closeProcess();
-      finishTurn(turn, { status: "stopped" });
     }
+    finishTurn(turn, { status: "stopped" });
   };
 
   // Open immediately so `ref` is known and auth/resume errors surface from `open()`.
@@ -581,11 +691,23 @@ async function openConversation(
   }
   rest();
 
+  const onAbort = () => {
+    void conversation.close();
+  };
+  open.signal?.addEventListener("abort", onAbort, { once: true });
+
   const conversation: Conversation = {
     ref: sessionId,
     startTurn: async (start) => {
       if (running !== undefined) {
         return { status: "not_delivered", text: "A turn is running." };
+      }
+      if (poisoned) {
+        return {
+          status: "not_delivered",
+          reason: "missing",
+          text: "Antigravity's saved conversation can no longer be resumed.",
+        };
       }
       clearTimeout(resting);
       let current: AntigravitySession;
@@ -625,12 +747,15 @@ async function openConversation(
 
       const turnRef = randomUUID();
       lastTurnRef = turnRef;
+      const primary: PromptEntry = { primary: true, settled: false };
       const turn: ActiveTurn = {
         ref: turnRef,
         stopping: false,
         settled: false,
+        steered: false,
         done: Promise.withResolvers<undefined>(),
-        pendingPrompts: 1,
+        allSettled: Promise.withResolvers<undefined>(),
+        prompts: new Set([primary]),
         stepIdxBefore: readLatestStepIndex(options.profileDir, sessionId),
         tools: new Map(),
         textSegment: "",
@@ -640,14 +765,18 @@ async function openConversation(
         thinkingCount: 0,
       };
       running = turn;
+
+      // Queue `session/prompt` onto stdin BEFORE emitting `turnStarted` so a
+      // synchronous `stop()` inside `onEvent` always writes `session/cancel` after it.
+      const promptPromise = current.prompt(parts.join("\n\n"));
       emit({ type: "turnStarted", turn: turnRef, inputs: [start.input.id] });
 
-      current.prompt(parts.join("\n\n")).then(
+      promptPromise.then(
         (response) => {
-          settlePromptSuccess(turn, response);
+          settlePromptSuccess(turn, primary, response);
         },
         (error: unknown) => {
-          settlePromptFailure(turn, error);
+          settlePromptFailure(turn, primary, current, error);
         },
       );
       return { status: "delivered" };
@@ -655,33 +784,42 @@ async function openConversation(
     steer: (steer) => {
       const turn = running;
       const current = session;
-      if (!turn || turn.settled || turn.ref !== steer.turn || !current) {
+      if (
+        !turn ||
+        turn.settled ||
+        turn.stopping ||
+        turn.ref !== steer.turn ||
+        !current ||
+        current.isClosed
+      ) {
         return Promise.resolve({
           status: "not_delivered",
-          text: "Its turn had ended.",
+          text: turn?.stopping
+            ? "Its turn is stopping."
+            : "Its turn had ended.",
         });
       }
-      turn.pendingPrompts += 1;
+      const entry: PromptEntry = { primary: false, settled: false };
+      turn.steered = true;
+      turn.prompts.add(entry);
       current.prompt(steer.input.parts.join("\n\n")).then(
         (response) => {
-          settlePromptSuccess(turn, response);
+          settlePromptSuccess(turn, entry, response);
         },
         (error: unknown) => {
-          settlePromptFailure(turn, error);
+          settlePromptFailure(turn, entry, current, error);
         },
       );
       return Promise.resolve({ status: "delivered" });
     },
     stop,
     close: async () => {
+      conversationClosed = true;
+      open.signal?.removeEventListener("abort", onAbort);
       if (running !== undefined) await stop(running.ref);
       await closeProcess();
     },
   };
-
-  open.signal?.addEventListener("abort", () => {
-    void conversation.close();
-  });
 
   return conversation;
 }

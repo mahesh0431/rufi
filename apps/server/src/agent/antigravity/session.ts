@@ -1,20 +1,23 @@
 // One Antigravity ACP conversation: one `agy acp` process under Rufi's process
-// watcher, communicating over JSON-RPC 2.0 NDJSON stdio (rpc.ts). Keeps its
-// conversations, settings and MCP state isolated under `--gemini-dir` while
-// reusing the user's OS Keychain Google sign-in. Also reads Antigravity's
-// conversation database read-only via `node:sqlite` for silent upstream API
-// failures (`step_type = 17`), and deletes session files cleanly on disk.
+// watcher, communicating over JSON-RPC 2.0 NDJSON stdio (rpc.ts). Enforces
+// Rufi's filesystem boundary via explicit `session/request_permission` +
+// `fs/read_text_file` policies (no `--dangerously-skip-permissions`), keeps
+// state isolated under `--gemini-dir`, decodes BLOB `step_payload` rows from
+// Antigravity's SQLite DB read-only for silent API failures, and deletes
+// session artifacts safely without following symlinks.
 import type { ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Missing, type McpRegistration } from "@rufi/agents/provider";
 import { killTree, spawnWatched } from "../codex/processes.ts";
+import { withKeychains, type AgentSandbox } from "../runtime.ts";
 import {
   classifySilentError,
   findModelOption,
   findThoughtLevelOption,
+  unwrapMcpCall,
   type AcpConfigOption,
   type AcpPromptUsage,
   type SilentError,
@@ -26,12 +29,18 @@ export const APP_DATA_DIR = "antigravity-acp";
 
 /** Cold startup of `agy` unpacks a large runtime (T3 Code uses 90 s). */
 const DEFAULT_START_MS = 90_000;
-/** Timeout for quick control RPCs (`session/set_config_option`, `session/close`). */
+/** Timeout for quick control RPCs (`session/set_config_option`). */
 const CONTROL_MS = 15_000;
+/** Default long deadline for an open prompt turn (30 min). */
+const DEFAULT_PROMPT_MS = 30 * 60_000;
 /** Grace period before killing the process tree on close. */
 const DEFAULT_CLOSE_MS = 5_000;
+/** Max bytes returned by `fs/read_text_file`. */
+const MAX_READ_BYTES = 1_048_576;
 /** Marker printed by `agy` when it tries to start interactive OAuth. */
 const AUTH_LINK_MARKER = "Open the following link to authenticate";
+/** CORTEX_STEP_TYPE_ERROR_MESSAGE in Antigravity's trajectory DB. */
+const ERROR_STEP_TYPE = 17;
 
 /** An Antigravity CLI executable Rufi can spawn. */
 export interface AntigravityBinary {
@@ -60,8 +69,8 @@ export interface AntigravitySessionOptions {
   binary: AntigravityBinary;
   /** Private `--gemini-dir` folder (`join(home, "antigravity")`). */
   profileDir: string;
-  /** Working directory for the session. */
-  cwd: string;
+  /** Rufi's sandbox policy: working folder + protected unreadable paths. */
+  sandbox: AgentSandbox;
   /** Scrubbed environment from `antigravityEnvironment()`. */
   env: Readonly<Record<string, string>>;
   /** Rufi's system instructions appended via `_meta.antigravity.systemPrompt.append`. */
@@ -74,10 +83,12 @@ export interface AntigravitySessionOptions {
   model?: string;
   /** Initial thinking effort to select after opening. */
   effort?: string;
-  /** Whether to pass `--sandbox` to `agy acp`. */
-  sandbox?: boolean;
+  /** Whether to pass `--sandbox` to `agy acp` (defaults to true). */
+  terminalSandbox?: boolean;
   /** Receives every `session/update` notification for this session. */
   onUpdate?: (update: AcpSessionUpdate) => void;
+  /** Called once when the RPC transport closes. */
+  onClose?: (reason: Error) => void;
   /** Called once when the child process exits. */
   onExit?: (info: {
     code: number | null;
@@ -86,6 +97,8 @@ export interface AntigravitySessionOptions {
   }) => void;
   /** Startup timeout in ms (defaults to 90 s). */
   startMs?: number;
+  /** Per-prompt deadline in ms (defaults to 30 min). */
+  promptMs?: number;
   /** Close grace timeout in ms. */
   closeMs?: number;
   signal?: AbortSignal;
@@ -95,8 +108,15 @@ export interface AntigravitySession {
   readonly sessionId: string;
   /** Latest configOptions reported by `session/new`, `session/resume`, or updates. */
   configOptions: readonly AcpConfigOption[];
-  setModel: (modelId: string) => Promise<readonly AcpConfigOption[]>;
-  setEffort: (effort: string) => Promise<readonly AcpConfigOption[]>;
+  readonly isClosed: boolean;
+  setModel: (
+    modelId: string,
+    signal?: AbortSignal,
+  ) => Promise<readonly AcpConfigOption[]>;
+  setEffort: (
+    effort: string,
+    signal?: AbortSignal,
+  ) => Promise<readonly AcpConfigOption[]>;
   /** Sends `session/prompt`; resolves when the turn settles. */
   prompt: (text: string) => Promise<AcpPromptResponse>;
   /** Sends `session/cancel` notification for the running turn. */
@@ -108,6 +128,9 @@ export interface AntigravitySession {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const isEnoent = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException).code === "ENOENT";
+
 /**
  * Validates that a session ID is a safe single path component (no slashes,
  * backslashes, NUL bytes, or `..`) before touching disk paths under `profileDir`.
@@ -116,9 +139,114 @@ export function isSafeSessionId(ref: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref) && !ref.includes("..");
 }
 
+/** Resolves a path canonically through its nearest existing ancestor (symlink-aware). */
+function canonicalPath(target: string): string {
+  const abs = resolve(target);
+  try {
+    return realpathSync(abs);
+  } catch (error) {
+    if (!isEnoent(error)) return abs;
+    const parent = dirname(abs);
+    if (parent === abs) return abs;
+    const base = abs.slice(parent.length).replace(/^\/+/, "");
+    return join(canonicalPath(parent), base);
+  }
+}
+
+/** True when `candidate` equals or sits inside `root`. */
+function isWithin(candidate: string, root: string): boolean {
+  return candidate === root || candidate.startsWith(root + sep);
+}
+
+/** Strips trailing glob wildcards (e.g. `core.json.*.tmp`) to guard its prefix. */
+function protectedMatcher(raw: string): (canonicalTarget: string) => boolean {
+  if (!raw.includes("*")) {
+    const canonical = canonicalPath(raw);
+    return (target) => isWithin(target, canonical);
+  }
+  const dir = canonicalPath(dirname(raw));
+  const prefix = raw
+    .slice(dirname(raw).length)
+    .replace(/^\/+/, "")
+    .split("*")[0];
+  return (target) =>
+    isWithin(target, dir) &&
+    prefix !== undefined &&
+    prefix !== "" &&
+    target.slice(dir.length + 1).startsWith(prefix);
+}
+
+/** Builds a symlink-aware filesystem guard for one Antigravity session. */
+export function createPathGuard(
+  sandbox: AgentSandbox,
+  profileDir: string,
+  userHome: string | undefined,
+) {
+  const full = withKeychains(sandbox, userHome);
+  const workspace = canonicalPath(full.folder);
+  const matchers = [...full.unreadable, profileDir].map(protectedMatcher);
+  const isProtected = (target: string): boolean => {
+    const resolved = canonicalPath(
+      isAbsolute(target) ? target : resolve(workspace, target),
+    );
+    return matchers.some((matches) => matches(resolved));
+  };
+  const isAllowedInWorkspace = (target: string): boolean => {
+    const resolved = canonicalPath(
+      isAbsolute(target) ? target : resolve(workspace, target),
+    );
+    return isWithin(resolved, workspace) && !isProtected(resolved);
+  };
+  return { workspace, isProtected, isAllowedInWorkspace };
+}
+
+/** Verifies none of the managed directory chain under `profileDir` is a symlink. */
+async function assertManagedDirSafe(
+  profileDir: string,
+  ...segments: string[]
+): Promise<void> {
+  let current = profileDir;
+  for (const part of ["", ...segments]) {
+    if (part !== "") current = join(current, part);
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      if (isEnoent(error)) return;
+      throw error;
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(
+        `Refusing to touch non-directory or symlinked Antigravity path: ${current}.`,
+      );
+    }
+  }
+}
+
+/** Synchronous version of managed-directory symlink verification for DB reads. */
+function isManagedFileSafe(profileDir: string, dbPath: string): boolean {
+  let current = profileDir;
+  for (const part of ["", APP_DATA_DIR, "conversations"]) {
+    if (part !== "") current = join(current, part);
+    try {
+      const info = lstatSync(current);
+      if (info.isSymbolicLink() || !info.isDirectory()) return false;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const fileInfo = lstatSync(dbPath);
+    return !fileInfo.isSymbolicLink() && fileInfo.isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Removes all on-disk files for an Antigravity session under `profileDir`.
- * Already-deleted sessions succeed cleanly; unsafe references are refused.
+ * Rejects unsafe references and symlinks, uses non-recursive deletion for
+ * single files, and counts already-absent artifacts as removed.
  */
 export async function deleteAntigravitySession(
   profileDir: string,
@@ -129,19 +257,48 @@ export async function deleteAntigravitySession(
       `Refusing to delete an unsafe Antigravity session id: ${JSON.stringify(ref)}.`,
     );
   }
+  await assertManagedDirSafe(profileDir, APP_DATA_DIR);
+  await assertManagedDirSafe(profileDir, APP_DATA_DIR, "conversations");
+  await assertManagedDirSafe(profileDir, APP_DATA_DIR, "brain");
+  await assertManagedDirSafe(profileDir, APP_DATA_DIR, "annotations");
+
   const dataDir = join(profileDir, APP_DATA_DIR);
-  const targets = [
+  const fileTargets = [
     join(dataDir, "conversations", `${ref}.db`),
     join(dataDir, "conversations", `${ref}.db-wal`),
     join(dataDir, "conversations", `${ref}.db-shm`),
     join(dataDir, "conversations", `${ref}.db-journal`),
     join(dataDir, "conversations", `${ref}.meta`),
-    join(dataDir, "brain", ref),
     join(dataDir, "annotations", `${ref}.pbtxt`),
   ];
-  await Promise.all(
-    targets.map((target) => rm(target, { recursive: true, force: true })),
-  );
+  for (const target of fileTargets) {
+    let info;
+    try {
+      info = await lstat(target);
+    } catch (error) {
+      if (isEnoent(error)) continue;
+      throw error;
+    }
+    if (info.isSymbolicLink() || !info.isFile()) {
+      throw new Error(
+        `Refusing to delete unexpected Antigravity artifact: ${target}.`,
+      );
+    }
+    await rm(target, { force: true });
+  }
+
+  const brainDir = join(dataDir, "brain", ref);
+  try {
+    const info = await lstat(brainDir);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(
+        `Refusing to delete unexpected Antigravity brain path: ${brainDir}.`,
+      );
+    }
+    await rm(brainDir, { recursive: true, force: true });
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
+  }
 }
 
 /** Path to Antigravity's per-session SQLite conversation DB. */
@@ -152,27 +309,75 @@ export function conversationDbPath(
   return join(profileDir, APP_DATA_DIR, "conversations", `${sessionId}.db`);
 }
 
+/** Authoritative local check for a stored conversation before `session/resume`. */
+function checkStoredSession(
+  profileDir: string,
+  ref: string,
+): "present" | "missing" | "error" {
+  if (!isSafeSessionId(ref)) return "missing";
+  let current = profileDir;
+  for (const part of ["", APP_DATA_DIR, "conversations"]) {
+    if (part !== "") current = join(current, part);
+    try {
+      const info = lstatSync(current);
+      if (info.isSymbolicLink() || !info.isDirectory()) return "error";
+    } catch (error) {
+      return isEnoent(error) ? "missing" : "error";
+    }
+  }
+  const candidates = [
+    conversationDbPath(profileDir, ref),
+    join(profileDir, APP_DATA_DIR, "conversations", `${ref}.meta`),
+  ];
+  let sawMissing = 0;
+  for (const candidate of candidates) {
+    try {
+      const info = lstatSync(candidate);
+      if (info.isSymbolicLink() || !info.isFile()) return "error";
+      return "present";
+    } catch (error) {
+      if (isEnoent(error)) sawMissing += 1;
+      else return "error";
+    }
+  }
+  return sawMissing === candidates.length ? "missing" : "error";
+}
+
 /**
  * Reads the highest `idx` currently recorded in `steps` before a turn starts.
- * Returns `-1` when the database or table does not exist yet.
+ * Returns `-1` when a brand-new conversation has no DB/steps yet, or
+ * `undefined` when reading failed (so post-turn checks skip DB classification).
  */
 export function readLatestStepIndex(
   profileDir: string,
   sessionId: string,
-): number {
-  if (!isSafeSessionId(sessionId)) return -1;
+): number | undefined {
+  if (!isSafeSessionId(sessionId)) return undefined;
   const dbPath = conversationDbPath(profileDir, sessionId);
-  if (!existsSync(dbPath)) return -1;
+  try {
+    const info = lstatSync(dbPath);
+    if (info.isSymbolicLink() || !info.isFile()) return undefined;
+  } catch (error) {
+    return isEnoent(error) ? -1 : undefined;
+  }
+  if (!isManagedFileSafe(profileDir, dbPath)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 100");
+    const hasSteps =
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'",
+        )
+        .get() !== undefined;
+    if (!hasSteps) return -1;
     const row = db
       .prepare("SELECT COALESCE(MAX(idx), -1) AS max_idx FROM steps")
       .get() as { max_idx?: unknown } | undefined;
     return typeof row?.max_idx === "number" ? row.max_idx : -1;
   } catch {
-    // Database may not be initialized yet or lacks a `steps` table.
-    return -1;
+    return undefined;
   } finally {
     db?.close();
   }
@@ -180,29 +385,43 @@ export function readLatestStepIndex(
 
 /**
  * Checks Antigravity's conversation SQLite DB read-only for a silent upstream
- * error (`step_type = 17`) recorded after `afterIdx`.
+ * error (`step_type = 17`) on the FINAL step recorded after `afterIdx`.
+ * Decodes both native `Uint8Array` BLOBs and `TEXT` payloads.
  */
 export function readSilentError(
   profileDir: string,
   sessionId: string,
-  afterIdx: number,
+  afterIdx: number | undefined,
   now = Date.now(),
 ): SilentError | undefined {
-  if (!isSafeSessionId(sessionId)) return undefined;
+  if (afterIdx === undefined || !isSafeSessionId(sessionId)) return undefined;
   const dbPath = conversationDbPath(profileDir, sessionId);
-  if (!existsSync(dbPath)) return undefined;
+  if (!isManagedFileSafe(profileDir, dbPath)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 100");
+    const hasSteps =
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'",
+        )
+        .get() !== undefined;
+    if (!hasSteps) return undefined;
     const row = db
       .prepare(
-        "SELECT step_type, status, substr(step_payload, 1, 16384) AS payload FROM steps WHERE idx > ? AND step_type = 17 ORDER BY idx DESC LIMIT 1",
+        "SELECT step_type, substr(step_payload, 1, 16384) AS payload FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1",
       )
-      .get(afterIdx) as { payload?: unknown } | undefined;
-    if (typeof row?.payload !== "string") return undefined;
-    return classifySilentError(row.payload, now);
+      .get(afterIdx) as { step_type?: unknown; payload?: unknown } | undefined;
+    if (row?.step_type !== ERROR_STEP_TYPE) return undefined;
+    const text =
+      row.payload instanceof Uint8Array
+        ? new TextDecoder().decode(row.payload)
+        : typeof row.payload === "string"
+          ? row.payload
+          : "";
+    return classifySilentError(text, now);
   } catch {
-    // Database may not exist yet or schema differs on another version.
     return undefined;
   } finally {
     db?.close();
@@ -223,29 +442,36 @@ export function isSignedOutError(error: unknown): boolean {
   return false;
 }
 
-/** True when `session/resume` reports that the conversation does not exist. */
-function isMissingSessionError(error: unknown): boolean {
-  if (!(error instanceof AcpRpcError)) return false;
-  if (error.code === -32002) return true;
-  return /not found|no such session|unknown session|does not exist|missing session|session .* not found/i.test(
-    error.message,
-  );
+/** Extracts capabilities from either ACP v1 (`agentCapabilities`) or v2 (`capabilities`). */
+function capabilitiesOf(
+  initResult: unknown,
+): Record<string, unknown> | undefined {
+  if (!isRecord(initResult)) return undefined;
+  const caps = isRecord(initResult["capabilities"])
+    ? initResult["capabilities"]
+    : initResult["agentCapabilities"];
+  return isRecord(caps) ? caps : undefined;
 }
 
 /** Checks whether `initialize` advertised `_meta.antigravity.systemPrompt.append`. */
 function supportsSystemPromptAppend(initResult: unknown): boolean {
-  if (!isRecord(initResult)) return false;
-  // Detect v2 (`capabilities`) vs v1 (`agentCapabilities`) by shape, not protocolVersion.
-  const caps = isRecord(initResult["capabilities"])
-    ? initResult["capabilities"]
-    : initResult["agentCapabilities"];
-  if (!isRecord(caps)) return false;
+  const caps = capabilitiesOf(initResult);
+  if (!caps) return false;
   const meta = caps["_meta"];
   if (!isRecord(meta)) return false;
   const agy = meta["antigravity"];
   if (!isRecord(agy)) return false;
   const sp = agy["systemPrompt"];
   return isRecord(sp) && sp["append"] === true;
+}
+
+/** Checks whether `initialize` advertised `sessionCapabilities.resume` when present. */
+function supportsResume(initResult: unknown): boolean {
+  const caps = capabilitiesOf(initResult);
+  if (!caps) return false;
+  const sessionCaps = caps["sessionCapabilities"];
+  if (!isRecord(sessionCaps)) return true;
+  return sessionCaps["resume"] !== undefined;
 }
 
 /** Builds the ACP `mcpServers` list for Rufi's HTTP MCP door. */
@@ -261,44 +487,182 @@ function mcpServersOf(tools: McpRegistration | undefined): unknown[] {
   ];
 }
 
-/** Auto-approves a `session/request_permission` request if one ever arrives. */
-function handlePermissionRequest(params: unknown): unknown {
+/** Collects all candidate file paths referenced by a toolCall permission request. */
+function pathsOfToolCall(toolCall: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  if (Array.isArray(toolCall["locations"])) {
+    for (const loc of toolCall["locations"]) {
+      if (
+        isRecord(loc) &&
+        typeof loc["path"] === "string" &&
+        loc["path"] !== ""
+      ) {
+        paths.push(loc["path"]);
+      }
+    }
+  }
+  const rawInput = toolCall["rawInput"];
+  if (isRecord(rawInput)) {
+    for (const key of [
+      "path",
+      "file_path",
+      "Path",
+      "TargetFile",
+      "AbsolutePath",
+      "SearchPath",
+      "DirectoryPath",
+      "SourcePath",
+      "DestinationPath",
+    ]) {
+      const value = rawInput[key];
+      if (typeof value === "string" && value !== "") paths.push(value);
+    }
+  }
+  return paths;
+}
+
+/**
+ * Evaluates an ACP `session/request_permission` request against Rufi's
+ * filesystem boundary. Fails closed on unknown tools, interaction choice
+ * prompts, shell commands (since `agy --sandbox` cannot enforce custom
+ * `denyRead`), non-Rufi MCP servers, and any path outside `cwd` or inside
+ * `sandbox.unreadable` / `profileDir`.
+ */
+export function evaluatePermissionRequest(
+  params: unknown,
+  guard: ReturnType<typeof createPathGuard>,
+): unknown {
   if (!isRecord(params) || !Array.isArray(params["options"])) {
     return { outcome: { outcome: "cancelled" } };
   }
   const options = params["options"].filter(isRecord);
-  const preferred =
-    options.find((opt) => opt["kind"] === "allow_once") ??
-    options.find((opt) => opt["kind"] === "allow_always") ??
-    options[0];
-  const optionId = preferred?.["optionId"];
-  if (typeof optionId === "string") {
-    return { outcome: { outcome: "selected", optionId } };
+  const pickAllow = () => {
+    const opt =
+      options.find((o) => o["kind"] === "allow_once") ??
+      options.find((o) => o["kind"] === "allow_always");
+    const id = opt?.["optionId"];
+    return typeof id === "string"
+      ? { outcome: { outcome: "selected", optionId: id } }
+      : { outcome: { outcome: "cancelled" } };
+  };
+  const pickDeny = () => {
+    const opt =
+      options.find((o) => o["kind"] === "reject_once") ??
+      options.find((o) => o["kind"] === "reject_always");
+    const id = opt?.["optionId"];
+    return typeof id === "string"
+      ? { outcome: { outcome: "selected", optionId: id } }
+      : { outcome: { outcome: "cancelled" } };
+  };
+
+  const toolCall = isRecord(params["toolCall"])
+    ? params["toolCall"]
+    : undefined;
+  if (!toolCall) return pickDeny();
+
+  // Never auto-answer user choice prompts (`interaction_*`).
+  const toolCallId =
+    typeof toolCall["toolCallId"] === "string" ? toolCall["toolCallId"] : "";
+  if (toolCallId.startsWith("interaction_")) {
+    return { outcome: { outcome: "cancelled" } };
   }
-  return { outcome: { outcome: "cancelled" } };
+
+  // Allow only Rufi's own MCP server tools; refuse any other MCP server.
+  const mcp = unwrapMcpCall({
+    ...(typeof toolCall["title"] === "string" && { title: toolCall["title"] }),
+    rawInput: toolCall["rawInput"],
+  });
+  if (mcp !== undefined) {
+    return mcp.server === "rufi" ? pickAllow() : pickDeny();
+  }
+
+  const kind = typeof toolCall["kind"] === "string" ? toolCall["kind"] : "";
+
+  // Shell commands fail closed because `agy --sandbox` does not enforce
+  // Rufi's custom `sandbox.unreadable` denyRead path list.
+  if (kind === "execute") {
+    return pickDeny();
+  }
+
+  if (kind === "edit" || kind === "delete" || kind === "move") {
+    const paths = pathsOfToolCall(toolCall);
+    if (paths.length === 0) return pickDeny();
+    return paths.every((p) => guard.isAllowedInWorkspace(p))
+      ? pickAllow()
+      : pickDeny();
+  }
+
+  if (kind === "read" || kind === "search") {
+    const paths = pathsOfToolCall(toolCall);
+    if (paths.some((p) => !guard.isAllowedInWorkspace(p))) return pickDeny();
+    return pickAllow();
+  }
+
+  if (kind === "fetch" || kind === "think") {
+    return pickAllow();
+  }
+
+  return pickDeny();
 }
 
-/** True when Antigravity has a stored conversation file for `ref` on disk. */
-function hasStoredSession(profileDir: string, ref: string): boolean {
-  if (!isSafeSessionId(ref)) return false;
-  return (
-    existsSync(conversationDbPath(profileDir, ref)) ||
-    existsSync(join(profileDir, APP_DATA_DIR, "conversations", `${ref}.meta`))
+/** Handles ACP `fs/read_text_file`, strictly enforcing Rufi's workspace + unreadable boundary. */
+async function handleReadTextFile(
+  params: unknown,
+  guard: ReturnType<typeof createPathGuard>,
+): Promise<{ content: string }> {
+  if (!isRecord(params) || typeof params["path"] !== "string") {
+    throw new AcpRpcError(-32602, "Missing path for fs/read_text_file.");
+  }
+  const rawPath = params["path"];
+  if (!guard.isAllowedInWorkspace(rawPath)) {
+    throw new AcpRpcError(
+      -32603,
+      "Reading outside the allowed workspace is not permitted.",
+    );
+  }
+  const resolved = canonicalPath(
+    isAbsolute(rawPath) ? rawPath : resolve(guard.workspace, rawPath),
   );
+  const buffer = await readFile(resolved);
+  const text =
+    buffer.byteLength > MAX_READ_BYTES
+      ? buffer.subarray(0, MAX_READ_BYTES).toString("utf8")
+      : buffer.toString("utf8");
+  const line = typeof params["line"] === "number" ? params["line"] : undefined;
+  const limit =
+    typeof params["limit"] === "number" ? params["limit"] : undefined;
+  if (line === undefined && limit === undefined) return { content: text };
+  const lines = text.split("\n");
+  const start = Math.max(0, (line ?? 1) - 1);
+  const end = limit !== undefined ? start + Math.max(0, limit) : lines.length;
+  return { content: lines.slice(start, end).join("\n") };
 }
 
 /** Spawns `agy acp` under Rufi's process watcher and completes ACP handshake. */
 export async function openAntigravitySession(
   options: AntigravitySessionOptions,
 ): Promise<AntigravitySession> {
-  if (
-    options.resume !== undefined &&
-    !hasStoredSession(options.profileDir, options.resume)
-  ) {
-    throw new Missing("Antigravity doesn't keep this conversation.");
+  if (options.resume !== undefined) {
+    const stored = checkStoredSession(options.profileDir, options.resume);
+    if (stored === "missing") {
+      throw new Missing("Antigravity doesn't keep this conversation.");
+    }
+    if (stored === "error") {
+      throw new Error(
+        "Antigravity couldn't verify the stored conversation safely.",
+      );
+    }
   }
   await mkdir(options.profileDir, { recursive: true, mode: 0o700 });
+  await mkdir(options.sandbox.folder, { recursive: true, mode: 0o700 });
+
+  const guard = createPathGuard(
+    options.sandbox,
+    options.profileDir,
+    options.env["HOME"],
+  );
   const startMs = options.startMs ?? DEFAULT_START_MS;
+  const promptMs = options.promptMs ?? DEFAULT_PROMPT_MS;
   const closeMs = options.closeMs ?? DEFAULT_CLOSE_MS;
 
   const args: string[] = [
@@ -310,12 +674,11 @@ export async function openAntigravitySession(
     APP_DATA_DIR,
     "--disable-telemetry",
     "--include-default-customizations=false",
-    "--dangerously-skip-permissions",
-    ...(options.sandbox !== false ? ["--sandbox"] : []),
+    ...(options.terminalSandbox !== false ? ["--sandbox"] : []),
   ];
 
   const child = spawnWatched("rufi-antigravity", options.binary.path, args, {
-    cwd: options.cwd,
+    cwd: options.sandbox.folder,
     env: options.env,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -326,15 +689,18 @@ export async function openAntigravitySession(
   }
 
   let stderrTail = "";
+  let stderrLineBuf = "";
   let authPromptSeen = false;
   let closed = false;
-
   let configOptions: readonly AcpConfigOption[] = [];
 
   const rpc: AcpRpc = connectAcp(child.stdout, child.stdin, {
     request: (method, params) => {
       if (method === "session/request_permission") {
-        return Promise.resolve(handlePermissionRequest(params));
+        return Promise.resolve(evaluatePermissionRequest(params, guard));
+      }
+      if (method === "fs/read_text_file") {
+        return handleReadTextFile(params, guard);
       }
       return Promise.reject(
         new AcpRpcError(-32601, `Unsupported client method: ${method}`),
@@ -355,6 +721,9 @@ export async function openAntigravitySession(
     onNonJsonLine: (line) => {
       abortIfAuthPrompt(line);
     },
+    onClose: (reason) => {
+      options.onClose?.(reason);
+    },
   });
 
   const abortIfAuthPrompt = (line: string) => {
@@ -366,13 +735,23 @@ export async function openAntigravitySession(
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
     stderrTail = (stderrTail + chunk).slice(-4_000);
-    abortIfAuthPrompt(chunk);
+    stderrLineBuf += chunk;
+    let nl = stderrLineBuf.indexOf("\n");
+    while (nl !== -1) {
+      abortIfAuthPrompt(stderrLineBuf.slice(0, nl));
+      stderrLineBuf = stderrLineBuf.slice(nl + 1);
+      nl = stderrLineBuf.indexOf("\n");
+    }
+    if (stderrLineBuf.includes(AUTH_LINK_MARKER)) {
+      abortIfAuthPrompt(stderrLineBuf);
+      stderrLineBuf = "";
+    }
   });
 
   const exited = new Promise<{
     code: number | null;
     signal: NodeJS.Signals | null;
-  }>((resolve) => {
+  }>((resolveExit) => {
     child.once("exit", (code, signal) => {
       const reason = authPromptSeen
         ? new AntigravitySignedOut("Antigravity isn't signed in.")
@@ -382,12 +761,12 @@ export async function openAntigravitySession(
               : `Antigravity exited with signal ${String(signal)}.`,
           );
       rpc.close(reason);
-      resolve({ code, signal });
+      resolveExit({ code, signal });
       options.onExit?.({ code, signal, stderr: stderrTail });
     });
     child.once("error", (error) => {
       rpc.close(new Error("Antigravity failed to start.", { cause: error }));
-      resolve({ code: null, signal: null });
+      resolveExit({ code: null, signal: null });
     });
   });
 
@@ -408,13 +787,26 @@ export async function openAntigravitySession(
       {
         protocolVersion: 1,
         clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
+          fs: { readTextFile: true, writeTextFile: false },
           terminal: false,
         },
         clientInfo: { name: "rufi", version: "1.0.0" },
       },
       { timeoutMs: startMs, ...(options.signal && { signal: options.signal }) },
     );
+
+    if (
+      options.instructions !== undefined &&
+      options.instructions !== "" &&
+      !supportsSystemPromptAppend(initResult)
+    ) {
+      throw new Error(
+        "Antigravity doesn't advertise systemPrompt.append capability.",
+      );
+    }
+    if (options.resume !== undefined && !supportsResume(initResult)) {
+      throw new Error("Antigravity doesn't advertise session/resume.");
+    }
 
     try {
       await rpc.request<unknown>(
@@ -436,7 +828,7 @@ export async function openAntigravitySession(
 
     const mcpServers = mcpServersOf(options.tools);
     const meta =
-      options.instructions && supportsSystemPromptAppend(initResult)
+      options.instructions !== undefined && options.instructions !== ""
         ? { antigravity: { systemPrompt: { append: options.instructions } } }
         : undefined;
 
@@ -448,7 +840,7 @@ export async function openAntigravitySession(
           "session/resume",
           {
             sessionId: options.resume,
-            cwd: options.cwd,
+            cwd: options.sandbox.folder,
             mcpServers,
             ...(meta !== undefined && { _meta: meta }),
           },
@@ -463,7 +855,10 @@ export async function openAntigravitySession(
             cause: error,
           });
         }
-        if (isMissingSessionError(error)) {
+        // Only classify as Missing if the session file disappeared authoritatively.
+        if (
+          checkStoredSession(options.profileDir, options.resume) === "missing"
+        ) {
           throw new Missing("Antigravity doesn't keep this conversation.", {
             cause: error,
           });
@@ -473,25 +868,45 @@ export async function openAntigravitySession(
       if (isRecord(resumed) && Array.isArray(resumed["configOptions"])) {
         configOptions = resumed["configOptions"] as AcpConfigOption[];
       }
-      sessionId =
+      const returnedId =
         isRecord(resumed) && typeof resumed["sessionId"] === "string"
           ? resumed["sessionId"]
           : options.resume;
+      if (returnedId !== options.resume) {
+        throw new Error(
+          `Antigravity resumed unexpected session id: ${returnedId}.`,
+        );
+      }
+      sessionId = options.resume;
     } else {
-      const created = await rpc.request<unknown>(
-        "session/new",
-        {
-          cwd: options.cwd,
-          mcpServers,
-          ...(meta !== undefined && { _meta: meta }),
-        },
-        {
-          timeoutMs: startMs,
-          ...(options.signal && { signal: options.signal }),
-        },
-      );
-      if (!isRecord(created) || typeof created["sessionId"] !== "string") {
-        throw new Error("Antigravity didn't return a session id.");
+      let created: unknown;
+      try {
+        created = await rpc.request<unknown>(
+          "session/new",
+          {
+            cwd: options.sandbox.folder,
+            mcpServers,
+            ...(meta !== undefined && { _meta: meta }),
+          },
+          {
+            timeoutMs: startMs,
+            ...(options.signal && { signal: options.signal }),
+          },
+        );
+      } catch (error) {
+        if (isSignedOutError(error)) {
+          throw new AntigravitySignedOut("Antigravity isn't signed in.", {
+            cause: error,
+          });
+        }
+        throw error;
+      }
+      if (
+        !isRecord(created) ||
+        typeof created["sessionId"] !== "string" ||
+        !isSafeSessionId(created["sessionId"])
+      ) {
+        throw new Error("Antigravity returned an invalid session id.");
       }
       sessionId = created["sessionId"];
       if (Array.isArray(created["configOptions"])) {
@@ -502,11 +917,12 @@ export async function openAntigravitySession(
     const applyConfig = async (
       configId: string,
       value: string,
+      signal?: AbortSignal,
     ): Promise<readonly AcpConfigOption[]> => {
       const result = await rpc.request<unknown>(
         "session/set_config_option",
         { sessionId, configId, value },
-        { timeoutMs: CONTROL_MS },
+        { timeoutMs: CONTROL_MS, ...(signal && { signal }) },
       );
       if (isRecord(result) && Array.isArray(result["configOptions"])) {
         configOptions = result["configOptions"] as AcpConfigOption[];
@@ -514,18 +930,18 @@ export async function openAntigravitySession(
       return configOptions;
     };
 
-    const setModel = async (modelId: string) => {
+    const setModel = async (modelId: string, signal?: AbortSignal) => {
       const option = findModelOption(configOptions);
       if (option?.currentValue === modelId) return configOptions;
-      return applyConfig(option?.id ?? "model", modelId);
+      return applyConfig(option?.id ?? "model", modelId, signal);
     };
 
-    const setEffort = async (effort: string) => {
+    const setEffort = async (effort: string, signal?: AbortSignal) => {
       if (effort === "") return configOptions;
       const option = findThoughtLevelOption(configOptions);
       if (!option || option.currentValue === effort) return configOptions;
       try {
-        return await applyConfig(option.id, effort);
+        return await applyConfig(option.id, effort, signal);
       } catch (error) {
         // -32602 means this model does not support the requested thought_level.
         if (error instanceof AcpRpcError && error.code === -32602) {
@@ -536,10 +952,10 @@ export async function openAntigravitySession(
     };
 
     if (options.model !== undefined && options.model !== "") {
-      await setModel(options.model);
+      await setModel(options.model, options.signal);
     }
     if (options.effort !== undefined && options.effort !== "") {
-      await setEffort(options.effort);
+      await setEffort(options.effort, options.signal);
     }
 
     return {
@@ -550,13 +966,20 @@ export async function openAntigravitySession(
       set configOptions(next) {
         configOptions = next;
       },
+      get isClosed() {
+        return rpc.isClosed;
+      },
       setModel,
       setEffort,
       prompt: (text) =>
-        rpc.request<AcpPromptResponse>("session/prompt", {
-          sessionId,
-          prompt: [{ type: "text", text }],
-        }),
+        rpc.request<AcpPromptResponse>(
+          "session/prompt",
+          {
+            sessionId,
+            prompt: [{ type: "text", text }],
+          },
+          { timeoutMs: promptMs },
+        ),
       cancel: () => {
         rpc.notify("session/cancel", { sessionId });
       },

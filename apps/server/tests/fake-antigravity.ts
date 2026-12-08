@@ -65,20 +65,17 @@ function parseArgs(argv: readonly string[]) {
   let command = "";
   let geminiDir = "";
   let appDataDir = "antigravity-acp";
-  let login = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (arg === "--gemini-dir") {
       geminiDir = argv[++i] ?? "";
     } else if (arg === "--app-data-dir") {
       appDataDir = argv[++i] ?? "";
-    } else if (arg === "--login") {
-      login = true;
     } else if (!arg.startsWith("-") && command === "") {
       command = arg;
     }
   }
-  return { command, geminiDir, appDataDir, login };
+  return { command, geminiDir, appDataDir };
 }
 
 function writeSilentErrorDb(dbPath: string, payload: string): void {
@@ -100,16 +97,7 @@ function runFakeCli() {
     ? (JSON.parse(process.env["FAKE_AGY_SCRIPT"]) as Script)
     : {};
 
-  const { command, geminiDir, appDataDir, login } = parseArgs(
-    process.argv.slice(2),
-  );
-
-  if (login) {
-    process.stderr.write(
-      "Open the following link to authenticate: https://accounts.example.test/oauth?state=fictional\n",
-    );
-    process.exit(0);
-  }
+  const { command, geminiDir, appDataDir } = parseArgs(process.argv.slice(2));
 
   if (command === "usage") {
     process.stdout.write(

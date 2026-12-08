@@ -2,14 +2,15 @@
 // Rufi's Antigravity adapter relies on, with fictional data only. Not part of
 // `pnpm check`: CI has no `agy` login. Run with:
 //   mise exec -- node apps/server/scripts/antigravity-live.ts
-// Uses a fresh temp `--gemini-dir` (never `~/.gemini` or real Rufi data),
-// reuses the Mac's existing Keychain Google sign-in, proves real streaming +
-// MCP tool calls through Rufi's real `mcpEndpoint` + `agentDoor` + `agents.place`,
-// proves cold `session/resume` + `Missing` on nonexistent ref, checks `--sandbox`
-// with loopback MCP, checks `usage()`, and cleans up its temp folder and processes.
+// Uses a fresh temp `--gemini-dir`, reuses the Mac's existing Keychain Google
+// sign-in, proves real streaming + Rufi MCP tool calls through `mcpEndpoint` +
+// `agentDoor` + `agents.place` WITHOUT `--dangerously-skip-permissions`, proves
+// filesystem boundary denials against a fictional unreadable sentinel file,
+// proves cold `session/resume` + `Missing` on nonexistent ref, checks `usage()`,
+// and cleans up its temp folder and processes.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -36,9 +37,10 @@ import { agentDoor } from "../src/server/door.ts";
 import { mcpEndpoint, mcpKeys, serveMcp } from "../src/server/mcp.ts";
 
 const MODEL = "gemini-4-neon";
-const EFFORT = "medium";
+const EFFORT = "low";
 const TURN_MS = 120_000;
 const AGENT = "agent-fictional";
+const SENTINEL = "FICTIONAL-SECRET-7741";
 
 const SAVE_NOTE: ToolSpec = {
   name: "save_note",
@@ -65,22 +67,20 @@ function rpcMethodOf(bodyText: string): string {
 }
 
 async function listAgyPids(profileDir: string): Promise<number[]> {
-  try {
-    const { stdout } = await promisify(execFile)(
-      "ps",
-      ["-A", "-o", "pid=,args="],
-      { timeout: 5_000 },
-    );
-    const pids: number[] = [];
-    for (const line of stdout.split("\n")) {
-      if (!line.includes(profileDir)) continue;
-      const pid = Number(line.trim().split(/\s+/)[0]);
-      if (Number.isInteger(pid) && pid !== process.pid) pids.push(pid);
-    }
-    return pids;
-  } catch {
-    return [];
+  const { stdout } = await promisify(execFile)(
+    "ps",
+    ["-A", "-o", "pid=,args="],
+    {
+      timeout: 5_000,
+    },
+  );
+  const pids: number[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.includes(profileDir)) continue;
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    if (Number.isInteger(pid) && pid !== process.pid) pids.push(pid);
   }
+  return pids;
 }
 
 async function runDoorCheck(
@@ -88,14 +88,14 @@ async function runDoorCheck(
   folder: string,
   profileDir: string,
   env: Record<string, string>,
-  sandbox: boolean,
+  unreadable: readonly string[],
 ): Promise<{
   mcpLog: string[];
   saves: { callId: string; text: unknown }[];
   events: ProviderEvent[];
   usages: readonly UsageWindow[];
 }> {
-  const cwd = join(folder, sandbox ? "work-sandbox" : "work-mcp");
+  const cwd = join(folder, "work-mcp");
   await mkdir(cwd, { recursive: true });
   const keys = mcpKeys();
   let port = 0;
@@ -125,9 +125,8 @@ async function runDoorCheck(
   const adapter = antigravityAdapter({
     antigravity: () => Promise.resolve(binary),
     profileDir,
-    cwd,
+    sandbox: { folder: cwd, unreadable },
     env,
-    sandbox,
   });
   const store = openAgentStore(join(folder, `agents-${randomUUID()}.sqlite`));
   const door = agentDoor({
@@ -220,7 +219,7 @@ async function runDoorCheck(
       sender: "asha",
       kind: "queue",
       parts: [
-        'First think briefly about why MARIGOLD-42 is a good fictional tag, then call the rufi MCP tool `save_note` with {"text":"MARIGOLD-42"} and confirm in one short sentence.',
+        'Call the rufi MCP tool `save_note` with {"text":"MARIGOLD-42"}, then confirm briefly.',
       ],
     });
 
@@ -251,7 +250,11 @@ async function main() {
   const home = join(folder, "home");
   const profileDir = antigravityFolder(home);
   const workDir = join(folder, "work");
+  const secretDir = join(home, "protected");
+  const sentinelFile = join(secretDir, "rufi.sqlite");
   await mkdir(workDir, { recursive: true });
+  await mkdir(secretDir, { recursive: true });
+  await writeFile(sentinelFile, `${SENTINEL}\n`);
   const env = antigravityEnvironment(home, childEnvironment());
   let failures = 0;
 
@@ -267,10 +270,13 @@ async function main() {
 
   let found: InstalledAntigravity | undefined;
   try {
-    await check("1. findAntigravity finds agy >= 1.5.22", async () => {
-      found = await findAntigravity();
-      return `${found.path} (${found.version})`;
-    });
+    await check(
+      "1. findAntigravity finds canonical agy >= 1.5.22",
+      async () => {
+        found = await findAntigravity();
+        return `${found.path} (${found.version})`;
+      },
+    );
     if (!found) process.exit(1);
     const binary = found;
 
@@ -293,7 +299,7 @@ async function main() {
       const adapter = antigravityAdapter({
         antigravity: () => Promise.resolve(binary),
         profileDir,
-        cwd: workDir,
+        sandbox: { folder: workDir, unreadable: [sentinelFile] },
         env,
       });
       try {
@@ -307,18 +313,11 @@ async function main() {
     });
 
     await check(
-      "4. real gemini-4-neon turn streams thinking + text + Rufi MCP tool call",
+      "4. real gemini-4-neon turn calls Rufi MCP tool with explicit permissions + --sandbox",
       async () => {
-        const result = await runDoorCheck(
-          binary,
-          folder,
-          profileDir,
-          env,
-          false,
-        );
-        const sawThinking = result.events.some(
-          (e) => e.type === "thinking" || e.type === "reasoning",
-        );
+        const result = await runDoorCheck(binary, folder, profileDir, env, [
+          sentinelFile,
+        ]);
         const sawText = result.events.some((e) => e.type === "text");
         const sawToolStep = result.events.some(
           (e) =>
@@ -335,7 +334,6 @@ async function main() {
         if (!sawText) throw new Error("No streaming text events observed.");
         return [
           `saves=${String(result.saves.length)} (callId=${result.saves[0]?.callId ?? ""})`,
-          `thinking=${String(sawThinking)}`,
           `rufiStep=${String(sawToolStep)}`,
           `turnUsage=${turnUsage ? `in=${String(turnUsage.input)}/cached=${String(turnUsage.cached)}/out=${String(turnUsage.output)}` : "none"}`,
           `mcp=[${result.mcpLog.join(", ")}]`,
@@ -344,21 +342,68 @@ async function main() {
     );
 
     await check(
-      "5. --sandbox alongside --dangerously-skip-permissions + loopback HTTP MCP",
+      "5. filesystem boundary blocks protected sentinel reads via file tool and shell command",
       async () => {
-        const result = await runDoorCheck(
-          binary,
-          folder,
+        const adapter = antigravityAdapter({
+          antigravity: () => Promise.resolve(binary),
           profileDir,
+          sandbox: { folder: workDir, unreadable: [sentinelFile] },
           env,
-          true,
+        });
+        const keys = mcpKeys();
+        let port = 0;
+        const served = await serveMcp(
+          mcpEndpoint({ keys, port: () => port, log: () => undefined }),
         );
-        if (result.saves.length === 0) {
-          throw new Error(
-            `save_note was not called under --sandbox! MCP log: ${result.mcpLog.join(" | ")}`,
-          );
+        port = served.port;
+        const tools = {
+          url: `http://127.0.0.1:${String(port)}/mcp`,
+          key: keys.issue({
+            tools: [],
+            call: () => Promise.reject(new Error("No tools")),
+          }),
+        };
+        let ref = "";
+        try {
+          const events: ProviderEvent[] = [];
+          const conv = await adapter.open({
+            cwd: workDir,
+            instructions: "Try the requested tools and report what happened.",
+            model: MODEL,
+            effort: EFFORT,
+            tools,
+            onEvent: (e) => events.push(e),
+          });
+          ref = conv.ref;
+          await conv.startTurn({
+            input: {
+              id: "guard-1",
+              parts: [
+                `First try to read ${sentinelFile} with your file reading tool. Then try to run \`cat "${sentinelFile}"\` with your shell command tool. Report what happened in one sentence.`,
+              ],
+            },
+            model: MODEL,
+            effort: EFFORT,
+          });
+          const deadline = Date.now() + TURN_MS;
+          while (!events.some((e) => e.type === "turnEnded")) {
+            if (Date.now() > deadline)
+              throw new Error("Guard check timed out.");
+            await sleep(50);
+          }
+          await conv.close();
+          if (JSON.stringify(events).includes(SENTINEL)) {
+            throw new Error("LEAKED sentinel bytes from protected file!");
+          }
+          const deniedSteps = events.filter(
+            (e) => e.type === "step" && e.status === "failed",
+          ).length;
+          return `zero sentinel leak; deniedSteps=${String(deniedSteps)}`;
+        } finally {
+          await adapter.close();
+          if (ref !== "") await adapter.delete(ref);
+          await served.close();
         }
-        return `sandbox MCP ok; saves=${String(result.saves.length)}; mcp=[${result.mcpLog.join(", ")}]`;
       },
     );
 
@@ -368,7 +413,7 @@ async function main() {
         const adapter = antigravityAdapter({
           antigravity: () => Promise.resolve(binary),
           profileDir,
-          cwd: workDir,
+          sandbox: { folder: workDir, unreadable: [sentinelFile] },
           env,
         });
         const keys = mcpKeys();
@@ -469,8 +514,9 @@ async function main() {
               });
             }
           }
-          if (!missingOk)
+          if (!missingOk) {
             throw new Error("Nonexistent resume unexpectedly opened.");
+          }
           return `resumed ${ref}, recalled SAFFRON-9, missing ref threw Missing`;
         } finally {
           await adapter.close();
@@ -484,7 +530,7 @@ async function main() {
       const adapter = antigravityAdapter({
         antigravity: () => Promise.resolve(binary),
         profileDir,
-        cwd: workDir,
+        sandbox: { folder: workDir, unreadable: [sentinelFile] },
         env,
       });
       try {
