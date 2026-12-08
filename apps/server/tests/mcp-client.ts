@@ -111,20 +111,6 @@ export const listTools = (server: McpServerConfig) =>
     { "mcp-protocol-version": PROTOCOL },
   );
 
-export const listResources = (server: McpServerConfig) =>
-  post(
-    server,
-    { id: nextId++, method: "resources/list", params: {} },
-    { "mcp-protocol-version": PROTOCOL },
-  );
-
-export const readResource = (server: McpServerConfig, uri: string) =>
-  post(
-    server,
-    { id: nextId++, method: "resources/read", params: { uri } },
-    { "mcp-protocol-version": PROTOCOL },
-  );
-
 /** The `_meta` Codex gives a call to an MCP tool: its id, thread and turn. */
 export const codexMeta = (call: {
   callId: string;

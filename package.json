@@ -47,10 +47,7 @@
       },
       "apps/server": {
         "entry": [
-          "scripts/*.ts",
-          "tests/core-process.ts",
-          "tests/save-process.ts",
-          "tests/export-write-error.ts"
+          "scripts/*.ts"
         ],
         "ignore": [
           "src/agent/codex/protocol/**"
