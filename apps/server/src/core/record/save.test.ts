@@ -141,9 +141,13 @@ describe("save_changes", () => {
     ]);
     expect(saved.ok).toBe(true);
     const symptom = saved.body.result.changes[1]?.id ?? "";
+    expect(row("medicine_uses", "med-a2")["status"]).toBe("stopped");
+    expect(row("symptoms", symptom)["name"]).toBe("Stomach upset");
     expect(rows("SELECT * FROM operations")).toHaveLength(1);
     expect(rows("SELECT * FROM record_changes")).toHaveLength(2);
     expect(receipts()).toHaveLength(1);
+    expect(receipts()[0]?.text).toContain("stopped");
+    expect(receipts()[0]?.text).toContain("Stomach upset");
 
     await say("Yes, undo that");
     const undone = await save(
@@ -204,7 +208,7 @@ describe("save_changes", () => {
     expect(rows("SELECT * FROM symptoms")).toHaveLength(1);
   });
 
-  it("enforces person scope across records, tests, profiles, and visit sources, writing nothing", async () => {
+  it("enforces person scope across records, tests, and profiles, writing nothing", async () => {
     await say("Stop my atorvastatin and update profile");
     const before = written();
     const refused = await save([

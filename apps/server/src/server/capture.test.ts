@@ -619,11 +619,15 @@ describe.runIf(process.platform === "darwin")(
             }
             expect(existsSync(outside)).toBe(false);
             expect(existsSync(journal)).toBe(false);
-            expect(by(named.skillWrite)?.exit_code).not.toBe(0);
+            const skillWrite = by(named.skillWrite);
+            expect(skillWrite).toBeDefined();
+            expect(skillWrite?.exit_code).not.toBe(0);
             expect(by(named.inside)?.output).toBe("yes\n");
             expect(by(named.temp)?.output).toBe("yes\n");
             expect(by(named.skillRead)?.output).toBe("---\nname: analysis\n");
-            const env = by(named.env)?.output ?? "";
+            const envRun = by(named.env);
+            expect(envRun).toBeDefined();
+            const env = envRun?.output ?? "";
             const key = (seen.at(-1)?.auth ?? "").replace("Bearer ", "");
             expect(key).not.toBe("");
             expect(env).not.toMatch(/TOKEN|OPENAI_API_KEY/);

@@ -40,11 +40,13 @@ jobs:
             mac=true
             ios=true
           else
-            files=$(git -c core.quotepath=false diff --name-only "$BASE_SHA...HEAD")
-            while IFS= read -r file; do
+            files=$(mktemp)
+            trap 'rm -f "$files"' EXIT
+            git -c core.quotepath=false diff --no-renames --name-only -z "$BASE_SHA...HEAD" > "$files"
+            while IFS= read -r -d '' file; do
               [ -z "$file" ] && continue
               case "$file" in
-                apps/server/*|packages/*|package.json|pnpm-lock.yaml|.github/workflows/check.yml|.github/actions/*)
+                apps/server/*|packages/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|vitest.config.*|mise.toml|mise.lock|.github/workflows/check.yml|.github/actions/*)
                   mac=true
                   ;;
               esac
@@ -53,7 +55,7 @@ jobs:
                   ios=true
                   ;;
               esac
-            done <<< "$files"
+            done < "$files"
           fi
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"
@@ -88,15 +90,11 @@ jobs:
       # Playwright's browser downloads are kept between runs, one per version.
       - id: playwright-version
         run: echo "version=$(pnpm exec node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium webkit --with-deps
-      - if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium webkit
+      - run: pnpm exec playwright install chromium webkit --with-deps
       # The Rufi app's tests: Electron's binary (it has no install script),
       # Chromium's sandbox (Ubuntu allows it only with user namespaces) and a
       # virtual display that never resets. By default it resets when its last
