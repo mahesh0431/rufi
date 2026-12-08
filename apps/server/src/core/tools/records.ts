@@ -19,7 +19,7 @@ import {
 import { defineTool, Refusal } from "./registry.ts";
 
 /** The caps the description states; the read stops at the same numbers. */
-export const LIMITS = {
+const LIMITS = {
   /** Records given back at most. */
   records: 200,
   /** Bytes of records (as UTF-8 JSON) given back at most: under what the agent passes on to the model whole. */

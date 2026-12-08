@@ -1,6 +1,6 @@
 # 0034 · A reply's visual is an HTML block in a locked frame
 
-**Date:** 8 Nov 2026 · **Status:** accepted · Supersedes [ADR 0030](0030-rufi-ais-reply-is-openui-lang.md)
+**Date:** 8 Nov 2026 · **Status:** accepted · Supersedes [ADR 0030](0030-rufi-ais-reply-is-openui-lang.md) · Its look is Tailwind's, in Rufi's theme: [ADR 0037](0037-a-visual-is-styled-with-tailwind-in-rufis-theme.md)
 
 Rufi AI's reply is Markdown, no longer OpenUI Lang. Where a chart, a comparison, many values side by side or a process shows better than words, the AI writes a small visual in HTML and CSS, with inline SVG for a chart, as a block in its reply, in the place it belongs. Rufi shows the block as a card. Mahesh chose this on 7 Nov 2026: "HTML, CSS sort of thing", with no chart library or framework, drawn with Rufi's theme. Two rules hold in code, not only in the AI's instructions: a visual can't reach the network, so it never sends health data out, and it can't touch the app or its session. So a visual runs no script of its own (8 Nov 2026).
 
@@ -64,7 +64,7 @@ The screens draw each visual in a frame of `/visual-frame.html`, a page the core
 - **The iPhone app's web view** opens only the page's own web links in Safari; a frame's web navigation is cancelled (`Screens.route`).
 - **DNS prefetch**, which a link in HTML alone can start and CSP doesn't cover, is turned off by the header, and a page can't turn it on again.
 
-**Nothing of the app or its session.** The sandbox gives the visual an opaque origin: no cookies, no storage, and no reach into Rufi's page. The screen sends it only its HTML and the theme. It reads back only three messages, from that frame alone, and nothing else: the two below, and a button's message ([ADR 0035](0035-a-visuals-button-sends-its-words-as-the-persons-message.md)).
+**Nothing of the app or its session.** The sandbox gives the visual an opaque origin: no cookies, no storage, and no reach into Rufi's page. The screen sends it only its HTML and the theme. It reads back only two messages, from that frame alone, and nothing else.
 
 ## The theme
 
@@ -85,7 +85,7 @@ When the theme, colour or text size changes, the screen sends `{type: "rufi-visu
 
 ## The messages back
 
-Both are posted to the framing page (a third, a button's message, is in [ADR 0035](0035-a-visuals-button-sends-its-words-as-the-persons-message.md)):
+Both are posted to the framing page:
 
 - **`{type: "rufi-visual-height", height}`** gives the body's height in CSS pixels, when it is first known and each time it changes (a `ResizeObserver`). The screen draws the frame at that height, up to 800 px; a taller visual scrolls inside.
   - Until the first height comes, the frame keeps a 160 px quiet box.
@@ -97,10 +97,11 @@ Both are posted to the framing page (a third, a button's message, is in [ADR 003
 
 ## For a screen of its own, such as the iPhone's native chat
 
-It finds blocks by the same fence rule, sends the same theme names, and acts on the same three messages: the two above, and a button's message ([ADR 0035](0035-a-visuals-button-sends-its-words-as-the-persons-message.md)). It draws each visual in a frame of this same page, from the core it reaches (the remote door on the iPhone), so the guard and the policies are one implementation:
+It finds blocks by the same fence rule, sends the same theme names, and acts on the same two messages. It draws each visual in a frame of this same page, from the core it reaches (the remote door on the iPhone), so the guard and the policies are one implementation:
 
 - The page writes a visual in only when it is framed: as the top document it does nothing, and `frame-ancestors 'self'` lets only a page of the core's own origin frame it.
 - The headers must reach the web view as the core sends them. WebKit holds both comma-joined policies (the WebKit test above). A page loaded with `loadHTMLString` has no headers, so it can't be the visual's page.
+- The iPhone fetches the card page and the visual's page from the door once, when a card first needs them, keeps each with its headers for the pairing's chat in that app run, and serves them to its cards through a `WKURLSchemeHandler` on Rufi's own scheme (`VisualPages`). So a visual draws again without asking the Mac, also while it can't be reached. WebKit enforces a scheme handler's policies as it does the door's: the iPhone's `VisualPagesTests` puts probes into the visual past the markup guard and shows the kept policies alone stop them, and that the same probes run and connect without them.
 - Its web view stops any navigation that leaves, as the iPhone's does (`Screens.route`).
 
 ## Considered

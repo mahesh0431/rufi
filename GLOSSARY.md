@@ -200,8 +200,16 @@ Rufi AI's answer in the chat, in Markdown, shown while it is written as Settings
 _Avoid_: answer card, widget, generated UI
 
 **Visual (in a reply)**:
-A chart, comparison or process the AI draws in HTML and CSS, as a `rufi-visual` block in its reply's Markdown, in its place. Rufi shows it as a card in a locked frame, in Rufi's theme, that can't load or send anything or reach Rufi. A picture is a file the AI made; a visual is part of the reply's text.
+A chart, comparison or process the AI draws in HTML, styled with Tailwind classes, as a `rufi-visual` block in its reply's Markdown, in its place. For a chart, the AI writes the values as Chart.js JSON and Rufi draws it. Rufi shows it as a card in a locked frame, in Rufi's theme (ADR 0037), that can't load or send anything or reach Rufi. A picture is a file the AI made; a visual is part of the reply's text.
 _Avoid_: artifact, widget, embed, chart block
+
+**Question card**:
+What Rufi draws whenever Rufi AI asks the person to decide or answer something, from Rufi AI's words: a key naming what it is about, optional details naming exactly what the person decides on, the question and its answers (each with an optional description, and a recommended mark when Rufi AI recommends it). The open one shows as the **question panel**, in place of the chat box until the person answers; it isn't drawn in the chat. A click on an answer, or the person's own answer typed in the panel, is their message quoting the card; the card keeps the first click that reached Rufi AI (ADR 0036).
+_Avoid_: prompt, form, poll, choice widget
+
+**Quote (of a question card)**:
+The line at the top of a message that answers a question card, naming the card by its key and linking to it (`rufi:/chat/questions/<id>`); it opens the whole card. Rufi AI reads it as `> [key](link)`.
+_Avoid_: reply-to, reference
 
 **Picture (in a reply)**:
 A picture the AI made because the person asked for one, or one it generated, shown in a reply. Pictures are files in the AI's folder (or where it keeps the pictures it generates), shown as they are now: Rufi keeps no copy, and a file that is gone shows as such.
@@ -216,7 +224,7 @@ What waits to go to the AI, kept by Rufi with the chat: your messages and Rufi's
 _Avoid_: inbox, outbox
 
 **Waiting messages**:
-What the queue holds, shown over the bottom of the chat, just above the box, while it waits; you can steer, edit, reorder or remove your messages there. A held one says **Failed** with the error as it came, or **Not sent** with why (Stop cut its start off, or it came from a backup), and goes only when you send it. Signed out, a send takes nothing: the text and chips stay in the box. After a Stop, what waits goes on, in order; a message whose start a Stop cut off is held, **Not sent · Stopped.** After a **restart**, a reply that ran carries on first, then what waits goes on; when the AI stopped carrying on, what waits is held, **Not sent · Stopped after 5 restarts in a row.**, until you send it or a new message. The AI can do the same when you ask, and with what waits for its sub-agents (`waiting_messages`); steering a held one sends it.
+What the queue holds, shown over the bottom of the chat, just above the box, while it waits; you can steer, edit, reorder or remove your messages there. A held one says **Failed** with the error as it came, or **Not sent** with why (Stop cut its start off, or it came from a backup), and goes only when you send it; one held while you're signed out goes by itself once you sign in again. Signed out, a send takes nothing: the text and chips stay in the box. After a Stop, what waits goes on, in order; a message whose start a Stop cut off is held, **Not sent · Stopped.** After a **restart**, a reply that ran carries on first, then what waits goes on; when the AI stopped carrying on, what waits is held, **Not sent · Stopped after 5 restarts in a row.**, until you send it or a new message. The AI can do the same when you ask, and with what waits for its sub-agents (`waiting_messages`); steering a held one sends it.
 _Avoid_: backlog, pending messages
 
 **Rufi event**:

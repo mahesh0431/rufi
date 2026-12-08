@@ -19,6 +19,8 @@ struct ChatView: View {
     /// A waiting message opened to edit: here, so it stays open if the
     /// list goes while its words aren't saved yet.
     @State private var editing: QueueItem?
+    /// A message's quote opened: its card.
+    @State private var quoted: Chip?
 
     var body: some View {
         let transcript = chat.transcript
@@ -72,7 +74,12 @@ struct ChatView: View {
                 AgentsAtWork(chat: chat)
                 WaitingList(chat: chat) { editing = $0 }
                 ReachPill(shell: shell)
-                ChatBoxView(shell: shell, chat: chat)
+                // Rufi AI's open question takes the box's place.
+                if let entry = chat.openQuestion, let card = entry.question {
+                    QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card).id(entry.id)
+                } else {
+                    ChatBoxView(shell: shell, chat: chat)
+                }
             }
             .padding(.top, 4)
         }
@@ -89,6 +96,10 @@ struct ChatView: View {
             case .nothing: return .discarded
             }
         })
+        .environment(\.openQuestion) { quoted = $0 }
+        .sheet(isPresented: Binding { quoted != nil } set: { if !$0 { quoted = nil } }) {
+            if let quoted { QuestionSheet(quote: quoted, chat: chat) }
+        }
         .sheet(item: $opened) { StepDetails(step: $0, shell: shell) }
         .sheet(item: $editing) { EditWaiting(item: $0, chat: chat) }
         .sheet(item: Binding { chat.openAgent } set: { chat.openAgent = $0 }) {
@@ -197,7 +208,13 @@ private struct EntryView: View {
         case "agent":
             AgentBubble(entry: entry, chat: chat)
         case "reply":
-            ReplyView(entry: entry, streaming: chat.transcript.streaming(entry), chat: chat, origin: shell.pairing.origin)
+            ReplyView(entry: entry, streaming: chat.transcript.streaming(entry), chat: chat)
+        case "question":
+            // The open card is the question panel; a quote opens any. A card
+            // of a kind the iPhone doesn't draw shows its words.
+            if entry.question == nil {
+                ReplyView(entry: entry, streaming: false, chat: chat)
+            }
         default:
             // A picture the AI made: its file is on the Mac only.
             if !(entry.activity == "picture" && entry.status == "done" && entry.detail != nil) {
@@ -219,10 +236,14 @@ struct MessageBubble: View {
     @Environment(Theme.self) private var theme
 
     var body: some View {
+        // An answer to a question card starts with the card's quote.
+        let quotes = chips.filter { $0.ref.type == "question" }
+        let added = chips.filter { $0.ref.type != "question" }
         VStack(alignment: .trailing, spacing: 4) {
             VStack(alignment: .leading, spacing: 6) {
-                if !chips.isEmpty {
-                    FlowChips(chips: chips)
+                ForEach(quotes.indices, id: \.self) { QuestionQuote(chip: quotes[$0]) }
+                if !added.isEmpty {
+                    FlowChips(chips: added)
                 }
                 if !text.isEmpty { Text(text).textSelection(.enabled) }
             }
@@ -278,6 +299,7 @@ struct ChipLabel: View {
         case "document": "doc.text"
         case "draft_item": "flask"
         case "record": "waveform.path.ecg"
+        case "question": "questionmark.bubble"
         default: "tablecells"
         }
     }

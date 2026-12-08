@@ -11,17 +11,43 @@ nonisolated struct PendingMessage: Codable, Equatable, Identifiable, Sendable {
     var refs: [Chip]?
     /// While a reply runs: steer (into it) or queue (after it); none: the Mac's choice.
     var kind: String?
+    /// Rufi refused it, with these words: its words are the box's now, and
+    /// it is never sent again by itself, also after a restart.
+    var refused: String?
+
+    /// Back for the box, as Rufi refused it: its words can change now, so a
+    /// question card's quote keeps no answer (docs/adr/0036).
+    func back(refused words: String) -> PendingMessage {
+        var back = self
+        back.refs = refs?.map { chip in
+            var ref = chip.ref
+            ref.answer = nil
+            return Chip(ref: ref, label: chip.label, detail: chip.detail, deleted: chip.deleted)
+        }
+        back.refused = words
+        return back
+    }
+}
+
+/// The question panel's own answer as typed, before it is sent: one, for
+/// the open question.
+nonisolated struct OwnAnswer: Codable, Equatable, Sendable {
+    let card: String
+    let text: String
 }
 
 /// The messages waiting to go, and the one file they are kept in, beside the
 /// dose logs not on the Mac yet: out of the iPhone's backups, readable after
-/// the first unlock. Unpairing is a fresh start: they all go.
+/// the first unlock. The question panel's own answer, not sent yet, is kept
+/// in a file beside it. Unpairing is a fresh start: they all go.
 @Observable
 final class Pending {
     static let file = URL.applicationSupportDirectory.appending(path: "Outbox/pending-messages.json")
 
     private(set) var messages: [PendingMessage]
+    private(set) var own: OwnAnswer?
     private let file: URL
+    private let ownFile: URL
     private var sending = false
     /// Goes up at each unpairing: a send started before it stops there, and
     /// one for a pairing before it never starts.
@@ -29,8 +55,18 @@ final class Pending {
 
     init(file: URL = Pending.file) {
         self.file = file
+        ownFile = file.deletingLastPathComponent().appending(path: "own-answer.json")
         messages = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([PendingMessage].self, from: $0) }
             ?? []
+        own = (try? Data(contentsOf: ownFile)).flatMap { try? JSONDecoder().decode(OwnAnswer.self, from: $0) }
+    }
+
+    /// The open question's own answer as typed, kept in its file before this
+    /// returns; no words: none. On a failure, nothing changes.
+    func keep(own text: String, for card: String) throws {
+        let now = text.isEmpty ? nil : OwnAnswer(card: card, text: text)
+        try write(now, to: ownFile)
+        own = now
     }
 
     /// Keeps `text` and `refs` to send, in the file before this returns; on
@@ -49,14 +85,17 @@ final class Pending {
         generation += 1
         sending = false
         messages = []
+        own = nil
         if (try? FileManager.default.removeItem(at: file)) == nil { try? write([]) }
+        if (try? FileManager.default.removeItem(at: ownFile)) == nil { try? write(OwnAnswer?.none, to: ownFile) }
     }
 
     /// Sends them in order, one at a time, each under its own id, but those
-    /// in `back` (put back in the box). Out of reach: the rest waits for the
-    /// next time. One Rufi refused comes back with Rufi's words, for the box,
-    /// and stays here until the box has its words (`remove`), so it isn't
-    /// lost meanwhile. Throws `unpaired` as the Mac says it, unless this
+    /// in `back` (put back in the box) and those Rufi refused. Out of reach:
+    /// the rest waits for the next time. One Rufi refused is kept as refused
+    /// first, in the file, and then comes back with Rufi's words, for the
+    /// box; it stays here until the box has its words (`remove`), so it isn't
+    /// lost meanwhile. Kept as refused, it is never sent again by itself. Throws `unpaired` as the Mac says it, unless this
     /// iPhone was unpaired meanwhile: then the send just stops. Only the
     /// pairing they were kept under (`pairing`, its generation) sends them.
     @discardableResult
@@ -69,7 +108,7 @@ final class Pending {
         defer { if generation == run { sending = false } }
         var refusals: [(message: PendingMessage, refused: String)] = []
         var skipped = back
-        while let message = messages.first(where: { !skipped.contains($0.id) }) {
+        while let message = messages.first(where: { !skipped.contains($0.id) && $0.refused == nil }) {
             var refused: String?
             do {
                 try await deliver(message)
@@ -84,8 +123,13 @@ final class Pending {
             // Unpaired meanwhile: the rest isn't this run's.
             guard generation == run else { return [] }
             if let refused {
-                refusals.append((message, refused))
-                skipped.insert(message.id)
+                // Refused in the file before its words can change: if it
+                // can't be kept so, it stays as it was, and goes again later.
+                let back = message.back(refused: refused)
+                let now = messages.map { $0.id == message.id ? back : $0 }
+                guard (try? write(now)) != nil else { return refusals }
+                messages = now
+                refusals.append((back, refused))
                 continue
             }
             let now = messages.filter { $0.id != message.id }
@@ -94,6 +138,20 @@ final class Pending {
             messages = now
         }
         return refusals
+    }
+
+    /// A refused one's words, changed by the person (a question's own
+    /// answer): kept in the file before this returns; on a failure, nothing
+    /// changes.
+    func reword(_ id: String, _ text: String) throws {
+        let now = messages.map { message in
+            message.id == id
+                ? PendingMessage(id: message.id, text: text, refs: message.refs, kind: message.kind,
+                                 refused: message.refused)
+                : message
+        }
+        try write(now)
+        messages = now
     }
 
     /// Refused ones whose words the box now has: they leave the list. A
@@ -105,12 +163,16 @@ final class Pending {
     }
 
     private func write(_ messages: [PendingMessage]) throws {
+        try write(messages, to: file)
+    }
+
+    private func write(_ value: some Encodable, to file: URL) throws {
         var folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var away = URLResourceValues()
         away.isExcludedFromBackup = true
         try folder.setResourceValues(away)
-        try JSONEncoder().encode(messages)
+        try JSONEncoder().encode(value)
             .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

@@ -27,6 +27,7 @@ import {
   type ChatQueue,
   type HandOver,
 } from "../core/chat/queue.ts";
+import { quoted } from "../core/chat/questions.ts";
 import { refsForAi } from "../core/chat/refs.ts";
 import type { ChatRow, Step, Transcripts } from "../core/chat/transcript.ts";
 import type { Readings } from "../core/documents/reading.ts";
@@ -142,10 +143,19 @@ export function chat(deps: ChatDeps) {
     opening: (chat, agent) => openingOf(chat, agent),
     version: async (agent) => rulesOf(await toldNow(), agent).version,
     // Rufi's queue decides: the row's words as they are now, or that it
-    // doesn't go. Its files not read yet are named as they go.
+    // doesn't go. Its files not read yet are named as they go. A held row
+    // waits held in Rufi AI's queue too, until Rufi lifts the hold (carry);
+    // one from a backup waits there as one that failed.
     claim: async (chat, input, sentAs) => {
       const claimed = await queue.claim(chat, input, sentAs);
       if (claimed.status === "gone") return claimed;
+      if (claimed.status === "held") {
+        return {
+          status: "held",
+          held: claimed.held === "restored" ? "failed" : claimed.held,
+          text: claimed.text ?? "",
+        };
+      }
       const { handOver } = claimed;
       const files = await deps.readings?.toRead(chat.personId, handOver.refs);
       return {
@@ -809,11 +819,15 @@ function inputOf(handOver: HandOver): string[] {
   ];
 }
 
-/** A message as the AI gets it: the person's words, then their references. */
+/**
+ * A message as the AI gets it: the quote of each question card it answers,
+ * the person's words, then their references.
+ */
 function withRefs(text: string, chips: readonly Chip[]): string {
+  const said = quoted(text, chips);
   const list = refsForAi(chips);
-  if (list === undefined) return text;
-  return text === "" ? list : `${text}\n\n${list}`;
+  if (list === undefined) return said;
+  return said === "" ? list : `${said}\n\n${list}`;
 }
 
 const WHO = {

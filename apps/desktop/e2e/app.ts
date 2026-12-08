@@ -4,7 +4,7 @@
 // fakes.ts stands in for the Mac's message box and the browser. Nothing
 // shows on the Mac: the app runs as a background app and its windows stay
 // hidden.
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { access, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -73,11 +73,11 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * What fakes.ts was asked (a message box, the browser or a notice), or how a download
+ * What fakes.ts was asked (a message box or the browser), or how a download
  * a test watches ended.
  */
 interface Told {
-  kind: "dialog" | "browser" | "download" | "save" | "notice";
+  kind: "dialog" | "browser" | "download";
   value: unknown;
 }
 
@@ -99,7 +99,6 @@ export class Desktop {
   home: string;
   #remembered = false;
   readonly #apps: App[] = [];
-  readonly #terminals: ChildProcess[] = [];
   /** Every `rufi start` a test saw, killed at the end if a bug left it. */
   readonly cores = new Set<number>();
 
@@ -128,8 +127,7 @@ export class Desktop {
     const told: Told[] = [];
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
-      const said =
-        /^rufi-test (dialog|browser|download|save|notice) (.*)$/.exec(line);
+      const said = /^rufi-test (dialog|browser|download) (.*)$/.exec(line);
       if (said) {
         told.push({
           kind: said[1] as Told["kind"],
@@ -146,22 +144,6 @@ export class Desktop {
     const app = { electron, process: child, told, exited };
     this.#apps.push(app);
     return app;
-  }
-
-  /**
-   * Opens the app again while it runs; its exit code. It ends at once, too
-   * soon for Playwright to attach.
-   */
-  async again(): Promise<number | null> {
-    const again = spawn(
-      ELECTRON,
-      ["-r", FAKES, APP, `--rufi-node=${process.execPath}`],
-      {
-        env: await this.#env(),
-        stdio: "ignore",
-      },
-    );
-    return new Promise((resolve) => again.once("exit", resolve));
   }
 
   /**
@@ -191,19 +173,6 @@ export class Desktop {
     };
   }
 
-  /** `pnpm start` in a terminal, until the test ends; its first link. */
-  async terminal(): Promise<{ rufi: ChildProcess; link: string }> {
-    const rufi = spawn(process.execPath, [CLI, "start", "--no-open"], {
-      env: await this.#env(),
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    this.#terminals.push(rufi);
-    for await (const line of createInterface({ input: rufi.stdout })) {
-      if (line.includes("#launch=")) return { rufi, link: line.trim() };
-    }
-    throw new Error("pnpm start ended without a link.");
-  }
-
   /** Whether Rufi's core.json is there: it is while a Rufi runs. */
   async running(): Promise<boolean> {
     return access(join(this.home, "core.json")).then(
@@ -226,13 +195,6 @@ export class Desktop {
         }),
       ),
     );
-    for (const rufi of this.#terminals) {
-      if (rufi.exitCode === null && rufi.signalCode === null) {
-        const exited = new Promise((resolve) => rufi.once("exit", resolve));
-        rufi.kill("SIGINT");
-        await exited;
-      }
-    }
     // Chromium's helpers (GPU, network, the page) can still write the app's
     // profile, in this folder, for a moment after the app is gone; each
     // names the profile in its command line. They are ended, and the folder
@@ -259,7 +221,7 @@ export class Desktop {
  * The processes whose command line names a path in `folder`; not one in a
  * folder whose name only starts the same.
  */
-export async function naming(folder: string): Promise<number[]> {
+async function naming(folder: string): Promise<number[]> {
   const pattern = `${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`;
   const { stdout } = await promisify(execFile)("pgrep", ["-f", pattern]).catch(
     (error: unknown) => {
@@ -316,7 +278,7 @@ export function alive(pid: number): boolean {
 }
 
 /** Waits until process `pid` has ended. */
-export async function ended(pid: number): Promise<void> {
+async function ended(pid: number): Promise<void> {
   const deadline = Date.now() + 20_000;
   while (alive(pid)) {
     if (Date.now() > deadline) {

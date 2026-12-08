@@ -16,7 +16,7 @@ const run = promisify(execFile);
 const CONVERT_MS = 30_000;
 
 /** The dog on the Mac's icon grid, made by the brand package. */
-export const ICON = fileURLToPath(
+const ICON = fileURLToPath(
   import.meta.resolve("@rufi/brand/mark/assets/png/mac-icon-512.png"),
 );
 

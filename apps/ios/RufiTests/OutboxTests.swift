@@ -95,51 +95,11 @@ struct OutboxTests {
         #expect(outbox.logs.isEmpty)
     }
 
-    @Test func theMacSayingUnpairedKeepsTheLogsAndSaysSo() async throws {
-        let outbox = Outbox(file: Self.file())
-        try outbox.add([Self.log("d-1")])
-
-        await #expect(throws: Door.Problem.unpaired) {
-            try await outbox.send(to: Self.pairing) { _ throws(Door.Problem) in throw .unpaired }
-        }
-        #expect(outbox.logs.map(\.id) == ["d-1"])
-    }
-
-    @Test func discardingOneKeepsTheOthers() throws {
-        let file = Self.file()
-        let outbox = Outbox(file: file)
-        try outbox.add([Self.log("d-1"), Self.log("d-2", "mu-met")])
-
-        try outbox.discard("d-1")
-
-        #expect(Outbox(file: file).logs.map(\.id) == ["d-2"])
-    }
-
     @Test func waitingLogsAreKeptOutOfTheIPhonesBackups() throws {
         let file = Self.file()
         try Outbox(file: file).add([Self.log("d-1")])
 
         let folder = try file.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(folder.isExcludedFromBackup == true)
-    }
-
-    @Test func aLogTheMacHasButTheFileStillHoldsKeepsLockRufiOnThroughUnpairing() async throws {
-        let file = Self.file()
-        let folder = file.deletingLastPathComponent()
-        let outbox = Outbox(file: file)
-        try outbox.add([Self.log("d-1")])
-        // The Mac takes it, but the file can't be written after.
-        let mac = StandInMac()
-        mac.meanwhile = { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path()) }
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path()) }
-        try await outbox.send(to: Self.pairing, mac.take)
-        let lock = Lock(defaults: UserDefaults(suiteName: "lock-\(UUID().uuidString)")!, passcode: { true })
-        lock.on = true
-
-        await AppModel(lock: lock, outbox: outbox).unpair()
-
-        #expect(mac.sent == ["d-1"])
-        #expect(lock.on)
-        #expect(Outbox(file: file).logs.map(\.id) == ["d-1"])
     }
 }

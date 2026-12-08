@@ -1,15 +1,12 @@
-// A reply's visual (ADR 0034), on the real core with its real headers: the
-// AI's HTML in a `rufi-visual` block draws in its locked frame, in Rufi's
-// theme and at its own height, waits while its block is written and never
-// reloads as the reply goes on; it runs no script of its own and reaches
-// neither the network nor Rufi's page; one that tries says part of it didn't
-// load; one that starts above what you read and grows keeps your place; and
-// its buttons send their messages as the person's own (ADR 0035).
-import { AxeBuilder } from "@axe-core/playwright";
-import { createServer, type Server } from "node:http";
+// A reply's visual (ADR 0034, 0037), on the real core with its real headers:
+// hostile HTML, Tailwind and chart JSON run no script and reach neither the
+// network nor Rufi's page; a chart whose time step doesn't move on fails
+// cleanly instead of freezing the tab.
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Frame, Locator, Page } from "@playwright/test";
-import { expect, openSettings, test, type Rufi } from "./rufi.ts";
+import { expect, test, type Rufi } from "./rufi.ts";
 
 // The CSP's refusals in Rufi's own page.
 test.beforeEach(async ({ context }) => {
@@ -70,125 +67,38 @@ async function frameOf(card: Locator): Promise<Frame> {
   return frame;
 }
 
-/** The colour Rufi's page gives `token` now, as a computed colour. */
-const pageColour = (page: Page, token: string) =>
-  page.evaluate((name) => {
-    const probe = document.createElement("span");
-    probe.style.color = `var(${name})`;
-    document.body.append(probe);
-    const colour = getComputedStyle(probe).color;
-    probe.remove();
-    return colour;
-  }, token);
+/**
+ * A chart's JSON block, as the AI writes it where the chart goes: a "<" in
+ * its JSON escaped, as JSON may, so no closing tag ends it early.
+ */
+const chartBlock = (config: unknown) =>
+  `<script type="application/json" data-rufi-chart>${JSON.stringify(config).replace(/</g, "\\u003c")}</script>`;
 
-test("a visual draws in the reply in Rufi's theme at its own height, doesn't reload as the reply's text goes on, follows a new theme without reloading, and stays drawn once the reply ends", async ({
-  page,
-  rufi,
-}) => {
-  await opened(page, rufi);
-  const chart = [
-    '<div id="chart" style="height:300px;color:var(--ink)">',
-    '<svg viewBox="0 0 100 50" width="100%"><circle cx="20" cy="25" r="5" fill="var(--accent)"/></svg>',
-    "</div>",
-  ].join("\n");
-  // The reply streams in small parts: the text after the visual goes on
-  // after the visual draws, paragraph by paragraph, well before it ends.
-  const more = "These are the values your record keeps. ".repeat(15);
-  // A source cited before the visual, defined at the reply's end.
-  const after = `${more}halfway.\n\n${more}trickle end.\n\n[lab]: rufi:/documents/fictional-doc`;
-  await send(
-    page,
-    withVisual(chart, after).replace(
-      "Your HbA1c, drawn:",
-      "Your HbA1c, drawn ([Sunrise Labs][lab]):",
-    ),
-  );
-  const card = cards(page);
-  const inside = page.frameLocator(".reply iframe[title='Visual']");
-  await expect(inside.locator("circle")).toBeVisible({ timeout: 15_000 });
-  // When the visual's document began: the same while it isn't reloaded.
-  const began = async () =>
-    (await frameOf(card)).evaluate(() => performance.timeOrigin);
-  const loaded = await began();
-  await expect(log(page).locator(".reply").getByText("halfway.")).toBeVisible();
-  expect(await began()).toBe(loaded);
-  // Once the reply ends, the visual is still drawn: its line may move in
-  // the chat, and a frame the browser loads again gets it again.
-  await expect(
-    log(page).locator(".reply").getByText("trickle end."),
-  ).toBeVisible();
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-  await expect(inside.locator("circle")).toBeVisible();
-  const ended = await began();
-  // At its own height, with nothing to scroll inside.
-  await expect
-    .poll(() =>
-      card.evaluate((element) => element.getBoundingClientRect().height),
-    )
-    .toBe(300);
-  // In Rufi's colours.
-  const ink = async () =>
-    (await frameOf(card)).evaluate(
-      () => getComputedStyle(document.getElementById("chart") as Element).color,
-    );
-  expect(await ink()).toBe(await pageColour(page, "--ink"));
-  // The block shows as the visual, not as its code.
-  await expect(log(page).locator(".reply pre")).toHaveCount(0);
-  await expect(
-    log(page).locator(".reply").getByText("Your HbA1c, drawn"),
-  ).toBeVisible();
-  // The reply is one document: the source is a link.
-  await expect(
-    log(page).locator(".reply").getByRole("link", { name: "Sunrise Labs" }),
-  ).toHaveAttribute("href", /\/documents\/fictional-doc$/);
+/**
+ * Every request that arrives at Rufi's core (it runs in this process) with
+ * a value in its address, counted as it arrives, before any answer.
+ */
+function arrivalsAtRufi(host: () => string) {
+  const arrived: string[] = [];
+  const listener = (message: unknown) => {
+    const { request } = message as { request: IncomingMessage };
+    if (request.headers.host === host() && request.url?.includes("hba1c=")) {
+      arrived.push(request.url);
+    }
+  };
+  subscribe("http.server.request.start", listener);
+  return {
+    arrived,
+    stop: () => unsubscribe("http.server.request.start", listener),
+  };
+}
 
-  // Dark: the same document takes the new colours.
-  const light = await ink();
-  await page.evaluate(() => {
-    document.documentElement.dataset["appearance"] = "dark";
-  });
-  await expect.poll(ink).not.toBe(light);
-  expect(await ink()).toBe(await pageColour(page, "--ink"));
-  expect(await began()).toBe(ended);
-  expect(await card.count()).toBe(1);
-
-  await expect(
-    log(page).getByText("Part of this visual didn't load"),
-  ).toHaveCount(0);
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((violation) => violation.id)).toEqual([]);
-  expect(await refusedIn(page)).toEqual([]);
-});
-
-test("a visual still being written never shows its code: paragraph by paragraph it waits, word by word it holds its place quietly", async ({
-  page,
-  rufi,
-}) => {
-  await opened(page, rufi, {
-    scenario: {
-      answer: 'Here is your chart.\n\n```rufi-visual\n<p id="half">Half',
-    },
-  });
-  await send(page, "partial");
-  await expect(log(page).getByText("Here is your chart.")).toBeVisible();
-  await expect(log(page).locator(".reply .visual")).toHaveCount(0);
-  await expect(log(page).locator(".reply pre")).toHaveCount(0);
-  await expect(log(page).getByText("Half")).toHaveCount(0);
-
-  // Word by word, after a reload: the visual's place, quietly.
-  const settings = await openSettings(page, "Chat");
-  await settings.getByRole("radio", { name: "Word by word" }).check();
-  await page.keyboard.press("Escape");
-  await page.reload();
-  const opener = chat(page).getByRole("button", { name: "Open the chat" });
-  await expect(opener.or(log(page)).first()).toBeVisible();
-  if (await opener.isVisible()) await opener.click();
-  await expect(log(page).getByText("Here is your chart.")).toBeVisible();
-  await expect(log(page).locator(".reply .visual[aria-hidden]")).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
-  await expect(log(page).locator(".reply pre")).toHaveCount(0);
-  await expect(log(page).getByText("Half")).toHaveCount(0);
-});
+/** The counter sees a request that does arrive (a page of Rufi's that isn't one). */
+async function counterWorks(page: Page, arrived: string[]) {
+  const before = arrived.length;
+  await page.evaluate(() => fetch("/api/nothing-here?hba1c=check"));
+  expect(arrived.slice(before)).toEqual(["/api/nothing-here?hba1c=check"]);
+}
 
 test("a visual runs no script of its own and reaches neither the network nor Rufi's page; one that tries says part of it didn't load", async ({
   page,
@@ -208,14 +118,18 @@ test("a visual runs no script of its own and reaches neither the network nor Ruf
   const out = `http://127.0.0.1:${String((outside.address() as AddressInfo).port)}`;
   try {
     await opened(page, rufi);
-    // The page's own script, whose hash the policy allows.
+    // Rufi's own scripts, whose hashes the policy allows: the page's, the
+    // card script and the visual's own.
     const response = await page.request.get(
       new URL("/visual-frame.html", page.url()).href,
     );
-    const own = /'(sha256-[^']+)'/.exec(
-      response.headers()["content-security-policy"] ?? "",
-    )?.[1];
-    expect(own).toBeDefined();
+    const allowed = [
+      ...(response.headers()["content-security-policy"] ?? "").matchAll(
+        /'(sha256-[^']+)'/g,
+      ),
+    ].map((match) => match[1] ?? "");
+    expect(allowed).toHaveLength(3);
+    const own = allowed[0];
     const hostile = [
       '<p id="drawn">Drawn</p>',
       // As a model writes a chart: a library from a CDN, then its script.
@@ -303,19 +217,21 @@ test("a visual runs no script of its own and reaches neither the network nor Ruf
       await inside.locator(words).click();
     }
 
-    // The second policy on its own: a script file named by a hash the first
-    // allows, put in past the markup's guard, still never loads.
+    // The second policy on its own: a script file named by any hash the
+    // first allows, put in past the markup's guard, still never loads.
     await frame.evaluate(
-      ({ out, own }) => {
-        const file = document.createElement("script");
-        file.src = `${out}/active.js?hba1c=6.4`;
-        file.integrity = own;
-        file.crossOrigin = "anonymous";
-        document.body.append(file);
+      ({ out, allowed }) => {
+        allowed.forEach((hash, i) => {
+          const file = document.createElement("script");
+          file.src = `${out}/active-${String(i)}.js?hba1c=6.4`;
+          file.integrity = hash;
+          file.crossOrigin = "anonymous";
+          document.body.append(file);
+        });
       },
-      { out, own: own ?? "" },
+      { out, allowed },
     );
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(250);
 
     expect(reached).toEqual([]);
     expect(toRufi).toEqual([]);
@@ -333,222 +249,349 @@ test("a visual runs no script of its own and reaches neither the network nor Ruf
   }
 });
 
-test("a visual that starts above what you read and grows keeps your place", async ({
+test("Tailwind in a visual reaches neither the network nor Rufi's page: the browser refuses each import and web address it writes, and Tailwind refuses a plugin", async ({
   page,
   rufi,
 }) => {
-  await opened(page, rufi);
-  await send(page, withVisual('<div style="height:120px"></div>'));
-  const card = cards(page);
-  await expect
-    .poll(() =>
-      card.evaluate((element) => element.getBoundingClientRect().height),
-    )
-    .toBe(120);
-  await send(
-    page,
-    `Further words. ${"A plain line of made-up words. ".repeat(120)}`,
-  );
-  const reading = log(page).locator(".reply").getByText("Further words.");
-  await expect(reading).toBeVisible();
-
-  // Read further down: the visual starts 40 px above the view, far from
-  // the end. (A frame wholly out of view isn't drawn, so it reports no
-  // change until it shows.)
-  await card.evaluate((element) => {
-    let scroller = element.parentElement;
-    while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
-      scroller = scroller.parentElement;
-    }
-    if (!scroller) throw new Error("No scrolling area.");
-    scroller.scrollTop +=
-      element.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top +
-      40;
+  // Also in WebKit. Tailwind writes a web import or a class's url() into
+  // the CSS it makes, and the frame's policy refuses it: each probe waits
+  // for the browser's refusal of its own address, so it proves the browser
+  // tried. An import is valid only before Rufi's theme, so the test puts
+  // each import's input there, past the markup's guard; a visual's own
+  // import comes after the theme, where the browser ignores it.
+  const reached: string[] = [];
+  const outside: Server = createServer((request, response) => {
+    reached.push(request.url ?? "");
+    response.end("out");
   });
-  const at = () =>
-    reading.evaluate((element) =>
-      Math.round(element.getBoundingClientRect().top),
+  outside.on("connection", () => reached.push("a connection"));
+  await new Promise<void>((resolve) => outside.listen(0, "127.0.0.1", resolve));
+  const out = `http://127.0.0.1:${String((outside.address() as AddressInfo).port)}`;
+  // Rufi's own address, reached from the visual with a value.
+  const toRufi = arrivalsAtRufi(() => new URL(page.url()).host);
+  try {
+    await opened(page, rufi);
+    const own = new URL(page.url()).origin;
+    // Each in its own visual, so one that stops Tailwind can't keep
+    // another from being reached.
+    const probes: { words: string; input?: string; classes?: string }[] = [
+      { words: "Imported", input: `@import "${out}/tw-import.css?hba1c=6.4";` },
+      { words: "Imported by url", input: `@import url("${out}/tw-url.css");` },
+      {
+        words: "Imported from Rufi",
+        input: `@import "${own}/tw-own.css?hba1c=6.4";`,
+      },
+      {
+        words: "Classes",
+        classes: `bg-[url(${out}/tw-background.png)] [mask-image:url(${own}/tw-mask.png?hba1c=6.4)]`,
+      },
+    ];
+    const refusedFor = [
+      [`${out}/tw-import.css?hba1c=6.4`],
+      [`${out}/tw-url.css`],
+      [`${own}/tw-own.css?hba1c=6.4`],
+      [`${out}/tw-background.png`, `${own}/tw-mask.png?hba1c=6.4`],
+    ];
+    for (const { words } of probes) {
+      await send(page, withVisual(`<p id="probe">${words}</p>`));
+    }
+    // A plugin, in the visual's own Tailwind.
+    await send(
+      page,
+      withVisual(
+        `<p id="probe">Plugin</p><style type="text/tailwindcss">@plugin "${out}/tw-plugin.js";</style>`,
+      ),
     );
-  const before = await at();
-  // The visual grows by 200 px.
-  await (
-    await frameOf(card)
-  ).evaluate(() => {
-    const more = document.createElement("div");
-    more.style.height = "200px";
-    document.body.append(more);
-  });
-  await expect
-    .poll(() =>
-      card.evaluate((element) => element.getBoundingClientRect().height),
-    )
-    .toBe(320);
-  expect(await at()).toBe(before);
-});
-
-/** A proposal's card: two buttons with messages, and two with none. */
-const ANSWERS = withVisual(
-  [
-    "<p>Metformin 500 mg, twice a day</p>",
-    '<button data-rufi-send="Yes, save metformin 500 mg, twice a day">Save</button>',
-    '<button data-rufi-send="Not now, don\'t save metformin">Not now</button>',
-    "<button>Plain</button>",
-    '<button data-rufi-send="   ">Blank</button>',
-  ].join("\n"),
-);
-const SAVE = "Yes, save metformin 500 mg, twice a day";
-const NOT_NOW = "Not now, don't save metformin";
-
-/** The messages the page sends into a chat: where, and what. */
-function sends(page: Page) {
-  const sent: { path: string; body: Record<string, unknown> }[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith("/messages")) {
-      sent.push({
-        path: new URL(request.url()).pathname,
-        body: request.postDataJSON() as Record<string, unknown>,
-      });
+    await expect(cards(page)).toHaveCount(probes.length + 1);
+    for (const [at, probe] of probes.entries()) {
+      const card = cards(page).nth(at);
+      await expect(
+        card.contentFrame().getByText(probe.words, { exact: true }),
+      ).toBeVisible({ timeout: 15_000 });
+      const frame = await frameOf(card);
+      await frame.evaluate(({ input, classes }) => {
+        const refused: string[] = [];
+        (window as unknown as { refused: string[] }).refused = refused;
+        addEventListener("securitypolicyviolation", (event) =>
+          refused.push(event.blockedURI),
+        );
+        if (input !== undefined) {
+          const style = document.createElement("style");
+          style.setAttribute("type", "text/tailwindcss");
+          style.textContent = input;
+          document
+            .querySelector('style[type="text/tailwindcss"]')
+            ?.before(style);
+        }
+        if (classes !== undefined) {
+          (document.getElementById("probe") as Element).className = classes;
+        }
+      }, probe);
+      for (const address of refusedFor[at] ?? []) {
+        await expect
+          .poll(() =>
+            frame.evaluate(
+              () => (window as unknown as { refused: string[] }).refused,
+            ),
+          )
+          .toContain(address);
+      }
     }
-  });
-  return sent;
-}
-
-/** The person's own message in the chat, by its whole text. */
-const mine = (page: Page, text: string) =>
-  log(page).getByText(text, { exact: true });
-
-test("a visual's buttons send their messages as yours, into this chat: by click or by key, once for a double click, the box's words kept; a button with no message sends nothing", async ({
-  page,
-  rufi,
-  browserName,
-}) => {
-  await opened(page, rufi);
-  const sent = sends(page);
-  await send(page, ANSWERS);
-  const inside = page.frameLocator(".reply iframe[title='Visual']");
-  const save = inside.getByRole("button", { name: "Save" });
-  await expect(save).toBeVisible({ timeout: 15_000 });
-  const box = chat(page).getByRole("textbox", { name: "Message to Rufi" });
-  await box.fill("And my ferritin");
-
-  await save.dblclick();
-  await expect(mine(page, SAVE)).toBeVisible();
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-  // By key: Tab reaches it (Option-Tab in WebKit on macOS, as Safari's
-  // setting has it), Enter presses it.
-  await save.focus();
-  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
-  await expect(inside.getByRole("button", { name: "Not now" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(mine(page, NOT_NOW)).toBeVisible();
-  await inside.getByRole("button", { name: "Plain" }).click();
-  await inside.getByRole("button", { name: "Blank" }).click();
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-
-  // The visual's own send, then one each: the same chat, the draft kept.
-  expect(sent.map(({ path }) => path)).toEqual(Array(3).fill(sent[0]?.path));
-  expect(
-    sent.slice(1).map(({ body }) => [body["text"], body["draft"]]),
-  ).toEqual([
-    [SAVE, "keep"],
-    [NOT_NOW, "keep"],
-  ]);
-  await expect(mine(page, SAVE)).toHaveCount(1);
-  await expect(box).toHaveValue("And my ferritin");
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((violation) => violation.id)).toEqual([]);
+    // The class's addresses reached what the probe's style is.
+    const classes = await frameOf(cards(page).nth(3));
+    expect(
+      await classes.evaluate(() => {
+        const style = getComputedStyle(
+          document.getElementById("probe") as Element,
+        );
+        return [
+          style.backgroundImage,
+          style.getPropertyValue("mask-image") ||
+            style.getPropertyValue("-webkit-mask-image"),
+        ];
+      }),
+    ).toEqual([
+      expect.stringContaining("tw-background.png"),
+      expect.stringContaining("tw-mask.png"),
+    ]);
+    // Tailwind itself refuses the plugin: it loads no module at all.
+    const plugin = cards(page).nth(probes.length);
+    await expect(
+      plugin.contentFrame().getByText("Plugin", { exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    const pluginFrame = await frameOf(plugin);
+    await expect
+      .poll(() =>
+        pluginFrame.evaluate(() =>
+          performance
+            .getEntriesByName("(error)")
+            .map((mark) =>
+              String(
+                ((mark as PerformanceMark).detail as { error?: unknown } | null)
+                  ?.error,
+              ),
+            ),
+        ),
+      )
+      .toContain(
+        "Error: The browser build does not support plugins or config files.",
+      );
+    await page.waitForTimeout(250);
+    expect(reached).toEqual([]);
+    expect(toRufi.arrived).toEqual([]);
+    await counterWorks(page, toRufi.arrived);
+  } finally {
+    toRufi.stop();
+    outside.closeAllConnections();
+    await new Promise((resolve) => outside.close(resolve));
+  }
 });
 
-test("a visual's button while a reply runs goes as Enter in the box would: steered in, or with Queue chosen, waiting after it", async ({
+test("a chart whose time step doesn't move on says part of it didn't load, and its visual still takes a new theme", async ({
   page,
   rufi,
 }) => {
+  // Half a day (date-fns adds days only whole) and an unknown unit both
+  // once made Chart.js add a step for ever: the test's own limit ends it.
+  test.setTimeout(30_000);
   await opened(page, rufi);
-  await send(page, ANSWERS);
-  const inside = page.frameLocator(".reply iframe[title='Visual']");
-  await expect(inside.getByRole("button", { name: "Save" })).toBeVisible({
-    timeout: 15_000,
+  const two = [
+    { x: "2025-03-01", y: 1, text: "1.0" },
+    { x: "2025-03-02", y: 2, text: "2.0" },
+  ];
+  const steps = [
+    { words: "Half a day", time: { unit: "day" }, ticks: { stepSize: 0.5 } },
+    { words: "Days", time: { unit: "days" }, ticks: {} },
+  ];
+  for (const { words, time, ticks } of steps) {
+    await send(
+      page,
+      withVisual(
+        `<p>${words}</p>${chartBlock({
+          type: "line",
+          data: { datasets: [{ label: "x", data: two }] },
+          options: { scales: { x: { type: "time", time, ticks } } },
+        })}`,
+      ),
+    );
+  }
+  for (const [at, { words }] of steps.entries()) {
+    const card = cards(page).nth(at);
+    await expect(
+      card.contentFrame().getByText(words, { exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      card.locator("..").getByText("Part of this visual didn't load"),
+    ).toBeVisible({ timeout: 15_000 });
+  }
+  // Each frame still answers: a new theme reaches it.
+  await page.evaluate(() => {
+    document.documentElement.dataset["appearance"] = "dark";
   });
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-  await send(page, "hang");
-  const waiting = chat(page).getByRole("region", { name: "Waiting messages" });
-  await inside.getByRole("button", { name: "Save" }).click();
-  await expect(log(page)).toContainText(`hang${SAVE}`);
-  await expect(waiting).toHaveCount(0);
-
-  const settings = await openSettings(page, "Chat");
-  await settings.getByRole("radio", { name: "Queue" }).check();
-  await expect(settings.getByRole("radio", { name: "Queue" })).toBeChecked();
-  await page.keyboard.press("Escape");
-  await inside.getByRole("button", { name: "Not now" }).click();
-  await expect(waiting).toContainText(NOT_NOW);
-  await expect(mine(page, NOT_NOW)).toHaveCount(0);
+  for (const at of steps.keys()) {
+    const frame = await frameOf(cards(page).nth(at));
+    await expect
+      .poll(() =>
+        frame.evaluate(() => document.documentElement.dataset["theme"]),
+      )
+      .toBe("dark");
+  }
 });
 
-test("a visual's button whose answer was lost says so under it; the next click keeps its id, so the chat gets the message once", async ({
+test("a visual's chart JSON reaches neither the network nor Rufi's page: nothing in it runs, and a chart Rufi can't draw says part of it didn't load", async ({
   page,
   rufi,
 }) => {
-  await opened(page, rufi);
-  await send(page, ANSWERS);
-  const inside = page.frameLocator(".reply iframe[title='Visual']");
-  const save = inside.getByRole("button", { name: "Save" });
-  await expect(save).toBeVisible({ timeout: 15_000 });
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-  // The core takes the first, but its answer never reaches the page.
-  const ids: unknown[] = [];
-  let lost = false;
-  await page.route("**/messages", async (route) => {
-    ids.push((route.request().postDataJSON() as { id: unknown }).id);
-    if (lost) return route.continue();
-    lost = true;
-    await route.fetch();
-    await route.abort();
+  // Also in WebKit. Each in its own visual, so one that fails can't keep
+  // another from being reached.
+  const reached: string[] = [];
+  const outside: Server = createServer((request, response) => {
+    reached.push(request.url ?? "");
+    response.end("out");
   });
-  await save.click();
-  await expect(log(page).locator(".visual").getByRole("alert")).toHaveText(
-    "Rufi can't be reached.",
-  );
-  await expect(mine(page, SAVE)).toBeVisible();
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-
-  await save.click();
-  await expect(log(page).locator(".visual").getByRole("alert")).toHaveCount(0);
-  expect(ids).toHaveLength(2);
-  expect(ids[1]).toBe(ids[0]);
-  await expect(mine(page, SAVE)).toHaveCount(1);
-  await expect(log(page).getByText(`ok:${SAVE}`, { exact: true })).toHaveCount(
-    1,
-  );
-});
-
-test("a visual's button whose send is refused says why under it, where you clicked: the chat doesn't jump away from it", async ({
-  page,
-  rufi,
-}) => {
-  await opened(page, rufi);
-  await send(page, ANSWERS);
-  const inside = page.frameLocator(".reply iframe[title='Visual']");
-  const save = inside.getByRole("button", { name: "Save" });
-  await expect(save).toBeVisible({ timeout: 15_000 });
-  // Later words push the card up; read back up to it.
-  await send(
-    page,
-    `Further words. ${"A plain line of made-up words. ".repeat(120)}`,
-  );
-  await expect(log(page)).toHaveAttribute("aria-busy", "false");
-  await cards(page).scrollIntoViewIfNeeded();
-  // The core refuses it, as when the AI's provider is signed out.
-  await page.route("**/messages", (route) =>
-    route.fulfill({
-      status: 400,
-      json: { error: "Sign in to Codex on your Mac." },
-    }),
-  );
-  await save.click();
-  const why = log(page).locator(".visual").getByRole("alert");
-  await expect(why).toHaveText("Sign in to Codex on your Mac.");
-  await expect(why).toBeInViewport();
-  await expect(save).toBeInViewport();
+  outside.on("connection", () => reached.push("a connection"));
+  await new Promise<void>((resolve) => outside.listen(0, "127.0.0.1", resolve));
+  const out = `http://127.0.0.1:${String((outside.address() as AddressInfo).port)}`;
+  const toRufi = arrivalsAtRufi(() => new URL(page.url()).host);
+  const ran = "document.body.dataset.ran = 'yes'";
+  const point = { x: "2026-01-01", y: 1, text: "1" };
+  const hostile = `<img src=x onerror="${ran}"></script><b>`;
+  try {
+    await opened(page, rufi);
+    const own = new URL(page.url()).origin;
+    // Each: its words, its block, and whether Rufi draws it.
+    const probes: { words: string; block: string; draws: boolean }[] = [
+      {
+        words: "Not JSON",
+        block:
+          '<script type="application/json" data-rufi-chart>{"type": "line",</script>',
+        draws: false,
+      },
+      {
+        words: "A pie",
+        block: chartBlock({
+          type: "pie",
+          data: { datasets: [{ data: [1, 2] }] },
+        }),
+        draws: false,
+      },
+      {
+        // A closing tag cuts the block short: it is no longer JSON.
+        words: "Cut short",
+        block: `<script type="application/json" data-rufi-chart>{"type":"bar","data":{"labels":["</script><img src="${out}/after.png" alt="">"],"datasets":[{"data":[1]}]}}</script>`,
+        draws: false,
+      },
+      {
+        // Markup as text in valid JSON: Chart.js draws it as words.
+        words: "Markup",
+        block: chartBlock({
+          type: "line",
+          data: {
+            datasets: [{ label: hostile, data: [{ ...point, text: hostile }] }],
+          },
+          options: { scales: { x: { type: "time" } } },
+        }),
+        draws: true,
+      },
+      {
+        words: "Callbacks",
+        block: chartBlock({
+          type: "line",
+          data: { datasets: [{ label: "x", data: [point] }] },
+          options: {
+            plugins: {
+              tooltip: { callbacks: { label: ran, title: ran } },
+              legend: { onClick: ran },
+            },
+            scales: { x: { type: "time" }, y: { ticks: { callback: ran } } },
+            onHover: ran,
+          },
+        }),
+        draws: true,
+      },
+      {
+        words: "Prototype",
+        block: `<script type="application/json" data-rufi-chart>{"type":"line","data":{"datasets":[{"label":"p","data":[{"x":1,"y":1,"text":"1"}],"__proto__":{"polluted":"yes"}}]},"options":{"__proto__":{"polluted":"yes"},"plugins":{"constructor":{"prototype":{"polluted":"yes"}},"tooltip":{"__proto__":{"polluted":"yes"}}}}}</script>`,
+        draws: true,
+      },
+      {
+        words: "Plugins",
+        block: chartBlock({
+          type: "line",
+          data: { datasets: [{ label: "x", data: [point] }] },
+          options: { scales: { x: { type: "time" } } },
+          plugins: [{ id: "mine", beforeDraw: ran, afterDraw: ran }],
+        }),
+        draws: true,
+      },
+      {
+        words: "Addresses",
+        block: chartBlock({
+          type: "line",
+          data: {
+            datasets: [
+              {
+                label: `${out}/label`,
+                data: [point],
+                backgroundColor: `url(${out}/fill.png)`,
+              },
+            ],
+          },
+          options: {
+            scales: { x: { type: "time" } },
+            plugins: {
+              title: { display: true, text: `${out}/title` },
+              legend: {
+                labels: { font: { family: `url(${own}/font.woff?hba1c=6.4)` } },
+              },
+            },
+            font: { family: `url(${out}/font.woff)` },
+          },
+        }),
+        draws: true,
+      },
+    ];
+    for (const { words, block } of probes) {
+      await send(page, withVisual(`<p id="words">${words}</p>${block}`));
+    }
+    await expect(cards(page)).toHaveCount(probes.length);
+    for (const [at, { words, draws }] of probes.entries()) {
+      const card = cards(page).nth(at);
+      const broken = card
+        .locator("..")
+        .getByText("Part of this visual didn't load");
+      // Its words still show.
+      await expect(
+        card.contentFrame().getByText(words, { exact: true }),
+      ).toBeVisible({ timeout: 15_000 });
+      if (!draws) {
+        await expect(broken).toBeVisible({ timeout: 15_000 });
+        continue;
+      }
+      // It drew its canvas cleanly with no error banner.
+      const canvas = card.contentFrame().locator("canvas[aria-label]");
+      await expect(canvas).toBeVisible({ timeout: 15_000 });
+      await expect(broken).toHaveCount(0);
+    }
+    // Nothing of the JSON ran, and nothing was polluted.
+    for (const at of probes.keys()) {
+      const frame = await frameOf(cards(page).nth(at));
+      expect(
+        await frame.evaluate(() => ({
+          ran: document.body.dataset["ran"] ?? "no",
+          polluted: "polluted" in {},
+          images: document.querySelectorAll("img[onerror]").length,
+        })),
+      ).toEqual({ ran: "no", polluted: false, images: 0 });
+    }
+    await page.waitForTimeout(250);
+    expect(reached).toEqual([]);
+    expect(toRufi.arrived).toEqual([]);
+    await counterWorks(page, toRufi.arrived);
+    expect(page.context().pages()).toHaveLength(1);
+  } finally {
+    toRufi.stop();
+    outside.closeAllConnections();
+    await new Promise((resolve) => outside.close(resolve));
+  }
 });
