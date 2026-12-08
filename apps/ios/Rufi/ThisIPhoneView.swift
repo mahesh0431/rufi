@@ -91,10 +91,8 @@ struct ThisIPhoneView: View {
                         Button("Unpair This iPhone", role: .destructive) { unpairing = true }
                             .confirmationDialog("Unpair This iPhone?", isPresented: $unpairing, titleVisibility: .hidden) {
                                 Button("Unpair This iPhone", role: .destructive) {
-                                    Task {
-                                        await app.unpair()
-                                        dismiss()
-                                    }
+                                    app.unpair()
+                                    dismiss()
                                 }
                             } message: {
                                 Text("This iPhone can't open Rufi any more, and its reminders are removed. What it sent stays on your Mac.")

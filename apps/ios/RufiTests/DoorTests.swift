@@ -47,6 +47,10 @@ struct DoorTests {
             try await door("old.test").batch(Data("{}".utf8))
         }
     }
+
+    @Test func unpairUsesItsShortWait() async throws {
+        try await Door(origin: URL(string: "https://unpair.test")!, key: "a-key").unpair()
+    }
 }
 
 /// Answers each call as the door would refuse it; unpair succeeds with a body
@@ -67,6 +71,10 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
         case ("/api/pair", _): (410, #"{"error":"That code was used or is too old.","problem":"code_expired"}"#)
         case ("/api/me", _): (401, #"{"error":"This iPhone isn't paired.","problem":"unpaired"}"#)
         case ("/api/open", _): (403, #"{"error":"That page isn't Asha Fictional's."}"#)
+        case ("/api/unpair", "unpair.test"):
+            request.timeoutInterval == 5
+                ? (200, "{}")
+                : (400, #"{"error":"unexpected timeout: \#(request.timeoutInterval)"}"#)
         default: (200, "<html>not the door</html>")
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",

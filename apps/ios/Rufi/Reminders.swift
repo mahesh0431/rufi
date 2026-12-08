@@ -43,6 +43,8 @@ nonisolated struct Notice: Equatable, Sendable {
     let medicines: [String]
     /// How each is named in a log: "Amoxicillin 500 mg".
     var labels: [String] = []
+    /// The paired app that scheduled this notice, if known.
+    var app: String? = nil
 }
 
 extension Calendar {
@@ -158,6 +160,7 @@ final class Reminders {
     private let center: any NoticeCenter
     private let calendar: Calendar?
     private let now: () -> Date
+    private let app: String?
     private let plan: (String) async throws(Door.Problem) -> ReminderPlan
     private let unpaired: () -> Void
     /// The refresh in flight, joined by a stop.
@@ -171,11 +174,13 @@ final class Reminders {
     /// `plan` asks the Mac for the plan from a day; `unpaired` is told when
     /// the Mac says this iPhone is unpaired.
     init(center: any NoticeCenter = SystemCenter(), calendar: Calendar? = nil, now: @escaping () -> Date = { .now },
+         app: String? = nil,
          plan: @escaping (String) async throws(Door.Problem) -> ReminderPlan,
          unpaired: @escaping () -> Void) {
         self.center = center
         self.calendar = calendar
         self.now = now
+        self.app = app
         self.plan = plan
         self.unpaired = unpaired
     }
@@ -215,6 +220,7 @@ final class Reminders {
     /// ended, every Rufi notice goes, pending and delivered.
     func stop() async {
         stopped = true
+        running?.cancel()
         await running?.value
         center.removePending(await center.pendingIDs())
         center.removeDelivered(await center.deliveredNotices().map(\.id))
@@ -257,6 +263,7 @@ final class Reminders {
             return
         } catch {
             // The Mac out of reach: what is set keeps ringing.
+            guard !stopped else { return }
             await load()
             return
         }
@@ -270,8 +277,9 @@ final class Reminders {
         center.removePending(await center.pendingIDs().filter { !planned.contains($0) })
         var kept: Set<String> = []
         var last: Notice?
-        for notice in notices {
+        for var notice in notices {
             guard !stopped else { return }
+            notice.app = app
             // The first iOS refuses ends what is set: until is the one before.
             do { try await center.add(notice) } catch { break }
             kept.insert(notice.id)
@@ -328,7 +336,9 @@ struct SystemCenter: NoticeCenter {
         if notice.id != Notices.renewal { content.categoryIdentifier = "dose" }
         content.interruptionLevel = .timeSensitive
         content.sound = .default
-        content.userInfo = ["medicines": notice.medicines, "labels": notice.labels]
+        var userInfo: [AnyHashable: Any] = ["medicines": notice.medicines, "labels": notice.labels]
+        if let app = notice.app { userInfo["app"] = app }
+        content.userInfo = userInfo
         let trigger = UNCalendarNotificationTrigger(dateMatching: notice.at, repeats: false)
         try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: trigger))
     }
@@ -345,7 +355,8 @@ struct SystemCenter: NoticeCenter {
         await center.deliveredNotifications().map { delivered in
             Notice(id: delivered.request.identifier, title: "", body: "", at: DateComponents(),
                    medicines: delivered.request.content.userInfo["medicines"] as? [String] ?? [],
-                   labels: delivered.request.content.userInfo["labels"] as? [String] ?? [])
+                   labels: delivered.request.content.userInfo["labels"] as? [String] ?? [],
+                   app: delivered.request.content.userInfo["app"] as? String)
         }
     }
 

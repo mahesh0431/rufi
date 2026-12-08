@@ -50,6 +50,14 @@ final class AppModel {
             health = newHealth(pairing, key)
             // Paired, but the lock's offer wasn't answered: it comes again.
             stage = UserDefaults.standard.bool(forKey: "setup.done") ? .open(shell(pairing, key)) : .paired(pairing)
+        } else {
+            // Unpaired (or force-quit mid-unpair): clear any leftover notices
+            // before a new pairing schedules its own.
+            stopping = Task {
+                let center = UNUserNotificationCenter.current()
+                center.removeAllPendingNotificationRequests()
+                center.removeAllDeliveredNotifications()
+            }
         }
     }
 
@@ -72,7 +80,7 @@ final class AppModel {
         } catch .codeExpired {
             return "This code has expired. Make a new one in Rufi on your Mac."
         } catch .unreachable {
-            return "Can't reach your Mac. Check Rufi is open there and Tailscale is on, on both."
+            return "Can't reach Rufi"
         } catch let .refused(words) {
             return words
         } catch {
@@ -106,6 +114,7 @@ final class AppModel {
     func log(_ state: UnsentLog.State, notice: UNNotification) async {
         guard let pairing = Pairing.saved(), let reminders else { return }
         let info = notice.request.content.userInfo
+        if let owner = info["app"] as? String, !owner.isEmpty, owner != pairing.app { return }
         let ids = info["medicines"] as? [String] ?? []
         let labels = info["labels"] as? [String] ?? []
         let medicines = ids.enumerated().map { index, id in
@@ -130,7 +139,7 @@ final class AppModel {
             try await outbox.send(to: pairing, door.log)
         } catch {
             // Only `unpaired` comes here: the logs stay, behind the lock.
-            wasUnpaired()
+            wasUnpaired(for: pairing.app)
         }
     }
 
@@ -139,16 +148,37 @@ final class AppModel {
         if case let .open(shell) = stage { Task { await shell.show(.medicines) } }
     }
 
-    /// Unpairs here, on the Mac too when it answers; its reminders go. A
-    /// sync settles first, so none of its batches meets the unpaired key.
-    func unpair() async {
-        await health?.end()
-        if let pairing = Pairing.saved(), let key = Keychain.key() {
-            try? await Door(origin: pairing.origin, key: key).unpair()
-        }
-        await reminders?.stop()
+    /// Unpairs here at once; any sync settles first, then the Mac is told in
+    /// the background so no batch meets the unpaired key, while reminders go
+    /// and cached pages clear.
+    func unpair() {
+        let oldPairing = Pairing.saved()
+        let oldKey = Keychain.key()
+        let oldReminders = reminders
+        let oldHealth = health
+        let before = stopping
         forget()
         stage = .pairing
+        let healthDone = Task {
+            await before?.value
+            await oldHealth?.end()
+        }
+        stopping = Task {
+            await healthDone.value
+            await oldReminders?.stop()
+            await Screens.forget()
+        }
+        if let oldPairing, let oldKey {
+            let revoke = Task {
+                await healthDone.value
+                try? await Door(origin: oldPairing.origin, key: oldKey).unpair()
+            }
+            let hold = BackgroundHold(name: "rufi-unpair") { revoke.cancel() }
+            Task {
+                defer { hold.end() }
+                await revoke.value
+            }
+        }
     }
 
     func pairAgain() {
@@ -160,39 +190,40 @@ final class AppModel {
               seen: { [weak self] in self?.seen ?? false }) { [weak self] in
             Task { await self?.refresh() }
         } unpaired: { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
     private func newReminders(_ pairing: Pairing, _ key: String) -> Reminders {
         let door = Door(origin: pairing.origin, key: key)
         let person = pairing.person.id
-        return Reminders { (from: String) async throws(Door.Problem) -> ReminderPlan in
+        return Reminders(app: pairing.app) { (from: String) async throws(Door.Problem) -> ReminderPlan in
             try await door.plan(for: person, from: from)
         } unpaired: { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
     private func newHealth(_ pairing: Pairing, _ key: String) -> HealthSync {
         HealthSync(reader: HealthReader(), door: Door(origin: pairing.origin, key: key),
                    memory: HealthMemory(defaults: .standard, app: pairing.app)) { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
     /// The Mac unpaired this iPhone: its key and pairing go; its reminders
-    /// are removed, then its sync settles and its bookmarks go. A new
-    /// pairing waits for both.
-    private func wasUnpaired() {
-        let reminders = reminders
-        let health = health
-        // Told twice (the reminders and a sync both heard it): after the first.
+    /// are removed, its sync settles and its cached pages clear. A new
+    /// pairing waits for them.
+    private func wasUnpaired(for app: String) {
+        guard Pairing.saved()?.app == app else { return }
+        let oldReminders = reminders
+        let oldHealth = health
         let before = stopping
         stopping = Task {
             await before?.value
-            await reminders?.stop()
-            await health?.end()
+            await oldReminders?.stop()
+            await oldHealth?.end()
+            await Screens.forget()
         }
         forget()
         stage = .unpaired
@@ -209,6 +240,23 @@ final class AppModel {
         pending.clear()
         reminders = nil
         health = nil
-        Task { await Screens.forget() }
+    }
+}
+
+/// Holds a bounded UIKit background task until ended or iOS reclaims it.
+private final class BackgroundHold {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String, onExpire: @escaping () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            onExpire()
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
