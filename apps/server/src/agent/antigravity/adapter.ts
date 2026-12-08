@@ -128,6 +128,7 @@ export function antigravityAdapter(
           return [];
         }
         const windows = await antigravityUsage(binary, options.env);
+        if (windows === undefined) return [];
         cachedUsage = { at: Date.now(), windows };
         return windows;
       })().finally(() => {
@@ -204,6 +205,8 @@ interface PromptEntry {
 interface ActiveTurn {
   ref: string;
   stopping: boolean;
+  /** True while tearing down a process after a fatal prompt error (distinct from user Stop). */
+  terminating: boolean;
   settled: boolean;
   /** True once a mid-turn steer has been sent in this turn. */
   steered: boolean;
@@ -227,6 +230,13 @@ interface ActiveTurn {
   thinkingItem?: string;
   thinkingText: string;
   thinkingCount: number;
+  /** Accumulated usage across prompt responses in this turn. */
+  usageTotals?: {
+    input: number;
+    cached: number;
+    output: number;
+    payloads: unknown[];
+  };
   /** If a prompt failed with a fatal reason while another prompt is draining. */
   fatalEnd?: TurnEnd;
 }
@@ -306,6 +316,19 @@ async function openConversation(
     turn.settled = true;
     flushThinking(turn);
     flushText(turn);
+    if (turn.usageTotals !== undefined) {
+      emit({
+        type: "turnUsage",
+        turn: turn.ref,
+        input: turn.usageTotals.input,
+        cached: turn.usageTotals.cached,
+        output: turn.usageTotals.output,
+        payload:
+          turn.usageTotals.payloads.length === 1
+            ? turn.usageTotals.payloads[0]
+            : turn.usageTotals.payloads,
+      });
+    }
     if (running === turn) running = undefined;
     emit({ type: "turnEnded", turn: turn.ref, end });
     turn.done.resolve(undefined);
@@ -457,7 +480,15 @@ async function openConversation(
     retireSession(owner);
     const turn = running;
     if (!turn || turn.settled) return;
-    if (turn.stopping || intentional) {
+    if (turn.stopping) {
+      finishTurn(turn, { status: "stopped" });
+      return;
+    }
+    if (turn.terminating) {
+      if (turn.fatalEnd !== undefined) finishTurn(turn, turn.fatalEnd);
+      return;
+    }
+    if (intentional) {
       finishTurn(turn, { status: "stopped" });
       return;
     }
@@ -584,7 +615,20 @@ async function openConversation(
     entry.settled = true;
     const response = isRecord(raw) ? (raw as AcpPromptResponse) : undefined;
     if (!turn.settled && isRecord(response?.usage)) {
-      emit(turnUsageOf(turn.ref, response.usage));
+      const part = turnUsageOf(turn.ref, response.usage);
+      if (turn.usageTotals === undefined) {
+        turn.usageTotals = {
+          input: part.input,
+          cached: part.cached,
+          output: part.output,
+          payloads: [part.payload],
+        };
+      } else {
+        turn.usageTotals.input += part.input;
+        turn.usageTotals.cached += part.cached;
+        turn.usageTotals.output += part.output;
+        turn.usageTotals.payloads.push(part.payload);
+      }
     }
     finalizeIfDone(turn, response);
   };
@@ -596,24 +640,22 @@ async function openConversation(
     error: unknown,
   ) => {
     entry.settled = true;
-    const intentional = closingSessions.has(owner);
-    if (turn.stopping || intentional) {
+    if (turn.stopping) {
       if (allPromptsSettled(turn)) {
         turn.allSettled.resolve(undefined);
         finishTurn(turn, { status: "stopped" });
       }
       return;
     }
-
-    // If a mid-turn steer RPC was explicitly refused while the primary prompt
-    // is still running, let the primary prompt complete rather than killing it.
-    if (
-      !entry.primary &&
-      error instanceof AcpRpcError &&
-      !isSignedOutError(error) &&
-      !owner.isClosed
-    ) {
-      finalizeIfDone(turn);
+    if (turn.terminating) {
+      if (allPromptsSettled(turn)) turn.allSettled.resolve(undefined);
+      return;
+    }
+    if (closingSessions.has(owner)) {
+      if (allPromptsSettled(turn)) {
+        turn.allSettled.resolve(undefined);
+        finishTurn(turn, { status: "stopped" });
+      }
       return;
     }
 
@@ -641,15 +683,23 @@ async function openConversation(
               text: messageOf(error),
             };
     turn.fatalEnd ??= end;
-    if (allPromptsSettled(turn)) {
-      turn.allSettled.resolve(undefined);
-      finishTurn(turn, turn.fatalEnd);
-    } else {
-      // Tear down the process so no lingering sibling prompt survives a fatal error.
+
+    // Retire the process before finishing on timeouts, transport failures, or
+    // multi-prompt failures so no late frames can bleed into a later turn.
+    const needsTeardown =
+      !(error instanceof AcpRpcError) ||
+      end.reason === "signed_out" ||
+      !allPromptsSettled(turn);
+    if (needsTeardown) {
+      turn.terminating = true;
       void closeProcess().then(() => {
+        turn.allSettled.resolve(undefined);
         finishTurn(turn, turn.fatalEnd ?? end);
       });
+      return;
     }
+    turn.allSettled.resolve(undefined);
+    finishTurn(turn, turn.fatalEnd);
   };
 
   const stop = async (turnRef: string) => {
@@ -725,6 +775,7 @@ async function openConversation(
           };
         }
         if (error instanceof AntigravitySignedOut || isSignedOutError(error)) {
+          await closeProcess();
           return {
             status: "not_delivered",
             reason: "signed_out",
@@ -751,6 +802,7 @@ async function openConversation(
       const turn: ActiveTurn = {
         ref: turnRef,
         stopping: false,
+        terminating: false,
         settled: false,
         steered: false,
         done: Promise.withResolvers<undefined>(),

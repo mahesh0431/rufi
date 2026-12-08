@@ -2,9 +2,8 @@
 // Antigravity binary of its own. Rufi finds the canonical `agy` executable,
 // verifies its permissions and version floor, prepares a strict allowlisted
 // environment (keeping conversations/settings/MCP in Rufi's `--gemini-dir`
-// while reusing the user's macOS Keychain login), checks sign-in without
-// reading credential files, signs out via ACP `logout`, and reads quota
-// windows via `agy usage --json`.
+// while reusing the user's macOS Keychain login), checks sign-in via ACP
+// `initialize` + `authenticate` only, and reads quota windows via `agy usage --json`.
 import { execFile } from "node:child_process";
 import { access, constants, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -30,6 +29,8 @@ const ANTIGRAVITY_FLOOR = "1.5.22";
 
 const VERSION_MS = 10_000;
 const USAGE_MS = 30_000;
+const SIGNIN_PROBE_MS = 20_000;
+const AUTH_LINK_MARKER = "Open the following link to authenticate";
 
 /** Antigravity's private profile folder inside Rufi's home (`--gemini-dir`). */
 export const antigravityFolder = (home: string): string =>
@@ -171,13 +172,10 @@ function olderThan(version: string, floor: string): boolean {
   return false;
 }
 
-const AUTH_LINK_MARKER = "Open the following link to authenticate";
-const SIGNIN_PROBE_MS = 90_000;
-
 /**
  * Checks whether Antigravity is signed in by running ACP `initialize` +
- * `authenticate` only (no `session/new`, no credential file reads, no browser).
- * Aborting `signal` kills the probe process tree immediately.
+ * `authenticate` only under one shared deadline (no `session/new`, no
+ * credential file reads, no browser). Aborting `signal` kills the probe tree.
  */
 export async function antigravitySignedIn(
   antigravity: InstalledAntigravity,
@@ -195,7 +193,9 @@ export async function antigravitySignedIn(
     });
   }
   await mkdir(options.profileDir, { recursive: true, mode: 0o700 });
-  const timeoutMs = options.startMs ?? SIGNIN_PROBE_MS;
+  const deadline = Date.now() + (options.startMs ?? SIGNIN_PROBE_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
+
   const child = spawnWatched(
     "rufi-antigravity-auth",
     antigravity.path,
@@ -215,28 +215,42 @@ export async function antigravitySignedIn(
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
+
+  const state: {
+    authPromptSeen: boolean;
+    stderrBuf: string;
+    rpc?: ReturnType<typeof connectAcp>;
+  } = { authPromptSeen: false, stderrBuf: "" };
+
+  child.once("error", (error) => {
+    state.rpc?.close(
+      new Error("Antigravity failed to start.", { cause: error }),
+    );
+  });
+
   if (!child.stdout || !child.stdin || !child.stderr) {
     if (child.pid !== undefined) await killTree(child.pid, [], 1_000);
     throw new Error("Antigravity started without stdio pipes.");
   }
 
-  let authPromptSeen = false;
-  let stderrBuf = "";
   const rpc = connectAcp(child.stdout, child.stdin, {
     request: () => Promise.reject(new Error("Unsupported request.")),
     notification: () => undefined,
     onNonJsonLine: (line) => {
-      if (line.includes(AUTH_LINK_MARKER)) {
-        authPromptSeen = true;
-        rpc.close(new AntigravitySignedOut("Antigravity isn't signed in."));
+      if (line.includes(AUTH_LINK_MARKER) && !state.authPromptSeen) {
+        state.authPromptSeen = true;
+        state.rpc?.close(
+          new AntigravitySignedOut("Antigravity isn't signed in."),
+        );
       }
     },
   });
+  state.rpc = rpc;
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
-    stderrBuf = (stderrBuf + chunk).slice(-2_000);
-    if (stderrBuf.includes(AUTH_LINK_MARKER) && !authPromptSeen) {
-      authPromptSeen = true;
+    state.stderrBuf = (state.stderrBuf + chunk).slice(-2_000);
+    if (state.stderrBuf.includes(AUTH_LINK_MARKER) && !state.authPromptSeen) {
+      state.authPromptSeen = true;
       rpc.close(new AntigravitySignedOut("Antigravity isn't signed in."));
     }
   });
@@ -259,16 +273,28 @@ export async function antigravitySignedIn(
         clientCapabilities: {},
         clientInfo: { name: "rufi", version: "1.0.0" },
       },
-      { timeoutMs, ...(options.signal && { signal: options.signal }) },
+      {
+        timeoutMs: remaining(),
+        ...(options.signal && { signal: options.signal }),
+      },
     );
     await rpc.request(
       "authenticate",
       { methodId: "oauth-personal" },
-      { timeoutMs, ...(options.signal && { signal: options.signal }) },
+      {
+        timeoutMs: remaining(),
+        ...(options.signal && { signal: options.signal }),
+      },
     );
     return true;
   } catch (error) {
-    if (isSignedOutError(error)) return false;
+    if (
+      state.authPromptSeen ||
+      state.stderrBuf.includes(AUTH_LINK_MARKER) ||
+      isSignedOutError(error)
+    ) {
+      return false;
+    }
     throw error;
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
@@ -278,85 +304,38 @@ export async function antigravitySignedIn(
 }
 
 /**
- * Signs Antigravity out via ACP v1 `logout` RPC without touching credential files.
- */
-export async function antigravityLogOut(
-  antigravity: InstalledAntigravity,
-  options: {
-    profileDir: string;
-    cwd: string;
-    env: Readonly<Record<string, string>>;
-  },
-): Promise<void> {
-  await mkdir(options.profileDir, { recursive: true, mode: 0o700 });
-  const child = spawnWatched(
-    "rufi-antigravity-logout",
-    antigravity.path,
-    [
-      ...(antigravity.args ?? []),
-      "acp",
-      "--gemini-dir",
-      options.profileDir,
-      "--app-data-dir",
-      APP_DATA_DIR,
-      "--disable-telemetry",
-    ],
-    {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ["pipe", "pipe", "ignore"],
-    },
-  );
-  if (!child.stdout || !child.stdin) {
-    if (child.pid !== undefined) await killTree(child.pid, [], 2_000);
-    throw new Error("Antigravity started without stdio pipes.");
-  }
-  const rpc = connectAcp(child.stdout, child.stdin, {
-    request: () => Promise.reject(new Error("Unsupported request.")),
-    notification: () => undefined,
-  });
-  try {
-    await rpc.request(
-      "initialize",
-      {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "rufi", version: "1.0.0" },
-      },
-      { timeoutMs: USAGE_MS },
-    );
-    await rpc.request("logout", {}, { timeoutMs: USAGE_MS });
-  } finally {
-    rpc.close(new Error("Antigravity logout finished."));
-    if (child.pid !== undefined) await killTree(child.pid, [], 2_000);
-  }
-}
-
-/**
- * Queries account quota windows via `agy usage --json`. Returns an empty
- * array when usage cannot be fetched or the account reports no buckets.
+ * Queries account quota windows via `agy usage --json`. Returns `undefined`
+ * on failure or non-SUCCESS output so callers do not cache transient errors.
  */
 export async function antigravityUsage(
   antigravity: InstalledAntigravity,
   env: Readonly<Record<string, string>>,
   signal?: AbortSignal,
-): Promise<UsageWindow[]> {
+): Promise<UsageWindow[] | undefined> {
   try {
     const { stdout } = await promisify(execFile)(
       antigravity.path,
       [...(antigravity.args ?? []), "usage", "--json"],
       {
         env: {
-          ...childEnvironment(env),
+          ...env,
           AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+          BROWSER: "/usr/bin/false",
         },
         timeout: USAGE_MS,
         ...(signal && { signal }),
       },
     );
     const parsed: unknown = JSON.parse(stdout);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      (parsed as { status?: unknown }).status !== "SUCCESS"
+    ) {
+      return undefined;
+    }
     return usageWindowsOf(parsed);
   } catch {
-    return [];
+    return undefined;
   }
 }

@@ -29,7 +29,7 @@ const SIGNED_OUT_BY_PROVIDER: Record<Provider, string> = {
 
 /** The signed-out message for a chat's provider. */
 export const signedOutMessage = (provider: string | undefined): string =>
-  provider !== undefined && provider in SIGNED_OUT_BY_PROVIDER
+  provider !== undefined && Object.hasOwn(SIGNED_OUT_BY_PROVIDER, provider)
     ? SIGNED_OUT_BY_PROVIDER[provider as Provider]
     : SIGNED_OUT;
 
@@ -386,6 +386,13 @@ export const ModelId = Schema.Literals(MODELS.map((model) => model.id));
 
 /** One of Rufi's models by its id; another (stored before) is none of them. */
 export const modelOf = (id: string) => MODELS.find((model) => model.id === id);
+
+/** First model whose provider is signed in, else MODELS[0]. */
+export const defaultModelFor = (status: Status | undefined) =>
+  (status === undefined
+    ? undefined
+    : MODELS.find((model) => status[model.provider].state === "signed_in")) ??
+  MODELS[0];
 
 /** A person's one chat with Rufi's AI. */
 export const Chat = Schema.Struct({

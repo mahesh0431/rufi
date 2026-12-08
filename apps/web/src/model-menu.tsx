@@ -7,6 +7,7 @@
 import { Menu } from "@base-ui/react/menu";
 import {
   DEFAULT_EFFORT,
+  defaultModelFor,
   type Effort,
   EFFORTS,
   MODELS,
@@ -82,8 +83,8 @@ export function ModelMenu({
   const out = (provider: Provider) =>
     status !== undefined && status[provider].state !== "signed_in";
   const chosen = useStore(live, (state) => state.chat);
-  // With none chosen yet, a new chat's, which the first message takes.
-  const current = chosen?.model ?? MODELS[0].id;
+  // With none chosen yet, the first signed-in model (else MODELS[0]).
+  const current = chosen?.model ?? defaultModelFor(status).id;
   const name = modelOf(current)?.name ?? current;
   const effort = chosen?.effort ?? DEFAULT_EFFORT;
   const shownEffort = effortName(effort);

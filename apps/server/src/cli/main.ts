@@ -17,7 +17,6 @@ import { antigravityAdapter } from "../agent/antigravity/adapter.ts";
 import {
   antigravityEnvironment,
   antigravityFolder,
-  antigravityLogOut,
   antigravitySignedIn,
   findAntigravity,
   type InstalledAntigravity,
@@ -87,8 +86,8 @@ const USAGE = `Usage: pnpm rufi <command>
                       sign Codex, Claude or Antigravity in, in your
                       browser (Codex when not named; quit Rufi first)
   status              whether Codex, Claude and Antigravity are signed in
-  signout [codex|claude|antigravity]
-                      sign Codex, Claude or Antigravity out (quit Rufi first)
+  signout [codex|claude]
+                      sign Codex or Claude out (quit Rufi first)
   ask "question"      ask the AI and watch the answer stream (Ctrl-C stops it)
       [--person id]   whose record Rufi's tools read (not needed with one person)
       [--debug]       also print Rufi's log lines
@@ -161,10 +160,9 @@ const main = Effect.gen(function* () {
     case "signin":
     case "signout": {
       const [provider = "codex", ...more] = rest;
-      if (
-        !(PROVIDERS as readonly string[]).includes(provider) ||
-        more.length > 0
-      ) {
+      const allowed: readonly string[] =
+        command === "signout" ? ["codex", "claude"] : PROVIDERS;
+      if (!allowed.includes(provider) || more.length > 0) {
         return yield* usageError;
       }
       return yield* providerCommand(provider as Provider, command).pipe(
@@ -379,7 +377,7 @@ const providerCommand = (
             const binary = await findAntigravity();
             const signedIn = await antigravitySignedIn(binary, {
               profileDir,
-              cwd: home,
+              cwd: profileDir,
               env,
             });
             return signedIn ? "Signed in." : "Not signed in.";
@@ -390,13 +388,8 @@ const providerCommand = (
         console.log(line);
         return;
       }
+      if (what === "signout") return;
       const binary = yield* run(() => findAntigravity());
-      if (what === "signout") {
-        yield* run(() =>
-          antigravityLogOut(binary, { profileDir, cwd: home, env }),
-        );
-        return;
-      }
       const code = yield* run(
         () =>
           new Promise<number | null>((resolve, reject) => {
@@ -593,7 +586,7 @@ const startCommand = (open: boolean) =>
       signIns: {
         codex: codexSignIn(codex, openBrowser),
         claude: claudeSignIn(claudeSet.env),
-        antigravity: antigravitySignIn(home, antigravitySet.env),
+        antigravity: antigravitySignIn(home, antigravitySet.env, log),
       },
       screens: SCREENS,
       log,

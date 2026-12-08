@@ -469,7 +469,7 @@ function PlanSection() {
             codex && (
               <p>
                 {codex.state === "signed_out"
-                  ? "Codex isn't signed in. Rufi's AI needs it to answer."
+                  ? "Codex isn't signed in."
                   : codex.text}{" "}
                 <Link to="/sign-in" className="underline">
                   Sign in

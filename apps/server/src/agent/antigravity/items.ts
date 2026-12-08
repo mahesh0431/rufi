@@ -318,11 +318,11 @@ export function unwrapMcpCall(
       return { server: serverName, tool: toolName, input: cleaned };
     }
   }
-  // Direct form: title `"Run mcp_<server>_<tool>"` (or `"Run mcp_<server>_<tool>?"`)
+  // Direct form: title `"Run mcp_<server>_<tool>"` (strict identifier chars only)
   const title = call.title ?? "";
   const direct =
-    /^Run mcp_([^_]+)_(.+?)\??$/.exec(title) ??
-    /^mcp__([^_]+)__(.+)$/.exec(title);
+    /^Run mcp_([A-Za-z0-9-]+)_([A-Za-z0-9_-]+)\??$/.exec(title) ??
+    /^mcp__([A-Za-z0-9-]+)__([A-Za-z0-9_-]+)$/.exec(title);
   if (direct) {
     const server = direct[1] ?? "";
     const tool = direct[2] ?? "";

@@ -334,6 +334,8 @@ export async function startRufiAi(
     documents?: (personId: string) => void;
     /** A provider said it is signed out, as an agent's turn or hand-over went. */
     signedOut?: () => void;
+    /** Whether a provider's usage query should run now (skips signed-out CLI probes). */
+    usageReady?: (provider: string) => boolean;
   },
 ): Promise<
   AgentSystem & {
@@ -850,10 +852,23 @@ export async function startRufiAi(
     logs: shown,
     usage: () =>
       Promise.all(
-        adapters.map(async (adapter) => ({
-          provider: adapter.id,
-          windows: await adapter.usage(),
-        })),
+        adapters.map(async (adapter) => {
+          if (options.usageReady && !options.usageReady(adapter.id)) {
+            return { provider: adapter.id, windows: [] };
+          }
+          let timer: NodeJS.Timeout | undefined;
+          const windows = await Promise.race([
+            adapter.usage().catch(() => []),
+            new Promise<readonly UsageWindow[]>((resolve) => {
+              timer = setTimeout(() => {
+                resolve([]);
+              }, 5_000);
+            }),
+          ]).finally(() => {
+            clearTimeout(timer);
+          });
+          return { provider: adapter.id, windows };
+        }),
       ),
     close: async () => {
       shown.close();

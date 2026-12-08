@@ -429,9 +429,17 @@ export function chat(deps: ChatDeps) {
     inLane(chat, async (stored) => {
       let fresh = stored;
       if (closed) return;
-      const provider = providerOf(stored);
+      // Skip sign-in probes on startup when the chat has nothing waiting or held.
+      const queued = await queue.waiting(fresh);
+      if (queued.length === 0) return;
+      const resolved =
+        fresh.model === null ? await resolveDefaultModel() : undefined;
+      const provider =
+        resolved !== undefined
+          ? resolved.model.provider
+          : (fresh.modelProvider ?? undefined);
       if (provider === undefined) return;
-      const { state } = await deps.signIn(provider);
+      const { state } = resolved?.status ?? (await deps.signIn(provider));
       if (state === "signed_out") {
         await queue.signedOut(fresh, signedOutMessage(provider));
         return;
@@ -446,7 +454,7 @@ export function chat(deps: ChatDeps) {
       if (!first) return;
       try {
         if (fresh.model === null) {
-          const start = MODELS[0];
+          const start = resolved?.model ?? MODELS[0];
           await transcripts.setModel(fresh, start.id, start.provider);
           fresh = { ...fresh, model: start.id, modelProvider: start.provider };
         }
@@ -759,24 +767,42 @@ export function chat(deps: ChatDeps) {
     }
   }
 
-  /**
-   * The provider the chat's next turn runs on: its model's, kept with the
-   * choice; before it has one, a new chat's. A chosen model whose provider
-   * Rufi doesn't know has none, and goes nowhere else.
-   */
-  function providerOf(chat: ChatRow): string | undefined {
-    if (chat.model === null) return MODELS[0].provider;
-    return chat.modelProvider ?? undefined;
+  /** First model in `MODELS` whose provider is signed in now, else `MODELS[0]`. */
+  async function resolveDefaultModel(): Promise<{
+    model: (typeof MODELS)[number];
+    status: ProviderStatus;
+  }> {
+    const seen = new Map<string, ProviderStatus>();
+    for (const model of MODELS) {
+      let status = seen.get(model.provider);
+      if (status === undefined) {
+        status = await deps.signIn(model.provider);
+        seen.set(model.provider, status);
+      }
+      if (status.state === "signed_in") return { model, status };
+    }
+    const fallback = MODELS[0];
+    return {
+      model: fallback,
+      status:
+        seen.get(fallback.provider) ?? (await deps.signIn(fallback.provider)),
+    };
   }
 
   /**
-   * Without a sign-in, nothing the person sends is taken: signed out when
-   * the chat's provider says so, else its error as it came.
+   * Without a sign-in, nothing the person sends is taken: for a new chat with
+   * no model chosen yet, accepts any signed-in provider; for a chosen model,
+   * checks that model's provider.
    */
   async function mustBeSignedIn(chat: ChatRow): Promise<void> {
-    const provider = providerOf(chat);
+    const resolved =
+      chat.model === null ? await resolveDefaultModel() : undefined;
+    const provider =
+      resolved !== undefined
+        ? resolved.model.provider
+        : (chat.modelProvider ?? undefined);
     if (provider === undefined) throw new ChatRefusal(UNKNOWN_PROVIDER);
-    const { state, text } = await deps.signIn(provider);
+    const { state, text } = resolved?.status ?? (await deps.signIn(provider));
     if (state === "signed_out") {
       throw new ChatRefusal(signedOutMessage(provider));
     }

@@ -375,6 +375,10 @@ export const startCore = (options: CoreOptions) =>
           signedOut: () => {
             for (const provider of PROVIDERS) void signedIn.refresh(provider);
           },
+          usageReady: (provider) =>
+            !isProvider(provider) ||
+            provider !== "antigravity" ||
+            signedIn.peek("antigravity").state === "signed_in",
           log,
           ...(options.now && { now: options.now }),
         }),
@@ -713,7 +717,9 @@ export const startCore = (options: CoreOptions) =>
       }),
     );
     lift = () => {
-      if (!stopped) agentSystem.agents.signedIn();
+      if (stopped) return;
+      agentSystem.agents.signedIn();
+      void chat.carryAll();
     };
     // Signed in since Rufi last ran: what was held as signed out goes once
     // each provider reports in, without blocking startup on slow CLI probes.

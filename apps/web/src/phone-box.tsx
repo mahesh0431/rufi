@@ -5,6 +5,7 @@
 // (`window.rufi.box`). The page draws no box of its own then (chat.tsx).
 import {
   DEFAULT_EFFORT,
+  defaultModelFor,
   EFFORTS,
   isSignedOutMessage,
   MODELS,
@@ -62,7 +63,7 @@ export function PhoneBox({
 
   const out = (provider: Provider) =>
     status !== undefined && status[provider].state !== "signed_in";
-  const model = chosen?.model ?? MODELS[0].id;
+  const model = chosen?.model ?? defaultModelFor(status).id;
   const effort = chosen?.effort ?? DEFAULT_EFFORT;
   const why = logic.why;
   // On a phone, sign-in is on the Mac.

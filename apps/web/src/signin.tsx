@@ -3,8 +3,8 @@
 // Claude with its account), and this page asks how it goes.
 import { SignInState, type Provider, type StartSignIn } from "@rufi/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowRight, LogIn } from "lucide-react";
-import { useEffect } from "react";
+import { ArrowRight, LogIn, RotateCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { read } from "./api.ts";
 import { queries, useStatus } from "./reads.ts";
 import { Button } from "./ui.tsx";
@@ -58,6 +58,7 @@ export function SignIn({
 }) {
   const words = WORDS[provider];
   const status = useStatus().data?.[provider];
+  const [checking, setChecking] = useState(false);
   const flow = useSignInFlow();
   const start = useMutation({
     mutationFn: () =>
@@ -79,6 +80,44 @@ export function SignIn({
 
   if (status?.state === "signed_in")
     return <p>{words.signedIn(status.account)}</p>;
+  if (provider === "antigravity") {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-muted">{words.about}</p>
+        {status?.state === "unavailable" ? (
+          <p>{status.text}</p>
+        ) : (
+          <p>
+            Run <code className="font-mono">agy acp --login</code> in Terminal,
+            then check again.
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button
+            look="main"
+            icon={RotateCw}
+            busy={checking && "Checking…"}
+            onClick={() => {
+              setChecking(true);
+              void Promise.all([
+                queries.invalidateQueries({ queryKey: ["status"] }),
+                queries.invalidateQueries({ queryKey: ["first-run"] }),
+              ]).finally(() => {
+                setChecking(false);
+              });
+            }}
+          >
+            Check again
+          </Button>
+          {skip && (
+            <Button icon={ArrowRight} onClick={skip}>
+              Skip for now
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
   const error = mine?.state === "failed" ? mine.error : null;
   return (
     <div className="flex flex-col gap-3">
