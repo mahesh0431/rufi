@@ -34,7 +34,7 @@ const ONLY_MARKS = new RegExp(String.raw`^[ \t]*(?:${MARK}[ \t]+)*${MARK}$`);
  * A line's marks wait for its first word: a bullet alone would show on the
  * item above.
  */
-export function wordsEnd(text: string, upTo: number): number {
+function wordsEnd(text: string, upTo: number): number {
   for (let at = Math.floor(Math.min(upTo, text.length - 1)); at > 0; at--) {
     if (SPACE.test(text[at] ?? "") && !SPACE.test(text[at - 1] ?? "")) {
       const line = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
@@ -52,7 +52,7 @@ const CATCH_UP_MS = 250;
  * How far the flow has come after `ms` more, from `shown` towards
  * `length`: quicker the more waits, so it keeps up without a jump.
  */
-export function paced(shown: number, length: number, ms: number): number {
+function paced(shown: number, length: number, ms: number): number {
   const waiting = length - shown;
   if (waiting <= 0) return length;
   const perMs = Math.max(waiting / CATCH_UP_MS, 1 / MS_PER_CHARACTER);
@@ -67,7 +67,7 @@ const LONGEST_STEP_MS = 100;
  * new text or not, so the time between steps always counts: text that
  * comes faster than a frame still flows.
  */
-export class WordPace {
+class WordPace {
   #at: number | undefined;
   #last: number | undefined;
 

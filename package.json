@@ -26,7 +26,6 @@
     "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.64.1",
     "@types/node": "24.19.2",
-    "fflate": "0.8.3",
     "knip": "6.43.0",
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",
