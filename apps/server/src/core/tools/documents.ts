@@ -34,7 +34,7 @@ const shownStatus = (status: ReadingStatus | undefined) => ({
 });
 
 /** Documents, pages or draft items in one answer at most; the description says the same. */
-export const PART = { documents: 50, pages: 100, items: 100, copies: 20 };
+const PART = { documents: 50, pages: 100, items: 100, copies: 20 };
 
 const Input = Schema.Struct({
   document: Schema.optionalKey(

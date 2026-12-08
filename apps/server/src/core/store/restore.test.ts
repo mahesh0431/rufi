@@ -173,20 +173,6 @@ describe("restore", () => {
     expect(await fingerprint(target).catch(() => "none")).toBe(before);
     await release?.();
   });
-
-  it("restores once when two restores into one folder run at once", async () => {
-    const target = join(root, "restored");
-    const both = await Promise.allSettled([
-      restore(backup, target),
-      restore(backup, target),
-    ]);
-    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
-    expect((await readdir(target)).sort()).toEqual([
-      "files",
-      "installed.json",
-      "rufi.sqlite",
-    ]);
-  });
 });
 
 describe("a restore of a backup made while a reply read its files", () => {

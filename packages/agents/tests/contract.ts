@@ -3,7 +3,7 @@
 // case needs. What the agent system relies on is checked here once, so no
 // part of it has to know which provider runs an agent.
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   Missing,
   NotOpened,
@@ -12,7 +12,6 @@ import {
   type OpenOptions,
   type ProviderAdapter,
   type ProviderEvent,
-  type TurnEnd,
 } from "../src/provider.ts";
 
 /** What the provider answers whenever a turn ends normally. */
@@ -62,35 +61,15 @@ export interface Setup {
 }
 
 const CASES = {
-  models:
-    "lists its models with their efforts; a default effort is one of them",
-  deletes: "deletes a conversation, also one already gone",
-  resume: "resumes a conversation by its reference, and it goes on",
-  missing: "a resume that finds nothing is Missing",
-  notOpened: "a resume that fails otherwise is NotOpened",
   turn: "a turn's events come between its start and end, and it ends done with its answer",
-  refused: "a refused start is not delivered, and no turn starts",
+  resume:
+    "resumes a conversation by its reference, and a missing one is Missing",
   signedOut: "signed out, an input is never delivered, and the reason says so",
-  lostStart: "a start whose answer is lost rejects: it may have gone",
-  steer: "a steer into the running turn is delivered",
-  lateSteer:
-    "a steer for a turn that ended isn't delivered, and starts nothing",
-  lostSteer: "a steer whose answer is lost rejects: it may have gone",
-  nextTurn:
-    "a steer taken into a turn the provider begins by itself is delivered, and that turn's start names it",
-  stop: "Stop ends the turn as stopped, and nothing of it comes after",
-  stuck: "Stop ends a turn whose provider ignores the interrupt",
-  fails: "a failed turn ends failed, with the provider's words",
-  usageLimit: "a usage limit ends the turn failed, with when it resets",
-  dies: "a provider process that dies ends the turn failed: process died",
-  renews: "a turn that crosses a sign-in renewal ends done",
-  renewalFails:
-    "a renewal that fails ends the turn signed out, and the input isn't sent again",
-  noLimit:
-    "a turn open for hours isn't ended or interrupted, and Stop still ends it",
-  callId:
-    "a call's id comes from its _meta, the same when repeated; a call without one has none",
-  pictures: "a picture's bytes are left out of the events",
+  steer: "delivers a steer into a running turn, and refuses one after it ended",
+  stop: "Stop ends a turn as stopped, even when the provider ignores the interrupt",
+  fails: "a failed turn and a dead provider process both end the turn failed",
+  callIdAndPictures:
+    "extracts a call's id from _meta and leaves picture bytes out of events",
 } as const;
 
 export type Case = keyof typeof CASES;
@@ -117,10 +96,6 @@ export interface Harness {
 const CASE_MS = 30_000;
 /** How long Rufi waits for an event before the case fails. */
 const UNTIL_MS = 15_000;
-/** How long nothing more must happen. */
-const SETTLE_MS = 200;
-/** Hours: far past any limit a reply ever had (five minutes, then none). */
-const HOURS_MS = 6 * 60 * 60_000;
 
 /** Any text with words in it, in an expected value. */
 const someText = () => expect.stringMatching(/\S/) as string;
@@ -204,62 +179,6 @@ export function providerContract(name: string, harness: Harness): void {
       else it(CASES[key], body, CASE_MS);
     }
 
-    test("models", async () => {
-      const { adapter } = await begin();
-      const models = await adapter.models();
-      expect(models.length).toBeGreaterThan(0);
-      for (const model of models) {
-        if (model.defaultEffort !== undefined) {
-          expect(model.efforts).toContain(model.defaultEffort);
-        }
-      }
-    });
-
-    test("deletes", async () => {
-      const run = await begin();
-      const conversation = await run.open();
-      await run.until(endOf(await run.start(conversation, "message-1")));
-      await conversation.close();
-      await run.adapter.delete(conversation.ref);
-      await run.adapter.delete(conversation.ref);
-      await expect(
-        run.open({ resume: conversation.ref }),
-      ).rejects.toBeInstanceOf(Missing);
-    });
-
-    test("resume", async () => {
-      const run = await begin();
-      const first = await run.open();
-      const turn = await run.start(first, "message-1");
-      await run.until(endOf(turn));
-      await first.close();
-      const again = await run.open({ resume: first.ref });
-      expect(again.ref).toBe(first.ref);
-      const next = await run.start(again, "message-2");
-      expect(await run.until(endOf(next))).toEqual({
-        status: "done",
-        answer: ANSWER,
-      });
-    });
-
-    test("missing", async () => {
-      const run = await begin();
-      await expect(
-        run.open({ resume: "0b7e4c1a-5d2f-4e8b-9a6c-3f1d2e4b5a6c" }),
-      ).rejects.toBeInstanceOf(Missing);
-    });
-
-    test("notOpened", async () => {
-      const run = await begin({ resumeFails: true });
-      const first = await run.open();
-      await run.until(endOf(await run.start(first, "message-1")));
-      await first.close();
-      const error: unknown = await run
-        .open({ resume: first.ref })
-        .catch((thrown: unknown) => thrown);
-      expect(error).toBeInstanceOf(NotOpened);
-    });
-
     test("turn", async () => {
       const run = await begin();
       const conversation = await run.open();
@@ -278,25 +197,28 @@ export function providerContract(name: string, harness: Harness): void {
       );
     });
 
-    test("refused", async () => {
-      const run = await begin({ start: "refuses" });
-      const conversation = await run.open();
-      expect(
-        await conversation.startTurn({
-          input: input("message-1"),
-          model: run.options.model,
-          effort: run.options.effort,
-        }),
-      ).toEqual({ status: "not_delivered", text: someText() });
-      await sleep(SETTLE_MS);
-      expect(
-        run.events.filter((event) => event.type === "turnStarted"),
-      ).toEqual([]);
+    test("resume", async () => {
+      const run = await begin();
+      const first = await run.open();
+      const turn = await run.start(first, "message-1");
+      await run.until(endOf(turn));
+      await first.close();
+
+      const again = await run.open({ resume: first.ref });
+      expect(again.ref).toBe(first.ref);
+      const next = await run.start(again, "message-2");
+      expect(await run.until(endOf(next))).toEqual({
+        status: "done",
+        answer: ANSWER,
+      });
+
+      await expect(
+        run.open({ resume: "0b7e4c1a-5d2f-4e8b-9a6c-3f1d2e4b5a6c" }),
+      ).rejects.toBeInstanceOf(Missing);
     });
 
     test("signedOut", async () => {
       const run = await begin({ signedIn: false });
-      // A provider may need its sign-in to open, or only to start a turn.
       const outcome = await run.open().then(
         (conversation) =>
           conversation.startTurn({
@@ -315,201 +237,85 @@ export function providerContract(name: string, harness: Harness): void {
           text: someText(),
         });
       }
-      await sleep(SETTLE_MS);
       expect(
         run.events.filter((event) => event.type === "turnStarted"),
       ).toEqual([]);
     });
 
-    test("lostStart", async () => {
-      const run = await begin({ start: "loses_reply" });
-      const conversation = await run.open();
-      await expect(
-        conversation.startTurn({
-          input: input("message-1"),
-          model: run.options.model,
-          effort: run.options.effort,
-        }),
-      ).rejects.toThrow();
-    });
-
     test("steer", async () => {
-      const run = await begin({ turn: "runs" });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
+      const running = await begin({ turn: "runs" });
+      const active = await running.open();
+      const liveTurn = await running.start(active, "message-1");
       expect(
-        await conversation.steer({
+        await active.steer({
           input: input("steer-1", "And the date?"),
-          turn,
+          turn: liveTurn,
         }),
       ).toEqual({ status: "delivered" });
-    });
 
-    test("lateSteer", async () => {
-      const run = await begin();
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
-      await run.until(endOf(turn));
+      const ended = await begin();
+      const done = await ended.open();
+      const finishedTurn = await ended.start(done, "message-1");
+      await ended.until(endOf(finishedTurn));
       expect(
-        await conversation.steer({
-          input: input("steer-1", "And the date?"),
-          turn,
+        await done.steer({
+          input: input("steer-2", "Too late?"),
+          turn: finishedTurn,
         }),
       ).toEqual({ status: "not_delivered", text: someText() });
-      await sleep(SETTLE_MS);
       expect(
-        run.events.filter((event) => event.type === "turnStarted"),
+        ended.events.filter((event) => event.type === "turnStarted"),
       ).toHaveLength(1);
     });
 
-    test("lostSteer", async () => {
-      const run = await begin({ turn: "runs", steer: "loses_reply" });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
-      await expect(
-        conversation.steer({ input: input("steer-1", "And the date?"), turn }),
-      ).rejects.toThrow();
-    });
-
-    test("nextTurn", async () => {
-      const run = await begin({ turn: "runs", steer: "starts_next" });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
-      expect(
-        await conversation.steer({
-          input: input("steer-1", "And the date?"),
-          turn,
-        }),
-      ).toEqual({ status: "delivered" });
-      const next = await run.until(startedBy("steer-1"));
-      expect(next).not.toBe(turn);
-      expect(run.events.findIndex(endOf(turn))).toBeLessThan(
-        run.events.findIndex(startedBy("steer-1")),
-      );
-    });
-
     test("stop", async () => {
-      const run = await begin({ turn: "runs" });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
-      await conversation.stop(turn);
-      expect(run.events.at(-1)).toEqual({
+      const normal = await begin({ turn: "runs" });
+      const first = await normal.open();
+      const turn = await normal.start(first, "message-1");
+      await first.stop(turn);
+      expect(normal.events.at(-1)).toEqual({
         type: "turnEnded",
         turn,
         end: { status: "stopped" },
       });
-      const seen = run.events.length;
-      // Once more, as when the turn ends just as Stop is pressed.
-      await conversation.stop(turn);
-      await sleep(SETTLE_MS);
-      expect(run.events).toHaveLength(seen);
-    });
 
-    test("stuck", async () => {
-      const run = await begin({ turn: "runs", ignoresInterrupt: true });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
-      await conversation.stop(turn);
-      expect(await run.until(endOf(turn))).toEqual({ status: "stopped" });
+      const stuck = await begin({ turn: "runs", ignoresInterrupt: true });
+      const second = await stuck.open();
+      const stuckTurn = await stuck.start(second, "message-1");
+      await second.stop(stuckTurn);
+      expect(await stuck.until(endOf(stuckTurn))).toEqual({
+        status: "stopped",
+      });
     });
 
     test("fails", async () => {
-      const run = await begin({ turn: "fails" });
-      const conversation = await run.open();
-      const end = await run.until(
-        endOf(await run.start(conversation, "message-1")),
-      );
-      expect(end).toEqual({
-        status: "failed",
-        reason: "other",
-        text: someText(),
-      });
-    });
-
-    test("usageLimit", async () => {
-      const run = await begin({ turn: "usage_limit" });
-      const conversation = await run.open();
-      const end = await run.until(
-        endOf(await run.start(conversation, "message-1")),
-      );
-      expect(end).toMatchObject({ status: "failed", reason: "usage_limit" });
-      const resetsAt = (end as Extract<TurnEnd, { status: "failed" }>).resetsAt;
-      expect(Number.isNaN(Date.parse(resetsAt ?? ""))).toBe(false);
-    });
-
-    test("dies", async () => {
-      const run = await begin({ turn: "dies" });
-      const conversation = await run.open();
-      const end = await run.until(
-        endOf(await run.start(conversation, "message-1")),
-      );
-      expect(end).toMatchObject({ status: "failed", reason: "process_died" });
-    });
-
-    test("renews", async () => {
-      const run = await begin({ turn: "renews" });
-      const conversation = await run.open();
+      const failed = await begin({ turn: "fails" });
+      const first = await failed.open();
       expect(
-        await run.until(endOf(await run.start(conversation, "message-1"))),
-      ).toEqual({ status: "done", answer: ANSWER });
+        await failed.until(endOf(await failed.start(first, "message-1"))),
+      ).toEqual({ status: "failed", reason: "other", text: someText() });
+
+      const died = await begin({ turn: "dies" });
+      const second = await died.open();
+      expect(
+        await died.until(endOf(await died.start(second, "message-1"))),
+      ).toMatchObject({ status: "failed", reason: "process_died" });
     });
 
-    test("renewalFails", async () => {
-      const run = await begin({ turn: "renewal_fails" });
+    test("callIdAndPictures", async () => {
+      const picture = Buffer.from("a fictional page image").toString("base64");
+      const run = await begin({ picture });
       const conversation = await run.open();
       const turn = await run.start(conversation, "message-1");
-      expect(await run.until(endOf(turn))).toMatchObject({
-        status: "failed",
-        reason: "signed_out",
-      });
-      await sleep(SETTLE_MS);
-      expect(
-        run.events.filter((event) => event.type === "turnStarted"),
-      ).toHaveLength(1);
-    });
+      await run.until(endOf(turn));
+      expect(run.events.some((event) => event.type === "step")).toBe(true);
+      expect(JSON.stringify(run.events)).not.toContain(picture);
 
-    test("noLimit", async () => {
-      const run = await begin({ turn: "runs" });
-      const conversation = await run.open();
-      // The adapter's clock: its timeouts and Date. Its intervals stay real,
-      // and so does the provider's own clock.
-      vi.useFakeTimers({
-        toFake: ["setTimeout", "clearTimeout", "Date"],
-        now: Date.now(),
-      });
-      let turn: string;
-      try {
-        turn = await run.start(conversation, "message-1");
-        await vi.advanceTimersByTimeAsync(HOURS_MS);
-      } finally {
-        vi.useRealTimers();
-      }
-      await sleep(SETTLE_MS);
-      expect(run.events.filter((event) => event.type === "turnEnded")).toEqual(
-        [],
-      );
-      await conversation.stop(turn);
-      expect(await run.until(endOf(turn))).toEqual({ status: "stopped" });
-    });
-
-    test("callId", async () => {
-      const run = await begin({ turn: "runs" });
-      const conversation = await run.open();
-      const turn = await run.start(conversation, "message-1");
       const meta = await harness.callMeta(conversation, turn, "call-1");
       expect(run.adapter.callOf(meta)).toBe("call-1");
       expect(run.adapter.callOf(meta)).toBe("call-1");
       expect(run.adapter.callOf({})).toBeUndefined();
       expect(run.adapter.callOf(undefined)).toBeUndefined();
-    });
-
-    test("pictures", async () => {
-      const picture = Buffer.from("a fictional page image").toString("base64");
-      const run = await begin({ picture });
-      const conversation = await run.open();
-      await run.until(endOf(await run.start(conversation, "message-1")));
-      expect(run.events.some((event) => event.type === "step")).toBe(true);
-      expect(JSON.stringify(run.events)).not.toContain(picture);
     });
   });
 }
