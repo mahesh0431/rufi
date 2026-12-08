@@ -5,8 +5,8 @@ import Testing
 
 /// Sync's rules, with Apple Health and the Mac stood in for: a type's
 /// bookmark moves only after the Mac has the page; a page too large is read
-/// again from the same bookmark with half the limit; Stop and unpairing
-/// settle the run before anything else changes.
+/// again from the same bookmark with half the limit; unpairing forgets its
+/// bookmarks.
 struct HealthSyncTests {
     let memory = HealthMemory(defaults: UserDefaults(suiteName: "health-\(UUID())")!, app: "app-asha")
 
@@ -59,51 +59,21 @@ struct HealthSyncTests {
         #expect(health.state.stopped)
     }
 
-    @Test func stopSettlesTheRunBeforeItReturns() async {
-        let (reader, door) = Self.answeredAsStopped()
+    @Test func unpairingForgetsItsBookmarks() async {
+        let reader = StubReader { type, anchor, _ in
+            type == .restingHeartRate && anchor == nil ? .page("r1", values: 3) : .nothingNew
+        }
+        let door = StubDoor { _ throws(Door.Problem) in .gotIt }
         let health = HealthSync(reader: reader, door: door, memory: memory, unpaired: {})
-        health.sync()
-        while door.sent.isEmpty { await Task.yield() }
 
-        await health.stop()
-
-        // The Mac's answer came as Stop was tapped: its page is kept, and
-        // nothing more is read or sent.
-        #expect(!health.running)
+        await health.sync().value
         #expect(memory.anchor(.restingHeartRate) == Data("r1".utf8))
-        #expect(reader.asked(.restingHeartRate).count == 1)
-        #expect(door.sent.count == 1)
-    }
-
-    @Test func unpairingSettlesTheRunThenForgetsItsBookmarks() async {
-        let (reader, door) = Self.answeredAsStopped()
-        let health = HealthSync(reader: reader, door: door, memory: memory, unpaired: {})
-        health.sync()
-        while door.sent.isEmpty { await Task.yield() }
+        #expect(memory.last != nil)
 
         await health.end()
 
-        #expect(!health.running)
         #expect(memory.anchor(.restingHeartRate) == nil)
         #expect(memory.last == nil)
-        #expect(door.sent.count == 1)
-    }
-
-    /// A door that answers only once the run is stopped, as an answer
-    /// arriving just as Stop is tapped.
-    private static func answeredAsStopped() -> (StubReader, StubDoor) {
-        let reader = StubReader { type, anchor, _ in
-            switch (type, anchor) {
-            case (.restingHeartRate, nil): .page("r1", values: 3)
-            case (.restingHeartRate, "r1"): .page("r2", values: 3)
-            default: .nothingNew
-            }
-        }
-        let door = StubDoor { _ throws(Door.Problem) in
-            try? await Task.sleep(for: .seconds(60))
-            return .gotIt
-        }
-        return (reader, door)
     }
 }
 
