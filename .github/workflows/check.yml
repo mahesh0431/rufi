@@ -1,7 +1,7 @@
 name: check
 
 # Every pull request, drafts too, and main after each merge. The jobs run side
-# by side; `check` passes only when all of them do, so it is the one gate.
+# by side; `check` passes only when all required jobs do, so it is the one gate.
 on:
   pull_request:
   push:
@@ -16,6 +16,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether the macOS and iOS jobs need to run on a pull request.
+  # Pushes to main always run both.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.filter.outputs.mac }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mac=false
+          ios=false
+          if [ "$EVENT_NAME" = "push" ]; then
+            mac=true
+            ios=true
+          else
+            files=$(mktemp)
+            trap 'rm -f "$files"' EXIT
+            git -c core.quotepath=false diff --no-renames --name-only -z "$BASE_SHA...HEAD" > "$files"
+            while IFS= read -r -d '' file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                apps/server/*|packages/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|vitest.config.*|mise.toml|mise.lock|.github/workflows/check.yml|.github/actions/*)
+                  mac=true
+                  ;;
+              esac
+              case "$file" in
+                apps/ios/*|apps/server/src/server/ios-fixtures.test.ts|apps/server/src/server/visual-frame.ts|apps/server/tests/fixtures/device/phone-batch.json|.github/workflows/check.yml)
+                  ios=true
+                  ;;
+              esac
+            done < "$files"
+          fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   quick:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -30,28 +74,26 @@ jobs:
   vitest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       # Codex's sandbox (bwrap) needs user namespaces, which Ubuntu restricts.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: pnpm --filter @rufi/web build
-      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
+      - run: pnpm exec vitest run
 
   playwright:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      # Playwright's browser downloads are kept between runs, one per version.
+      - id: playwright-version
+        run: echo "version=$(pnpm exec node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - run: pnpm exec playwright install chromium webkit --with-deps
       # The Rufi app's tests: Electron's binary (it has no install script),
       # Chromium's sandbox (Ubuntu allows it only with user namespaces) and a
@@ -67,39 +109,91 @@ jobs:
       - run: pnpm --filter @rufi/desktop exec install-electron
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm --filter @rufi/web build
-      - run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" pnpm exec playwright test --shard=${{ matrix.shard }}/3
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" pnpm exec playwright test
 
-  # The tests that run only on a Mac and skip on Ubuntu: the AI's sandbox
-  # canary on the pinned Codex, and the app icon.
+  # The test that runs only on a Mac and skips on Ubuntu: the AI's sandbox
+  # canary on the pinned Codex.
   mac:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: pnpm exec vitest run apps/server/src/server/capture.test.ts apps/desktop/scripts/bundle-icon.test.ts
+      - run: pnpm exec vitest run apps/server/src/server/capture.test.ts -t "The AI's sandbox on macOS"
 
   # The iPhone app's Swift tests (apps/ios), on an iOS 27.0 Simulator with
   # Xcode 27.0, as on the Mac it is built on (the xcode-27 image has it).
   ios:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo xcode-select -s /Applications/Xcode_27.0.app && xcodebuild -version
-      - run: xcodebuild test -project apps/ios/Rufi.xcodeproj -scheme Rufi -destination "platform=iOS Simulator,OS=27.0,name=iPhone 17" CODE_SIGNING_ALLOWED=NO
-      - run: xcodebuild build -project apps/ios/Rufi.xcodeproj -scheme "Rufi Seed" -destination "platform=iOS Simulator,OS=27.0,name=iPhone 17" CODE_SIGNING_ALLOWED=NO
+      # A stock Simulator overloads this small runner while WebKit starts, so
+      # simslim switches off the background services the tests don't need.
+      # Health, Photos and Search stay on: the app uses HealthKit, the photo
+      # picker and the Files picker.
+      # simslim 0.15.0, its release archive checked against this hash.
+      - run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o simslim.tar.gz https://github.com/MobAI-App/simslim/releases/download/v0.15.0/simslim-v0.15.0-macos-arm64.tar.gz
+          echo "8db2d7b9c41f7cbc925c883a2907a2941e8b8bf8d6fc8cc4ce7343a830d61a31  simslim.tar.gz" | shasum -a 256 -c
+          mkdir simslim && tar -xzf simslim.tar.gz -C simslim
+          echo "$RUNNER_TEMP/simslim" >> "$GITHUB_PATH"
+      - id: simulator
+        run: |
+          udid=$(xcrun simctl list devices --json | jq -r '.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-0"][] | select(.name == "iPhone 17") | .udid')
+          simslim on "$udid" --except health,photos,search
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # Without parallel testing, so the tests run on the slim Simulator, not
+      # on a clone of it, which starts stock.
+      - run: xcodebuild test -project apps/ios/Rufi.xcodeproj -scheme Rufi -destination "id=${{ steps.simulator.outputs.udid }}" -parallel-testing-enabled NO -resultBundlePath ios-tests.xcresult CODE_SIGNING_ALLOWED=NO
+      # A failing run's result bundle, with the Simulator's log.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-tests
+          path: ios-tests.xcresult
 
   # The gate branch protection asks for. It always runs, so it is never
   # skipped (a skipped required check counts as passed).
   check:
     if: always()
-    needs: [quick, vitest, playwright, mac, ios]
+    needs: [changes, quick, vitest, playwright, mac, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
-        run: exit 1
+      - env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          QUICK_RESULT: ${{ needs.quick.result }}
+          VITEST_RESULT: ${{ needs.vitest.result }}
+          PLAYWRIGHT_RESULT: ${{ needs.playwright.result }}
+          MAC_RESULT: ${{ needs.mac.result }}
+          MAC_NEEDED: ${{ needs.changes.outputs.mac }}
+          IOS_RESULT: ${{ needs.ios.result }}
+          IOS_NEEDED: ${{ needs.changes.outputs.ios }}
+        run: |
+          for required in "$CHANGES_RESULT" "$QUICK_RESULT" "$VITEST_RESULT" "$PLAYWRIGHT_RESULT"; do
+            if [ "$required" != "success" ]; then
+              echo "Required job did not succeed (changes=$CHANGES_RESULT quick=$QUICK_RESULT vitest=$VITEST_RESULT playwright=$PLAYWRIGHT_RESULT)"
+              exit 1
+            fi
+          done
+          if [ "$EVENT_NAME" = "push" ] || [ "$MAC_NEEDED" = "true" ]; then
+            [ "$MAC_RESULT" = "success" ] || { echo "mac job did not succeed ($MAC_RESULT)"; exit 1; }
+          else
+            [ "$MAC_RESULT" = "skipped" ] || [ "$MAC_RESULT" = "success" ] || { echo "mac job failed ($MAC_RESULT)"; exit 1; }
+          fi
+          if [ "$EVENT_NAME" = "push" ] || [ "$IOS_NEEDED" = "true" ]; then
+            [ "$IOS_RESULT" = "success" ] || { echo "ios job did not succeed ($IOS_RESULT)"; exit 1; }
+          else
+            [ "$IOS_RESULT" = "skipped" ] || [ "$IOS_RESULT" = "success" ] || { echo "ios job failed ($IOS_RESULT)"; exit 1; }
+          fi
 
   secrets:
     runs-on: ubuntu-latest

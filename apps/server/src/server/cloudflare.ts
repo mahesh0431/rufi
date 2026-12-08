@@ -71,6 +71,19 @@ const PLACES = [
 const HOSTNAME =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+/** A Cloudflare tunnel id: letters, digits and hyphens only (safe in paths and YAML). */
+const TUNNEL_ID = /^[a-z0-9-]+$/i;
+
+/** Whether `text` holds whitespace or an ASCII control character. */
+const hasBadTokenChar = (text: string) => {
+  if (/[\s\r\n]/.test(text)) return true;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+};
+
 export function cloudflare(options: CloudflareOptions): Cloudflare {
   const { log } = options;
   const folder = cloudflareFolder(options.home);
@@ -97,7 +110,10 @@ export function cloudflare(options: CloudflareOptions): Cloudflare {
 
   const saved = async (): Promise<Saved | undefined> => {
     const read = (await readJson(routeFile)) as Partial<Saved> | undefined;
-    return typeof read?.tunnel === "string" && typeof read.address === "string"
+    return typeof read?.tunnel === "string" &&
+      TUNNEL_ID.test(read.tunnel) &&
+      typeof read.address === "string" &&
+      HOSTNAME.test(read.address)
       ? { tunnel: read.tunnel, address: read.address }
       : undefined;
   };
@@ -115,7 +131,8 @@ export function cloudflare(options: CloudflareOptions): Cloudflare {
         | undefined;
       if (
         typeof read?.AccountTag === "string" &&
-        typeof read.TunnelID === "string"
+        typeof read.TunnelID === "string" &&
+        TUNNEL_ID.test(read.TunnelID)
       ) {
         found.push(read as Credentials);
       }
@@ -129,7 +146,7 @@ export function cloudflare(options: CloudflareOptions): Cloudflare {
     const tunnel =
       using &&
       (await credentials()).find(({ TunnelID }) => TunnelID === using.tunnel);
-    if (!using || !tunnel) {
+    if (!using || !tunnel || !TUNNEL_ID.test(using.tunnel)) {
       throw new RouteProblem("Set up Cloudflare first.");
     }
     if (child) return using.address;
@@ -218,12 +235,16 @@ export function cloudflare(options: CloudflareOptions): Cloudflare {
       address: (await saved())?.address ?? null,
     }),
 
-    setup: async (address, token) => {
+    setup: async (address, rawToken) => {
       const name = address.trim().toLowerCase();
       if (!HOSTNAME.test(name)) {
         throw new RouteProblem(
           "Type the address as a name, like rufi.example.com.",
         );
+      }
+      const token = rawToken.trim();
+      if (token === "" || hasBadTokenChar(token)) {
+        throw new RouteProblem("Paste a Cloudflare API token.");
       }
       if ((await binary()) === undefined) {
         throw new RouteProblem(
@@ -311,11 +332,16 @@ export function cloudflare(options: CloudflareOptions): Cloudflare {
             config_src: "local",
             tunnel_secret: secret,
           },
-        )) as { id: string; name: string };
+        )) as { id?: unknown; name?: unknown };
+        if (typeof made.id !== "string" || !TUNNEL_ID.test(made.id)) {
+          throw new RouteProblem(
+            "Cloudflare couldn't create the tunnel: unexpected tunnel id.",
+          );
+        }
         tunnel = {
           AccountTag: zone.account,
           TunnelID: made.id,
-          TunnelName: made.name,
+          TunnelName: typeof made.name === "string" ? made.name : "",
           TunnelSecret: secret,
         };
         await mkdir(folder, { recursive: true, mode: 0o700 });

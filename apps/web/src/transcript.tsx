@@ -4,7 +4,10 @@
 // answer its Activity; Rufi's receipt for
 // each save to the record, Rufi's own event lines (never your words), the
 // line of each visit brief, which opens it, and how a reply ended when it
-// didn't finish. A line between days, and a quiet line where a new AI thread
+// didn't finish. Rufi AI's question cards aren't drawn here: the open one is
+// the question panel in the box's place (question.tsx). A message that
+// answers a card starts with its quote, Rufi's dog and the card's key, which
+// opens the whole question (QuestionSheet). A line between days, and a quiet line where a new AI thread
 // started, and where Codex compacts or compacted the chat history. Activity is what the AI's agent reported,
 // in order: its progress notes in full, its thinking headings and its steps,
 // each step opening to all the agent gave about it (activity.tsx). From the
@@ -71,7 +74,9 @@ import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
 import { rehypeVisuals, visualHtml } from "./visual-blocks.ts";
 import { finishedBlocks, useWordByWord } from "./reply-flow.ts";
-import { Answer, KeepPlace, Visual, VisualWaiting } from "./visual.tsx";
+import { KeepPlace, Visual, VisualWaiting } from "./visual.tsx";
+import { ApricotDog } from "./dog.tsx";
+import { cardOf, openQuestion } from "./question-card.ts";
 import { dayLine, dayOf, printedTime } from "./dates.ts";
 import {
   openAgent,
@@ -462,12 +467,6 @@ export function TranscriptView({
     };
   }, [before, older, onOlder]);
 
-  // A visual's button sends its message into this chat, as Enter in the box
-  // would while a reply runs (ADR 0035).
-  const whileReplying = useSettings().data?.whileReplying ?? "steer";
-  const answer = (id: string, text: string) =>
-    boxFor(personId).answer(id, text, whileReplying);
-
   // A visual that starts above what you read and changes height moves the
   // view with it, so what you read stays still; at the end, the chat follows
   // anyway.
@@ -568,27 +567,27 @@ export function TranscriptView({
               </div>
             )}
             <KeepPlace value={keepPlace}>
-              <Answer value={answer}>
-                <Whose value={personId}>
-                  <Today value={now}>
-                    <WorkingClock value={clock}>
-                      {shown.map((line) => (
-                        <Line key={line} live={live} line={line} />
-                      ))}
-                    </WorkingClock>
-                  </Today>
-                </Whose>
-              </Answer>
+              <Whose value={personId}>
+                <Today value={now}>
+                  <WorkingClock value={clock}>
+                    {shown.map((line) => (
+                      <Line key={line} live={live} line={line} />
+                    ))}
+                  </WorkingClock>
+                </Today>
+              </Whose>
             </KeepPlace>
             {/* Being given to the AI: sent, before the chat has it. */}
-            {going.map((item) => (
-              <MessageView
-                key={item.id}
-                id={item.id}
-                text={item.text}
-                refs={item.refs}
-              />
-            ))}
+            <Whose value={personId}>
+              {going.map((item) => (
+                <MessageView
+                  key={item.id}
+                  id={item.id}
+                  text={item.text}
+                  refs={item.refs}
+                />
+              ))}
+            </Whose>
             {/* Before the reply runs: under your message. */}
             {status === "open" && clock?.key === "starting" && (
               <ThinkingLine since={clock.since} />
@@ -766,7 +765,10 @@ const modelLine = (
 ) =>
   `Model changed: ${ranOn(from.model, from.effort)} → ${ranOn(to.model, to.effort)}`;
 
-/** Your message in the chat, with what you added to it. */
+/**
+ * Your message in the chat, with what you added to it; an answer to a
+ * question card starts with the card's quote, which goes back to it.
+ */
 function MessageView({
   id,
   text,
@@ -776,17 +778,36 @@ function MessageView({
   text: string;
   refs: readonly Chip[] | undefined;
 }) {
+  const personId = use(Whose);
+  const quotes = refs?.filter(({ ref }) => ref.type === "question") ?? [];
+  const added = refs?.filter(({ ref }) => ref.type !== "question") ?? [];
   return (
     <div
       data-entry={id}
       className="max-w-[85%] self-end rounded-2xl bg-accent-soft px-3.5 py-2"
     >
-      {refs && refs.length > 0 && (
+      {quotes.map(({ ref, label }) => (
+        <button
+          key={ref.id}
+          type="button"
+          title="Show the question"
+          onClick={() => {
+            if (ref.type === "question") {
+              openQuestion(personId, ref.id, ref.answer);
+            }
+          }}
+          className="mb-1.5 flex w-full max-w-full cursor-pointer items-center gap-1.5 border-b border-line pb-1.5 text-left text-xs text-muted hover:text-ink"
+        >
+          <ApricotDog size={16} />
+          <span className="min-w-0 truncate">{label}</span>
+        </button>
+      ))}
+      {added.length > 0 && (
         <ul
           aria-label="Added to this message"
           className="mb-1 flex flex-wrap gap-1.5"
         >
-          {refs.map(({ ref, label, detail, deleted }) => (
+          {added.map(({ ref, label, detail, deleted }) => (
             <li key={`${ref.type}:${ref.id}`} className="max-w-full">
               <ChipView chip={{ pointer: ref, label, detail, deleted }} />
             </li>
@@ -806,6 +827,7 @@ function EntryView({ live, id }: { live: StoreApi<Live>; id: string }) {
     turn?.status === "running" &&
     !(entry?.kind === "reply" && entry.status === "done");
   if (!entry) return null;
+  const card = cardOf(entry);
   return entry.kind === "message" || entry.kind === "steer" ? (
     <MessageView id={id} text={entry.text} refs={entry.refs} />
   ) : entry.kind === "receipt" ? (
@@ -839,7 +861,8 @@ function EntryView({ live, id }: { live: StoreApi<Live>; id: string }) {
     <BriefLine id={id} text={entry.text} />
   ) : entry.kind === "agent" ? (
     <AgentMessage entry={entry} />
-  ) : entry.kind === "activity" &&
+  ) : card ? null /* The open card is the question panel; a quote opens any. */ : entry.kind ===
+      "activity" &&
     entry.activity === "picture" &&
     entry.status === "done" &&
     entry.detail !== null ? (
