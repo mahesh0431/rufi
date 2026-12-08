@@ -46,10 +46,11 @@ extension Words {
         return line.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
     }
 
-    /// The four models' names; another shows its id.
+    /// Rufi's models' names; another shows its id.
     static let models = [
         ("gpt-6-astra", "GPT-6-Astra", "codex"), ("gpt-6.1-sol", "GPT-6.1-Sol", "codex"),
         ("claude-fable-5-1", "Claude Fable 5.1", "claude"), ("claude-opus-5-5", "Claude Opus 5.5", "claude"),
+        ("gemini-4-neon", "Gemini 4 Neon", "antigravity"), ("gemini-4-hydrogen", "Gemini 4 Hydrogen", "antigravity"),
     ]
     static let efforts = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "XHigh")]
     static let effortWords = "Medium: careful answers at a good speed. Low is faster; High and XHigh think longer."

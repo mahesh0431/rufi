@@ -136,7 +136,11 @@ struct ChatBoxView: View {
         let available = Words.models.filter { chat.signedIn.contains($0.2) }
         let model = info?.model ?? available.first?.0 ?? Words.models[0].0
         let effort = info?.effort ?? "medium"
-        let signIn = [("codex", "Sign in with ChatGPT on your Mac"), ("claude", "Sign in to Claude on your Mac")]
+        let signIn = [
+            ("codex", "Sign in with ChatGPT on your Mac"),
+            ("claude", "Sign in to Claude on your Mac"),
+            ("antigravity", "Sign in to Antigravity on your Mac"),
+        ]
             .filter { !chat.signedIn.contains($0.0) }.map(\.1)
         return Menu {
             Picker("Model", selection: Binding { model } set: { id in Task { await chat.choose("model", id) } }) {

@@ -11,8 +11,17 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { NodeRuntime } from "@effect/platform-node";
-import type { Provider } from "@rufi/contracts";
+import { PROVIDERS, type Provider } from "@rufi/contracts";
 import { Cause, Console, Effect, Layer } from "effect";
+import { antigravityAdapter } from "../agent/antigravity/adapter.ts";
+import {
+  antigravityEnvironment,
+  antigravityFolder,
+  antigravitySignedIn,
+  findAntigravity,
+  type InstalledAntigravity,
+} from "../agent/antigravity/executable.ts";
+import { APP_DATA_DIR } from "../agent/antigravity/session.ts";
 import { claudeAdapter } from "../agent/claude/adapter.ts";
 import {
   claudeEnvironment,
@@ -56,11 +65,16 @@ import {
 } from "../platform/logs.ts";
 import {
   agentSetup,
+  antigravitySetup,
   claudeSetup,
   runningLink,
   startCore,
 } from "../server/core.ts";
-import { claudeSignIn, codexSignIn } from "../server/signin.ts";
+import {
+  antigravitySignIn,
+  claudeSignIn,
+  codexSignIn,
+} from "../server/signin.ts";
 import { ask } from "./ask.ts";
 import { importBatches, peopleLines, sourceLine } from "./devices.ts";
 import { appChannel, closeAppChannel } from "./app.ts";
@@ -68,10 +82,10 @@ import { appChannel, closeAppChannel } from "./app.ts";
 const USAGE = `Usage: pnpm rufi <command>
   start [--no-open]   start Rufi and open it in your browser (Ctrl-C stops it);
                       while it runs, open it again (pnpm start does both)
-  signin [codex|claude]
-                      sign Codex in with ChatGPT, or Claude in, in your
+  signin [codex|claude|antigravity]
+                      sign Codex, Claude or Antigravity in, in your
                       browser (Codex when not named; quit Rufi first)
-  status              whether Codex and Claude are signed in
+  status              whether Codex, Claude and Antigravity are signed in
   signout [codex|claude]
                       sign Codex or Claude out (quit Rufi first)
   ask "question"      ask the AI and watch the answer stream (Ctrl-C stops it)
@@ -146,17 +160,19 @@ const main = Effect.gen(function* () {
     case "signin":
     case "signout": {
       const [provider = "codex", ...more] = rest;
-      if ((provider !== "codex" && provider !== "claude") || more.length > 0) {
+      const allowed: readonly string[] =
+        command === "signout" ? ["codex", "claude"] : PROVIDERS;
+      if (!allowed.includes(provider) || more.length > 0) {
         return yield* usageError;
       }
-      return yield* providerCommand(provider, command).pipe(
+      return yield* providerCommand(provider as Provider, command).pipe(
         Effect.provide(base),
       );
     }
     case "status":
       if (rest.length > 0) return yield* usageError;
       return yield* Effect.gen(function* () {
-        for (const provider of ["codex", "claude"] as const) {
+        for (const provider of PROVIDERS) {
           yield* providerCommand(provider, "status");
         }
       }).pipe(Effect.provide(base));
@@ -341,7 +357,7 @@ const PROVIDER_COMMANDS = {
 
 /**
  * Runs a provider's own sign-in command in the terminal (`codex login`,
- * `claude auth login`), on the folder Rufi keeps its sign-in in.
+ * `claude auth login`, `agy acp --login`), on the folder Rufi keeps its sign-in in.
  */
 const providerCommand = (
   provider: Provider,
@@ -349,6 +365,54 @@ const providerCommand = (
 ) =>
   Effect.gen(function* () {
     const home = yield* Home;
+    if (provider === "antigravity") {
+      const profileDir = antigravityFolder(home);
+      const env = antigravityEnvironment(home, childEnvironment(), {
+        interactive: what === "signin",
+      });
+      if (what === "status") {
+        console.log("Antigravity:");
+        const line = yield* run(async () => {
+          try {
+            const binary = await findAntigravity();
+            const signedIn = await antigravitySignedIn(binary, {
+              profileDir,
+              cwd: profileDir,
+              env,
+            });
+            return signedIn ? "Signed in." : "Not signed in.";
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        });
+        console.log(line);
+        return;
+      }
+      if (what === "signout") return;
+      const binary = yield* run(() => findAntigravity());
+      const code = yield* run(
+        () =>
+          new Promise<number | null>((resolve, reject) => {
+            const child = spawn(
+              binary.path,
+              [
+                "acp",
+                "--login",
+                "--gemini-dir",
+                profileDir,
+                "--app-data-dir",
+                APP_DATA_DIR,
+                "--disable-telemetry",
+              ],
+              { env, stdio: "inherit" },
+            );
+            child.on("error", reject);
+            child.on("exit", resolve);
+          }),
+      );
+      if (code !== 0) process.exitCode = 1;
+      return;
+    }
     const name = provider === "codex" ? "Codex" : "Claude";
     const { file, env } = yield* run(async () =>
       provider === "codex"
@@ -451,6 +515,16 @@ function installedClaude(): () => Promise<InstalledClaude> {
     }));
 }
 
+/** The installed Antigravity CLI, looked up lazily and cached once found. */
+function installedAntigravity(): () => Promise<InstalledAntigravity> {
+  let found: Promise<InstalledAntigravity> | undefined;
+  return () =>
+    (found ??= findAntigravity().catch((error: unknown) => {
+      found = undefined;
+      throw error;
+    }));
+}
+
 /**
  * Starts Rufi and opens it in the browser, until Ctrl-C. When Rufi already
  * runs with this data folder, opens a fresh link to it instead. With
@@ -500,13 +574,19 @@ const startCommand = (open: boolean) =>
     });
     const claudeSet = yield* run(() => claudeSetup(home, childEnvironment()));
     const claude = claudeAdapter({ claude: installedClaude(), ...claudeSet });
+    const antigravitySet = antigravitySetup(home, childEnvironment());
+    const antigravity = antigravityAdapter({
+      antigravity: installedAntigravity(),
+      ...antigravitySet,
+    });
     const core = yield* startCore({
       home,
       folder: { source, show: showInFinder },
-      adapters: [codex, claude],
+      adapters: [codex, claude, antigravity],
       signIns: {
         codex: codexSignIn(codex, openBrowser),
         claude: claudeSignIn(claudeSet.env),
+        antigravity: antigravitySignIn(home, antigravitySet.env, log),
       },
       screens: SCREENS,
       log,

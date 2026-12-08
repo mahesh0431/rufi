@@ -3,7 +3,17 @@
 // sign-in in its folder in the data folder. The core starts the provider's
 // sign-in and waits for it; the screens ask how it goes. One sign-in at a
 // time, for up to 5 minutes.
-import type { Provider, ProviderStatus, SignInState } from "@rufi/contracts";
+import {
+  PROVIDERS,
+  type Provider,
+  type ProviderStatus,
+  type SignInState,
+} from "@rufi/contracts";
+import {
+  antigravityFolder,
+  antigravitySignedIn,
+  findAntigravity,
+} from "../agent/antigravity/executable.ts";
 import {
   claudeLogIn,
   claudeSignedIn,
@@ -145,7 +155,7 @@ export function keptSignIns(
       });
     return one.asking;
   };
-  for (const provider of ["codex", "claude"] as const) {
+  for (const provider of PROVIDERS) {
     const one: Kept = { status: SIGNED_OUT, first: Promise.resolve() };
     one.first = ask(provider, one);
     kept.set(provider, one);
@@ -155,6 +165,9 @@ export function keptSignIns(
   }, everyMs);
   timer.unref();
   return {
+    /** The provider's sign-in as it last said, without waiting on an ask. */
+    peek: (provider: Provider): ProviderStatus =>
+      kept.get(provider)?.status ?? SIGNED_OUT,
     /** The provider's sign-in as it last said. */
     status: async (provider: Provider): Promise<ProviderStatus> => {
       const one = kept.get(provider);
@@ -240,3 +253,57 @@ export const claudeSignIn = (env: Record<string, string>): ProviderSignIn => ({
     await claudeLogIn(await findClaude(), env, handlers);
   },
 });
+
+/** User-facing status text for Antigravity probe failures (never raw CLI diagnostics). */
+function antigravityUnavailable(error: unknown, log: Log): ProviderStatus {
+  log("signin.failed", { error: errorCode(error) });
+  const message = error instanceof Error ? error.message : "";
+  const needsInstall =
+    message.includes("isn't installed") ||
+    message.includes("older than Rufi needs");
+  return {
+    state: "unavailable",
+    account: null,
+    text: needsInstall
+      ? "Install Antigravity (agy 1.5.22+) to use Gemini models."
+      : "Antigravity isn't available right now.",
+  };
+}
+
+/**
+ * Antigravity's sign-in, as `agy acp` reports it. Reuses the Mac's existing
+ * `agy` Keychain login; interactive sign-in runs in Terminal (`agy acp --login`).
+ */
+export const antigravitySignIn = (
+  home: string,
+  env: Record<string, string>,
+  log: Log,
+): ProviderSignIn => {
+  const profileDir = antigravityFolder(home);
+  return {
+    status: (signal) =>
+      findAntigravity()
+        .then((binary) =>
+          antigravitySignedIn(binary, {
+            profileDir,
+            cwd: profileDir,
+            env,
+            signal,
+          }),
+        )
+        .then(
+          (signedIn): ProviderStatus => ({
+            state: signedIn ? "signed_in" : "signed_out",
+            account: null,
+            text: null,
+          }),
+          (error: unknown) => antigravityUnavailable(error, log),
+        ),
+    start: () =>
+      Promise.reject(
+        new Error(
+          "Sign in to Antigravity in Terminal with: agy acp --login (or pnpm rufi signin antigravity).",
+        ),
+      ),
+  };
+};

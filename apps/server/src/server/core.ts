@@ -5,7 +5,12 @@
 import { mkdir, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { Provider, ProviderStatus, Status } from "@rufi/contracts";
+import {
+  PROVIDERS,
+  type Provider,
+  type ProviderStatus,
+  type Status,
+} from "@rufi/contracts";
 import type { PersonNotices } from "@rufi/contracts/app";
 import { serve, type ServerType } from "@hono/node-server";
 import type { ProviderAdapter } from "@rufi/agents/provider";
@@ -66,6 +71,10 @@ import { agentsPath } from "./agents.ts";
 import { api, LAUNCHER_HEADER, settingsReads } from "./api.ts";
 import { chat as openChat, type Chat } from "./chat.ts";
 import type { PersonDeps } from "./person-routes.ts";
+import {
+  antigravityEnvironment,
+  antigravityFolder,
+} from "../agent/antigravity/executable.ts";
 import { claudeEnvironment, claudeFolder } from "../agent/claude/executable.ts";
 import { prepareClaudePlugin } from "../agent/claude/session.ts";
 import { generatedImages } from "../agent/codex/settings.ts";
@@ -151,9 +160,10 @@ export function aiSandbox(home: string): AgentSandbox {
       coreFile(home),
       // Its temp copy while it is written: Codex denies a glob too.
       tempPattern(coreFile(home)),
-      // Codex's sign-in, and Claude's folder with its own.
+      // Codex's sign-in, and Claude's and Antigravity's folders with their own.
       join(home, "codex", "auth.json"),
       claudeFolder(home),
+      antigravityFolder(home),
       // The Cloudflare tunnel's own secret.
       cloudflareFolder(home),
     ],
@@ -178,6 +188,16 @@ export const claudeSetup = async (
   sandbox: aiSandbox(home),
   env: claudeEnvironment(home, env),
   plugin: await prepareClaudePlugin(home, SKILLS),
+});
+
+/** What Antigravity needs from Rufi to run its agents: its profile folder, sandbox and env. */
+export const antigravitySetup = (
+  home: string,
+  env: Readonly<Record<string, string>>,
+) => ({
+  profileDir: antigravityFolder(home),
+  sandbox: aiSandbox(home),
+  env: antigravityEnvironment(home, env),
 });
 
 /** Where Rufi's MCP server takes the agents' calls. */
@@ -317,7 +337,7 @@ export const startCore = (options: CoreOptions) =>
     opened.agents = agentStore;
     const signIns = options.signIns ?? {};
     const isProvider = (id: string): id is Provider =>
-      id === "codex" || id === "claude";
+      (PROVIDERS as readonly string[]).includes(id);
     // Once a provider is signed in again, the agents' starts held as
     // signed out go again: from when the agents may go.
     let lift = (): void => undefined;
@@ -353,9 +373,12 @@ export const startCore = (options: CoreOptions) =>
             readings.changed(personId);
           },
           signedOut: () => {
-            void signedIn.refresh("codex");
-            void signedIn.refresh("claude");
+            for (const provider of PROVIDERS) void signedIn.refresh(provider);
           },
+          usageReady: (provider) =>
+            !isProvider(provider) ||
+            provider !== "antigravity" ||
+            signedIn.peek("antigravity").state === "signed_in",
           log,
           ...(options.now && { now: options.now }),
         }),
@@ -382,11 +405,12 @@ export const startCore = (options: CoreOptions) =>
     };
     const statusOf = (provider: Provider) => signedIn.status(provider);
     const account = async (): Promise<Status> => {
-      const [codex, claude] = await Promise.all([
+      const [codex, claude, antigravity] = await Promise.all([
         statusOf("codex"),
         statusOf("claude"),
+        statusOf("antigravity"),
       ]);
-      return { codex, claude };
+      return { codex, claude, antigravity };
     };
     const pageService = pages(reader ?? writer, home, gate);
     // The Mac's local time, for when follow-ups are due.
@@ -686,14 +710,26 @@ export const startCore = (options: CoreOptions) =>
       continuesAfterRestart(transcripts.setting),
     );
     yield* attempt(() => agentSystem.agents.dispatch({ continues }));
-    lift = () => {
-      agentSystem.agents.signedIn();
-    };
-    // Signed in since Rufi last ran: what was held as signed out goes.
-    const signedInNow = yield* attempt(() =>
-      Promise.all([signedIn.status("codex"), signedIn.status("claude")]),
+    let stopped = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        stopped = true;
+      }),
     );
-    if (signedInNow.some(({ state }) => state === "signed_in")) lift();
+    lift = () => {
+      if (stopped) return;
+      agentSystem.agents.signedIn();
+      void chat.carryAll();
+    };
+    // Signed in since Rufi last ran: what was held as signed out goes once
+    // each provider reports in, without blocking startup on slow CLI probes.
+    void Promise.all(
+      PROVIDERS.map((provider) => signedIn.status(provider)),
+    ).then((signedInNow) => {
+      if (!stopped && signedInNow.some(({ state }) => state === "signed_in")) {
+        lift();
+      }
+    });
     convertLoop.start();
     yield* attempt(() => door.start());
     yield* Effect.acquireRelease(

@@ -83,6 +83,7 @@ beforeEach(async () => {
   for (const [path, text] of [
     ["codex/auth.json", '{"fictional": true}'],
     ["claude/.claude.json", '{"fictional": true}'],
+    ["antigravity/antigravity-acp/fictional.db", "fictional"],
     ["agents.sqlite", "fictional agent log"],
     ["core.json", '{"port":1}'],
   ] as const) {
@@ -129,6 +130,7 @@ describe("move-data", () => {
     for (const secret of [
       "codex",
       "claude",
+      "antigravity",
       "ai",
       "agents.sqlite",
       "core.json",

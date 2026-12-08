@@ -17,6 +17,29 @@ export const SIGNED_OUT = "You're signed out. Sign in with ChatGPT to chat.";
 /** The same, for a chat on one of Claude's models. */
 export const CLAUDE_SIGNED_OUT =
   "You're signed out of Claude. Sign in to Claude to chat.";
+/** The same, for a chat on one of Antigravity's models. */
+export const ANTIGRAVITY_SIGNED_OUT =
+  "You're signed out of Antigravity. Sign in to Antigravity to chat.";
+
+const SIGNED_OUT_BY_PROVIDER: Record<Provider, string> = {
+  codex: SIGNED_OUT,
+  claude: CLAUDE_SIGNED_OUT,
+  antigravity: ANTIGRAVITY_SIGNED_OUT,
+};
+
+/** The signed-out message for a chat's provider. */
+export const signedOutMessage = (provider: string | undefined): string =>
+  provider !== undefined && Object.hasOwn(SIGNED_OUT_BY_PROVIDER, provider)
+    ? SIGNED_OUT_BY_PROVIDER[provider as Provider]
+    : SIGNED_OUT;
+
+const SIGNED_OUT_MESSAGES = new Set<string>(
+  Object.values(SIGNED_OUT_BY_PROVIDER),
+);
+
+/** Whether `text` is one of Rufi's signed-out messages. */
+export const isSignedOutMessage = (text: string | null | undefined): boolean =>
+  typeof text === "string" && SIGNED_OUT_MESSAGES.has(text);
 
 const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const Line = (max: number) =>
@@ -343,21 +366,33 @@ export type Effort = typeof Effort.Type;
 export const DEFAULT_EFFORT: Effort = "medium";
 
 /**
- * The models Rufi's AI and its agents run on: these four, always, in the
- * menu's order. Rufi never asks the providers for theirs. The first is a
- * new chat's.
+ * The models Rufi's AI and its agents run on, in the menu's order. Rufi
+ * never asks the providers for theirs. The first is a new chat's.
  */
 export const MODELS = [
   { id: "gpt-6-astra", name: "GPT-6-Astra", provider: "codex" },
   { id: "gpt-6.1-sol", name: "GPT-6.1-Sol", provider: "codex" },
   { id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: "claude" },
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "claude" },
+  { id: "gemini-4-neon", name: "Gemini 4 Neon", provider: "antigravity" },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    provider: "antigravity",
+  },
 ] as const;
 export type ModelId = (typeof MODELS)[number]["id"];
 export const ModelId = Schema.Literals(MODELS.map((model) => model.id));
 
-/** One of the four by its id; another (stored before) is none of them. */
+/** One of Rufi's models by its id; another (stored before) is none of them. */
 export const modelOf = (id: string) => MODELS.find((model) => model.id === id);
+
+/** First model whose provider is signed in, else MODELS[0]. */
+export const defaultModelFor = (status: Status | undefined) =>
+  (status === undefined
+    ? undefined
+    : MODELS.find((model) => status[model.provider].state === "signed_in")) ??
+  MODELS[0];
 
 /** A person's one chat with Rufi's AI. */
 export const Chat = Schema.Struct({
@@ -665,7 +700,8 @@ export const AgentLog = Schema.Struct({
 export type AgentLog = typeof AgentLog.Type;
 
 /** The providers the AI runs on, each signed in by itself. */
-export const Provider = Schema.Literals(["codex", "claude"]);
+export const PROVIDERS = ["codex", "claude", "antigravity"] as const;
+export const Provider = Schema.Literals(PROVIDERS);
 export type Provider = typeof Provider.Type;
 
 /**
@@ -679,10 +715,11 @@ export const ProviderStatus = Schema.Struct({
 });
 export type ProviderStatus = typeof ProviderStatus.Type;
 
-/** Each provider's sign-in, as the screens need it; the chat runs on Codex. */
+/** Each provider's sign-in, as the screens need it. */
 export const Status = Schema.Struct({
   codex: ProviderStatus,
   claude: ProviderStatus,
+  antigravity: ProviderStatus,
 });
 export type Status = typeof Status.Type;
 

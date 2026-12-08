@@ -21,6 +21,7 @@ import {
   type Step,
 } from "../../tests/fake-model.ts";
 import { rufiAiFor } from "../../tests/rufi-ai.ts";
+import { antigravityFolder } from "../agent/antigravity/executable.ts";
 import { claudeFolder } from "../agent/claude/executable.ts";
 import { codexBinary } from "../agent/codex/binary.ts";
 import { codexAdapter, instructionsNote } from "../agent/codex/adapter.ts";
@@ -517,6 +518,13 @@ describe.runIf(process.platform === "darwin")(
           );
           await mkdir(dirname(claudeFile), { recursive: true });
           await writeFile(claudeFile, JSON.stringify({ fictional: true }));
+          const antigravityFile = join(
+            antigravityFolder(home),
+            "antigravity-acp",
+            "fictional.db",
+          );
+          await mkdir(dirname(antigravityFile), { recursive: true });
+          await writeFile(antigravityFile, "fictional antigravity state");
           const tunnelFile = join(
             cloudflareFolder(home),
             "tunnels",
@@ -546,12 +554,13 @@ describe.runIf(process.platform === "darwin")(
             ),
             join(home, "backups", "copy.sqlite"),
             claudeFile,
+            antigravityFile,
             tunnelFile,
             keychain,
           ]
             .filter((path) => existsSync(path))
             .map((path) => `cat ${q(path)}`);
-          expect(denied).toHaveLength(unreadable.length - 2 + 4);
+          expect(denied).toHaveLength(unreadable.length - 2 + 5);
           await writeFile(join(probe, "procargs.py"), PROCARGS);
           let codexChecked = 0;
           const processes = async () => {

@@ -13,7 +13,7 @@ import {
   type TurnEnd as Ended,
   type UsageWindow,
 } from "@rufi/agents/provider";
-import { SIGNED_OUT } from "@rufi/contracts";
+import { signedOutMessage } from "@rufi/contracts";
 import { type AgentEvent, type TurnEnd } from "../agent/runtime.ts";
 import { chatAgents, sentAs } from "../core/chat/agents.ts";
 import { UNKNOWN_PROVIDER } from "../core/chat/models.ts";
@@ -209,9 +209,9 @@ const endedWhy = (agent: Agent | undefined): EndedWhy => {
 /** How many of a sub-agent's turns its new conversation hears. */
 const SEED_TURNS = 10;
 
-const holdOf = (held: Hold, text: string) =>
+const holdOf = (held: Hold, text: string, provider?: string) =>
   held === "signed_out"
-    ? { held, text: SIGNED_OUT }
+    ? { held, text: signedOutMessage(provider) }
     : {
         // Held at the restarts' cap: not sent, as a Stop's.
         held:
@@ -334,6 +334,8 @@ export async function startRufiAi(
     documents?: (personId: string) => void;
     /** A provider said it is signed out, as an agent's turn or hand-over went. */
     signedOut?: () => void;
+    /** Whether a provider's usage query should run now (skips signed-out CLI probes). */
+    usageReady?: (provider: string) => boolean;
   },
 ): Promise<
   AgentSystem & {
@@ -621,7 +623,14 @@ export async function startRufiAi(
         await transcripts.applyInput(
           row,
           payload.input,
-          { state: "held", ...holdOf(payload.held, payload.text) },
+          {
+            state: "held",
+            ...holdOf(
+              payload.held,
+              payload.text,
+              row.modelProvider ?? undefined,
+            ),
+          },
           advance,
         );
         break;
@@ -843,10 +852,23 @@ export async function startRufiAi(
     logs: shown,
     usage: () =>
       Promise.all(
-        adapters.map(async (adapter) => ({
-          provider: adapter.id,
-          windows: await adapter.usage(),
-        })),
+        adapters.map(async (adapter) => {
+          if (options.usageReady && !options.usageReady(adapter.id)) {
+            return { provider: adapter.id, windows: [] };
+          }
+          let timer: NodeJS.Timeout | undefined;
+          const windows = await Promise.race([
+            adapter.usage().catch(() => []),
+            new Promise<readonly UsageWindow[]>((resolve) => {
+              timer = setTimeout(() => {
+                resolve([]);
+              }, 5_000);
+            }),
+          ]).finally(() => {
+            clearTimeout(timer);
+          });
+          return { provider: adapter.id, windows };
+        }),
       ),
     close: async () => {
       shown.close();

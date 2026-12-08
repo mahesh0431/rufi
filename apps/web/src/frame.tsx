@@ -467,16 +467,18 @@ function Place({
   );
 }
 
-/** Codex's sign-in, at the bottom of the sidebar only when it needs you. */
+/** Sign-in reminder at the bottom of the sidebar only when no provider is signed in. */
 function Account() {
-  const account = useStatus().data?.codex.state;
-  if (account === undefined || account === "signed_in") return null;
+  const status = useStatus().data;
+  if (status === undefined) return null;
+  const states = Object.values(status).map((provider) => provider.state);
+  if (states.includes("signed_in")) return null;
   return (
     <Link
       to="/sign-in"
       className="px-2 pt-2 text-xs text-accent-ink hover:underline"
     >
-      {account === "signed_out" ? "Not signed in" : "Codex can't start"}
+      {states.includes("signed_out") ? "Not signed in" : "AI can't start"}
     </Link>
   );
 }

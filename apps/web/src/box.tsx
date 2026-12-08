@@ -16,11 +16,10 @@
 // name and how many more), then the text's start, or a reason when there is
 // one; the panel shows it whole.
 import {
+  isSignedOutMessage,
   MAX_MESSAGE_CHARS,
   MAX_REFS,
   type Person,
-  CLAUDE_SIGNED_OUT,
-  SIGNED_OUT,
   type WhileReplying,
 } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -419,7 +418,7 @@ export function Box({
           className="flex items-center gap-1.5 px-3.5 pb-2 text-muted"
         >
           {why}
-          {(why === SIGNED_OUT || why === CLAUDE_SIGNED_OUT) && (
+          {isSignedOutMessage(why) && (
             <Button
               look="quiet"
               icon={LogIn}

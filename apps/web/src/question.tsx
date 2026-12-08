@@ -13,10 +13,9 @@
 // (QuestionSheet), with the answer that message chose.
 import { Dialog } from "@base-ui/react/dialog";
 import {
-  CLAUDE_SIGNED_OUT,
+  isSignedOutMessage,
   MAX_MESSAGE_CHARS,
   type QuestionCard as Card,
-  SIGNED_OUT,
 } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -265,7 +264,7 @@ function Open({
       )}
       {send?.status === "refused" &&
         // Signed out, the box's own line and Sign in; else a few words.
-        (send.why === SIGNED_OUT || send.why === CLAUDE_SIGNED_OUT ? (
+        (isSignedOutMessage(send.why) ? (
           <p role="alert" className="flex items-center gap-1.5 px-1 text-muted">
             {send.why}
             <Button

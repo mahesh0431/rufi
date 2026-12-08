@@ -226,10 +226,10 @@ export function api(deps: ApiDeps): App {
       return { step: "welcome" };
     }
     if ((await transcripts.people()).length === 0) return { step: "name" };
-    if (
-      (await deps.account()).codex.state !== "signed_in" &&
-      !(await transcripts.setting(FIRST_RUN.sign_in))
-    ) {
+    const signedInAny = Object.values(await deps.account()).some(
+      ({ state }) => state === "signed_in",
+    );
+    if (!signedInAny && !(await transcripts.setting(FIRST_RUN.sign_in))) {
       return { step: "sign_in" };
     }
     return { step: "region" };

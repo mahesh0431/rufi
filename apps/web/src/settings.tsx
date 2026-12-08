@@ -439,11 +439,12 @@ function EmergencySection() {
   );
 }
 
-/** How Codex and Claude are signed in, each as it says, or the way to sign in. */
+/** How Codex, Claude and Antigravity are signed in, each as it says, or the way to sign in. */
 function PlanSection() {
   const status = useStatus();
   const codex = status.data?.codex;
   const claude = status.data?.claude;
+  const antigravity = status.data?.antigravity;
   return (
     <div className="flex flex-col gap-2">
       {status.data === undefined && status.error ? (
@@ -468,7 +469,7 @@ function PlanSection() {
             codex && (
               <p>
                 {codex.state === "signed_out"
-                  ? "Codex isn't signed in. Rufi's AI needs it to answer."
+                  ? "Codex isn't signed in."
                   : codex.text}{" "}
                 <Link to="/sign-in" className="underline">
                   Sign in
@@ -485,6 +486,21 @@ function PlanSection() {
                   ? "Claude isn't signed in."
                   : claude.text}{" "}
                 {claude.state === "signed_out" && (
+                  <Link to="/sign-in" className="underline">
+                    Sign in
+                  </Link>
+                )}
+              </p>
+            ))}
+          {antigravity &&
+            (antigravity.state === "signed_in" ? (
+              <p>Antigravity is signed in.</p>
+            ) : (
+              <p>
+                {antigravity.state === "signed_out"
+                  ? "Antigravity isn't signed in."
+                  : antigravity.text}{" "}
+                {antigravity.state === "signed_out" && (
                   <Link to="/sign-in" className="underline">
                     Sign in
                   </Link>
