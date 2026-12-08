@@ -11,6 +11,8 @@
 // 10 minutes, one at a time.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { Resolver } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
@@ -559,13 +561,89 @@ export function remote(deps: RemoteDeps): Remote {
   };
 
   /**
+   * Public-DNS lookup for Cloudflare's self-reach check: avoids both hitting
+   * and poisoning a home ISP's negative DNS cache (Cloudflare's SOA caches
+   * NXDOMAIN for 10 minutes right after a new CNAME is added). Falls back to
+   * system `fetch` only when public DNS itself is unreachable (e.g. blocked
+   * outbound DNS).
+   */
+  const reachCloudflare: Reach = async (url, init) => {
+    const parsed = new URL(url);
+    const resolver = new Resolver({ timeout: 3_000, tries: 1 });
+    resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+    let resolved: { address: string; family: 4 | 6 } | undefined;
+    try {
+      const v4 = await resolver.resolve4(parsed.hostname);
+      if (v4[0]) resolved = { address: v4[0], family: 4 };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOTFOUND" || code === "ENODATA") {
+        try {
+          const v6 = await resolver.resolve6(parsed.hostname);
+          if (v6[0]) resolved = { address: v6[0], family: 6 };
+        } catch (v6Error) {
+          throw new Error("Cloudflare DNS lookup failed.", { cause: v6Error });
+        }
+      } else {
+        // Outbound DNS to 1.1.1.1/8.8.8.8 blocked or unreachable: use system DNS.
+        return fetch(url, init);
+      }
+    }
+    if (!resolved) return fetch(url, init);
+    const { address, family } = resolved;
+    return await new Promise<Response>((resolve, reject) => {
+      const req = httpsRequest(
+        parsed,
+        {
+          method: init.method ?? "GET",
+          headers: init.headers as Record<string, string> | undefined,
+          servername: parsed.hostname,
+          signal: init.signal ?? undefined,
+          lookup: (_host, opts, cb) => {
+            if (opts.all) {
+              cb(null, [{ address, family }]);
+            } else {
+              cb(null, address, family);
+            }
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => {
+            if (
+              !res.statusCode ||
+              res.statusCode < 200 ||
+              res.statusCode > 599
+            ) {
+              reject(new Error("invalid status"));
+              return;
+            }
+            resolve(
+              new Response(Buffer.concat(chunks), { status: res.statusCode }),
+            );
+          });
+          res.on("error", reject);
+        },
+      );
+      req.on("error", reject);
+      if (typeof init.body === "string") req.write(init.body);
+      req.end();
+    });
+  };
+
+  /**
    * The door answers through the route at `origin`: proves the address, its
    * certificate, the route and the door together. Only Rufi's own answer to
    * a used-up code passes. While what answers isn't Rufi (no connection
    * yet, the route's own error page), it asks again until its deadline.
    */
-  const reachSelf = async (origin: string, label: string) => {
-    const reach: Reach = deps.reach ?? ((url, init) => fetch(url, init));
+  const reachSelf = async (origin: string, label: string, kind: RouteKind) => {
+    const reach: Reach =
+      deps.reach ??
+      (kind === "cloudflare"
+        ? reachCloudflare
+        : (url, init) => fetch(url, init));
     const until = Date.now() + CHECK_MS;
     const fails = (why: string, cause?: unknown) =>
       new RouteProblem(
@@ -665,12 +743,13 @@ export function remote(deps: RemoteDeps): Remote {
           throw new HttpError(404, "That person isn't in this record.");
         }
         try {
-          const using = await route();
+          const kind = routeKind(await deps.setting(ROUTE_SETTING));
+          const using = deps.routes[kind];
           const alone = (await apps.list()).length === 0 && pairing === 0;
           const at = await open(await savedPort());
           host = await using.up(at, alone);
           await deps.saveSetting(HOST_SETTING, host);
-          await reachSelf(`https://${host}`, using.label);
+          await reachSelf(`https://${host}`, using.label, kind);
         } catch (error) {
           await settle(true);
           if (error instanceof RouteProblem) {
