@@ -1,7 +1,8 @@
 // What Antigravity reports over ACP, translated to the provider boundary's
-// events, models and usage windows: tool calls merged incrementally by id,
-// Rufi MCP tools unwrapped so Activity and document page links work, base64
-// image bytes stripped, Gemini prompt token accounting, and silent API error
+// events, models and usage windows: tool calls merged incrementally by id
+// (treating explicit null as omitted and stripping media bytes before storing
+// or stringifying), Rufi MCP tools unwrapped so Activity and document page
+// links work, Gemini prompt token accounting, and silent API error
 // classification from Antigravity's conversation database.
 import type {
   FailReason,
@@ -39,10 +40,10 @@ export interface AcpConfigOption {
 
 /** ACP `tool_call` or `tool_call_update` notification payload. */
 export interface AcpToolCallUpdate {
-  toolCallId?: string;
-  title?: string;
-  kind?: string;
-  status?: string;
+  toolCallId?: string | null;
+  title?: string | null;
+  kind?: string | null;
+  status?: string | null;
   rawInput?: unknown;
   rawOutput?: unknown;
   content?: unknown;
@@ -78,7 +79,7 @@ export interface SilentError {
   reason: FailReason;
   text: string;
   resetsAt?: string;
-  /** True when the native session itself is corrupted and must be reset. */
+  /** True when the native session history is corrupted and must roll over. */
   poisoned?: boolean;
 }
 
@@ -198,54 +199,87 @@ export function buildProviderModels(
   });
 }
 
-/** Merges an incremental ACP `tool_call` or `tool_call_update` into existing state. */
-export function mergeToolCall(
-  existing: AcpToolCall | undefined,
-  update: AcpToolCallUpdate,
-  toolCallId: string,
-): AcpToolCall {
-  return {
-    toolCallId,
-    ...(existing?.title !== undefined && { title: existing.title }),
-    ...(update.title !== undefined && { title: update.title }),
-    ...(existing?.kind !== undefined && { kind: existing.kind }),
-    ...(update.kind !== undefined && { kind: update.kind }),
-    ...(existing?.status !== undefined && { status: existing.status }),
-    ...(update.status !== undefined && { status: update.status }),
-    ...(existing?.rawInput !== undefined && { rawInput: existing.rawInput }),
-    ...(update.rawInput !== undefined && { rawInput: update.rawInput }),
-    ...(existing?.rawOutput !== undefined && { rawOutput: existing.rawOutput }),
-    ...(update.rawOutput !== undefined && { rawOutput: update.rawOutput }),
-    ...(existing?.content !== undefined && { content: existing.content }),
-    ...(update.content !== undefined && { content: update.content }),
-    ...(existing?.locations !== undefined && { locations: existing.locations }),
-    ...(update.locations !== undefined && { locations: update.locations }),
-    ...(existing?._meta !== undefined && { _meta: existing._meta }),
-    ...(update._meta !== undefined && { _meta: update._meta }),
-  };
-}
+const definedString = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+const definedValue = (value: unknown): unknown =>
+  value === undefined || value === null ? undefined : value;
 
 /**
- * Strips base64 image, audio, document and binary blob bytes from `value`,
- * keeping the rest of the structure intact for Activity and `pageOf()`.
+ * Strips base64 image, audio, document and MCP resource blob bytes from known
+ * media shapes, preserving normal tool fields and image markers for `pageOf()`.
  */
 export function withoutImages(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutImages);
   if (!isRecord(value)) return value;
   const type = value["type"];
   const isMedia = type === "image" || type === "audio" || type === "document";
+  const isResource =
+    typeof value["mimeType"] === "string" || typeof value["uri"] === "string";
   const result: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value)) {
     if (isMedia && key === "data" && typeof inner === "string") continue;
-    if (key === "blob" && typeof inner === "string") continue;
+    if (isResource && key === "blob" && typeof inner === "string") continue;
     if (key === "source" && isRecord(inner)) {
-      const { data: _bytes, ...rest } = inner;
-      result[key] = withoutImages(rest);
-      continue;
+      const isBase64Source =
+        isMedia ||
+        inner["type"] === "base64" ||
+        typeof inner["media_type"] === "string";
+      if (isBase64Source && typeof inner["data"] === "string") {
+        const { data: _bytes, ...rest } = inner;
+        result[key] = withoutImages(rest);
+        continue;
+      }
     }
     result[key] = withoutImages(inner);
   }
   return result;
+}
+
+/**
+ * Merges an incremental ACP `tool_call` or `tool_call_update` into existing
+ * state. Treats explicit `null` on update fields as omitted (ACP semantics)
+ * and strips media bytes before retaining payloads.
+ */
+export function mergeToolCall(
+  existing: AcpToolCall | undefined,
+  update: AcpToolCallUpdate,
+  toolCallId: string,
+): AcpToolCall {
+  const title = definedString(update.title) ?? existing?.title;
+  const kind = definedString(update.kind) ?? existing?.kind;
+  const status = definedString(update.status) ?? existing?.status;
+  const rawInput =
+    definedValue(update.rawInput) !== undefined
+      ? withoutImages(update.rawInput)
+      : existing?.rawInput;
+  const rawOutput =
+    definedValue(update.rawOutput) !== undefined
+      ? withoutImages(update.rawOutput)
+      : existing?.rawOutput;
+  const content =
+    definedValue(update.content) !== undefined
+      ? withoutImages(update.content)
+      : existing?.content;
+  const locations =
+    definedValue(update.locations) !== undefined
+      ? update.locations
+      : existing?.locations;
+  const meta =
+    definedValue(update._meta) !== undefined
+      ? withoutImages(update._meta)
+      : existing?._meta;
+  return {
+    toolCallId,
+    ...(title !== undefined && { title }),
+    ...(kind !== undefined && { kind }),
+    ...(status !== undefined && { status }),
+    ...(rawInput !== undefined && { rawInput }),
+    ...(rawOutput !== undefined && { rawOutput }),
+    ...(content !== undefined && { content }),
+    ...(locations !== undefined && { locations }),
+    ...(meta !== undefined && { _meta: meta }),
+  };
 }
 
 /** Removes Antigravity's synthetic `toolSummary` field from tool arguments. */
@@ -266,9 +300,9 @@ function argumentsOf(
   return text === "{}" ? undefined : text;
 }
 
-/** Extracts an MCP server + tool + arguments from proxy or direct ACP forms. */
-function unwrapMcpCall(
-  call: AcpToolCall,
+/** Extracts an MCP server + tool + sanitized arguments from proxy or direct ACP forms. */
+export function unwrapMcpCall(
+  call: Pick<AcpToolCall, "title" | "rawInput">,
 ):
   | { server: string; tool: string; input: Record<string, unknown> }
   | undefined {
@@ -278,8 +312,10 @@ function unwrapMcpCall(
     const toolName = call.rawInput["ToolName"];
     if (typeof serverName === "string" && typeof toolName === "string") {
       const rawArgs = call.rawInput["Arguments"];
-      const args = isRecord(rawArgs) ? stripToolSummary(rawArgs) : {};
-      return { server: serverName, tool: toolName, input: args };
+      const cleaned = isRecord(rawArgs)
+        ? (withoutImages(stripToolSummary(rawArgs)) as Record<string, unknown>)
+        : {};
+      return { server: serverName, tool: toolName, input: cleaned };
     }
   }
   // Direct form: title `"Run mcp_<server>_<tool>"` (or `"Run mcp_<server>_<tool>?"`)
@@ -291,11 +327,18 @@ function unwrapMcpCall(
     const server = direct[1] ?? "";
     const tool = direct[2] ?? "";
     const input = isRecord(call.rawInput)
-      ? stripToolSummary(call.rawInput)
+      ? (withoutImages(stripToolSummary(call.rawInput)) as Record<
+          string,
+          unknown
+        >)
       : {};
     return { server, tool, input };
   }
   return undefined;
+}
+
+function hasImageBlock(blocks: readonly unknown[]): boolean {
+  return blocks.some((part) => isRecord(part) && part["type"] === "image");
 }
 
 /** Unwraps ACP `ToolCallContent` / `rawOutput` into `{ content }` for `pageOf()`. */
@@ -314,10 +357,24 @@ function extractResult(call: AcpToolCall): unknown {
       }
     }
   }
-  if (blocks.length === 0 && isRecord(call.rawOutput)) {
-    const rawContent = call.rawOutput["content"];
-    if (Array.isArray(rawContent)) {
-      return withoutImages(call.rawOutput);
+  const rawContent =
+    isRecord(call.rawOutput) && Array.isArray(call.rawOutput["content"])
+      ? (withoutImages(call.rawOutput["content"]) as unknown[])
+      : undefined;
+
+  // Preserve image markers from rawOutput.content when ACP content only held text.
+  if (rawContent !== undefined && rawContent.length > 0) {
+    if (blocks.length === 0) {
+      return {
+        ...(withoutImages(call.rawOutput) as Record<string, unknown>),
+        content: rawContent,
+      };
+    }
+    if (!hasImageBlock(blocks) && hasImageBlock(rawContent)) {
+      const imageMarkers = rawContent.filter(
+        (part) => isRecord(part) && part["type"] === "image",
+      );
+      return { content: [...imageMarkers, ...blocks] };
     }
   }
   if (blocks.length > 0) {
@@ -402,7 +459,10 @@ export function stepOf(turn: string, call: AcpToolCall): Step {
   }
 
   const rawInput = isRecord(call.rawInput)
-    ? stripToolSummary(call.rawInput)
+    ? (withoutImages(stripToolSummary(call.rawInput)) as Record<
+        string,
+        unknown
+      >)
     : undefined;
 
   let kind: StepKind = "other";
@@ -459,7 +519,7 @@ export function stepOf(turn: string, call: AcpToolCall): Step {
     payload: {
       use: {
         name: call.title ?? call.kind ?? "tool",
-        ...(rawInput !== undefined && { input: withoutImages(rawInput) }),
+        ...(rawInput !== undefined && { input: rawInput }),
       },
       ...(result !== undefined && { result }),
     },
@@ -536,44 +596,68 @@ export function usageWindowsOf(raw: unknown): UsageWindow[] {
   return windows;
 }
 
-/** Parses a Go/Google duration like `"1h2m3s"`, `"45s"`, `"5m"` into ms. */
-function parseDurationMs(raw: string): number | undefined {
+const QUOTA_EXHAUSTED =
+  /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b|\bQUOTA_EXHAUSTED\b/;
+const INVALID_THINKING_SIGNATURE =
+  /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)|\bINVALID_THINKING_SIGNATURE\b/;
+const RESET_TIMESTAMP =
+  /\b(?:quotaResetTimeStamp|resetTime)"?\s*:\s*"?([^\s\]",}]+)/;
+const RESET_DELAY =
+  /\bquotaResetDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}]|$)/;
+const RETRY_DELAY =
+  /\bretryDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}]|$)/;
+const RESETS_IN =
+  /\bResets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?!\w|\.\d)/;
+const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)/g;
+const GO_DURATION_UNIT_MS: Record<string, number> = {
+  ns: 1e-6,
+  us: 1e-3,
+  µs: 1e-3,
+  μs: 1e-3,
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+};
+
+/** Parses a Go duration like `"1h2m3s"`, `"500ms"`, `"45s"` into milliseconds. */
+function parseGoDurationMs(raw: string): number | undefined {
   let totalMs = 0;
   let matched = false;
-  const pattern =
-    /(\d+(?:\.\d+)?)\s*(d|days?|h|hours?|hr|m|mins?|minutes?|s|secs?|seconds?)/gi;
-  for (const match of raw.matchAll(pattern)) {
+  for (const match of raw.matchAll(GO_DURATION_PART)) {
     const amount = Number(match[1]);
-    const unit = (match[2] ?? "").toLowerCase();
-    if (!Number.isFinite(amount)) continue;
+    const unit = match[2] ?? "";
+    const factor = GO_DURATION_UNIT_MS[unit];
+    if (!Number.isFinite(amount) || factor === undefined) continue;
     matched = true;
-    if (unit.startsWith("d")) totalMs += amount * 86_400_000;
-    else if (unit.startsWith("h")) totalMs += amount * 3_600_000;
-    else if (unit.startsWith("m")) totalMs += amount * 60_000;
-    else if (unit.startsWith("s")) totalMs += amount * 1_000;
+    totalMs += amount * factor;
   }
   return matched && totalMs > 0 ? totalMs : undefined;
 }
 
-/** Extracts an ISO reset timestamp from a silent error payload, if present. */
-function extractResetsAt(payload: string, now: number): string | undefined {
-  const tsMatch =
-    /"quotaResetTimeStamp"\s*:\s*"([^"]+)"/.exec(payload) ??
-    /"resetTime"\s*:\s*"([^"]+)"/.exec(payload);
-  if (tsMatch?.[1] !== undefined) {
-    const parsed = new Date(tsMatch[1]);
+/** Extracts a quota reset timestamp (not a plain rate-limit retryDelay). */
+function extractQuotaResetAt(payload: string, now: number): string | undefined {
+  const ts = RESET_TIMESTAMP.exec(payload)?.[1];
+  if (ts !== undefined) {
+    const parsed = new Date(ts);
     if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > 0) {
       return parsed.toISOString();
     }
   }
-  const delayMatch =
-    /"(?:quotaResetDelay|retryDelay)"\s*:\s*"([^"]+)"/.exec(payload) ??
-    /Resets in\s+([0-9a-zA-Z.\s]+?)(?:[.,;"\n]|$)/i.exec(payload);
-  if (delayMatch?.[1] !== undefined) {
-    const ms = parseDurationMs(delayMatch[1]);
+  const delay = RESET_DELAY.exec(payload)?.[1] ?? RESETS_IN.exec(payload)?.[1];
+  if (delay !== undefined) {
+    const ms = parseGoDurationMs(delay);
     if (ms !== undefined) return new Date(now + ms).toISOString();
   }
   return undefined;
+}
+
+/** Extracts an optional retryDelay ISO timestamp when only RetryInfo is present. */
+function extractRetryAt(payload: string, now: number): string | undefined {
+  const delay = RETRY_DELAY.exec(payload)?.[1];
+  if (delay === undefined) return undefined;
+  const ms = parseGoDurationMs(delay);
+  return ms !== undefined ? new Date(now + ms).toISOString() : undefined;
 }
 
 /** Extracts a concise human-readable message from a step_type=17 payload. */
@@ -617,12 +701,12 @@ export function classifySilentError(
 ): SilentError | undefined {
   if (payload.trim() === "") return undefined;
   const text = extractErrorText(payload);
-  const resetsAt = extractResetsAt(payload, now);
+  const quotaReset = extractQuotaResetAt(payload, now);
 
-  if (payload.includes("INVALID_THINKING_SIGNATURE")) {
+  if (INVALID_THINKING_SIGNATURE.test(payload)) {
     return {
       reason: "other",
-      text: text || "Antigravity returned an invalid thinking signature.",
+      text: "Antigravity's saved conversation can no longer be sent to the model.",
       poisoned: true,
     };
   }
@@ -636,7 +720,8 @@ export function classifySilentError(
       text: text || "Antigravity requires sign-in or account validation.",
     };
   }
-  if (payload.includes("QUOTA_EXHAUSTED")) {
+  if (QUOTA_EXHAUSTED.test(payload)) {
+    const resetsAt = quotaReset ?? extractRetryAt(payload, now);
     return {
       reason: "usage_limit",
       text: text || "Antigravity usage limit reached.",
@@ -644,10 +729,16 @@ export function classifySilentError(
     };
   }
   if (payload.includes("RESOURCE_EXHAUSTED") || /\b429\b/.test(payload)) {
+    if (quotaReset !== undefined) {
+      return {
+        reason: "usage_limit",
+        text: text || "Antigravity usage limit reached.",
+        resetsAt: quotaReset,
+      };
+    }
     return {
-      reason: resetsAt !== undefined ? "usage_limit" : "rate_limit",
+      reason: "rate_limit",
       text: text || "Antigravity rate limit reached.",
-      ...(resetsAt !== undefined && { resetsAt }),
     };
   }
   if (

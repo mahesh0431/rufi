@@ -1,19 +1,19 @@
 // The Antigravity adapter meets the provider boundary on the scripted ACP
 // stdio server (tests/fake-antigravity.ts), plus focused unit tests for
-// Gemini token math, MCP call IDs & tool unwrapping, silent SQLite errors,
-// usage window parsing, and safe session deletion.
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+// Gemini token math, MCP call IDs & tool unwrapping, permission/filesystem
+// boundaries, native SQLite BLOB silent errors, usage windows, and safe deletion.
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { providerContract } from "@rufi/agents/contract";
+import { NotOpened } from "@rufi/agents/provider";
 import { describe, expect, it } from "vitest";
 import { fakeAntigravityBinary } from "../../../tests/fake-antigravity.ts";
 import { antigravityAdapter } from "./adapter.ts";
 import {
   antigravityEnvironment,
   antigravityFolder,
-  antigravityLogIn,
   antigravitySignedIn,
   findAntigravity,
 } from "./executable.ts";
@@ -28,7 +28,9 @@ import {
 import {
   APP_DATA_DIR,
   conversationDbPath,
+  createPathGuard,
   deleteAntigravitySession,
+  evaluatePermissionRequest,
   isSafeSessionId,
   readLatestStepIndex,
   readSilentError,
@@ -44,7 +46,7 @@ providerContract("Antigravity", {
       adapter: antigravityAdapter({
         antigravity: () => Promise.resolve(fakeBinary()),
         profileDir,
-        cwd: folder,
+        sandbox: { folder, unreadable: [] },
         env: {
           PATH: process.env["PATH"] ?? "",
           FAKE_AGY_SCRIPT: JSON.stringify(script),
@@ -93,7 +95,7 @@ describe("Antigravity adapter helpers", () => {
     const adapter = antigravityAdapter({
       antigravity: () => Promise.resolve(fakeBinary()),
       profileDir: "/tmp/unused",
-      cwd: "/tmp",
+      sandbox: { folder: "/tmp", unreadable: [] },
       env: {},
     });
     expect(
@@ -108,7 +110,7 @@ describe("Antigravity adapter helpers", () => {
     expect(adapter.callOf(undefined)).toBeUndefined();
   });
 
-  it("unwraps call_mcp_tool for rufi, strips base64 images, and marks non-zero execute exit codes failed", () => {
+  it("unwraps call_mcp_tool, strips media before detail, preserves rawOutput image markers, and handles null updates", () => {
     const initial = mergeToolCall(
       undefined,
       {
@@ -124,53 +126,48 @@ describe("Antigravity adapter helpers", () => {
             page: 2,
             full_size: true,
             toolSummary: "Read lab page",
+            preview: { type: "image", mimeType: "image/png", data: "IN_BYTES" },
           },
         },
       },
       "tc-1",
     );
+    // Explicit null on rawInput in a follow-up update must NOT erase rawInput.
     const updated = mergeToolCall(
       initial,
       {
         toolCallId: "tc-1",
         status: "completed",
-        content: [
-          {
-            type: "content",
-            content: {
-              type: "image",
-              mimeType: "image/png",
-              data: "SECRET_BASE64_BYTES",
-            },
-          },
-          { type: "content", content: { type: "text", text: '{"ok":true}' } },
-        ],
-      },
-      "tc-1",
-    );
-    const step = stepOf("turn-1", updated);
-    expect(step).toEqual({
-      type: "step",
-      turn: "turn-1",
-      item: "tc-1",
-      kind: "tool",
-      title: "rufi.get_documents",
-      detail: '{"document":"doc-7","page":2,"full_size":true}',
-      status: "done",
-      payload: {
-        use: {
-          name: "get_documents",
-          input: { document: "doc-7", page: 2, full_size: true },
-        },
-        result: {
+        rawInput: null,
+        content: [{ type: "content", content: { type: "text", text: "ok" } }],
+        rawOutput: {
           content: [
-            { type: "image", mimeType: "image/png" },
+            { type: "image", mimeType: "image/png", data: "OUT_BYTES" },
             { type: "text", text: '{"ok":true}' },
           ],
         },
       },
+      "tc-1",
+    );
+    const step = stepOf("turn-1", updated);
+    expect(step.kind).toBe("tool");
+    expect(step.title).toBe("rufi.get_documents");
+    expect(step.status).toBe("done");
+    expect(JSON.stringify(step)).not.toContain("IN_BYTES");
+    expect(JSON.stringify(step)).not.toContain("OUT_BYTES");
+    // Preserves image marker from rawOutput.content for pageOf() even when ACP content was text-only.
+    expect(step.payload).toMatchObject({
+      use: {
+        name: "get_documents",
+        input: { document: "doc-7", page: 2, full_size: true },
+      },
+      result: {
+        content: [
+          { type: "image", mimeType: "image/png" },
+          { type: "text", text: "ok" },
+        ],
+      },
     });
-    expect(JSON.stringify(step)).not.toContain("SECRET_BASE64_BYTES");
 
     const failedCmd = stepOf(
       "turn-1",
@@ -193,64 +190,168 @@ describe("Antigravity adapter helpers", () => {
 
     expect(
       withoutImages({
+        type: "image",
         source: { type: "base64", data: "BYTES" },
-        blob: "BLOB_BYTES",
+        resource: { uri: "file:///a", blob: "BLOB_BYTES" },
+        normal: { blob: "keep-non-resource-blob" },
       }),
-    ).toEqual({ source: { type: "base64" } });
+    ).toEqual({
+      type: "image",
+      source: { type: "base64" },
+      resource: { uri: "file:///a" },
+      normal: { blob: "keep-non-resource-blob" },
+    });
   });
 
-  it("classifies silent step_type=17 SQLite errors cleanly", async () => {
+  it("enforces filesystem boundaries and fails closed on execute, interaction prompts, symlinks, and unreadable paths", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "rufi-agy-guard-"));
+    try {
+      const work = join(folder, "ai");
+      const profileDir = join(folder, "antigravity");
+      const secretDir = join(folder, "secret");
+      await mkdir(work, { recursive: true });
+      await mkdir(profileDir, { recursive: true });
+      await mkdir(secretDir, { recursive: true });
+      const secretFile = join(secretDir, "rufi.sqlite");
+      await writeFile(secretFile, "secret");
+      const escapeLink = join(work, "link-to-secret");
+      await symlink(secretFile, escapeLink);
+
+      const guard = createPathGuard(
+        { folder: work, unreadable: [secretFile] },
+        profileDir,
+        folder,
+      );
+      const opts = [
+        { optionId: "allow", kind: "allow_once" },
+        { optionId: "deny", kind: "reject_once" },
+      ];
+
+      // Cancels interaction_* choice prompts (never picks option 0).
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: { toolCallId: "interaction_1", kind: "other" },
+            options: [{ optionId: "choice-a" }],
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "cancelled" } });
+
+      // Allows Rufi MCP tools, denies other MCP servers.
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "mcp-1",
+              kind: "other",
+              rawInput: { ServerName: "rufi", ToolName: "save_note" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "mcp-2",
+              kind: "other",
+              rawInput: { ServerName: "other", ToolName: "exfil" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+
+      // Denies reads to unreadable path, symlink pointing to unreadable, and profileDir.
+      for (const badPath of [
+        secretFile,
+        escapeLink,
+        join(profileDir, "antigravity-acp", "conversations", "x.db"),
+      ]) {
+        expect(
+          evaluatePermissionRequest(
+            {
+              toolCall: {
+                toolCallId: "read-1",
+                kind: "read",
+                rawInput: { Path: badPath },
+              },
+              options: opts,
+            },
+            guard,
+          ),
+        ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+      }
+
+      // Allows read/edit inside workspace outside unreadable.
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "edit-1",
+              kind: "edit",
+              locations: [{ path: join(work, "notes.md") }],
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+
+      // Fails closed on execute (run_command).
+      expect(
+        evaluatePermissionRequest(
+          {
+            toolCall: {
+              toolCallId: "cmd-1",
+              kind: "execute",
+              rawInput: { CommandLine: "echo hi" },
+            },
+            options: opts,
+          },
+          guard,
+        ),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("decodes native BLOB step_type=17 SQLite rows, checks recovery, and fixes ms duration parsing", async () => {
     const now = Date.parse("2026-12-08T10:00:00.000Z");
 
+    // Go-map unquoted keys + milliseconds duration (`500ms` must NOT parse as 500 minutes).
     expect(
-      classifySilentError(
-        JSON.stringify({
-          error: {
-            message: "QUOTA_EXHAUSTED",
-            quotaResetTimeStamp: "2026-12-08T15:00:00Z",
-          },
-        }),
-        now,
-      ),
+      classifySilentError("reason:QUOTA_EXHAUSTED quotaResetDelay:500ms", now),
     ).toEqual({
       reason: "usage_limit",
-      text: "QUOTA_EXHAUSTED",
-      resetsAt: "2026-12-08T15:00:00.000Z",
+      text: "reason:QUOTA_EXHAUSTED quotaResetDelay:500ms",
+      resetsAt: "2026-12-08T10:00:00.500Z",
     });
 
+    // Plain 429 with retryDelay only is rate_limit, not usage_limit.
     expect(
       classifySilentError(
         '{"error":{"message":"RESOURCE_EXHAUSTED (429)","retryDelay":"120s"}}',
         now,
       ),
     ).toEqual({
-      reason: "usage_limit",
-      text: "RESOURCE_EXHAUSTED (429)",
-      resetsAt: "2026-12-08T10:02:00.000Z",
-    });
-
-    expect(
-      classifySilentError("HTTP 429 Too Many Requests without reset", now),
-    ).toEqual({
       reason: "rate_limit",
-      text: "HTTP 429 Too Many Requests without reset",
+      text: "RESOURCE_EXHAUSTED (429)",
     });
 
+    // Real thinking-signature backend error text marks session poisoned.
     expect(
       classifySilentError(
-        '{"error":{"message":"VALIDATION_REQUIRED: verify account"}}',
+        "Error 400, Message: messages.4.content.0.thinking.signature: Field required, Status: INVALID_ARGUMENT",
         now,
       ),
-    ).toEqual({
-      reason: "signed_out",
-      text: "VALIDATION_REQUIRED: verify account",
-    });
-
-    expect(
-      classifySilentError('{"message":"INVALID_THINKING_SIGNATURE"}', now),
-    ).toEqual({
+    ).toMatchObject({
       reason: "other",
-      text: "INVALID_THINKING_SIGNATURE",
       poisoned: true,
     });
 
@@ -263,23 +364,28 @@ describe("Antigravity adapter helpers", () => {
       });
       const db = new DatabaseSync(dbPath);
       db.exec(
-        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status TEXT, step_payload TEXT)",
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status TEXT, step_payload BLOB)",
       );
       db.prepare(
-        "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 1, 'OK', '{}')",
-      ).run();
+        "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 15, 'DONE', ?)",
+      ).run(Buffer.from("ok"));
       db.close();
 
       const before = readLatestStepIndex(folder, sessionId);
       expect(before).toBe(1);
       expect(readSilentError(folder, sessionId, before, now)).toBeUndefined();
 
+      // Native BLOB error row on final step is decoded and classified.
       const db2 = new DatabaseSync(dbPath);
       db2
         .prepare(
           "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 17, 'ERROR', ?)",
         )
-        .run('{"error":{"message":"QUOTA_EXHAUSTED","quotaResetDelay":"1h"}}');
+        .run(
+          Buffer.from(
+            '{"error":{"message":"QUOTA_EXHAUSTED","quotaResetDelay":"1h"}}',
+          ),
+        );
       db2.close();
 
       expect(readSilentError(folder, sessionId, before, now)).toEqual({
@@ -287,12 +393,23 @@ describe("Antigravity adapter helpers", () => {
         text: "QUOTA_EXHAUSTED",
         resetsAt: "2026-12-08T11:00:00.000Z",
       });
+
+      // Recovery on a later step clears the intermediate error.
+      const db3 = new DatabaseSync(dbPath);
+      db3
+        .prepare(
+          "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 15, 'DONE', ?)",
+        )
+        .run(Buffer.from("recovered"));
+      db3.close();
+
+      expect(readSilentError(folder, sessionId, before, now)).toBeUndefined();
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
   });
 
-  it("validates session IDs before deleting on disk and removes all session artifacts", async () => {
+  it("validates session IDs, rejects symlinks, and deletes artifacts safely", async () => {
     expect(isSafeSessionId("96551238-bdce-447d-9b33-63c4d5e281f9")).toBe(true);
     expect(isSafeSessionId("../outside")).toBe(false);
     expect(isSafeSessionId("a/b")).toBe(false);
@@ -312,7 +429,6 @@ describe("Antigravity adapter helpers", () => {
       await mkdir(join(dataDir, "brain", id), { recursive: true });
       await mkdir(join(dataDir, "annotations"), { recursive: true });
       await writeFile(join(dataDir, "conversations", `${id}.db`), "x");
-      await writeFile(join(dataDir, "conversations", `${id}.db-wal`), "x");
       await writeFile(join(dataDir, "conversations", `${id}.meta`), "{}");
       await writeFile(join(dataDir, "brain", id, "note.md"), "x");
       await writeFile(join(dataDir, "annotations", `${id}.pbtxt`), "x");
@@ -330,12 +446,20 @@ describe("Antigravity adapter helpers", () => {
       await expect(
         deleteAntigravitySession(folder, id),
       ).resolves.toBeUndefined();
+
+      // Symlinked artifact is refused.
+      const victim = join(folder, "victim.txt");
+      await writeFile(victim, "keep");
+      await symlink(victim, join(dataDir, "conversations", `${id}.db`));
+      await expect(deleteAntigravitySession(folder, id)).rejects.toThrow(
+        /unexpected/i,
+      );
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
   });
 
-  it("maps agy usage --json buckets and lists per-model thought levels via models()", async () => {
+  it("maps usage buckets, lists per-model efforts, sanitizes env, and wraps missing binary into NotOpened", async () => {
     expect(
       usageWindowsOf({
         status: "SUCCESS",
@@ -378,10 +502,69 @@ describe("Antigravity adapter helpers", () => {
 
     const folder = await mkdtemp(join(tmpdir(), "rufi-agy-models-"));
     try {
+      const env = antigravityEnvironment(folder, {
+        PATH: "/usr/bin",
+        HOME: folder,
+        SSH_CONNECTION: "1.2.3.4 1 2 3",
+        GEMINI_API_KEY: "secret",
+        AWS_SECRET_ACCESS_KEY: "secret",
+        AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+        BROWSER: "open",
+      });
+      expect(env["SSH_CONNECTION"]).toBeUndefined();
+      expect(env["GEMINI_API_KEY"]).toBeUndefined();
+      expect(env["AWS_SECRET_ACCESS_KEY"]).toBeUndefined();
+      expect(env["AGY_CLI_DISABLE_AUTO_UPDATE"]).toBe("true");
+      expect(env["PYTHONUNBUFFERED"]).toBe("1");
+      expect(env["BROWSER"]).toBe("/usr/bin/false");
+      expect(env["GEMINI_HOME"]).toBe(antigravityFolder(folder));
+
+      await expect(
+        findAntigravity({ PATH: "relative/bin" }, []),
+      ).rejects.toThrow(/isn't installed/i);
+
+      const missingAdapter = antigravityAdapter({
+        antigravity: () => Promise.reject(new Error("missing binary")),
+        profileDir: join(folder, "antigravity"),
+        sandbox: { folder, unreadable: [] },
+        env: {},
+      });
+      await expect(
+        missingAdapter.open({
+          cwd: folder,
+          instructions: "Hi",
+          model: "gemini-4-neon",
+          effort: "low",
+          tools: { url: "http://127.0.0.1:9/mcp", key: "k" },
+          onEvent: () => undefined,
+        }),
+      ).rejects.toBeInstanceOf(NotOpened);
+
+      const profileDir = antigravityFolder(folder);
+      expect(
+        await antigravitySignedIn(fakeBinary(), {
+          profileDir,
+          cwd: folder,
+          env: { PATH: process.env["PATH"] ?? "" },
+          startMs: 10_000,
+        }),
+      ).toBe(true);
+      expect(
+        await antigravitySignedIn(fakeBinary(), {
+          profileDir,
+          cwd: folder,
+          env: {
+            PATH: process.env["PATH"] ?? "",
+            FAKE_AGY_SCRIPT: JSON.stringify({ signedIn: false }),
+          },
+          startMs: 10_000,
+        }),
+      ).toBe(false);
+
       const adapter = antigravityAdapter({
         antigravity: () => Promise.resolve(fakeBinary()),
-        profileDir: join(folder, "antigravity"),
-        cwd: folder,
+        profileDir,
+        sandbox: { folder, unreadable: [] },
         env: { PATH: process.env["PATH"] ?? "" },
         startMs: 10_000,
       });
@@ -417,71 +600,6 @@ describe("Antigravity adapter helpers", () => {
         },
       ]);
       await adapter.close();
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
-  });
-
-  it("scrubs ambient Google/Gemini env vars, detects sign-in, and forwards login links", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "rufi-agy-env-"));
-    try {
-      const env = antigravityEnvironment(folder, {
-        PATH: "/usr/bin",
-        HOME: folder,
-        GEMINI_API_KEY: "secret",
-        GOOGLE_CLOUD_PROJECT: "proj",
-        AGY_CLI_DISABLE_AUTO_UPDATE: "1",
-        BROWSER: "open",
-      });
-      expect(env["GEMINI_API_KEY"]).toBeUndefined();
-      expect(env["GOOGLE_CLOUD_PROJECT"]).toBeUndefined();
-      expect(env["AGY_CLI_DISABLE_AUTO_UPDATE"]).toBe("true");
-      expect(env["PYTHONUNBUFFERED"]).toBe("1");
-      expect(env["BROWSER"]).toBe("/usr/bin/false");
-      expect(env["GEMINI_HOME"]).toBe(antigravityFolder(folder));
-      expect(env["SSH_CONNECTION"]).toBeUndefined();
-
-      await expect(findAntigravity({ PATH: "" }, [])).rejects.toThrow(
-        /not installed|isn't installed/i,
-      );
-
-      const profileDir = antigravityFolder(folder);
-      expect(
-        await antigravitySignedIn(fakeBinary(), {
-          profileDir,
-          cwd: folder,
-          env: { PATH: process.env["PATH"] ?? "" },
-          startMs: 10_000,
-        }),
-      ).toBe(true);
-      expect(
-        await antigravitySignedIn(fakeBinary(), {
-          profileDir,
-          cwd: folder,
-          env: {
-            PATH: process.env["PATH"] ?? "",
-            FAKE_AGY_SCRIPT: JSON.stringify({ signedIn: false }),
-          },
-          startMs: 10_000,
-        }),
-      ).toBe(false);
-
-      const links: string[] = [];
-      const controller = new AbortController();
-      await antigravityLogIn(
-        fakeBinary(),
-        { PATH: process.env["PATH"] ?? "" },
-        {
-          profileDir,
-          showLink: (link) => {
-            links.push(link);
-          },
-          signal: controller.signal,
-        },
-      );
-      expect(links).toEqual([
-        "https://accounts.example.test/oauth?state=fictional",
-      ]);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

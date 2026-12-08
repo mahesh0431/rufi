@@ -21,12 +21,14 @@ export interface AcpRpcHandlers {
   notification: (method: string, params: unknown) => void;
   /** Called for any stdout line that isn't a JSON-RPC object. */
   onNonJsonLine?: (line: string) => void;
+  /** Called once when the RPC transport closes. */
+  onClose?: (reason: Error) => void;
 }
 
 export interface AcpRpc {
   /**
-   * Sends a JSON-RPC request. When `timeoutMs` is given, rejects if no reply
-   * arrives within that bound; omit it for open-ended turns (`session/prompt`).
+   * Sends a JSON-RPC request. Rejects if no reply arrives within `timeoutMs`,
+   * if `signal` aborts, or when the transport closes.
    */
   request: <T>(
     method: string,
@@ -34,6 +36,8 @@ export interface AcpRpc {
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ) => Promise<T>;
   notify: (method: string, params?: unknown) => void;
+  /** True once the transport has closed. */
+  readonly isClosed: boolean;
   /** Fails every pending request with `reason`; later calls fail at once. */
   close: (reason: Error) => void;
 }
@@ -80,6 +84,7 @@ export function connectAcp(
       const call = clearPending(id);
       call?.reject(reason);
     }
+    handlers.onClose?.(reason);
   };
 
   output.on("error", (error) => {
@@ -152,10 +157,12 @@ export function connectAcp(
     const call = clearPending(numericId);
     if (!call) return;
 
-    const error = message["error"] as
-      | { code?: unknown; message?: unknown; data?: unknown }
-      | undefined;
-    if (error !== undefined) {
+    const rawError = message["error"];
+    if (rawError !== undefined && rawError !== null) {
+      const error =
+        typeof rawError === "object"
+          ? (rawError as { code?: unknown; message?: unknown; data?: unknown })
+          : {};
       call.reject(
         new AcpRpcError(
           typeof error.code === "number" ? error.code : -32603,
@@ -175,6 +182,9 @@ export function connectAcp(
   });
 
   return {
+    get isClosed() {
+      return closed !== undefined;
+    },
     request: <T>(
       method: string,
       params: unknown,

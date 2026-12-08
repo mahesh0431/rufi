@@ -190,13 +190,13 @@ export const claudeSetup = async (
   plugin: await prepareClaudePlugin(home, SKILLS),
 });
 
-/** What Antigravity needs from Rufi to run its agents: its profile folder, cwd and env. */
+/** What Antigravity needs from Rufi to run its agents: its profile folder, sandbox and env. */
 export const antigravitySetup = (
   home: string,
   env: Readonly<Record<string, string>>,
 ) => ({
   profileDir: antigravityFolder(home),
-  cwd: aiSandbox(home).folder,
+  sandbox: aiSandbox(home),
   env: antigravityEnvironment(home, env),
 });
 
@@ -706,14 +706,24 @@ export const startCore = (options: CoreOptions) =>
       continuesAfterRestart(transcripts.setting),
     );
     yield* attempt(() => agentSystem.agents.dispatch({ continues }));
-    lift = () => {
-      agentSystem.agents.signedIn();
-    };
-    // Signed in since Rufi last ran: what was held as signed out goes.
-    const signedInNow = yield* attempt(() =>
-      Promise.all(PROVIDERS.map((provider) => signedIn.status(provider))),
+    let stopped = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        stopped = true;
+      }),
     );
-    if (signedInNow.some(({ state }) => state === "signed_in")) lift();
+    lift = () => {
+      if (!stopped) agentSystem.agents.signedIn();
+    };
+    // Signed in since Rufi last ran: what was held as signed out goes once
+    // each provider reports in, without blocking startup on slow CLI probes.
+    void Promise.all(
+      PROVIDERS.map((provider) => signedIn.status(provider)),
+    ).then((signedInNow) => {
+      if (!stopped && signedInNow.some(({ state }) => state === "signed_in")) {
+        lift();
+      }
+    });
     convertLoop.start();
     yield* attempt(() => door.start());
     yield* Effect.acquireRelease(

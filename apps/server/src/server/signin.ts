@@ -11,7 +11,6 @@ import {
 } from "@rufi/contracts";
 import {
   antigravityFolder,
-  antigravityLogIn,
   antigravitySignedIn,
   findAntigravity,
 } from "../agent/antigravity/executable.ts";
@@ -253,8 +252,8 @@ export const claudeSignIn = (env: Record<string, string>): ProviderSignIn => ({
 });
 
 /**
- * Antigravity's sign-in, as `agy acp` reports it; `agy acp --login`.
- * `env` comes from `antigravityEnvironment`.
+ * Antigravity's sign-in, as `agy acp` reports it. Reuses the Mac's existing
+ * `agy` Keychain login; interactive sign-in runs in Terminal (`agy acp --login`).
  */
 export const antigravitySignIn = (
   home: string,
@@ -280,11 +279,11 @@ export const antigravitySignIn = (
           }),
           unavailable,
         ),
-    start: async (handlers) => {
-      await antigravityLogIn(await findAntigravity(), env, {
-        profileDir,
-        ...handlers,
-      });
-    },
+    start: () =>
+      Promise.reject(
+        new Error(
+          "Sign in to Antigravity in Terminal with: agy acp --login (or pnpm rufi signin antigravity).",
+        ),
+      ),
   };
 };
