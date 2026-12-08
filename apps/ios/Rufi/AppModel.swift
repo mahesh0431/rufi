@@ -53,6 +53,13 @@ final class AppModel {
             stage = UserDefaults.standard.bool(forKey: "setup.done") ? .open(shell(pairing, key)) : .paired(pairing)
         } else {
             ChatCache.shared.clear()
+            // Unpaired (or force-quit mid-unpair): clear any leftover notices
+            // before a new pairing schedules its own.
+            stopping = Task {
+                let center = UNUserNotificationCenter.current()
+                center.removeAllPendingNotificationRequests()
+                center.removeAllDeliveredNotifications()
+            }
         }
     }
 
@@ -109,6 +116,7 @@ final class AppModel {
     func log(_ state: UnsentLog.State, notice: UNNotification) async {
         guard let pairing = Pairing.saved(), let reminders else { return }
         let info = notice.request.content.userInfo
+        if let owner = info["app"] as? String, !owner.isEmpty, owner != pairing.app { return }
         let ids = info["medicines"] as? [String] ?? []
         let labels = info["labels"] as? [String] ?? []
         let medicines = ids.enumerated().map { index, id in
@@ -142,9 +150,9 @@ final class AppModel {
         if case let .open(shell) = stage { Task { await shell.show(.medicines) } }
     }
 
-    /// Unpairs here at once; reminders go, any sync settles and cached pages
-    /// clear, then the Mac is told in the background so no batch meets the
-    /// unpaired key.
+    /// Unpairs here at once; any sync settles first, then the Mac is told in
+    /// the background so no batch meets the unpaired key, while reminders go
+    /// and cached pages clear.
     func unpair() {
         let oldPairing = Pairing.saved()
         let oldKey = Keychain.key()
@@ -153,17 +161,24 @@ final class AppModel {
         let before = stopping
         forget()
         stage = .pairing
-        let cleanup = Task {
+        let healthDone = Task {
             await before?.value
-            await oldReminders?.stop()
             await oldHealth?.end()
+        }
+        stopping = Task {
+            await healthDone.value
+            await oldReminders?.stop()
             await Screens.forget()
         }
-        stopping = cleanup
         if let oldPairing, let oldKey {
-            Task {
-                await cleanup.value
+            let revoke = Task {
+                await healthDone.value
                 try? await Door(origin: oldPairing.origin, key: oldKey).unpair()
+            }
+            let hold = BackgroundHold(name: "rufi-unpair") { revoke.cancel() }
+            Task {
+                defer { hold.end() }
+                await revoke.value
             }
         }
     }
@@ -184,7 +199,7 @@ final class AppModel {
     private func newReminders(_ pairing: Pairing, _ key: String) -> Reminders {
         let door = Door(origin: pairing.origin, key: key)
         let person = pairing.person.id
-        return Reminders { (from: String) async throws(Door.Problem) -> ReminderPlan in
+        return Reminders(app: pairing.app) { (from: String) async throws(Door.Problem) -> ReminderPlan in
             try await door.plan(for: person, from: from)
         } unpaired: { [weak self] in
             self?.wasUnpaired(for: pairing.app)
@@ -228,5 +243,23 @@ final class AppModel {
         pending.clear()
         reminders = nil
         health = nil
+    }
+}
+
+/// Holds a bounded UIKit background task until ended or iOS reclaims it.
+private final class BackgroundHold {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String, onExpire: @escaping () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            onExpire()
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
