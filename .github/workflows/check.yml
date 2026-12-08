@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run; runs on main all finish.
+# A newer push to a pull request or main cancels its older run, so stacked
+# merges don't queue redundant macOS runners.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Decides whether the macOS and iOS jobs need to run on a pull request.

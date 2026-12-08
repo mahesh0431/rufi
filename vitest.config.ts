@@ -15,6 +15,8 @@ export default defineConfig({
     // time). On this Mac's 10 CPUs, 4 was as fast as 9, alone or beside
     // another run, and starts fewer Codex and PDF processes at once.
     maxWorkers: Math.max(1, Math.min(4, availableParallelism() - 1)),
+    // Shared Linux CI runners occasionally push migration/boot tests past Vitest's 5s default.
+    testTimeout: 15_000,
     globalSetup: ["apps/server/tests/run-folder.ts"],
     setupFiles: ["apps/server/tests/scratch-home.ts"],
   },
