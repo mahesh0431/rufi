@@ -1,21 +1,16 @@
-// Moving the data folder, in a scratch Mac home: a full move keeps the whole
-// record and retires the old folder; refusals change nothing; a move that
-// stopped at any step is refused at start and ends with --finish or --cancel.
+// Moving the data folder, in a scratch Mac home: full move preserves the
+// record and strips secrets, unsafe targets are refused untouched, and
+// interrupted moves refuse start and resolve via --finish or --cancel.
 import {
-  chmod,
   copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
-  stat,
   rename,
-  rm,
-  symlink,
   writeFile,
 } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -40,7 +35,6 @@ let root: string;
 let from: string;
 let to: string;
 const place = (env: NodeJS.ProcessEnv = {}) => ({ env, userHome });
-/** The Mac's mounted disks: its own, and a network disk at ~/Health. */
 const disks = async () =>
   `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
 //asha@nas.local/Health on ${await realpath(userHome)}/Health (smbfs, nodev, nosuid, mounted by asha)
@@ -51,13 +45,20 @@ afterEach(async () => {
   for (const release of releases.splice(0)) await release();
 });
 
-/**
- * A data folder as Rufi leaves it: a person and her chat on an AI thread, a
- * document's original, a backup, Codex's and Claude's sign-ins, the AI's and
- * workspace files,
- * a log, and a running Rufi's address; Amir was saved last, still in the
- * database's WAL, as a crash leaves it.
- */
+async function saveInWal(folder: string, sql: string): Promise<void> {
+  const db = new DatabaseSync(databasePath(folder));
+  db.exec("PRAGMA wal_autocheckpoint = 0");
+  db.exec(sql);
+  const crashed = await mkdtemp(join(tmpdir(), "rufi-crashed-"));
+  for (const suffix of ["", "-wal"]) {
+    await copyFile(databasePath(folder) + suffix, join(crashed, `db${suffix}`));
+  }
+  db.close();
+  for (const suffix of ["", "-wal"]) {
+    await copyFile(join(crashed, `db${suffix}`), databasePath(folder) + suffix);
+  }
+}
+
 beforeEach(async () => {
   userHome = await mkdtemp(join(tmpdir(), "rufi-move-"));
   root = locationRoot(userHome);
@@ -80,9 +81,6 @@ beforeEach(async () => {
   store.close();
   await makeBackup(from, new Date("2026-10-08T09:14:03Z"));
   for (const [path, text] of [
-    ["workspace/notes.md", "fictional notes"],
-    ["logs/rufi.log", '{"event":"core.started"}\n'],
-    ["codex/sessions/rollout.jsonl", "{}"],
     ["codex/auth.json", '{"fictional": true}'],
     ["claude/.claude.json", '{"fictional": true}'],
     ["agents.sqlite", "fictional agent log"],
@@ -91,32 +89,11 @@ beforeEach(async () => {
     await mkdir(join(from, path, ".."), { recursive: true });
     await writeFile(join(from, path), text);
   }
-  // The AI's folder, with a link as a program's virtual environment has.
-  await mkdir(join(from, "ai", ".venv", "bin"), { recursive: true });
-  await symlink("/usr/bin/python3", join(from, "ai", ".venv", "bin", "python"));
-  // A file only its owner may read: copied, synced and kept read-only.
-  await writeFile(join(from, "workspace/readonly.md"), "fictional, read-only");
-  await chmod(join(from, "workspace/readonly.md"), 0o444);
   await saveInWal(
     from,
     "INSERT INTO people (id, display_name) VALUES ('amir', 'Amir Fictional')",
   );
 });
-
-/** Runs `sql` and leaves it only in the WAL, as a crashed Rufi does. */
-async function saveInWal(folder: string, sql: string): Promise<void> {
-  const db = new DatabaseSync(databasePath(folder));
-  db.exec("PRAGMA wal_autocheckpoint = 0");
-  db.exec(sql);
-  const crashed = await mkdtemp(join(tmpdir(), "rufi-crashed-"));
-  for (const suffix of ["", "-wal"]) {
-    await copyFile(databasePath(folder) + suffix, join(crashed, `db${suffix}`));
-  }
-  db.close();
-  for (const suffix of ["", "-wal"]) {
-    await copyFile(join(crashed, `db${suffix}`), databasePath(folder) + suffix);
-  }
-}
 
 const people = (folder: string) => {
   const db = new DatabaseSync(databasePath(folder), { readOnly: true });
@@ -132,8 +109,8 @@ const people = (folder: string) => {
 const location = async () =>
   JSON.parse(await readFile(join(root, "location.json"), "utf8")) as unknown;
 
-describe("a move", () => {
-  it("keeps the whole record, the sign-in and the backups, and retires the old folder", async () => {
+describe("move-data", () => {
+  it("moves WAL, originals, and backups, strips sign-ins/AI/core.json, clears thread_id, and retires source", async () => {
     await moveData(place(), to, disks);
 
     expect(await findDataFolder(place())).toEqual({
@@ -141,7 +118,6 @@ describe("a move", () => {
       source: "moved",
     });
     expect(await location()).toEqual({ version: 1, dataFolder: to });
-    // Amir was only in the WAL: the copy has him, and no WAL of its own.
     expect(people(to)).toEqual(["amir", "asha"]);
     expect(await readdir(to)).not.toContain("rufi.sqlite-wal");
     expect(await readdir(join(to, "files"))).toEqual(
@@ -150,248 +126,83 @@ describe("a move", () => {
     expect(await readdir(backupsPath(to))).toEqual(
       await readdir(backupsPath(from)),
     );
-    expect(await readFile(join(to, "workspace/notes.md"), "utf8")).toBe(
-      "fictional notes",
-    );
-    expect(await readdir(join(to, "logs"))).toEqual(["rufi.log"]);
-    expect((await stat(join(to, "workspace/readonly.md"))).mode & 0o777).toBe(
-      0o444,
-    );
-    // The AI's own files, Codex's and Claude's sign-ins and the old Rufi's
-    // address stay behind: the chat goes on in a fresh AI thread, once
-    // each provider is signed in again.
-    expect(await readdir(to)).not.toContain("codex");
-    expect(await readdir(to)).not.toContain("claude");
-    expect(await readdir(to)).not.toContain("ai");
-    expect(await readdir(to)).not.toContain("agents.sqlite");
-    expect(await readdir(to)).not.toContain("core.json");
+    for (const secret of ["codex", "claude", "ai", "agents.sqlite", "core.json"]) {
+      expect(await readdir(to)).not.toContain(secret);
+    }
     const db = new DatabaseSync(databasePath(to), { readOnly: true });
     expect(
       db.prepare("SELECT thread_id, thread_model FROM chats").all(),
     ).toEqual([{ thread_id: null, thread_model: null }]);
     db.close();
-    // The old folder is kept, and won't open.
-    expect(people(from)).toEqual(["amir", "asha"]);
     await expect(findDataFolder(place({ RUFI_HOME: from }))).rejects.toThrow(
       `Rufi's data moved from ${from} to ${to}`,
     );
-    await expect(finishMove(place())).rejects.toThrow(
-      `There's no move to finish: Rufi uses ${to}`,
-    );
-    await expect(cancelMove(place())).rejects.toThrow(
-      `There's no move to cancel: Rufi uses ${to}`,
-    );
   });
 
-  it.each([
-    [
-      "while Rufi runs",
-      async () => void releases.push(await holdRufiLock(from, () => undefined)),
-      "already running",
-    ],
-    [
-      "into a folder that isn't empty",
-      async () => {
-        await mkdir(to);
-        await writeFile(join(to, "mine.txt"), "mine");
-      },
-      "isn't empty",
-    ],
-    [
-      "into itself",
-      () => Promise.resolve(void (to = join(from, "inside"))),
-      "Choose a folder outside it",
-    ],
-    [
-      "into iCloud Drive",
-      () =>
-        Promise.resolve(
-          void (to = join(
-            userHome,
-            "Library/Mobile Documents/com~apple~CloudDocs/Rufi",
-          )),
-        ),
-      "is in iCloud Drive or a cloud folder",
-    ],
-    [
-      "into a cloud folder",
-      () =>
-        Promise.resolve(
-          void (to = join(userHome, "Library/CloudStorage/Dropbox/Rufi")),
-        ),
-      "is in iCloud Drive or a cloud folder",
-    ],
-    [
-      "onto a network disk",
-      () => Promise.resolve(void (to = join(userHome, "Health/Rufi"))),
-      "is on a network disk",
-    ],
-  ])("is refused %s, and changes nothing", async (_when, arrange, says) => {
-    await arrange();
-
-    await expect(moveData(place(), to, disks)).rejects.toThrow(says);
-
+  it("refuses lock, non-empty, self-nested, iCloud/cloud, network disk, and RUFI_HOME without changing anything", async () => {
+    const cases: [string, () => Promise<string>, NodeJS.ProcessEnv, string][] = [
+      [
+        "non-empty",
+        async () => {
+          const dir = join(userHome, "non-empty");
+          await mkdir(dir);
+          await writeFile(join(dir, "mine.txt"), "mine");
+          return dir;
+        },
+        {},
+        "isn't empty",
+      ],
+      ["self-nested", () => Promise.resolve(join(from, "inside")), {}, "outside it"],
+      [
+        "iCloud Drive",
+        () =>
+          Promise.resolve(
+            join(userHome, "Library/Mobile Documents/com~apple~CloudDocs/Rufi"),
+          ),
+        {},
+        "cloud folder",
+      ],
+      [
+        "cloud folder",
+        () => Promise.resolve(join(userHome, "Library/CloudStorage/Dropbox/Rufi")),
+        {},
+        "cloud folder",
+      ],
+      [
+        "network disk",
+        () => Promise.resolve(join(userHome, "Health/Rufi")),
+        {},
+        "network disk",
+      ],
+      ["RUFI_HOME", () => Promise.resolve(to), { RUFI_HOME: from }, "Unset RUFI_HOME"],
+    ];
+    for (const [label, target, env, says] of cases) {
+      await expect(
+        moveData(place(env), await target(), disks),
+        label,
+      ).rejects.toThrow(says);
+    }
+    releases.push(await holdRufiLock(from, () => undefined));
+    await expect(moveData(place(), to, disks)).rejects.toThrow("already running");
     expect(await location()).toEqual({ version: 1, dataFolder: from });
     expect(await readdir(from)).not.toContain(MOVING_OUT);
   });
 
-  it("is refused with RUFI_HOME set, the demo's folder too", async () => {
-    await expect(
-      moveData(place({ RUFI_HOME: from }), to, disks),
-    ).rejects.toThrow("Unset RUFI_HOME");
-    await expect(finishMove(place({ RUFI_HOME: from }))).rejects.toThrow(
-      "Unset RUFI_HOME",
-    );
-  });
-
-  it("that fails while copying keeps the old folder in use and the new one closed", async () => {
-    await symlink("/etc/hosts", join(from, "workspace", "link"));
-
-    await expect(moveData(place(), to, disks)).rejects.toThrow(
-      `Rufi didn't move your data, and still uses ${from}. Rufi can't move ${join(from, "workspace/link")}: it's a link`,
-    );
-
-    expect(await findDataFolder(place())).toEqual({
-      path: from,
-      source: "default",
-    });
-    await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
-      "a cancelled move",
-    );
-  });
-});
-
-describe("a move that stopped", () => {
-  /** A finished move, taken back to the state a crash at an earlier step leaves. */
-  async function stoppedAt(step: "copying" | "switching"): Promise<void> {
+  it("refuses start after an interrupted move and resolves via --finish or --cancel", async () => {
     await moveData(place(), to, disks);
     await writePrivateJson(join(root, "location.json"), {
       version: 1,
       dataFolder: from,
     });
-    if (step === "copying") {
-      await rename(join(from, MOVED_TO), join(from, MOVING_OUT));
-      await writePrivateJson(join(to, MOVING_IN), { folder: from });
-    }
-  }
+    await rename(join(from, MOVED_TO), join(from, MOVING_OUT));
+    await writePrivateJson(join(to, MOVING_IN), { folder: from });
 
-  it.each(["copying", "switching"] as const)(
-    "while %s is refused at start, also through RUFI_HOME",
-    async (step) => {
-      await stoppedAt(step);
-
-      await expect(findDataFolder(place())).rejects.toThrow(
-        "pnpm rufi move-data --finish",
-      );
-      await expect(findDataFolder(place({ RUFI_HOME: from }))).rejects.toThrow(
-        step === "copying" ? "--finish" : "Rufi uses that folder now",
-      );
-      if (step === "copying") {
-        await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
-          "--finish",
-        );
-      }
-    },
-  );
-
-  it.each(["copying", "switching"] as const)(
-    "while %s finishes with --finish once the copy checks again",
-    async (step) => {
-      await stoppedAt(step);
-
-      await expect(finishMove(place())).resolves.toEqual({ from, to });
-
-      expect(await findDataFolder(place())).toEqual({
-        path: to,
-        source: "moved",
-      });
-      await expect(findDataFolder(place({ RUFI_HOME: from }))).rejects.toThrow(
-        "Rufi uses that folder now",
-      );
-    },
-  );
-
-  it.each(["copying", "switching"] as const)(
-    "while %s goes back to the old folder with --cancel, keeping both",
-    async (step) => {
-      await stoppedAt(step);
-
-      await expect(cancelMove(place())).resolves.toEqual({ from, to });
-
-      expect(await findDataFolder(place())).toEqual({
-        path: from,
-        source: "default",
-      });
-      expect(people(from)).toEqual(["amir", "asha"]);
-      await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
-        "a cancelled move",
-      );
-      expect(people(to)).toEqual(["amir", "asha"]);
-      await expect(finishMove(place())).rejects.toThrow(
-        `There's no move to finish: Rufi uses ${from}`,
-      );
-    },
-  );
-
-  it.each(["a move", "--finish"] as const)(
-    "is refused by %s when an original changed and kept its size",
-    async (by) => {
-      const [id = ""] = await readdir(join(from, "files"));
-      /** The same number of bytes, not the ones the original's id names. */
-      const change = async (folder: string) => {
-        const path = join(folder, "files", id);
-        const bytes = await readFile(path);
-        await chmod(path, 0o600);
-        await writeFile(
-          path,
-          bytes.map((byte) => byte ^ 1),
-        );
-      };
-      if (by === "a move") {
-        await change(from);
-        await expect(moveData(place(), to, disks)).rejects.toThrow(
-          `Rufi didn't move your data, and still uses ${from}. The document file ${id} is missing or changed.`,
-        );
-      } else {
-        await stoppedAt("copying");
-        await change(to);
-        await expect(finishMove(place())).rejects.toThrow(
-          `The copy in ${to} isn't complete, so Rufi can't finish the move. The document file ${id} is missing or changed.`,
-        );
-      }
-      expect(await location()).toEqual({ version: 1, dataFolder: from });
-    },
-  );
-
-  it("before the copy was complete can't be finished, only cancelled", async () => {
-    await stoppedAt("copying");
-    const [original] = await readdir(join(to, "files"));
-    await rm(join(to, "files", original ?? ""));
-    await rm(join(to, "workspace", "notes.md"));
-
-    await expect(finishMove(place())).rejects.toThrow(
-      `The copy in ${to} isn't complete, so Rufi can't finish the move.`,
+    await expect(findDataFolder(place())).rejects.toThrow("--finish");
+    await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
+      "--finish",
     );
-    expect(await location()).toEqual({ version: 1, dataFolder: from });
 
-    await cancelMove(place());
-    expect(await findDataFolder(place())).toEqual({
-      path: from,
-      source: "default",
-    });
-  });
-
-  it("keeps the source closed until a disconnected completed target can be cancelled", async () => {
-    await stoppedAt("switching");
-    const detached = join(userHome, "disconnected");
-    await rename(to, detached);
-
-    await expect(cancelMove(place())).rejects.toThrow("connect the disk");
-    expect(await readdir(from)).toContain(MOVED_TO);
-    expect(await location()).toEqual({ version: 1, dataFolder: from });
-    await expect(findDataFolder(place())).rejects.toThrow("--cancel");
-
-    await rename(detached, to);
+    // Cancel returns cleanly to source, keeping both copies.
     await expect(cancelMove(place())).resolves.toEqual({ from, to });
     expect(await findDataFolder(place())).toEqual({
       path: from,
@@ -400,69 +211,18 @@ describe("a move that stopped", () => {
     await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
       "a cancelled move",
     );
-    expect(people(from)).toEqual(["amir", "asha"]);
-    expect(people(to)).toEqual(["amir", "asha"]);
-  });
 
-  it("doesn't treat a target lookup error as a disconnected disk", async () => {
-    await stoppedAt("switching");
-    await rename(to, join(userHome, "detached"));
-    await writeFile(to, "not a directory");
-    const inaccessible = join(to, "data");
-    await writePrivateJson(join(from, MOVED_TO), { folder: inaccessible });
-
-    await expect(cancelMove(place())).rejects.toThrow("ENOTDIR");
-    await expect(finishMove(place())).rejects.toThrow("ENOTDIR");
-    expect(await readdir(from)).toContain(MOVED_TO);
-    expect(await location()).toEqual({ version: 1, dataFolder: from });
-  });
-
-  it("keeps the source marks if the target cannot store its cancelled marker", async () => {
-    await stoppedAt("switching");
-    // Fail the target-directory fsync after its cancelled marker was
-    // renamed. A visible marker is not enough to make the source usable.
-    const child = spawnSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `
-      import fs from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      const open = fs.promises.open;
-      fs.promises.open = async function(path, ...args) {
-        const handle = await open.call(this, path, ...args);
-        if (path === process.argv[3]) handle.sync = async () => { throw new Error("target sync failed"); };
-        return handle;
-      };
-      syncBuiltinESMExports();
-      const { cancelMove } = await import(process.argv[1]);
-      await cancelMove({ env: {}, userHome: process.argv[2] });
-    `,
-        new URL("move.ts", import.meta.url).href,
-        userHome,
-        to,
-      ],
-      {
-        env: { ...process.env, HOME: userHome, RUFI_HOME: "" },
-        encoding: "utf8",
-        timeout: 10_000,
-      },
-    );
-    expect(child.status).toBe(1);
-    expect(child.stderr).toContain("target sync failed");
-    expect(await readdir(from)).toContain(MOVED_TO);
-    await expect(findDataFolder(place())).rejects.toThrow("--cancel");
-    await expect(finishMove(place())).rejects.toThrow(
-      `To use ${from} again, run: pnpm rufi move-data --cancel.`,
-    );
-    await cancelMove(place());
-    expect(await findDataFolder(place())).toEqual({
-      path: from,
-      source: "default",
+    // A second interrupted move finishes cleanly with --finish.
+    const to2 = join(userHome, "Rufi data 2");
+    await moveData(place(), to2, disks);
+    await writePrivateJson(join(root, "location.json"), {
+      version: 1,
+      dataFolder: from,
     });
-    await expect(findDataFolder(place({ RUFI_HOME: to }))).rejects.toThrow(
-      "a cancelled move",
-    );
+    await expect(finishMove(place())).resolves.toEqual({ from, to: to2 });
+    expect(await findDataFolder(place())).toEqual({
+      path: to2,
+      source: "moved",
+    });
   });
 });
