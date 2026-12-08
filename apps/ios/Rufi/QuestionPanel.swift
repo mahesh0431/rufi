@@ -93,6 +93,8 @@ struct QuestionPanelView: View {
             ForEach(card.answers.indices, id: \.self) { index in
                 let answer = card.answers[index]
                 AnswerButton(answer: answer) { chat.answer(index, on: entry) }
+                    .disabled(chat.readOnly)
+                    .opacity(chat.readOnly ? 0.5 : 1)
             }
             own
             if let said = chat.answerLine(for: entry.id) {
@@ -112,13 +114,15 @@ struct QuestionPanelView: View {
     /// The person's own answer: what the buttons don't offer.
     private var own: some View {
         let words = chat.ownAnswer(for: entry.id)
-        let can = !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && words.count <= ChatModel.maxText
+        let can = !chat.readOnly && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && words.count <= ChatModel.maxText
         return HStack(alignment: .bottom, spacing: 8) {
             Image(systemName: "pencil").foregroundStyle(.secondary).padding(.bottom, 12)
             TextField("Your own answer…", text: Binding { words } set: { chat.typeOwn($0, for: entry.id) },
                       axis: .vertical)
                 .lineLimit(1...5)
                 .focused($typing)
+                .disabled(chat.readOnly)
                 .padding(.vertical, 8)
                 .accessibilityLabel("Your own answer")
             Button {

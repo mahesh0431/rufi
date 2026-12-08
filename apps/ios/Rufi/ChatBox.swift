@@ -15,6 +15,7 @@ struct ChatBoxView: View {
     var body: some View {
         let open = focused || !chat.text.isEmpty || !chat.chips.isEmpty
         let away = shell.away
+        let editable = chat.loaded && !chat.readOnly
         VStack(spacing: 4) {
             // While Rufi can't be reached, the pill over the box says so.
             if !away { BoxLine(chat: chat) }
@@ -23,7 +24,7 @@ struct ChatBoxView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(chat.chips, id: \.ref.key) { chip in
-                                ChipView(chip: chip, removable: chat.loaded) { Task { await chat.remove(chip) } }
+                                ChipView(chip: chip, removable: editable) { Task { await chat.remove(chip) } }
                             }
                         }
                         .padding(.top, 6)
@@ -34,7 +35,7 @@ struct ChatBoxView: View {
                               text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
                         .lineLimit(1...5)
                         .focused($focused)
-                        .disabled(!chat.loaded)
+                        .disabled(!editable)
                         .padding(.vertical, 8)
                         .accessibilityLabel("Message to Rufi")
                     if !open || away { send() }
@@ -73,7 +74,7 @@ struct ChatBoxView: View {
             }
         }
         // Leaving the screen keeps what is typed now.
-        .onDisappear { if chat.loaded { chat.save() } }
+        .onDisappear { if editable { chat.save() } }
         .addingDocuments(shell: shell, from: $adding)
     }
 
@@ -88,8 +89,8 @@ struct ChatBoxView: View {
     /// Send keeps the message to send when it can.
     @ViewBuilder
     private func send() -> some View {
-        let button = chat.working && !shell.away ? (chat.hasText ? chat.whileReplying : "stop") : "send"
-        let can = button == "stop" || (chat.loaded && chat.hasText)
+        let button = chat.working && !shell.away && !chat.readOnly ? (chat.hasText ? chat.whileReplying : "stop") : "send"
+        let can = !chat.readOnly && (button == "stop" || (chat.loaded && chat.hasText))
         Button {
             if button == "stop" { Task { await chat.stop() } } else { chat.send() }
         } label: {
@@ -124,7 +125,7 @@ struct ChatBoxView: View {
                 .foregroundStyle(.secondary)
         }
         .menuOrder(.fixed)
-        .disabled(!chat.loaded)
+        .disabled(!chat.loaded || chat.readOnly)
         .accessibilityLabel("Add Documents")
     }
 

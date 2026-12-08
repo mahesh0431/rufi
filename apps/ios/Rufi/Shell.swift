@@ -115,7 +115,7 @@ final class Shell {
         self.seen = seen
         self.door = Door(origin: pairing.origin, key: key)
         self.unpaired = unpaired
-        chat = ChatModel(door: door, person: pairing.person.id, pending: pending)
+        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing)
         screens = Screens(origin: pairing.origin)
         let navigator = Navigator(person: pairing.person.id, at: .chat)
         self.navigator = navigator

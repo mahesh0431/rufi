@@ -8,6 +8,9 @@ import SwiftUI
 struct ReplyView: View {
     let entry: Entry
     let streaming: Bool
+    /// Whether live reply-flow animation runs; false for offline/cached views
+    /// while still guarding incomplete visual fences when `streaming` is true.
+    var animate = true
     let chat: ChatModel
     /// Word by word: its pace, and the words shown, in UTF-16. Until it
     /// starts, the words the reply holds show at once.
@@ -15,7 +18,7 @@ struct ReplyView: View {
     @State private var shown: Int?
 
     var body: some View {
-        let flow = streaming ? chat.replyFlow : nil
+        let flow = streaming && animate ? chat.replyFlow : nil
         let text = switch flow {
         case .paragraphs?: ReplyFlow.finishedBlocks(entry.text)
         case .words?: ReplyFlow.prefix(entry.text, shown ?? ReplyFlow.wordsEnd(entry.text, upTo: entry.text.utf16.count))
@@ -25,7 +28,7 @@ struct ReplyView: View {
         // One view in every way, so a card drawn while the reply is written
         // stays as it is when the reply ends.
         if !text.isEmpty {
-            ReplyText(text: text, streaming: flow == .words, id: entry.id, chat: chat)
+            ReplyText(text: text, incomplete: streaming, id: entry.id, chat: chat)
                 .task(id: flow == .words ? entry.text : nil) {
                     if flow == .words { await flowWords() }
                 }
@@ -50,7 +53,7 @@ struct ReplyView: View {
 /// shows.
 private struct ReplyText: View {
     let text: String
-    let streaming: Bool
+    let incomplete: Bool
     let id: String
     let chat: ChatModel
 
@@ -60,7 +63,7 @@ private struct ReplyText: View {
             if Visuals.isVisual(configuration.language) {
                 let html = configuration.content
                 let place = Visuals.place(of: html, in: visuals)
-                if streaming, place.map({ !visuals[$0].whole }) ?? true {
+                if incomplete, place.map({ !visuals[$0].whole }) ?? true {
                     RoundedRectangle(cornerRadius: 8).fill(.quaternary)
                         .frame(height: VisualCard.waiting)
                         .padding(.bottom, 8)
