@@ -15,7 +15,7 @@ import type { Store } from "../store/database.ts";
 import { defineTool, NoInput, Refusal } from "./registry.ts";
 
 /** Results shown at most; the description says the same number. */
-export const RESULTS_SHOWN = 20;
+const RESULTS_SHOWN = 20;
 
 export const getOverview = defineTool({
   name: "get_overview",

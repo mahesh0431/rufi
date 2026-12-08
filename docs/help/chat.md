@@ -88,7 +88,7 @@ When you delete a document (see [Documents](documents.md#delete-a-document)), it
 
 Activity shows what the AI did for a reply, as the AI's agent reported it. Rufi doesn't put it in other words.
 
-- **The AI's notes**, in full, such as "I'll check your fasting glucose and HbA1c first." The AI writes these while it works. They are part of Activity, not answers.
+- **The AI's notes**, in full, such as "I'll check your fasting glucose and HbA1c first." The AI writes these while it works. They are part of Activity, not answers. When the AI then asks you with a question card, the notes it wrote just before asking are its answer: they show in the chat, not in Activity.
 - **The AI's thinking**, as the headings the AI service sends, such as "Comparing the reports", in their place among the steps. Click a heading to read the AI's whole summary, also when the line is cut on a narrow screen. On Codex and on Claude, the summary shows as the AI writes it, and once it's whole it shows as the AI finished it. If you stop the reply while the AI thinks, what showed stays. When the AI service sends nothing, there is no line.
 - **The steps**, each as it was reported: a command the AI ran, with its exit code; one of Rufi's tools, such as `rufi.get_records`, with what the AI asked for; the files the AI changed; a web search. A long step is cut in the middle, so the start and the file name show. A tick means it was done. Other signs mean it is running, it failed, or it stopped.
 
@@ -115,8 +115,20 @@ A reply that has no steps, such as an answer to "thanks", has no Activity line o
 The AI's reply shows while it writes it, as you chose (see [While Rufi writes](#while-rufi-writes)): text with headings, lists, tables and links, and a visual where a chart, a comparison or a process shows the answer better than words. Each reply is in Rufi's light or dark.
 
 - **Text** can be **bold**, have lists, tables and links. A link to a web page opens in your browser, outside Rufi; a link to a page of Rufi, such as a document, opens it in Rufi.
-- **Visuals** show a chart, a comparison or a process as a card in the reply, in Rufi's colours, light or dark, such as one test over time. The AI labels each value as your record keeps it, with its unit and date; a value a chart can't place, such as "<5", is in the text. While the AI writes one, it shows once it's whole; word by word, a quiet grey box holds its place until then. A visual can't load anything from the internet, send anything out, or reach your record or Rufi itself: it shows only what the AI wrote in it. A visual runs no program of its own and has no links: its sources are links in the reply's text. If it tried to, or to load something, such as a chart library from the web, it says "Part of this visual didn't load" under it, and may be blank. Ask the AI to draw it again. A test's own chart, spaced by date with the lab's range, is on its page in your [health record](record.md#a-test), which the AI can link.
+- **Visuals** show a chart, a comparison or a process as a card in the reply, such as one test over time. A visual looks like the rest of Rufi: its colours, light or dark, and its type, at your text size. Rufi draws a visual's chart from the values the AI gives it: spaced by their dates, in Rufi's colours, each line or set of points its own colour and shape, and no colour that says a value is good or bad. Point at a point, or tap it, to see its date and value as your record keeps them. The AI labels each value as your record keeps it, with its unit and date; a value a chart can't place, such as "<5", is in the text. While the AI writes one, it shows once it's whole; word by word, a quiet grey box holds its place until then. A visual can't load anything from the internet, send anything out, or reach your record or Rufi itself: it shows only what the AI wrote in it. A visual runs no program of its own and has no links: its sources are links in the reply's text. If it tried to, or to load something, such as a chart library from the web, it says "Part of this visual didn't load" under it, and may be blank. Ask the AI to draw it again. A test's own chart, spaced by date with the lab's range, is on its page in your [health record](record.md#a-test), which the AI can link.
 - Check the values against your record, as with anything the AI says.
+
+### A question card
+
+When Rufi AI asks you to decide or answer something, such as whether to save results or which of two clinics to book, it asks last in its reply, with a question card. The card shows where you type, in place of the chat box, until you answer, with Rufi's dog at its top: "Rufi asks" and what it is about, such as "Lipid panel, 12 Aug 2026", a short line or list of exactly what you decide on, the question, a button for each answer, such as **Save** and **Not now**, and **Your own answer…**.
+
+- **Click an answer**, or go to it with Tab and press Enter. It is your message, starting with the card's quote, and the AI answers it as it would your words; a save still shows Rufi's receipt. While the AI is still replying, it goes as Enter in the box would (see [While the AI replies](#while-the-ai-replies)).
+- An answer can have a short line under it, when its name alone doesn't say what it means. **Recommended** marks the answer Rufi AI recommends, when it recommends one.
+- **Your own answer…** answers in your own words, such as a date the buttons don't offer: type, then press Enter or click **Send**. It is your message, with the card's quote, like a click.
+- Once you answered, the chat box is back, with the words you were typing before. While your answer waits until the reply ends, it shows in the [waiting messages](#waiting-messages); remove it there and the card is back. If your answer couldn't reach Rufi, the card says **Not sent**: click **Retry**. If Rufi can't take it, the card says **Can't send**; signed out, it says so, with **Sign in**.
+- **Minimise** (the arrow down) folds the card to one line, so you can scroll and read the chat; click the line to open it again. On the pages where you read your health, the chat's bar is that line: click it to open the chat.
+- The card doesn't stay in the chat. The quote at the top of your answer, Rufi's dog and what the card was about, opens the whole question, with the answer you chose marked.
+- To change your mind once you answered, type it. The AI sees each of your messages.
 
 ### While Rufi writes
 
@@ -134,7 +146,7 @@ In [Settings › Chat](rufi:/settings/chat) › **Replies**, choose how Rufi AI'
 
 - **Visual** (the start): a visual wherever a chart, comparison or diagram makes the answer clearer.
 - **Balanced:** mostly text, with a table or a visual where it really helps.
-- **Simple:** short, plain text, and a visual only when you ask for one.
+- **Simple:** short, plain text, and a visual only when you ask for one. When the AI asks you something with a few clear answers, it asks with a question card (see [A question card](#a-question-card)).
 
 Under **Your own words**, you can tell Rufi AI in your own words how you like replies, for example "Explain medical words simply. Use kg and cm." It saves when you leave the box, and Rufi AI reads it with every reply, whichever of the three you chose. Your words change how a reply looks and reads; Rufi's own rules still come first: your values exactly as your record keeps them, where they come from, and asking before it saves.
 
@@ -201,7 +213,7 @@ You change your health record by telling the AI in the chat. Nothing changes unt
    > - Changed medicine use **Creatine 5 g**: status _current_ → _stopped_
    > - Added symptom **Stomach upset**
 
-   A detail that had no value says _Not set_, as in your profile's history: "height _Not set_ → _162 cm_". When a detail is long, its line shows the part around the change. Rufi writes the receipt itself, from what it saved, not from the AI's words. If the receipt is different from what the AI told you, trust the receipt and tell the AI.
+   A detail that had no value says _Not set_, as in your profile's history: "height _Not set_ → _162 cm_". When a detail is long, its line shows the part around the change. Rufi writes the receipt itself, from what it saved, not from the AI's words. If the receipt is different from what the AI told you, trust the receipt and tell the AI. When one yes covers more than one save, such as marking a follow-up done and saving its result, each save shows its own receipt.
 
 The AI can save medicines you take, visits to a doctor (with what the doctor wrote or said), symptoms, conditions, allergies, lab results, measurements such as your weight or blood pressure, procedures and immunisations, "no known allergies", follow-ups, and your profile: your name, your birth date, sex for lab ranges, blood group and height (see [Your profile](record.md#your-profile)). When you mention one of these about yourself, the AI may offer to save it.
 
@@ -290,7 +302,7 @@ The line above them says what happens next:
 - **Waiting · these go in order after the reply**: they go by themselves.
 - **Waiting**: no reply runs yet; they go in order after the message Rufi is giving to the AI now. That message shows in the chat as sent, with "Thinking" under it.
 - **Not sent · Rufi sends these only when you say**: some messages are held, as below.
-- **Waiting until you sign in**: you're signed out; they go the next time Rufi gives the AI something after you sign in again (see [Rufi's lines](#rufis-lines)).
+- **Waiting until you sign in**: you're signed out; they go after you sign in again, each once, at the latest the next time Rufi gives the AI something (see [Rufi's lines](#rufis-lines)).
 
 A message with files waits like any other. Removing it doesn't remove its files: they stay sent, and the Documents page shows **Not read yet** with **Retry**.
 
@@ -311,7 +323,7 @@ When the AI should know too, Rufi gives it a note:
 
 - **When nothing runs**, the AI gets the note at once, in a short reply of its own. In that reply the AI explains or asks. It carries on with work you already asked for, and asks you first before any new change: every save rests on a message of yours.
 - **When a reply runs**, the note waits among the waiting messages above the box, as "Rufi's note", and goes in its turn after the reply, in a short reply of its own. Each note gets its own reply. **Remove** it if the AI doesn't need it.
-- **When you're signed out**, it waits with the line on how to sign in, such as "You're signed out. Sign in with ChatGPT to chat.", and goes the next time Rufi gives the AI something after you sign in again.
+- **When you're signed out**, it waits with the line on how to sign in, such as "You're signed out. Sign in with ChatGPT to chat.", and goes after you sign in again, at the latest the next time Rufi gives the AI something.
 
 ## The model and effort
 

@@ -16,6 +16,7 @@ import {
   type Entry,
   type Page,
   type Pointer,
+  type QuestionCard,
   type Ref,
   type Turn,
 } from "@rufi/contracts";
@@ -27,6 +28,7 @@ import type { Saved } from "../record/save.ts";
 import { changeProfile } from "../record/profile.ts";
 import type { AddPerson } from "@rufi/contracts";
 import { addRow } from "./queue.ts";
+import { cardForAi, cardText, quoted } from "./questions.ts";
 import { chipsOf } from "./refs.ts";
 import { CLOSED_WHILE_READING } from "../documents/reading.ts";
 import type { Store } from "../store/database.ts";
@@ -152,6 +154,18 @@ export interface Answered {
   text: string;
 }
 
+/** A question card Rufi AI asked with: its entry's id; false: asked before. */
+export interface Asked {
+  id: string;
+  fresh: boolean;
+}
+
+/** A card's answer, as its entry keeps it. */
+interface CardAnswer {
+  message: string;
+  index: number;
+}
+
 type Db = Kysely<Tables> | Transaction<Tables>;
 
 /**
@@ -159,7 +173,7 @@ type Db = Kysely<Tables> | Transaction<Tables>;
  * turns: the latest page opens the chat, and each older one is read as the
  * person scrolls up.
  */
-export const PAGE_ROWS = 60;
+const PAGE_ROWS = 60;
 
 type EntryRow = Selectable<Tables["transcript_entries"]>;
 type TurnRow = Selectable<Tables["turns"]>;
@@ -281,6 +295,10 @@ const toEntry = (
   ...(row.kind === "event" && linkOf(row.details)),
   ...(row.activity === "reading" && linkOf(row.details, true)),
   ...(row.kind === "agent" && senderOf(row.details)),
+  ...(row.card !== null && { card: JSON.parse(row.card) as unknown }),
+  ...(row.answer !== null && {
+    answer: JSON.parse(row.answer) as CardAnswer,
+  }),
 });
 
 /**
@@ -715,7 +733,10 @@ export function transcripts(
     for (const turn of fresh) {
       const reported = kept.get(turn.agent_turn_id);
       if (!reported) gone.add(turn.id);
-      const shown = (reported ?? []).filter(isStep);
+      const replies = await repliesOf(trx, turn);
+      const shown = (reported ?? []).filter(
+        (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
+      );
       if (shown.length === 0) continue;
       const anchor = await anchorOf(trx, turn);
       out.push(...shown.map((step) => stepEntry(turn, step, anchor)));
@@ -741,6 +762,8 @@ export function transcripts(
       questions?: string;
       /** A message's chips. */
       refs?: readonly Chip[];
+      /** A question's card. */
+      card?: QuestionCard;
     },
   ): Promise<string> {
     const id = entry.id ?? uuid();
@@ -765,6 +788,7 @@ export function transcripts(
             : JSON.stringify(entry.refs),
         status: entry.status ?? null,
         agent_item_id: entry.agentItemId ?? null,
+        card: entry.card === undefined ? null : JSON.stringify(entry.card),
         revision,
         created_at: at,
         updated_at: at,
@@ -772,6 +796,63 @@ export function transcripts(
       .execute();
     return id;
   }
+
+  /**
+   * The text Rufi AI wrote just before asking with a card, in `trx`: its
+   * reply's, above the card, also where its agent gave it as progress notes
+   * (Codex's commentary). These are the reply's whole notes since its last
+   * step that ended (the ask's own still runs); each becomes a reply by its
+   * step's id, so the screens draw it in its place, and leaves Activity;
+   * one an earlier card made a reply stays as it is. Gives the new ones.
+   */
+  async function textBefore(
+    trx: Transaction<Tables>,
+    chat: ChatRow,
+    turn: TurnRow,
+    revision: number,
+  ): Promise<string[]> {
+    const agent = await rootOf(trx, chat);
+    if (!steps || agent === undefined || turn.agent_turn_id === null) return [];
+    const reported =
+      steps.of(agent, [turn.agent_turn_id]).get(turn.agent_turn_id) ?? [];
+    const notes: Step[] = [];
+    for (const step of reported.toSorted((a, b) => b.position - a.position)) {
+      if (step.type === "note") {
+        if (step.status !== "done" || !step.text) break;
+        notes.unshift(step);
+      } else if (step.type === "step" && step.status !== "running") break;
+    }
+    const replies = await repliesOf(trx, turn);
+    const ids: string[] = [];
+    for (const note of notes) {
+      if (replies.has(stepId(turn.id, note.id))) continue;
+      ids.push(
+        await insertEntry(trx, chat, revision, {
+          id: stepId(turn.id, note.id),
+          turnId: turn.id,
+          kind: "reply",
+          text: note.text ?? "",
+          status: "done",
+          agentItemId: note.id,
+        }),
+      );
+    }
+    return ids;
+  }
+
+  /** A reply's notes that became its text before a card (textBefore). */
+  const repliesOf = async (trx: Db, turn: TurnRow) =>
+    new Set(
+      (
+        await trx
+          .selectFrom("transcript_entries")
+          .select("id")
+          .where("person_id", "=", turn.person_id)
+          .where("turn_id", "=", turn.id)
+          .where("kind", "=", "reply")
+          .execute()
+      ).map((row) => row.id),
+    );
 
   /** The queue's rows among `inputs` the AI got that aren't marked sent. */
   const handedOver = (trx: Db, chat: ChatRow, inputs: readonly string[]) =>
@@ -871,7 +952,11 @@ export function transcripts(
     });
   }
 
-  /** Marks handed-over rows sent; the person's message enters the transcript. */
+  /**
+   * Marks handed-over rows sent; the person's message enters the transcript.
+   * A click on a question card's answer answers the card, when none did
+   * before (docs/adr/0036): both lines change together.
+   */
   async function sent(
     trx: Transaction<Tables>,
     chat: ChatRow,
@@ -908,15 +993,30 @@ export function transcripts(
       ) {
         continue;
       }
+      const chips = JSON.parse(row.refs) as Chip[];
       entries.push(
         await insertEntry(trx, chat, revision, {
           id: row.id,
           turnId,
           kind,
           text: row.text,
-          refs: JSON.parse(row.refs) as Chip[],
+          refs: chips,
         }),
       );
+      for (const { ref } of chips) {
+        if (ref.type !== "question" || ref.answer === undefined) continue;
+        const answer: CardAnswer = { message: row.id, index: ref.answer };
+        const { numUpdatedRows } = await trx
+          .updateTable("transcript_entries")
+          .set({ answer: JSON.stringify(answer), revision, updated_at: now() })
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("id", "=", ref.id)
+          .where("kind", "=", "question")
+          .where("answer", "is", null)
+          .executeTakeFirst();
+        if (numUpdatedRows === 1n) entries.push(ref.id);
+      }
     }
     return entries;
   }
@@ -1246,8 +1346,11 @@ export function transcripts(
           entries = (await stepsOf(trx, chat, [turn])).entries;
         } else {
           const anchor = await anchorOf(trx, turn);
+          const replies = await repliesOf(trx, turn);
           entries = shown
-            .filter(isStep)
+            .filter(
+              (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
+            )
             .map((step) => stepEntry(turn, step, anchor));
         }
         if (entries.length === 0) return undefined;
@@ -1495,6 +1598,11 @@ export function transcripts(
           })
           .where("id", "=", input)
           .where("state", "in", ["waiting", "handing_over"])
+          // A row Rufi holds keeps its own hold, as the person sees it; a
+          // Stop's replaces it.
+          .$if(outcome.held !== "stopped", (query) =>
+            query.where("held", "is", null),
+          )
           .execute();
         return undefined;
       }),
@@ -1851,6 +1959,54 @@ export function transcripts(
     },
 
     /**
+     * A question card Rufi AI asks with (ask), and the call with the answer
+     * the AI gets (`answer`), in one transaction. Rufi's id for the call is
+     * the replay key: the same call made before returns the card it made and
+     * adds none, also with other words, so the card stays as it was asked.
+     */
+    askWithCard: async (
+      chat: ChatRow,
+      call: ToolCall,
+      card: QuestionCard,
+      answer: (asked: Asked) => Answered,
+    ): Promise<Asked> => {
+      let asked: Asked | undefined;
+      await change(chat.id, async (trx, revision) => {
+        const turn = await turnOf(trx, chat.id, call.ref);
+        const earlier = await trx
+          .selectFrom("tool_calls")
+          .select("answer")
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("call_id", "=", call.callId)
+          .where("tool", "=", call.tool)
+          .where("ok", "=", 1)
+          .orderBy("started_at")
+          .executeTakeFirst();
+        const was =
+          earlier &&
+          (JSON.parse(earlier.answer) as { result?: { id?: string } }).result
+            ?.id;
+        if (was !== undefined) {
+          asked = { id: was, fresh: false };
+          await keepCall(trx, chat, turn, call, answer(asked));
+          return undefined;
+        }
+        const shown = turn ? await textBefore(trx, chat, turn, revision) : [];
+        const id = await insertEntry(trx, chat, revision, {
+          turnId: turn?.id ?? null,
+          kind: "question",
+          text: cardText(card),
+          card,
+        });
+        asked = { id, fresh: true };
+        await keepCall(trx, chat, turn, call, answer(asked));
+        return { entries: [...shown, id], turns: [] };
+      });
+      return asked as Asked;
+    },
+
+    /**
      * One thing the agent did: added when it starts, updated when it ends.
      * `details`, everything the agent gave about it, replaces what it gave
      * before.
@@ -2064,8 +2220,9 @@ export function transcripts(
     },
 
     /**
-     * The last `count` messages (the user's, the AI's replies and progress
-     * notes, Rufi's receipts, events and brief lines) from replies that
+     * The last `count` messages (the user's, each with the quote of a card
+     * it answers; the AI's replies, progress notes and question cards;
+     * Rufi's receipts, events and brief lines) from replies that
      * reached the AI and have ended, oldest first: what a new thread starts
      * with. A reply an older Rufi ended while it read the files never had
      * the AI. The user's message is there once it went, in a reply that has
@@ -2094,11 +2251,15 @@ export function transcripts(
             .onRef("d.id", "=", "q.turn_id"),
         )
         .select([
+          "e.id",
           "e.kind",
           "e.text",
           "e.activity",
           "e.details",
           "e.questions",
+          "e.refs",
+          "e.card",
+          "e.answer",
           "e.status as entryStatus",
           "t.status",
         ])
@@ -2114,6 +2275,7 @@ export function transcripts(
               "event",
               "brief",
               "agent",
+              "question",
             ]),
             eb.and([
               eb("e.kind", "=", "activity"),
@@ -2160,15 +2322,34 @@ export function transcripts(
             text: agentLine(row.details, row.text),
           };
         }
-        if (row.kind !== "reply") {
+        // Its own card, by its link, and the answer a click chose.
+        if (row.kind === "question" && row.card !== null) {
           return {
-            from:
-              row.kind === "receipt" ||
-              row.kind === "event" ||
-              row.kind === "brief"
-                ? ("rufi" as const)
-                : ("user" as const),
-            text: row.text,
+            from: "ai" as const,
+            text: cardForAi(
+              row.id,
+              JSON.parse(row.card) as QuestionCard,
+              row.answer === null
+                ? undefined
+                : (JSON.parse(row.answer) as CardAnswer),
+            ),
+          };
+        }
+        if (
+          row.kind === "receipt" ||
+          row.kind === "event" ||
+          row.kind === "brief"
+        ) {
+          return { from: "rufi" as const, text: row.text };
+        }
+        if (row.kind !== "reply") {
+          // The user's: with the quote of each card it answers.
+          return {
+            from: "user" as const,
+            text: quoted(
+              row.text,
+              row.refs === null ? undefined : (JSON.parse(row.refs) as Chip[]),
+            ),
           };
         }
         return {

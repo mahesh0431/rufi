@@ -15,6 +15,7 @@ import type { Chip, Pointer, Queue, QueueItem } from "@rufi/contracts";
 import type { Kysely, Transaction } from "kysely";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
+import { asTyped } from "./questions.ts";
 import { chipsOf, RefRefusal } from "./refs.ts";
 
 /** Whose queue: the person and their chat. */
@@ -46,7 +47,13 @@ export interface HandOver {
 export type Claimed =
   /** It was waiting: its words. */
   | { status: "claimed"; handOver: HandOver }
-  /** It doesn't wait any more, or is held: it doesn't go. */
+  /** It waits, held: it doesn't go now, and why, as stored. */
+  | {
+      status: "held";
+      held: NonNullable<QueueItem["held"]>;
+      text: string | null;
+    }
+  /** It doesn't wait any more: it doesn't go. */
   | { status: "gone" };
 
 /** A waiting row, in order, as the hand-over to the agent queue sees it. */
@@ -319,7 +326,7 @@ export function chatQueue(
         }
         let chips: Chip[];
         try {
-          chips = await chipsOf(trx, chat.personId, refs);
+          chips = await chipsOf(trx, chat.personId, refs, false, chat.id);
         } catch (error) {
           if (error instanceof RefRefusal) {
             throw new QueueRefusal(error.message, { cause: error });
@@ -367,7 +374,11 @@ export function chatQueue(
         return { id, fresh: true };
       }),
 
-    /** A waiting message of the person's, edited. */
+    /**
+     * A waiting message of the person's, edited. A click on a question
+     * card's answer becomes their own words: it keeps the card's quote,
+     * not the answer it chose (docs/adr/0036).
+     */
     edit: (chat: ChatOf, id: string, text: string) =>
       write(chat, async (trx) => {
         const row = await waitingRow(trx, chat, id);
@@ -376,7 +387,11 @@ export function chatQueue(
         }
         await trx
           .updateTable("chat_queue")
-          .set({ text, updated_at: now() })
+          .set({
+            text,
+            refs: JSON.stringify(asTyped(JSON.parse(row.refs) as Chip[])),
+            updated_at: now(),
+          })
           .where("id", "=", id)
           .execute();
       }),
@@ -518,7 +533,8 @@ export function chatQueue(
     /**
      * Rufi's claim of a row the agent system hands over to an agent's
      * conversation (`sentAs`), in one transaction: a waiting row is handing
-     * over to it, and its words go. Any other is gone.
+     * over to it, and its words go. A held one stays held. Any other is
+     * gone.
      */
     claim: (chat: ChatOf, id: string, sentAs: string): Promise<Claimed> =>
       write(chat, async (trx) => {
@@ -526,8 +542,13 @@ export function chatQueue(
           .selectAll()
           .where("id", "=", id)
           .executeTakeFirst();
-        if (row?.state !== "waiting" || row.held !== null) {
-          return { status: "gone" };
+        if (row?.state !== "waiting") return { status: "gone" };
+        if (row.held !== null) {
+          return {
+            status: "held",
+            held: row.held as NonNullable<QueueItem["held"]>,
+            text: row.held_text,
+          };
         }
         await trx
           .updateTable("chat_queue")
