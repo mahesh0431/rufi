@@ -215,6 +215,7 @@ final class Reminders {
     /// ended, every Rufi notice goes, pending and delivered.
     func stop() async {
         stopped = true
+        running?.cancel()
         await running?.value
         center.removePending(await center.pendingIDs())
         center.removeDelivered(await center.deliveredNotices().map(\.id))
@@ -257,6 +258,7 @@ final class Reminders {
             return
         } catch {
             // The Mac out of reach: what is set keeps ringing.
+            guard !stopped else { return }
             await load()
             return
         }

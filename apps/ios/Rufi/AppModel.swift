@@ -72,7 +72,7 @@ final class AppModel {
         } catch .codeExpired {
             return "This code has expired. Make a new one in Rufi on your Mac."
         } catch .unreachable {
-            return "Can't reach your Mac. Check Rufi is open there and Tailscale is on, on both."
+            return "Can't reach Rufi"
         } catch let .refused(words) {
             return words
         } catch {
@@ -130,7 +130,7 @@ final class AppModel {
             try await outbox.send(to: pairing, door.log)
         } catch {
             // Only `unpaired` comes here: the logs stay, behind the lock.
-            wasUnpaired()
+            wasUnpaired(for: pairing.app)
         }
     }
 
@@ -139,16 +139,30 @@ final class AppModel {
         if case let .open(shell) = stage { Task { await shell.show(.medicines) } }
     }
 
-    /// Unpairs here, on the Mac too when it answers; its reminders go. A
-    /// sync settles first, so none of its batches meets the unpaired key.
-    func unpair() async {
-        await health?.end()
-        if let pairing = Pairing.saved(), let key = Keychain.key() {
-            try? await Door(origin: pairing.origin, key: key).unpair()
-        }
-        await reminders?.stop()
+    /// Unpairs here at once; reminders go, any sync settles and cached pages
+    /// clear, then the Mac is told in the background so no batch meets the
+    /// unpaired key.
+    func unpair() {
+        let oldPairing = Pairing.saved()
+        let oldKey = Keychain.key()
+        let oldReminders = reminders
+        let oldHealth = health
+        let before = stopping
         forget()
         stage = .pairing
+        let cleanup = Task {
+            await before?.value
+            await oldReminders?.stop()
+            await oldHealth?.end()
+            await Screens.forget()
+        }
+        stopping = cleanup
+        if let oldPairing, let oldKey {
+            Task {
+                await cleanup.value
+                try? await Door(origin: oldPairing.origin, key: oldKey).unpair()
+            }
+        }
     }
 
     func pairAgain() {
@@ -160,7 +174,7 @@ final class AppModel {
               seen: { [weak self] in self?.seen ?? false }) { [weak self] in
             Task { await self?.refresh() }
         } unpaired: { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
@@ -170,29 +184,30 @@ final class AppModel {
         return Reminders { (from: String) async throws(Door.Problem) -> ReminderPlan in
             try await door.plan(for: person, from: from)
         } unpaired: { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
     private func newHealth(_ pairing: Pairing, _ key: String) -> HealthSync {
         HealthSync(reader: HealthReader(), door: Door(origin: pairing.origin, key: key),
                    memory: HealthMemory(defaults: .standard, app: pairing.app)) { [weak self] in
-            self?.wasUnpaired()
+            self?.wasUnpaired(for: pairing.app)
         }
     }
 
     /// The Mac unpaired this iPhone: its key and pairing go; its reminders
-    /// are removed, then its sync settles and its bookmarks go. A new
-    /// pairing waits for both.
-    private func wasUnpaired() {
-        let reminders = reminders
-        let health = health
-        // Told twice (the reminders and a sync both heard it): after the first.
+    /// are removed, its sync settles and its cached pages clear. A new
+    /// pairing waits for them.
+    private func wasUnpaired(for app: String) {
+        guard Pairing.saved()?.app == app else { return }
+        let oldReminders = reminders
+        let oldHealth = health
         let before = stopping
         stopping = Task {
             await before?.value
-            await reminders?.stop()
-            await health?.end()
+            await oldReminders?.stop()
+            await oldHealth?.end()
+            await Screens.forget()
         }
         forget()
         stage = .unpaired
@@ -209,6 +224,5 @@ final class AppModel {
         pending.clear()
         reminders = nil
         health = nil
-        Task { await Screens.forget() }
     }
 }
