@@ -313,7 +313,6 @@ export function providerContract(name: string, harness: Harness): void {
 
       const meta = await harness.callMeta(conversation, turn, "call-1");
       expect(run.adapter.callOf(meta)).toBe("call-1");
-      expect(run.adapter.callOf(meta)).toBe("call-1");
       expect(run.adapter.callOf({})).toBeUndefined();
       expect(run.adapter.callOf(undefined)).toBeUndefined();
     });
