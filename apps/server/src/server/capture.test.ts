@@ -42,6 +42,7 @@ import { rufiCaller, forAgent } from "../core/tools/tools.ts";
 import { tempPath, tempPattern } from "../platform/files.ts";
 import { agentsPath } from "./agents.ts";
 import { chat as openChat, type Chat } from "./chat.ts";
+import { cloudflareFolder } from "./cloudflare.ts";
 import { agentSetup, aiSandbox, coreFile } from "./core.ts";
 import { mcpEndpoint, mcpKeys, serveMcp } from "./mcp.ts";
 import { subAgents } from "./sub-agents.ts";
@@ -516,6 +517,16 @@ describe.runIf(process.platform === "darwin")(
           );
           await mkdir(dirname(claudeFile), { recursive: true });
           await writeFile(claudeFile, JSON.stringify({ fictional: true }));
+          const tunnelFile = join(
+            cloudflareFolder(home),
+            "tunnels",
+            "fictional.json",
+          );
+          await mkdir(dirname(tunnelFile), { recursive: true });
+          await writeFile(
+            tunnelFile,
+            JSON.stringify({ TunnelSecret: `fictional-${uuid()}` }),
+          );
           const keychain = join(
             userHome,
             "Library",
@@ -535,11 +546,12 @@ describe.runIf(process.platform === "darwin")(
             ),
             join(home, "backups", "copy.sqlite"),
             claudeFile,
+            tunnelFile,
             keychain,
           ]
             .filter((path) => existsSync(path))
             .map((path) => `cat ${q(path)}`);
-          expect(denied).toHaveLength(unreadable.length - 2 + 3);
+          expect(denied).toHaveLength(unreadable.length - 2 + 4);
           await writeFile(join(probe, "procargs.py"), PROCARGS);
           let codexChecked = 0;
           const processes = async () => {

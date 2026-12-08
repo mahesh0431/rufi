@@ -11,6 +11,8 @@
 // 10 minutes, one at a time.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { Resolver } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
@@ -35,6 +37,7 @@ import type { KeyHolder, PairedApps } from "../core/paired/paired-apps.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
 import { PROOF_HEADER, screensRoute, type SettingsReads } from "./api.ts";
 import { body, HttpError, shared, type App } from "./http.ts";
+import type { Cloudflare } from "./cloudflare.ts";
 import { personRoutes, type PersonDeps } from "./person-routes.ts";
 import {
   ROUTE_SETTING,
@@ -75,6 +78,8 @@ export interface RemoteDeps {
   saveSetting: (key: string, value: string | null) => Promise<void>;
   /** The routes the door can be reached by; `remote.route` names the one in use. */
   routes: Routes;
+  /** Cloudflare's setup on this Mac, for its route. */
+  cloudflare: Pick<Cloudflare, "state" | "setup">;
   /** Asks a URL, as `fetch` does: the check that the route reaches the door. */
   reach?: Reach;
   /** This Mac's own name, as the paired apps show it. */
@@ -122,6 +127,11 @@ export interface Remote {
    * keeping it chosen.
    */
   choose: (kind: RouteKind) => Promise<void>;
+  /**
+   * Sets up Cloudflare Tunnel at `address` with the person's `token`.
+   * Refused as `choose` is; pairing and choosing wait for it.
+   */
+  setUpCloudflare: (address: string, token: string) => Promise<void>;
   /** Closes the door, its connections too; a route that outlives Rufi stays. */
   close: () => Promise<void>;
 }
@@ -179,6 +189,8 @@ export function remote(deps: RemoteDeps): Remote {
   let trouble: string | null = null;
   /** Codes taken whose app isn't written yet: the door stays open for them. */
   let pairing = 0;
+  /** Cloudflare's setup is running: pairing and choosing are refused. */
+  let settingUp = false;
   const sessions = appSessions();
   const askers = new WeakMap<Request, Asker>();
   const answering = new Set<Answering>();
@@ -514,6 +526,13 @@ export function remote(deps: RemoteDeps): Remote {
     });
   };
 
+  /** Refused while Cloudflare's setup runs. */
+  const notSettingUp = () => {
+    if (settingUp) {
+      throw new HttpError(409, "Wait for Cloudflare's setup to finish.");
+    }
+  };
+
   /** Whether nothing needs the door: no app paired, no code live or being used. */
   const unneeded = async () =>
     !code && pairing === 0 && (await apps.list()).length === 0;
@@ -542,13 +561,89 @@ export function remote(deps: RemoteDeps): Remote {
   };
 
   /**
+   * Public-DNS lookup for Cloudflare's self-reach check: avoids both hitting
+   * and poisoning a home ISP's negative DNS cache (Cloudflare's SOA caches
+   * NXDOMAIN for 10 minutes right after a new CNAME is added). Falls back to
+   * system `fetch` only when public DNS itself is unreachable (e.g. blocked
+   * outbound DNS).
+   */
+  const reachCloudflare: Reach = async (url, init) => {
+    const parsed = new URL(url);
+    const resolver = new Resolver({ timeout: 3_000, tries: 1 });
+    resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+    let resolved: { address: string; family: 4 | 6 } | undefined;
+    try {
+      const v4 = await resolver.resolve4(parsed.hostname);
+      if (v4[0]) resolved = { address: v4[0], family: 4 };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOTFOUND" || code === "ENODATA") {
+        try {
+          const v6 = await resolver.resolve6(parsed.hostname);
+          if (v6[0]) resolved = { address: v6[0], family: 6 };
+        } catch (v6Error) {
+          throw new Error("Cloudflare DNS lookup failed.", { cause: v6Error });
+        }
+      } else {
+        // Outbound DNS to 1.1.1.1/8.8.8.8 blocked or unreachable: use system DNS.
+        return fetch(url, init);
+      }
+    }
+    if (!resolved) return fetch(url, init);
+    const { address, family } = resolved;
+    return await new Promise<Response>((resolve, reject) => {
+      const req = httpsRequest(
+        parsed,
+        {
+          method: init.method ?? "GET",
+          headers: init.headers as Record<string, string> | undefined,
+          servername: parsed.hostname,
+          signal: init.signal ?? undefined,
+          lookup: (_host, opts, cb) => {
+            if (opts.all) {
+              cb(null, [{ address, family }]);
+            } else {
+              cb(null, address, family);
+            }
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => {
+            if (
+              !res.statusCode ||
+              res.statusCode < 200 ||
+              res.statusCode > 599
+            ) {
+              reject(new Error("invalid status"));
+              return;
+            }
+            resolve(
+              new Response(Buffer.concat(chunks), { status: res.statusCode }),
+            );
+          });
+          res.on("error", reject);
+        },
+      );
+      req.on("error", reject);
+      if (typeof init.body === "string") req.write(init.body);
+      req.end();
+    });
+  };
+
+  /**
    * The door answers through the route at `origin`: proves the address, its
    * certificate, the route and the door together. Only Rufi's own answer to
    * a used-up code passes. While what answers isn't Rufi (no connection
    * yet, the route's own error page), it asks again until its deadline.
    */
-  const reachSelf = async (origin: string, label: string) => {
-    const reach: Reach = deps.reach ?? ((url, init) => fetch(url, init));
+  const reachSelf = async (origin: string, label: string, kind: RouteKind) => {
+    const reach: Reach =
+      deps.reach ??
+      (kind === "cloudflare"
+        ? reachCloudflare
+        : (url, init) => fetch(url, init));
     const until = Date.now() + CHECK_MS;
     const fails = (why: string, cause?: unknown) =>
       new RouteProblem(
@@ -632,24 +727,29 @@ export function remote(deps: RemoteDeps): Remote {
             expiresAt: code.expiresAt.toISOString(),
           }
         : null,
-      trouble,
-      route: { kind: routeKind(await deps.setting(ROUTE_SETTING)) },
+      trouble: trouble ?? (await route()).trouble?.() ?? null,
+      route: {
+        kind: routeKind(await deps.setting(ROUTE_SETTING)),
+        cloudflare: await deps.cloudflare.state(),
+      },
     }),
 
-    pair: (personId) =>
-      inTurn(async () => {
+    pair: (personId) => {
+      notSettingUp();
+      return inTurn(async () => {
         dropCode();
         const person = (await deps.people()).find(({ id }) => id === personId);
         if (!person) {
           throw new HttpError(404, "That person isn't in this record.");
         }
         try {
-          const using = await route();
+          const kind = routeKind(await deps.setting(ROUTE_SETTING));
+          const using = deps.routes[kind];
           const alone = (await apps.list()).length === 0 && pairing === 0;
           const at = await open(await savedPort());
           host = await using.up(at, alone);
           await deps.saveSetting(HOST_SETTING, host);
-          await reachSelf(`https://${host}`, using.label);
+          await reachSelf(`https://${host}`, using.label, kind);
         } catch (error) {
           await settle(true);
           if (error instanceof RouteProblem) {
@@ -678,7 +778,8 @@ export function remote(deps: RemoteDeps): Remote {
           person: made.person,
           expiresAt: expiresAt.toISOString(),
         };
-      }),
+      });
+    },
 
     cancel: () =>
       inTurn(async () => {
@@ -694,8 +795,9 @@ export function remote(deps: RemoteDeps): Remote {
       return revoked;
     },
 
-    choose: (kind) =>
-      inTurn(async () => {
+    choose: (kind) => {
+      notSettingUp();
+      return inTurn(async () => {
         if (!(await unneeded())) {
           throw new HttpError(409, "Unpair your iPhones first.");
         }
@@ -715,7 +817,30 @@ export function remote(deps: RemoteDeps): Remote {
           );
         }
         await deps.saveSetting(ROUTE_SETTING, kind);
-      }),
+      });
+    },
+
+    setUpCloudflare: async (address, token) => {
+      notSettingUp();
+      settingUp = true;
+      try {
+        await inTurn(async () => {
+          if (!(await unneeded())) {
+            throw new HttpError(409, "Unpair your iPhones first.");
+          }
+          try {
+            await deps.cloudflare.setup(address, token);
+          } catch (error) {
+            if (error instanceof RouteProblem) {
+              throw new HttpError(409, error.message);
+            }
+            throw error;
+          }
+        });
+      } finally {
+        settingUp = false;
+      }
+    },
 
     // Quitting: with an app paired, a route that outlives Rufi stays for
     // the next start, and the rest ends; with none, it goes.

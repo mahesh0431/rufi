@@ -12,6 +12,12 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cloudflareApi,
+  fakeCloudflared,
+  TOKEN,
+  type StandInApi,
+} from "../../tests/cloudflare-standin.ts";
 import { codexAdapter } from "../agent/codex/adapter.ts";
 import { databasePath, openWritable } from "../core/store/database.ts";
 import { PROOF_HEADER } from "./api.ts";
@@ -32,12 +38,18 @@ let scope: Scope.Closeable | undefined;
 let asked: string[];
 let config: ServeConfig;
 let logged: string[];
+let cloudflareStandIn: StandInApi;
+let cloudflared: Awaited<ReturnType<typeof fakeCloudflared>>;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "rufi-remote-"));
   asked = [];
   config = {};
   logged = [];
+  cloudflareStandIn = cloudflareApi({ "example.com": "zone-example" });
+  cloudflared = await fakeCloudflared(
+    await mkdtemp(join(tmpdir(), "rufi-cloudflared-")),
+  );
   const store = openWritable(databasePath(home));
   store.db.exec(`
     INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional'), ('ravi', 'Ravi Fictional');
@@ -154,6 +166,10 @@ async function start(screens?: string): Promise<Core> {
       log: (event) => logged.push(event),
       tailscale: standIn(),
       reach: throughServe,
+      cloudflare: {
+        api: cloudflareStandIn.api,
+        places: [cloudflared.binary],
+      },
       macName: () => Promise.resolve(MAC),
       ...(screens !== undefined && { screens }),
     }).pipe(Scope.provide(opened)),
@@ -833,7 +849,7 @@ describe("remote door", () => {
     await api("POST", `/api/paired-apps/${appId}/unpair`);
     const chosen = await api("PUT", "/api/remote/route", { kind: "funnel" });
     expect(chosen.status).toBe(200);
-    expect(chosen.body["route"]).toEqual({ kind: "funnel" });
+    expect(chosen.body["route"]).toMatchObject({ kind: "funnel" });
   });
 
   it("Funnel reuses its saved port, refuses to steal another app's port, and last unpair turns off only Rufi's port", async () => {
@@ -929,5 +945,43 @@ describe("remote door", () => {
       "funnel off 443",
     ]);
     expect(config.Web[`${NAME}:8443`]).toBeDefined();
+  });
+
+  it("refuses Cloudflare setup (409) while a code is live or an app is paired, and allows it once none are", async () => {
+    const core = await start();
+    const api = await settings(core);
+
+    const { port, code } = await pairingLink(api);
+    expect(
+      (
+        await api("POST", "/api/remote/cloudflare/setup", {
+          address: "rufi.example.com",
+          token: TOKEN,
+        })
+      ).status,
+    ).toBe(409);
+    expect(cloudflareStandIn.asked).toEqual([]);
+
+    const answer = await pair(port, code);
+    expect(answer.status).toBe(200);
+    const appId = (answer.body["app"] as { id: string }).id;
+    expect(
+      (
+        await api("POST", "/api/remote/cloudflare/setup", {
+          address: "rufi.example.com",
+          token: TOKEN,
+        })
+      ).status,
+    ).toBe(409);
+
+    await api("POST", `/api/paired-apps/${appId}/unpair`);
+    const setUp = await api("POST", "/api/remote/cloudflare/setup", {
+      address: "rufi.example.com",
+      token: TOKEN,
+    });
+    expect(setUp.status).toBe(200);
+    expect(setUp.body["route"]).toMatchObject({
+      cloudflare: { installed: true, address: "rufi.example.com" },
+    });
   });
 });
