@@ -8,8 +8,7 @@ import WebKit
 
 /// A visual drawn from the pages the chat keeps (VisualPages), in the
 /// card's real web view: WebKit enforces the visual's policy from the kept
-/// headers alone, a card loads only the two kept pages, and only the page's
-/// own web links open in Safari.
+/// headers alone, and a card loads only the two kept pages.
 @MainActor
 @Suite(.serialized)
 struct VisualPagesTests {
@@ -65,20 +64,6 @@ struct VisualPagesTests {
         #expect(!VisualCard.loads(at("rufi-visual://elsewhere/visual-frame.html"), mainFrame: false))
         #expect(!VisualCard.loads(at("https://mac.tailnet.test/visual-frame.html"), mainFrame: false))
         #expect(!VisualCard.loads(at("data:text/html,hi"), mainFrame: false))
-    }
-
-    /// Only the page's own web links open in Safari. A frame in it, such as
-    /// a reply's visual, takes nothing out of the app: its web address
-    /// loads nothing and opens nothing.
-    @Test func onlyThePagesOwnWebLinksOpenInSafari() throws {
-        let web = try #require(URL(string: "https://example.com/report?values=6.4"))
-        #expect(Screens.route(web, door: false, frame: .page) == .safari)
-        #expect(Screens.route(web, door: false, frame: nil) == .safari)
-        #expect(Screens.route(web, door: false, frame: .frame) == .nothing)
-        let visual = try #require(URL(string: "https://door.example:4100/visual-frame.html"))
-        #expect(Screens.route(visual, door: true, frame: .frame) == .load)
-        #expect(Screens.route(URL(string: "about:blank"), door: false, frame: .frame) == .load)
-        #expect(Screens.route(URL(string: "tel:123"), door: false, frame: .page) == .nothing)
     }
 
     @Test func offlineFallbackServesCachedPagesWhenFetchIsUnreachable() async throws {

@@ -12,17 +12,14 @@
 // line, which opens the chat.
 import type { Person } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Maximize2, Minus } from "lucide-react";
+import { Maximize2, Minus } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { AgentsAtWork } from "./agents.tsx";
 import { FileDrop } from "./attach.tsx";
 import { Box } from "./box.tsx";
 import { liveStore, loadOlder, retain } from "./live.ts";
 import { Menus } from "./model-menu.tsx";
 import { chatPage, isSmall, openPanel, usePanel } from "./panel.ts";
-import { onPhone } from "./phone.ts";
-import { PhoneBox } from "./phone-box.tsx";
 import { QuestionPanel, useOpenCard } from "./question.tsx";
 import { useCardSends } from "./question-card.ts";
 import { TranscriptView } from "./transcript.tsx";
@@ -58,19 +55,10 @@ export function ChatDock({ person }: { person: Person }) {
   const menus = useRef<HTMLDivElement | null>(null);
   const dock = useRef<HTMLElement | null>(null);
 
-  /** Where a swipe on the panel's top started. */
-  const swipe = useRef<number | null>(null);
-
   const openChat = () => {
     if (usePanel.getState().open) return;
     if (isSmall()) {
       void navigate(chatPage(person.id));
-      return;
-    }
-    if (onPhone) {
-      // The keyboard shows only for a focus within the tap itself.
-      flushSync(openPanel);
-      field.current?.focus();
       return;
     }
     openPanel();
@@ -146,8 +134,6 @@ export function ChatDock({ person }: { person: Person }) {
     };
   }, [open]);
 
-  // On a phone the app draws the box: closed, nothing shows here.
-  if (onPhone && !open) return null;
   return (
     <section ref={dock} aria-label="Chat">
       <Menus value={menus}>
@@ -159,33 +145,14 @@ export function ChatDock({ person }: { person: Person }) {
             }
           }}
           className={
-            onPhone
-              ? // Down behind the app's box, which sits in the panel.
-                "fixed inset-x-2 top-[calc(var(--bar-top,0px)+4px)] bottom-0 z-20 flex flex-col overflow-hidden rounded-[20px] bg-surface/95 shadow-float backdrop-blur-xl"
-              : open
-                ? "fixed right-5 bottom-5 z-20 flex h-[min(660px,calc(100vh-40px))] w-[500px] max-w-[calc(100vw-40px)] flex-col overflow-hidden rounded-[20px] bg-surface/95 shadow-float backdrop-blur-xl"
-                : "fixed right-5 bottom-5 z-20 flex w-[480px] max-w-[calc(100vw-280px)] flex-col"
+            open
+              ? "fixed right-5 bottom-5 z-20 flex h-[min(660px,calc(100vh-40px))] w-[500px] max-w-[calc(100vw-40px)] flex-col overflow-hidden rounded-[20px] bg-surface/95 shadow-float backdrop-blur-xl"
+              : "fixed right-5 bottom-5 z-20 flex w-[480px] max-w-[calc(100vw-280px)] flex-col"
           }
         >
           {open && (
-            <div
-              className="flex h-11 shrink-0 touch-none items-center gap-1.5 border-b border-line px-2"
-              onPointerDown={(event) => {
-                swipe.current = event.clientY;
-              }}
-              onPointerUp={(event) => {
-                const from = swipe.current;
-                swipe.current = null;
-                if (onPhone && from !== null && event.clientY - from > 40) {
-                  close();
-                }
-              }}
-            >
-              <IconButton
-                label="Minimise"
-                icon={onPhone ? ChevronDown : Minus}
-                onClick={close}
-              />
+            <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-2">
+              <IconButton label="Minimise" icon={Minus} onClick={close} />
               <h2 className="flex-1 truncate px-1 font-semibold">
                 {CHAT_TITLE}
               </h2>
@@ -216,7 +183,7 @@ export function ChatDock({ person }: { person: Person }) {
             <div
               className={
                 open
-                  ? `relative px-3 pt-1 ${onPhone ? "pb-(--bar-bottom)" : ""}`
+                  ? "relative px-3 pt-1"
                   : `rounded-full bg-surface/95 shadow-float backdrop-blur-xl transition-shadow ${lit ? "ring-2 ring-accent" : ""}`
               }
             >
@@ -230,42 +197,20 @@ export function ChatDock({ person }: { person: Person }) {
                 />
               )}
               {open && <AgentsAtWork personId={person.id} />}
-              {!onPhone && (
-                <BoxPlace
-                  person={person}
-                  live={live}
-                  size={open ? "panel" : "bar"}
-                  inputRef={field}
-                  onOpen={openChat}
-                />
-              )}
+              <BoxPlace
+                person={person}
+                live={live}
+                size={open ? "panel" : "bar"}
+                inputRef={field}
+                onOpen={openChat}
+              />
             </div>
           </FileDrop>
-          {open && !onPhone && <AiCanMakeMistakes />}
+          {open && <AiCanMakeMistakes />}
         </div>
       </Menus>
       <div ref={menus} />
     </section>
-  );
-}
-
-/**
- * In the iPhone app: the page keeps the box's rules for the app's own box,
- * and, on a reading page (`panel`), draws the panel over it.
- */
-export function PhoneChat({
-  person,
-  panel,
-}: {
-  person: Person;
-  panel: boolean;
-}) {
-  const live = useLive(person.id);
-  return (
-    <>
-      <PhoneBox person={person} live={live} />
-      {panel && <ChatDock person={person} />}
-    </>
   );
 }
 
@@ -276,9 +221,8 @@ export function ChatPage({ person }: { person: Person }) {
   const menus = useRef<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(0);
 
-  // On a phone, the keyboard waits for a tap in the box.
   useEffect(() => {
-    if (!onPhone) field.current?.focus();
+    field.current?.focus();
   }, [person.id]);
   // Something put in the box from the chat (a question card's Reply): the
   // box takes the focus, for the person's words.
@@ -287,7 +231,7 @@ export function ChatPage({ person }: { person: Person }) {
   useEffect(() => {
     if (asked === seenAsk.current) return;
     seenAsk.current = asked;
-    if (!onPhone) field.current?.focus();
+    field.current?.focus();
   }, [asked]);
   // ⌘J goes to the box.
   useEffect(() => {
@@ -312,10 +256,10 @@ export function ChatPage({ person }: { person: Person }) {
           personId={person.id}
           onOlder={() => void loadOlder(person.id)}
           className="flex-1 overflow-auto"
-          inner="mx-auto max-w-[760px] px-gutter py-6 phone:pt-[calc(var(--bar-top,0px)+1.5rem)]"
+          inner="mx-auto max-w-[760px] px-gutter py-6"
           room={room}
         />
-        <div className="mx-auto w-full max-w-[760px] px-gutter pb-1 phone:pb-(--bar-bottom)">
+        <div className="mx-auto w-full max-w-[760px] px-gutter pb-1">
           <div className="relative">
             <FloatingWaiting
               live={live}
@@ -324,18 +268,13 @@ export function ChatPage({ person }: { person: Person }) {
               className="inset-x-0 bottom-full"
             />
             <AgentsAtWork personId={person.id} />
-            {/* On a phone the app draws the box and the words under it. */}
-            {!onPhone && (
-              <>
-                <BoxPlace
-                  person={person}
-                  live={live}
-                  size="page"
-                  inputRef={field}
-                />
-                <AiCanMakeMistakes />
-              </>
-            )}
+            <BoxPlace
+              person={person}
+              live={live}
+              size="page"
+              inputRef={field}
+            />
+            <AiCanMakeMistakes />
           </div>
         </div>
       </Menus>

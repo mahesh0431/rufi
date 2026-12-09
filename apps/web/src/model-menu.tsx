@@ -30,7 +30,7 @@ export const Menus = createContext<RefObject<HTMLDivElement | null> | null>(
 );
 
 /** Each effort's name on screen, as the menu shows it. */
-export const EFFORT_NAMES: Record<Effort, string> = {
+const EFFORT_NAMES: Record<Effort, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",
@@ -42,7 +42,7 @@ export const effortName = (effort: string) =>
   effort in EFFORT_NAMES ? EFFORT_NAMES[effort as Effort] : effort;
 
 /** The line that signs a provider in, under its models. */
-export const SIGN_IN: Record<Provider, string> = {
+const SIGN_IN: Record<Provider, string> = {
   codex: "Sign in with ChatGPT",
   claude: "Sign in to Claude",
   antigravity: "Sign in to Antigravity",
@@ -55,15 +55,15 @@ const ITEM =
   "flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
 
 /** The chat's model, from the next reply. */
-export const chooseModel = (personId: string, model: string) =>
+const chooseModel = (personId: string, model: string) =>
   request("PUT", `${chatPath(personId)}/model`, { model });
 
 /** The chat's effort, from the next reply. */
-export const chooseEffort = (personId: string, effort: Effort) =>
+const chooseEffort = (personId: string, effort: Effort) =>
   request("PUT", `${chatPath(personId)}/effort`, { effort });
 
 /** What the effort menu says under its choices. */
-export const EFFORT_WORDS =
+const EFFORT_WORDS =
   "Medium: careful answers at a good speed. Low is faster; High and XHigh think longer.";
 
 export function ModelMenu({

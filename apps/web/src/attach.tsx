@@ -6,7 +6,6 @@
 // the person has, and a line saying so.
 import type { useNavigate } from "@tanstack/react-router";
 import { Added } from "@rufi/contracts/documents";
-import { Schema } from "effect";
 import { Paperclip } from "lucide-react";
 import {
   type DragEvent,
@@ -168,24 +167,6 @@ export function AttachButton({ personId }: { personId: string }) {
     </>
   );
 }
-
-/**
- * The iPhone app's answer to what it added from its box (Photos, Files,
- * Camera): the chips go in the person's box, open or not.
- */
-export function addedByApp(personId: string, answer: unknown) {
-  try {
-    place(personId, Schema.decodeUnknownSync(Added)(answer));
-  } catch (error) {
-    attaching(personId).setState({ notice: messageOf(error) });
-  } finally {
-    void queries.invalidateQueries({ queryKey: ["documents", personId] });
-  }
-}
-
-/** What the person should know about the last add, for the iPhone app's box. */
-export const useAttachNotice = (personId: string) =>
-  useStore(attaching(personId), (state) => state.notice);
 
 /** Under the box: files on their way, an add's outcome, and the photos' question. */
 export function AttachStatus({ personId }: { personId: string }) {

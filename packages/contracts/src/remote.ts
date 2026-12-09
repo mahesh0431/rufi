@@ -95,7 +95,7 @@ export type Paired = typeof Paired.Type;
  * The version of the routes the iPhone app itself calls; raised only when
  * one of them changes shape.
  */
-export const REMOTE_API = 1;
+export const REMOTE_API = 2;
 
 /** `GET /api/me` on the door: who the key or session acts as. */
 export const PhoneMe = Schema.Struct({
@@ -116,21 +116,6 @@ export const Me = Schema.Union([
   PhoneMe,
 ]);
 export type Me = typeof Me.Type;
-
-/**
- * `POST /api/open` on the door, with the app's key: a launch link that
- * opens Rufi's screens at `path`, once, within 60 seconds.
- */
-export const OpenRequest = Schema.Struct({
-  path: Schema.String.check(
-    Schema.isPattern(/^\/(?!\/)[^\s#]*$/),
-    Schema.isMaxLength(2000),
-  ),
-});
-export type OpenRequest = typeof OpenRequest.Type;
-
-export const Opened = Schema.Struct({ url: Schema.String });
-export type Opened = typeof Opened.Type;
 
 /**
  * `POST /api/batches` on the door, with the app's key: a batch of Apple

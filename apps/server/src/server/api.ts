@@ -565,10 +565,10 @@ export function settingsReads(
 export type SettingsReads = ReturnType<typeof settingsReads>;
 
 /**
- * The screens: every page path that isn't the API, on either listener.
+ * The screens: every page path that isn't the API, on the Mac listener.
  * They hold no health data.
  */
-export function screensRoute(
+function screensRoute(
   app: App,
   screens: string | undefined,
   read: SettingsReads,

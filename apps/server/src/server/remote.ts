@@ -2,13 +2,12 @@
 // of its own, that paired apps reach through its route (remote-route.ts),
 // Tailscale Serve unless another is chosen. It has the shared protections of
 // every listener (http.ts) with its own checks: the route's address as Host,
-// and who is asking. Each route is in one
-// class: public (the screens' files), a pairing code, a launch token, the
-// app's key, or the key or the app's session; everything else is 404, and
-// so is another person's route. A paired app's Apple Health batches come in
-// by its key only, into its own device source under its person. It runs while an app is paired or a
-// pairing code is live. A pairing code lives in memory only: single use,
-// 10 minutes, one at a time.
+// and who is asking. Each route is in one class: public (the two sandboxed
+// visual pages), a pairing code, or the app's Bearer key; everything else is
+// 404, and so is another person's route. A paired app's Apple Health batches
+// come in by its key only, into its own device source under its person. It
+// runs while an app is paired or a pairing code is live. A pairing code lives
+// in memory only: single use, 10 minutes, one at a time.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Resolver } from "node:dns/promises";
@@ -25,11 +24,9 @@ import {
   type Status,
 } from "@rufi/contracts";
 import {
-  OpenRequest,
   PairRequest,
   REMOTE_API,
   type BatchAnswer,
-  type Opened,
   type Paired,
   type PairedApps as Listed,
   type Pairing,
@@ -37,11 +34,10 @@ import {
   type RouteKind,
 } from "@rufi/contracts/remote";
 import { Hono, type Context, type Next } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
 import { failureReason, type Receipt } from "../core/devices/devices.ts";
 import type { KeyHolder, PairedApps } from "../core/paired/paired-apps.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
-import { PROOF_HEADER, screensRoute, type SettingsReads } from "./api.ts";
+import type { SettingsReads } from "./api.ts";
 import { body, HttpError, shared, type App } from "./http.ts";
 import type { Cloudflare } from "./cloudflare.ts";
 import { personRoutes, type PersonDeps } from "./person-routes.ts";
@@ -52,7 +48,6 @@ import {
   type RemoteRoute,
   type Routes,
 } from "./remote-route.ts";
-import { appSessions } from "./session.ts";
 import type { SignInFlow } from "./signin.ts";
 import {
   visualCardRoute,
@@ -170,16 +165,9 @@ export type Reach = (url: string, init: RequestInit) => Promise<Response>;
 /** A request on the door. */
 type DoorContext = Context<{ Bindings: HttpBindings }>;
 
-/** Who is asking: the app, and its session when not by its key. */
-interface Asker {
-  app: KeyHolder;
-  session: string | undefined;
-}
-
-/** A request being answered, to end at once when its app or session ends. */
+/** A request being answered, to end at once when its app is unpaired. */
 interface Answering {
   app: string;
-  session: string | undefined;
   socket: Socket;
 }
 
@@ -202,35 +190,26 @@ export function remote(deps: RemoteDeps): Remote {
   let pairing = 0;
   /** Cloudflare's setup is running: pairing and choosing are refused. */
   let settingUp = false;
-  const sessions = appSessions();
-  const askers = new WeakMap<Request, Asker>();
+  const askers = new WeakMap<Request, KeyHolder>();
   const answering = new Set<Answering>();
   /** Apps unpaired while Rufi runs: a request let in just before still ends. */
   const unpairedApps = new Set<string>();
-  /** The cookie of the door's sessions, named for its port. */
-  const cookie = () => `rufi_${String(port ?? 0)}`;
-  const doorOrigin = () => `https://${host ?? ""}`;
 
   /**
-   * Ends at once what `app` (or only its `session`) has open, its streams
-   * too, but not `except`: the request asking.
+   * Ends at once what `app` has open, its streams too, but not `except`: the
+   * request asking.
    */
-  const cut = (
-    app: string,
-    { session, except }: { session?: string; except?: Socket } = {},
-  ) => {
+  const cut = (app: string, { except }: { except?: Socket } = {}) => {
     for (const open of answering) {
       if (open.app !== app || open.socket === except) continue;
-      if (session !== undefined && open.session !== session) continue;
       answering.delete(open);
       open.socket.destroy();
     }
   };
 
-  /** Ends the app's launches, its session, its sign-in, and what it has open: unpaired. */
+  /** Ends the app's sign-in and what it has open: unpaired. */
   const ended = (app: string, except?: Socket) => {
     unpairedApps.add(app);
-    sessions.end(app);
     deps.signIn.cancelForOwner(app);
     cut(app, except ? { except } : {});
   };
@@ -265,18 +244,11 @@ export function remote(deps: RemoteDeps): Remote {
       { problem: "unpaired" },
     );
 
-  /** Who is asking, as the door's middleware found them. */
-  const asker = (c: Context): Asker => {
+  /** Who is asking, as the door's Bearer-key middleware found them. */
+  const asker = (c: Context): KeyHolder => {
     const found = askers.get(c.req.raw);
     if (!found) throw unpaired();
     return found;
-  };
-
-  /** Only by the app's key: a session can't. */
-  const byKey = (c: Context): KeyHolder => {
-    const found = asker(c);
-    if (found.session !== undefined) throw new HttpError(404, "Not found.");
-    return found.app;
   };
 
   /** The Mac's name for the app, read once. */
@@ -322,84 +294,28 @@ export function remote(deps: RemoteDeps): Remote {
     return c.json({ ...added, mac: await mac() } satisfies Paired);
   });
 
-  // The app's web view swaps a launch token for a new session of that app.
-  door.post("/api/session", async (c) => {
-    if (c.req.header("origin") !== doorOrigin()) {
-      log("remote.refused", { reason: "origin" });
-      throw new HttpError(403, "That request didn't come from Rufi.");
-    }
-    const { launch } = (await c.req.json().catch(() => ({}))) as {
-      launch?: unknown;
-    };
-    const appId =
-      typeof launch === "string" ? sessions.take(launch) : undefined;
-    const app = appId === undefined ? undefined : await apps.byId(appId);
-    if (!app) {
-      throw new HttpError(
-        401,
-        "This Rufi link has expired or was already used. Open Rufi again.",
-      );
-    }
-    const started = sessions.start(app.id);
-    if (started.ended !== undefined) cut(app.id, { session: started.ended });
-    setCookie(c, cookie(), started.session, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "Strict",
-      path: "/",
-    });
-    return c.json({ proof: started.proof });
-  });
-
-  // Every other API route: the app's key, or the cookie and tab proof of
-  // its session, read fresh on each request. A session's change needs the
-  // door's own page as Origin.
+  // Every other API route: the paired app's Bearer key, checked fresh on each
+  // request.
   door.use("/api/*", async (c: DoorContext, next: Next) => {
     const key = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
-    let found: Asker | undefined;
-    if (key !== undefined) {
-      const app = await apps.byKey(key);
-      found = app && { app, session: undefined };
-    } else {
-      const session = sessions.verify(
-        getCookie(c, cookie()),
-        c.req.header(PROOF_HEADER),
-      );
-      if (
-        session &&
-        c.req.method !== "GET" &&
-        c.req.method !== "HEAD" &&
-        c.req.header("origin") !== doorOrigin()
-      ) {
-        log("remote.refused", { reason: "origin" });
-        throw new HttpError(403, "That request didn't come from Rufi.");
-      }
-      const app = session && (await apps.byId(session.app));
-      found = app && { app, session: session.session };
-    }
+    const found = key === undefined ? undefined : await apps.byKey(key);
     if (!found) {
       log("remote.refused", { reason: "key" });
       throw unpaired();
     }
-    await apps.seen(found.app);
+    await apps.seen(found);
     askers.set(c.req.raw, found);
     const open: Answering = {
-      app: found.app.id,
-      session: found.session,
+      app: found.id,
       socket: c.env.incoming.socket,
     };
     answering.add(open);
     c.env.outgoing.once("close", () => {
       answering.delete(open);
     });
-    // Unpaired, or its session replaced, while this request was being let
-    // in: it ends now, as those already open did.
-    const still =
-      found.session === undefined
-        ? !unpairedApps.has(found.app.id)
-        : sessions.verify(getCookie(c, cookie()), c.req.header(PROOF_HEADER))
-            ?.session === found.session;
-    if (!still) {
+    // Unpaired while this request was being let in: it ends now, as those
+    // already open did.
+    if (unpairedApps.has(found.id)) {
       answering.delete(open);
       throw unpaired();
     }
@@ -408,14 +324,14 @@ export function remote(deps: RemoteDeps): Remote {
 
   // Only the app's own person: another's is not there.
   door.use("/api/people/:personId/*", async (c: DoorContext, next: Next) => {
-    if (c.req.param("personId") !== asker(c).app.person.id) {
+    if (c.req.param("personId") !== asker(c).person.id) {
       throw new HttpError(404, "Not found.");
     }
     await next();
   });
 
   door.get("/api/me", async (c) => {
-    const { app } = asker(c);
+    const app = asker(c);
     return c.json({
       person: app.person,
       mac: await mac(),
@@ -463,15 +379,14 @@ export function remote(deps: RemoteDeps): Remote {
     return run;
   };
 
-  // Provider sign-in from a paired app (Codex device code only), by the
-  // app's key only: never by a web view session, only after a fresh
-  // signed_out check, and scoped to the originating pairing.
+  // Provider sign-in from a paired app (Codex device code only): only after a
+  // fresh signed_out check, and scoped to the originating pairing.
   door.get("/api/signin", (c) => {
-    const app = byKey(c);
+    const app = asker(c);
     return c.json(doorSignInState(app.id));
   });
   door.post("/api/signin", async (c) => {
-    const app = byKey(c);
+    const app = asker(c);
     const { provider } = await body(c, StartSignIn);
     if (provider === "claude") {
       throw new HttpError(409, "Sign in to Claude on your Mac.");
@@ -523,25 +438,15 @@ export function remote(deps: RemoteDeps): Remote {
     return c.json(doorSignInState(app.id));
   });
   door.post("/api/signin/cancel", (c) => {
-    const app = byKey(c);
+    const app = asker(c);
     deps.signIn.cancelForOwner(app.id);
     return c.json(doorSignInState(app.id));
-  });
-
-  // The app's web view opens Rufi's screens with a launch link, never its key.
-  door.post("/api/open", async (c) => {
-    const app = byKey(c);
-    const { path } = await body(c, OpenRequest);
-    log("remote.opened");
-    return c.json({
-      url: `${doorOrigin()}${path}#launch=${sessions.launch(app.id)}`,
-    } satisfies Opened);
   });
 
   // The app unpairs itself: what else it has open ends now, this answer
   // goes, and the door closes after it if it was the last.
   door.post("/api/unpair", async (c) => {
-    const app = byKey(c);
+    const app = asker(c);
     if (await apps.revoke(app.id)) log("remote.unpaired");
     ended(app.id, c.env.incoming.socket);
     void inTurn(() => settle());
@@ -551,7 +456,7 @@ export function remote(deps: RemoteDeps): Remote {
   // Apple Health batches, by the app's key: the person is the app's, never
   // the batch's (ADR 0023).
   door.post("/api/batches", async (c) => {
-    const app = byKey(c);
+    const app = asker(c);
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     let receipt: Receipt;
     try {
@@ -584,10 +489,9 @@ export function remote(deps: RemoteDeps): Remote {
   });
 
   // What a person does here is their paired app's.
-  personRoutes(door, deps.person, adds, (c) => `app:${asker(c).app.id}`);
+  personRoutes(door, deps.person, adds, (c) => `app:${asker(c).id}`);
   visualFrameRoute(door, visualKit(deps.screens));
   visualCardRoute(door);
-  screensRoute(door, deps.screens, deps.read);
 
   /** Listens on `at` (0: a free port, then kept); the port it got. */
   const open = async (at: number): Promise<number> => {

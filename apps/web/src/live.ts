@@ -10,7 +10,6 @@ import { Page, Queue, StreamLine } from "@rufi/contracts";
 import { Schema } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError, read, stream } from "./api.ts";
-import { tell } from "./phone.ts";
 import { dosesChanged, queries } from "./reads.ts";
 import {
   addOlder,
@@ -149,7 +148,6 @@ function open(personId: string): Opened {
     }
     if (line.type === "doses") {
       void dosesChanged(personId);
-      tell({ type: "refresh" });
       return;
     }
     const next = apply(store.getState(), line);
@@ -163,13 +161,10 @@ function open(personId: string): Opened {
       recordChanged();
       void dosesChanged(personId);
       void queries.invalidateQueries({ queryKey: ["agents", personId] });
-      tell({ type: "refresh" });
     } else {
       store.setState({ ...next, status: "open" });
       if (line.entries.some((entry) => entry.kind === "receipt")) {
         recordChanged();
-        // A medicine's times or reminders may have changed.
-        tell({ type: "refresh" });
       }
     }
     // A reply that ended for the sign-in: the sidebar says so.

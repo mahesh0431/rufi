@@ -4,7 +4,7 @@ import Foundation
 /// app's key. Redirects are never followed. Small calls wait 20 seconds.
 nonisolated struct Door: Sendable {
     /// The shape of the calls this app makes; the door says its own in `/api/me`.
-    static let api = 1
+    static let api = 2
 
     let origin: URL
     let key: String
@@ -57,18 +57,6 @@ nonisolated struct Door: Sendable {
                                          wait: Self.openSeconds)
         guard me.api == Self.api else { throw .mismatch }
         return me
-    }
-
-    /// A launch link that opens Rufi's screens at `path`, once, within 60 seconds.
-    func open(_ path: String) async throws(Problem) -> URL {
-        struct Opened: Decodable { let url: URL }
-        let opened: Opened = try await Self.call(origin: origin, key: key, method: "POST", path: "/api/open",
-                                                 body: ["path": path], wait: Self.openSeconds)
-        // Only the door's own origin loads in the screens.
-        guard opened.url.scheme == origin.scheme, opened.url.host() == origin.host(),
-              opened.url.port == origin.port
-        else { throw .refused("Rufi on your Mac gave a link elsewhere.") }
-        return opened.url
     }
 
     /// What the sidebar counts, as the Mac's does: each record page's
