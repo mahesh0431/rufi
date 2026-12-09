@@ -41,6 +41,7 @@ struct QuestionPanelView: View {
     let chat: ChatModel
     let entry: Entry
     let card: QuestionCard
+    var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @State private var folded = false
     @FocusState private var typing: Bool
@@ -98,7 +99,15 @@ struct QuestionPanelView: View {
             }
             own
             if let said = chat.answerLine(for: entry.id) {
-                Text(said).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                HStack(spacing: 8) {
+                    Text(said)
+                    if !shell.away, Words.isCodexSignedOut(said), let signIn {
+                        Button("Sign in", systemImage: "key", action: signIn)
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
             }
         }
         .padding(.horizontal, 12)

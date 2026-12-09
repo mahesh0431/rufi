@@ -125,11 +125,12 @@ struct ChatTests {
         #expect(WaitingRow.actions(failedHold, running: false, canSignInCodex: false) == [.send, .edit, .remove])
     }
 
-    @Test func signInModelPollsToDoneCancelsOnDismissAndIsolatesPairings() async throws {
+    @Test func signInModelPollsToDoneCancelsMidStartAndIsolatesPairings() async throws {
+        let lock = NSLock()
+        let pairing = Self.pairing()
+
         // 1) Polls waiting -> done, calls onDone once, and disappear() after done does NOT cancel.
         let doneHost = "signin-flow-\(UUID().uuidString.lowercased()).test"
-        let lock = NSLock()
-        nonisolated(unsafe) var polls = 0
         nonisolated(unsafe) var cancels = 0
         StandInDoor.register(host: doneHost) { request in
             lock.withLock {
@@ -137,7 +138,6 @@ struct ChatTests {
                 case ("POST", "/api/signin"):
                     return (200, #"{"provider":"codex","state":"waiting","link":"https://auth.openai.com/codex/device","code":"FICT-1234","error":null}"#)
                 case ("GET", "/api/signin"):
-                    polls += 1
                     return (200, #"{"provider":"codex","state":"done","link":null,"code":null,"error":null}"#)
                 case ("POST", "/api/signin/cancel"):
                     cancels += 1
@@ -150,7 +150,6 @@ struct ChatTests {
         defer { StandInDoor.unregister(host: doneHost) }
 
         var doneCount = 0
-        let pairing = Self.pairing()
         let doneModel = SignInModel(
             door: Door(origin: URL(string: "https://\(doneHost)")!, key: "a-key"),
             pairing: pairing,
@@ -170,63 +169,112 @@ struct ChatTests {
         try await Task.sleep(for: .milliseconds(50))
         #expect(lock.withLock { cancels } == 0)
 
-        // 2) Dismissing while waiting fires best-effort POST /api/signin/cancel.
-        let cancelHost = "signin-dismiss-\(UUID().uuidString.lowercased()).test"
-        nonisolated(unsafe) var cancelCalled = false
-        StandInDoor.register(host: cancelHost) { request in
-            lock.withLock {
-                switch (request.httpMethod, request.url?.path()) {
-                case ("POST", "/api/signin"):
-                    return (200, #"{"provider":"codex","state":"waiting","link":"https://auth.openai.com/codex/device","code":"FICT-5678","error":null}"#)
-                case ("POST", "/api/signin/cancel"):
-                    cancelCalled = true
-                    return (200, #"{"provider":null,"state":"idle","link":null,"code":null,"error":null}"#)
-                default:
-                    return (200, #"{"provider":"codex","state":"waiting","link":"https://auth.openai.com/codex/device","code":"FICT-5678","error":null}"#)
-                }
+        // 2) Delayed-start cancel: dismissing while POST /api/signin is still awaiting the Mac
+        // cancels the admitted waiting attempt once the response arrives.
+        let delayedHost = "signin-delayed-\(UUID().uuidString.lowercased()).test"
+        nonisolated(unsafe) var releaseStart: (@Sendable (Int, String) -> Void)?
+        nonisolated(unsafe) var delayedCancelCalled = false
+        StandInDoor.registerAsync(host: delayedHost) { request, reply in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("POST", "/api/signin"):
+                lock.withLock { releaseStart = reply }
+            case ("POST", "/api/signin/cancel"):
+                lock.withLock { delayedCancelCalled = true }
+                reply(200, #"{"provider":null,"state":"idle","link":null,"code":null,"error":null}"#)
+            default:
+                reply(404, #"{"error":"Not found."}"#)
             }
         }
-        defer { StandInDoor.unregister(host: cancelHost) }
+        defer { StandInDoor.unregister(host: delayedHost) }
 
-        let cancelModel = SignInModel(
-            door: Door(origin: URL(string: "https://\(cancelHost)")!, key: "a-key"),
+        let delayedModel = SignInModel(
+            door: Door(origin: URL(string: "https://\(delayedHost)")!, key: "a-key"),
             pairing: pairing,
             isCurrent: { true },
             pollInterval: .seconds(60)
         )
-        await cancelModel.start()
-        cancelModel.disappear()
-        for _ in 0..<50 where !lock.withLock({ cancelCalled }) {
+        delayedModel.beginStart()
+        for _ in 0..<50 where lock.withLock({ releaseStart == nil }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(lock.withLock { releaseStart != nil })
+        delayedModel.disappear()
+        let finishStart = lock.withLock { releaseStart }
+        finishStart?(200, #"{"provider":"codex","state":"waiting","link":"https://auth.openai.com/codex/device","code":"FICT-5678","error":null}"#)
+        for _ in 0..<50 where !lock.withLock({ delayedCancelCalled }) {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(lock.withLock { cancelCalled })
+        #expect(lock.withLock { delayedCancelCalled })
 
-        // 3) Pairing isolation: once pairing is no longer current, responses do not trigger onDone.
+        // 3) Pairing isolation: hold an in-flight poll until the pairing ends, then release "done"
+        // and verify neither onDone nor cancelSignIn fires.
+        let isoHost = "signin-iso-\(UUID().uuidString.lowercased()).test"
+        nonisolated(unsafe) var releasePoll: (@Sendable (Int, String) -> Void)?
+        nonisolated(unsafe) var isoCancelCalled = false
+        StandInDoor.registerAsync(host: isoHost) { request, reply in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("POST", "/api/signin"):
+                reply(200, #"{"provider":"codex","state":"waiting","link":"https://auth.openai.com/codex/device","code":"FICT-9999","error":null}"#)
+            case ("GET", "/api/signin"):
+                lock.withLock { releasePoll = reply }
+            case ("POST", "/api/signin/cancel"):
+                lock.withLock { isoCancelCalled = true }
+                reply(200, #"{"provider":null,"state":"idle","link":null,"code":null,"error":null}"#)
+            default:
+                reply(404, #"{"error":"Not found."}"#)
+            }
+        }
+        defer { StandInDoor.unregister(host: isoHost) }
+
         var staleDone = false
         var current = true
         let isolatedModel = SignInModel(
-            door: Door(origin: URL(string: "https://\(doneHost)")!, key: "a-key"),
+            door: Door(origin: URL(string: "https://\(isoHost)")!, key: "a-key"),
             pairing: pairing,
             isCurrent: { current },
-            pollInterval: .milliseconds(20),
+            pollInterval: .milliseconds(15),
             onDone: { staleDone = true }
         )
         await isolatedModel.start()
+        for _ in 0..<50 where lock.withLock({ releasePoll == nil }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(lock.withLock { releasePoll != nil })
         current = false
-        try await Task.sleep(for: .milliseconds(80))
+        let finishPoll = lock.withLock { releasePoll }
+        finishPoll?(200, #"{"provider":"codex","state":"done","link":null,"code":null,"error":null}"#)
+        try await Task.sleep(for: .milliseconds(60))
+        isolatedModel.disappear()
+        try await Task.sleep(for: .milliseconds(40))
         #expect(!staleDone)
+        #expect(!lock.withLock { isoCancelCalled })
     }
 
-    @Test func chatModelRefreshesSignedInStatus() async {
-        let host = "status-\(UUID().uuidString.lowercased()).test"
+    @Test func statusStoreDropsOutOfOrderOlderResponseAndReconcilesSignedOutImmediately() async throws {
+        let host = "status-order-\(UUID().uuidString.lowercased()).test"
         let lock = NSLock()
-        nonisolated(unsafe) var codexState = "signed_out"
-        StandInDoor.register(host: host) { request in
-            if request.url?.path() == "/api/status" {
-                let state = lock.withLock { codexState }
-                return (200, #"{"codex":{"state":"\#(state)","account":null,"text":null},"claude":{"state":"signed_in","account":null,"text":null},"antigravity":{"state":"signed_out","account":null,"text":null}}"#)
+        nonisolated(unsafe) var readCount = 0
+        nonisolated(unsafe) var releaseFirst: (@Sendable (Int, String) -> Void)?
+        nonisolated(unsafe) var releaseThird: (@Sendable (Int, String) -> Void)?
+        let signedOutBody = #"{"codex":{"state":"signed_out","account":null,"text":null},"claude":{"state":"signed_in","account":null,"text":null},"antigravity":{"state":"signed_out","account":null,"text":null}}"#
+        let signedInBody = #"{"codex":{"state":"signed_in","account":"asha@example.com","text":null},"claude":{"state":"signed_in","account":null,"text":null},"antigravity":{"state":"signed_out","account":null,"text":null}}"#
+
+        StandInDoor.registerAsync(host: host) { request, reply in
+            guard request.url?.path() == "/api/status" else {
+                reply(404, #"{"error":"Not found."}"#)
+                return
             }
-            return (404, #"{"error":"Not found."}"#)
+            let n = lock.withLock { () -> Int in
+                readCount += 1
+                return readCount
+            }
+            if n == 1 {
+                lock.withLock { releaseFirst = reply }
+            } else if n == 2 {
+                reply(200, signedInBody)
+            } else {
+                lock.withLock { releaseThird = reply }
+            }
         }
         defer { StandInDoor.unregister(host: host) }
 
@@ -235,12 +283,34 @@ struct ChatTests {
             person: "asha",
             pending: Pending(file: PendingTests.file())
         )
-        await chat.readStatus()
-        #expect(chat.signedIn == ["claude"])
 
-        lock.withLock { codexState = "signed_in" }
+        // Start read #1 (will return delayed signed_out) and wait until it is in flight.
+        let firstTask = Task { await chat.readStatus() }
+        for _ in 0..<50 where lock.withLock({ releaseFirst == nil }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Start read #2 (returns signed_in immediately).
         await chat.readStatus()
         #expect(chat.signedIn == ["codex", "claude"])
+
+        // Release older read #1 with signed_out: NewestRead must drop it.
+        let finishFirst = lock.withLock { releaseFirst }
+        finishFirst?(200, signedOutBody)
+        await firstTask.value
+        #expect(chat.signedIn == ["codex", "claude"])
+
+        // Start read #3 (will return stale signed_in), reconcile signed_out immediately,
+        // then release read #3: invalidation must drop the stale signed_in response.
+        let thirdTask = Task { await chat.readStatus() }
+        for _ in 0..<50 where lock.withLock({ releaseThird == nil }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        chat.providers.markSignedOut("codex")
+        #expect(chat.signedIn == ["claude"])
+        let finishThird = lock.withLock { releaseThird }
+        finishThird?(200, signedInBody)
+        await thirdTask.value
+        #expect(chat.signedIn == ["claude"])
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#

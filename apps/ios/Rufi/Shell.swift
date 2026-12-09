@@ -28,6 +28,8 @@ final class Shell {
     private let refresh: () -> Void
     let door: Door
     let theme: Theme
+    /// Provider sign-in status, shared by Chat and This iPhone.
+    let providers: ProviderStatusStore
     /// The person's chat: its transcript, stream and box.
     let chat: ChatModel
     /// The chat is open over the page on top, as a sheet.
@@ -115,7 +117,9 @@ final class Shell {
         self.seen = seen
         self.door = Door(origin: pairing.origin, key: key)
         self.unpaired = unpaired
-        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing)
+        self.providers = ProviderStatusStore(door: door, unpaired: unpaired)
+        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing,
+                         providers: providers)
         screens = Screens(origin: pairing.origin)
         let navigator = Navigator(person: pairing.person.id, at: .chat)
         self.navigator = navigator

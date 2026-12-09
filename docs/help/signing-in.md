@@ -15,7 +15,7 @@ Rufi waits up to 5 minutes for you, for one sign-in at a time. If the sign-in do
 
 ### Sign in to ChatGPT from a paired iPhone
 
-If Codex (ChatGPT) signs out while you are away from your Mac, you can sign back in from a paired iPhone in **This iPhone** › **AI**, from the chat's model menu, or from a message waiting for sign-in. Rufi on your Mac starts ChatGPT's device code sign-in and shows a one-time code on your iPhone; tap **Copy code & open ChatGPT** and enter the code in Safari. ChatGPT's **Device code sign-in** setting must be on in ChatGPT **Settings › Security**. Claude and Antigravity sign in on your Mac only.
+If Codex (ChatGPT) signs out while you are away from your Mac, you can sign back in from a paired iPhone: tap **Sign in** in **This iPhone** › **AI** or on a message waiting for sign-in, or **Sign in with ChatGPT** in the chat's model menu. Rufi on your Mac starts ChatGPT's device code sign-in and shows a one-time code on your iPhone; tap **Copy code & open ChatGPT** and enter the code in Safari. ChatGPT's **Device code sign-in** setting must be on in ChatGPT **Settings › Security** (for a managed or workspace ChatGPT account, a workspace admin may also need to enable it). Claude and Antigravity sign in on your Mac only.
 
 ## Your sign-in in Settings
 

@@ -1,7 +1,74 @@
 import Observation
-import SafariServices
 import SwiftUI
 import UIKit
+
+/// One pairing-scoped source for provider sign-in status (`/api/status`),
+/// shared by Chat and This iPhone. Uses `NewestRead` so a delayed older read
+/// can never overwrite a newer sign-in refresh or a signed-out event.
+@Observable
+final class ProviderStatusStore {
+    enum State: Equatable {
+        case loading
+        case loaded([String: Door.ProviderStatus])
+        case unreachable
+    }
+
+    private(set) var state: State = .loading
+    /// Which providers are signed in on the Mac: optimistic before first load.
+    private(set) var signedIn: Set<String> = ["codex", "claude", "antigravity"]
+
+    private let door: Door
+    @ObservationIgnored private var unpaired: () -> Void
+    @ObservationIgnored private let reads = NewestRead()
+    @ObservationIgnored private var ended = false
+
+    init(door: Door, unpaired: @escaping () -> Void = {}) {
+        self.door = door
+        self.unpaired = unpaired
+    }
+
+    /// Reads `/api/status`, dropping any response older than a newer read or
+    /// a local signed-out reconciliation. Routes `.unpaired` to pairing teardown.
+    func refresh() async {
+        guard !ended else { return }
+        let outcome: Result<[String: Door.ProviderStatus], Door.Problem>? = await reads.read {
+            do throws(Door.Problem) {
+                return .success(try await self.door.status())
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard !ended, let outcome else { return }
+        switch outcome {
+        case let .success(map):
+            state = .loaded(map)
+            signedIn = Set(map.filter { $0.value.state == "signed_in" }.keys)
+        case .failure(.unpaired):
+            end()
+            unpaired()
+        case .failure:
+            state = .unreachable
+        }
+    }
+
+    /// Immediately reconciles a known signed-out event and invalidates older
+    /// in-flight status reads so stale cached Mac answers cannot undo it.
+    func markSignedOut(_ provider: String) {
+        guard !ended else { return }
+        reads.invalidate()
+        signedIn.remove(provider)
+        if case var .loaded(map) = state {
+            map[provider] = Door.ProviderStatus(state: "signed_out", account: nil, text: nil)
+            state = .loaded(map)
+        }
+    }
+
+    /// Its pairing ended: stops accepting any in-flight responses.
+    func end() {
+        ended = true
+        reads.invalidate()
+    }
+}
 
 /// Drives Codex device-code sign-in over the remote door, scoped to one
 /// pairing so unpairing stops it cleanly and never updates a new pairing.
@@ -15,6 +82,7 @@ final class SignInModel {
     }
 
     static let securitySettingsURL = URL(string: "https://chatgpt.com/#settings/Security")!
+    static let defaultPollTimeout: Duration = .seconds(5 * 60)
 
     let mac: String
     private(set) var phase: Phase = .starting
@@ -23,10 +91,13 @@ final class SignInModel {
     private let door: Door
     private let isCurrent: () -> Bool
     private let pollInterval: Duration
+    private let pollTimeout: Duration
     private let unpaired: () -> Void
     private let onDone: () -> Void
 
+    @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var ended = false
     /// True only while this sheet owns a waiting sign-in on the Mac.
     @ObservationIgnored private var ownsWaiting = false
@@ -36,6 +107,7 @@ final class SignInModel {
         pairing: Pairing,
         isCurrent: (() -> Bool)? = nil,
         pollInterval: Duration = .milliseconds(1500),
+        pollTimeout: Duration = defaultPollTimeout,
         unpaired: @escaping () -> Void = {},
         onDone: @escaping () -> Void = {}
     ) {
@@ -43,21 +115,53 @@ final class SignInModel {
         self.mac = pairing.mac
         self.isCurrent = isCurrent ?? { Pairing.saved()?.app == pairing.app }
         self.pollInterval = pollInterval
+        self.pollTimeout = pollTimeout
         self.unpaired = unpaired
         self.onDone = onDone
     }
 
-    /// Starts Codex device-code sign-in on the Mac and begins polling.
-    func start() async {
-        guard !ended, isCurrent() else { return }
+    /// Starts Codex device-code sign-in if startup was skipped (e.g. opened while away).
+    func startIfIdle() {
+        guard !ended, !hasStarted, startTask == nil else { return }
+        beginStart()
+    }
+
+    /// Starts Codex device-code sign-in in a model-owned task so dismissing
+    /// the sheet mid-start still observes a late "waiting" response and cancels it.
+    func beginStart() {
+        guard !ended, isCurrent(), startTask == nil else { return }
+        hasStarted = true
         pollTask?.cancel()
         pollTask = nil
         phase = .starting
+        startTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runStart()
+        }
+    }
+
+    /// Awaits one start attempt; useful for tests and explicit retries.
+    func start() async {
+        beginStart()
+        await startTask?.value
+    }
+
+    private func runStart() async {
+        defer { startTask = nil }
         do throws(Door.Problem) {
             let state = try await door.startSignIn(provider: "codex")
-            guard !ended, isCurrent() else { return }
+            // If the sheet closed while startup was in flight and the Mac admitted
+            // our waiting attempt, cancel it so the Mac isn't left waiting 5 min.
+            if ended {
+                if state.state == "waiting", isCurrent() {
+                    _ = try? await door.cancelSignIn()
+                }
+                return
+            }
+            guard isCurrent() else { return }
             apply(state)
         } catch .unpaired {
+            guard !ended else { return }
             handleUnpaired()
         } catch .unreachable {
             guard !ended, isCurrent() else { return }
@@ -78,21 +182,6 @@ final class SignInModel {
         }
     }
 
-    /// Clears a stuck Mac sign-in, then starts device-code sign-in again.
-    func cancelMacAndRetry() async {
-        guard !ended, isCurrent() else { return }
-        phase = .starting
-        do throws(Door.Problem) {
-            _ = try await door.cancelSignIn()
-        } catch .unpaired {
-            handleUnpaired()
-            return
-        } catch {
-            // Proceed to start(); it reports unreachable or any remaining error.
-        }
-        await start()
-    }
-
     /// Cancels a waiting sign-in on the Mac (best-effort) and marks this sheet ended.
     func cancel() {
         let shouldCancel = ownsWaiting && !ended && isCurrent()
@@ -107,7 +196,7 @@ final class SignInModel {
         }
     }
 
-    /// Called when the sheet closes: cancels on the Mac if still waiting.
+    /// Called when the sheet closes: cancels on the Mac if waiting or starting.
     func disappear() {
         if phase != .done { cancel() }
     }
@@ -115,10 +204,6 @@ final class SignInModel {
     static func isDeviceCodeDisabled(_ message: String) -> Bool {
         message.localizedCaseInsensitiveContains("Settings › Security")
             || message.localizedCaseInsensitiveContains("device code")
-    }
-
-    static func isMacWaitingConflict(_ message: String) -> Bool {
-        message.localizedCaseInsensitiveContains("already waiting on your Mac")
     }
 
     static func httpsURL(_ string: String?) -> URL? {
@@ -141,18 +226,32 @@ final class SignInModel {
         case "failed":
             ownsWaiting = false
             phase = .failed(state.error ?? "The sign-in didn't finish. Try again.")
-        default:
+        case "idle":
             ownsWaiting = false
             phase = .failed("Sign-in cancelled.")
+        default:
+            ownsWaiting = false
+            phase = .failed("Sign-in didn't finish.")
         }
     }
 
     private func startPolling() {
         guard pollTask == nil else { return }
+        let deadline = ContinuousClock.now + pollTimeout
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled, !self.ended, self.isCurrent() {
+                if ContinuousClock.now >= deadline {
+                    self.ownsWaiting = false
+                    self.phase = .failed("The sign-in didn't finish in 5 minutes. Try again.")
+                    return
+                }
                 try? await Task.sleep(for: self.pollInterval)
                 guard !Task.isCancelled, !self.ended, self.isCurrent() else { return }
+                if ContinuousClock.now >= deadline {
+                    self.ownsWaiting = false
+                    self.phase = .failed("The sign-in didn't finish in 5 minutes. Try again.")
+                    return
+                }
                 do throws(Door.Problem) {
                     let state = try await self.door.signInState()
                     guard !Task.isCancelled, !self.ended, self.isCurrent() else { return }
@@ -168,16 +267,20 @@ final class SignInModel {
                         self.ownsWaiting = false
                         self.phase = .failed(state.error ?? "The sign-in didn't finish. Try again.")
                         return
-                    default:
+                    case "idle":
                         self.ownsWaiting = false
                         self.phase = .failed("Sign-in cancelled.")
+                        return
+                    default:
+                        self.ownsWaiting = false
+                        self.phase = .failed("Sign-in didn't finish.")
                         return
                     }
                 } catch .unpaired {
                     self.handleUnpaired()
                     return
                 } catch .unreachable {
-                    // Keep waiting across brief background/Safari transitions.
+                    // Keep waiting across brief background/Safari transitions until deadline.
                     continue
                 } catch let .refused(message) {
                     self.ownsWaiting = false
@@ -214,15 +317,15 @@ final class SignInModel {
 }
 
 /// Native sheet for signing in to ChatGPT (Codex) from a paired iPhone using
-/// OpenAI's device-code flow and an in-app `SFSafariViewController`.
+/// OpenAI's device-code flow in Safari.
 struct SignInSheet: View {
     let shell: Shell
     let onDone: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(Theme.self) private var theme
     @State private var model: SignInModel
-    @State private var safari: SafariURL?
     @State private var copied = false
 
     init(shell: Shell, onDone: @escaping () -> Void) {
@@ -258,18 +361,17 @@ struct SignInSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .task {
-            if !shell.away { await model.start() }
+        .onAppear {
+            if !shell.away { model.startIfIdle() }
+        }
+        .onChange(of: shell.away) { _, away in
+            if !away { model.startIfIdle() }
         }
         .onChange(of: model.shouldDismiss) { _, shouldDismiss in
             if shouldDismiss { dismiss() }
         }
         .onDisappear {
             model.disappear()
-        }
-        .sheet(item: $safari) { item in
-            SafariSheet(url: item.url)
-                .ignoresSafeArea()
         }
     }
 
@@ -305,7 +407,7 @@ struct SignInSheet: View {
             Button("Try again", systemImage: "arrow.clockwise") {
                 Task {
                     await shell.check()
-                    if !shell.away { await model.start() }
+                    if !shell.away { model.beginStart() }
                 }
             }
             .buttonStyle(.bordered)
@@ -336,7 +438,6 @@ struct SignInSheet: View {
                         .font(.system(.largeTitle, design: .monospaced, weight: .bold))
                         .tracking(2)
                         .foregroundStyle(.primary)
-                        .textSelection(.enabled)
                     Label(copied ? "Copied" : "Tap to copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -353,7 +454,7 @@ struct SignInSheet: View {
             if let url = SignInModel.httpsURL(link) {
                 Button {
                     copy(code)
-                    safari = SafariURL(url: url)
+                    openURL(url)
                 } label: {
                     Label("Copy code & open ChatGPT", systemImage: "safari")
                         .frame(maxWidth: .infinity)
@@ -382,19 +483,9 @@ struct SignInSheet: View {
 
             if SignInModel.isDeviceCodeDisabled(message) {
                 Button {
-                    safari = SafariURL(url: SignInModel.securitySettingsURL)
+                    openURL(SignInModel.securitySettingsURL)
                 } label: {
                     Label("Open ChatGPT Settings", systemImage: "safari")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent)
-                .controlSize(.large)
-            } else if SignInModel.isMacWaitingConflict(message) {
-                Button {
-                    Task { await model.cancelMacAndRetry() }
-                } label: {
-                    Label("Cancel Mac sign-in", systemImage: "xmark.circle")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -403,33 +494,23 @@ struct SignInSheet: View {
             }
 
             Button("Try again", systemImage: "arrow.clockwise") {
-                Task { await model.start() }
+                model.beginStart()
             }
             .buttonStyle(.bordered)
         }
     }
 
+    /// Local-only, 10-minute expiring pasteboard write so the one-time code
+    /// never syncs over Universal Clipboard.
     private func copy(_ code: String) {
-        UIPasteboard.general.string = code
+        UIPasteboard.general.setItems(
+            [[UIPasteboard.typeAutomatic: code]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)]
+        )
         copied = true
         Task {
             try? await Task.sleep(for: .seconds(2))
             copied = false
         }
     }
-}
-
-private struct SafariURL: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
-private struct SafariSheet: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        SFSafariViewController(url: url)
-    }
-
-    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }

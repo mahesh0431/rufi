@@ -11,7 +11,6 @@ struct ThisIPhoneView: View {
     @Environment(Theme.self) private var theme
     @State private var unpairing = false
     @State private var signingIn = false
-    @State private var aiStatus: [String: Door.ProviderStatus]?
     @AppStorage(Appearance.stored) private var appearance = Appearance.system
     /// Whether iOS lets Rufi ring: unknown until read.
     @State private var notifications: UNAuthorizationStatus?
@@ -122,10 +121,7 @@ struct ThisIPhoneView: View {
             }
             .sheet(isPresented: $signingIn) {
                 SignInSheet(shell: shell) {
-                    Task {
-                        await readAI()
-                        await shell.chat.readStatus()
-                    }
+                    Task { await shell.chat.readStatus() }
                 }
             }
             .navigationTitle("This iPhone")
@@ -148,16 +144,14 @@ struct ThisIPhoneView: View {
 
     private func readAI() async {
         guard !shell.away else { return }
-        if let status = try? await shell.door.status() {
-            aiStatus = status
-        }
+        await shell.chat.readStatus()
     }
 
     @ViewBuilder
     private func aiRow(name: String, provider: String) -> some View {
-        if shell.away, aiStatus == nil {
+        if shell.away || shell.providers.state == .unreachable {
             LabeledContent(name, value: "Can't reach Rufi")
-        } else if let status = aiStatus?[provider] {
+        } else if case let .loaded(map) = shell.providers.state, let status = map[provider] {
             switch status.state {
             case "signed_in":
                 if provider == "codex", let account = status.account, !account.isEmpty {

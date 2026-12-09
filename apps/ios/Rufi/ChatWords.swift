@@ -81,6 +81,21 @@ extension Words {
             || (text.localizedCaseInsensitiveContains("chatgpt") && text.localizedCaseInsensitiveContains("signed out"))
     }
 
+    /// Which provider a signed-out message names, if any.
+    static func signedOutProvider(of text: String?) -> String? {
+        guard let text else { return nil }
+        if isCodexSignedOut(text) { return "codex" }
+        if text == claudeSignedOut
+            || (text.localizedCaseInsensitiveContains("claude") && text.localizedCaseInsensitiveContains("signed out")) {
+            return "claude"
+        }
+        if text == antigravitySignedOut
+            || (text.localizedCaseInsensitiveContains("antigravity") && text.localizedCaseInsensitiveContains("signed out")) {
+            return "antigravity"
+        }
+        return nil
+    }
+
     static func effort(_ id: String) -> String {
         efforts.first { $0.0 == id }?.1 ?? id
     }

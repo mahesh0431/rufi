@@ -74,11 +74,12 @@ struct ChatView: View {
             // scrolls under the glass.
             VStack(spacing: 6) {
                 AgentsAtWork(chat: chat)
-                WaitingList(chat: chat, edit: { editing = $0 }, signIn: { signingIn = true })
+                WaitingList(chat: chat, edit: { editing = $0 }, away: shell.away, signIn: { signingIn = true })
                 ReachPill(shell: shell)
                 // Rufi AI's open question takes the box's place.
                 if let entry = chat.openQuestion, let card = entry.question {
-                    QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card).id(entry.id)
+                    QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card,
+                                      signIn: { signingIn = true }).id(entry.id)
                 } else {
                     ChatBoxView(shell: shell, chat: chat, signIn: { signingIn = true })
                 }

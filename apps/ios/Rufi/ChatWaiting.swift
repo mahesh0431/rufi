@@ -10,6 +10,8 @@ struct WaitingList: View {
     let chat: ChatModel
     /// Opens a waiting message's words to edit.
     let edit: (QueueItem) -> Void
+    /// Rufi can't be reached: disables the Sign in button on Codex holds.
+    var away = false
     /// Opens ChatGPT device-code sign-in for a Codex signed-out hold.
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
@@ -31,7 +33,7 @@ struct WaitingList: View {
                 }
                 List {
                     ForEach(items) { item in
-                        WaitingRow(item: item, running: running, chat: chat, edit: { edit(item) }, signIn: signIn)
+                        WaitingRow(item: item, running: running, chat: chat, away: away, edit: { edit(item) }, signIn: signIn)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 6))
                             .moveDisabled(!movable || item.state != "waiting" || item.held != nil)
@@ -78,6 +80,7 @@ struct WaitingRow: View {
     let item: QueueItem
     let running: Bool
     let chat: ChatModel
+    var away = false
     let edit: () -> Void
     var signIn: (() -> Void)?
 
@@ -170,6 +173,7 @@ struct WaitingRow: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize()
+                    .disabled(away)
             }
         case .steer:
             icon("Steer", "arrow.triangle.merge") { await chat.change("POST", "\(one)/steer", sends: true) }
