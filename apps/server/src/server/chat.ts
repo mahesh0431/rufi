@@ -610,12 +610,14 @@ export function chat(deps: ChatDeps) {
       for (const { id } of await transcripts.people()) {
         const row = await transcripts.chat(id);
         if (!row) continue;
-        // Re-sync the root agent's config with the committed chat row in case
-        // a previous run crashed right after saving model or effort.
-        if (row.model === null || row.modelProvider !== null) {
-          await agent.configure(row);
-        }
-        await carry(row);
+        await inLane(row, async (stored) => {
+          // Re-sync the root agent's config with the committed chat row in case
+          // a previous run crashed right after saving model or effort.
+          if (stored.model === null || stored.modelProvider !== null) {
+            await agent.configure(stored);
+          }
+          await carryFresh(stored);
+        });
       }
     },
 
