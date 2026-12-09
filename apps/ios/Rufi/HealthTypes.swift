@@ -416,16 +416,88 @@ nonisolated struct SummaryRow: Codable, Equatable, Sendable {
     let sampleCount: Int?
 }
 
+/// Distinguishes an omitted JSON key (`.omit`) from an explicit JSON `null` (`.null`)
+/// and a concrete string value (`.value`). Matches Effect Schema `optionalKey(NullOr(...))`.
+nonisolated enum NullableField<Value: Codable & Equatable & Sendable>: Equatable, Sendable {
+    case omit
+    case null
+    case value(Value)
+}
+
 nonisolated struct SummarySlice: Codable, Equatable, Sendable {
     let metric: SummaryMetric
     let grain: SummaryGrain
     let rangeStartMs: Int64
     let rangeEndMs: Int64
     let rows: [SummaryRow]
-    let allowedFrom: String?
+    let allowedFrom: NullableField<String>
     let historyFrom: String?
     let backfillDone: Bool?
     let reset: Bool?
+
+    init(
+        metric: SummaryMetric,
+        grain: SummaryGrain,
+        rangeStartMs: Int64,
+        rangeEndMs: Int64,
+        rows: [SummaryRow],
+        allowedFrom: NullableField<String> = .omit,
+        historyFrom: String?,
+        backfillDone: Bool?,
+        reset: Bool?
+    ) {
+        self.metric = metric
+        self.grain = grain
+        self.rangeStartMs = rangeStartMs
+        self.rangeEndMs = rangeEndMs
+        self.rows = rows
+        self.allowedFrom = allowedFrom
+        self.historyFrom = historyFrom
+        self.backfillDone = backfillDone
+        self.reset = reset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case metric, grain, rangeStartMs, rangeEndMs, rows, allowedFrom, historyFrom, backfillDone, reset
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        metric = try c.decode(SummaryMetric.self, forKey: .metric)
+        grain = try c.decode(SummaryGrain.self, forKey: .grain)
+        rangeStartMs = try c.decode(Int64.self, forKey: .rangeStartMs)
+        rangeEndMs = try c.decode(Int64.self, forKey: .rangeEndMs)
+        rows = try c.decode([SummaryRow].self, forKey: .rows)
+        if c.contains(.allowedFrom) {
+            if try c.decodeNil(forKey: .allowedFrom) {
+                allowedFrom = .null
+            } else {
+                allowedFrom = .value(try c.decode(String.self, forKey: .allowedFrom))
+            }
+        } else {
+            allowedFrom = .omit
+        }
+        historyFrom = try c.decodeIfPresent(String.self, forKey: .historyFrom)
+        backfillDone = try c.decodeIfPresent(Bool.self, forKey: .backfillDone)
+        reset = try c.decodeIfPresent(Bool.self, forKey: .reset)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(metric, forKey: .metric)
+        try c.encode(grain, forKey: .grain)
+        try c.encode(rangeStartMs, forKey: .rangeStartMs)
+        try c.encode(rangeEndMs, forKey: .rangeEndMs)
+        try c.encode(rows, forKey: .rows)
+        switch allowedFrom {
+        case .omit: break
+        case .null: try c.encodeNil(forKey: .allowedFrom)
+        case let .value(v): try c.encode(v, forKey: .allowedFrom)
+        }
+        try c.encodeIfPresent(historyFrom, forKey: .historyFrom)
+        try c.encodeIfPresent(backfillDone, forKey: .backfillDone)
+        try c.encodeIfPresent(reset, forKey: .reset)
+    }
 }
 
 nonisolated struct ReadingRow: Codable, Equatable, Sendable {
@@ -447,10 +519,66 @@ nonisolated struct ReadingSlice: Codable, Equatable, Sendable {
     let metric: ReadingMetric
     let upsert: [ReadingRow]
     let delete: [String]
-    let allowedFrom: String?
+    let allowedFrom: NullableField<String>
     let historyFrom: String?
     let backfillDone: Bool?
     let reset: Bool?
+
+    init(
+        metric: ReadingMetric,
+        upsert: [ReadingRow],
+        delete: [String],
+        allowedFrom: NullableField<String> = .omit,
+        historyFrom: String?,
+        backfillDone: Bool?,
+        reset: Bool?
+    ) {
+        self.metric = metric
+        self.upsert = upsert
+        self.delete = delete
+        self.allowedFrom = allowedFrom
+        self.historyFrom = historyFrom
+        self.backfillDone = backfillDone
+        self.reset = reset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case metric, upsert, delete, allowedFrom, historyFrom, backfillDone, reset
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        metric = try c.decode(ReadingMetric.self, forKey: .metric)
+        upsert = try c.decode([ReadingRow].self, forKey: .upsert)
+        delete = try c.decode([String].self, forKey: .delete)
+        if c.contains(.allowedFrom) {
+            if try c.decodeNil(forKey: .allowedFrom) {
+                allowedFrom = .null
+            } else {
+                allowedFrom = .value(try c.decode(String.self, forKey: .allowedFrom))
+            }
+        } else {
+            allowedFrom = .omit
+        }
+        historyFrom = try c.decodeIfPresent(String.self, forKey: .historyFrom)
+        backfillDone = try c.decodeIfPresent(Bool.self, forKey: .backfillDone)
+        reset = try c.decodeIfPresent(Bool.self, forKey: .reset)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(metric, forKey: .metric)
+        try c.encode(upsert, forKey: .upsert)
+        try c.encode(delete, forKey: .delete)
+        switch allowedFrom {
+        case .omit: break
+        case .null: try c.encodeNil(forKey: .allowedFrom)
+        case let .value(v): try c.encode(v, forKey: .allowedFrom)
+        }
+        try c.encodeIfPresent(historyFrom, forKey: .historyFrom)
+        try c.encodeIfPresent(backfillDone, forKey: .backfillDone)
+        try c.encodeIfPresent(reset, forKey: .reset)
+    }
 }
 
 nonisolated struct WorkoutRow: Codable, Equatable, Sendable {
@@ -475,10 +603,62 @@ nonisolated struct WorkoutRow: Codable, Equatable, Sendable {
 nonisolated struct WorkoutSlice: Codable, Equatable, Sendable {
     let upsert: [WorkoutRow]
     let delete: [String]
-    let allowedFrom: String?
+    let allowedFrom: NullableField<String>
     let historyFrom: String?
     let backfillDone: Bool?
     let reset: Bool?
+
+    init(
+        upsert: [WorkoutRow],
+        delete: [String],
+        allowedFrom: NullableField<String> = .omit,
+        historyFrom: String?,
+        backfillDone: Bool?,
+        reset: Bool?
+    ) {
+        self.upsert = upsert
+        self.delete = delete
+        self.allowedFrom = allowedFrom
+        self.historyFrom = historyFrom
+        self.backfillDone = backfillDone
+        self.reset = reset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case upsert, delete, allowedFrom, historyFrom, backfillDone, reset
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        upsert = try c.decode([WorkoutRow].self, forKey: .upsert)
+        delete = try c.decode([String].self, forKey: .delete)
+        if c.contains(.allowedFrom) {
+            if try c.decodeNil(forKey: .allowedFrom) {
+                allowedFrom = .null
+            } else {
+                allowedFrom = .value(try c.decode(String.self, forKey: .allowedFrom))
+            }
+        } else {
+            allowedFrom = .omit
+        }
+        historyFrom = try c.decodeIfPresent(String.self, forKey: .historyFrom)
+        backfillDone = try c.decodeIfPresent(Bool.self, forKey: .backfillDone)
+        reset = try c.decodeIfPresent(Bool.self, forKey: .reset)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(upsert, forKey: .upsert)
+        try c.encode(delete, forKey: .delete)
+        switch allowedFrom {
+        case .omit: break
+        case .null: try c.encodeNil(forKey: .allowedFrom)
+        case let .value(v): try c.encode(v, forKey: .allowedFrom)
+        }
+        try c.encodeIfPresent(historyFrom, forKey: .historyFrom)
+        try c.encodeIfPresent(backfillDone, forKey: .backfillDone)
+        try c.encodeIfPresent(reset, forKey: .reset)
+    }
 }
 
 nonisolated struct DeviceSyncPayload: Codable, Equatable, Sendable {
@@ -504,6 +684,36 @@ nonisolated struct DeviceSyncPayload: Codable, Equatable, Sendable {
 
 nonisolated enum HealthDates {
     static let bucket15mMs: Int64 = 900_000
+    private static let knownIANAIdentifiers = Set(TimeZone.knownTimeZoneIdentifiers)
+
+    /// Returns a valid IANA time zone identifier (accepted by Node's `Intl.DateTimeFormat`)
+    /// for `zone`, or `nil` for fixed-offset / non-IANA identifiers like `"GMT+0530"`.
+    static func canonicalIANAIdentifier(for zone: TimeZone) -> String? {
+        if knownIANAIdentifiers.contains(zone.identifier) {
+            return zone.identifier
+        }
+        return nil
+    }
+
+    /// Resolves a raw HealthKit `HKMetadataKeyTimeZone` string: always preserves the
+    /// `TimeZone` for computing `utcOffset`, while emitting `iana` ONLY when canonical.
+    static func resolveMetadataTimeZone(_ raw: String) -> (zone: TimeZone, iana: String?)? {
+        if let tz = TimeZone(identifier: raw) {
+            return (tz, canonicalIANAIdentifier(for: tz))
+        }
+        if let tz = TimeZone(abbreviation: raw) {
+            return (tz, canonicalIANAIdentifier(for: tz))
+        }
+        return nil
+    }
+
+    /// Returns a guaranteed IANA `TimeZone` (falling back to UTC if the current zone isn't IANA).
+    static func canonicalReportingZone(from zone: TimeZone) -> TimeZone {
+        if let iana = canonicalIANAIdentifier(for: zone), let valid = TimeZone(identifier: iana) {
+            return valid
+        }
+        return TimeZone(identifier: "UTC")!
+    }
 
     static func gregorian(in zone: TimeZone) -> Calendar {
         var cal = Calendar(identifier: .gregorian)

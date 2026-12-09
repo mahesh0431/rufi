@@ -7,6 +7,17 @@ nonisolated struct ReadingPage: Sendable {
     let upsert: [ReadingRow]
     let deleted: [String]
     let anchor: Data
+    /// Raw count returned by HealthKit (`addedSamples.count + deletedObjects.count`),
+    /// before any row-level filtering, so pagination knows whether more pages remain.
+    let fetchedCount: Int
+
+    init(upsert: [ReadingRow], deleted: [String], anchor: Data, fetchedCount: Int? = nil) {
+        self.upsert = upsert
+        self.deleted = deleted
+        self.anchor = anchor
+        self.fetchedCount = fetchedCount ?? (upsert.count + deleted.count)
+    }
+
     var entries: Int { upsert.count + deleted.count }
 }
 
@@ -15,6 +26,16 @@ nonisolated struct WorkoutPage: Sendable {
     let upsert: [WorkoutRow]
     let deleted: [String]
     let anchor: Data
+    /// Raw count returned by HealthKit (`addedSamples.count + deletedObjects.count`).
+    let fetchedCount: Int
+
+    init(upsert: [WorkoutRow], deleted: [String], anchor: Data, fetchedCount: Int? = nil) {
+        self.upsert = upsert
+        self.deleted = deleted
+        self.anchor = anchor
+        self.fetchedCount = fetchedCount ?? (upsert.count + deleted.count)
+    }
+
     var entries: Int { upsert.count + deleted.count }
 }
 
@@ -33,7 +54,7 @@ nonisolated enum HealthProblem: Error, Equatable, Sendable {
 nonisolated protocol HealthReading: Sendable {
     func asked() async -> Bool
     func ask() async
-    func earliestAuthorizedDates() async -> [String: Date]
+    func earliestAuthorizedDates() async -> [String: Date]?
     func earliestSampleDate(for metric: SummaryMetric) async throws(HealthProblem) -> Date?
     func summaryRows(
         for metric: SummaryMetric,
@@ -118,12 +139,13 @@ nonisolated final class HealthReader: HealthReading, Sendable {
     }
 
     /// Reads `earliestAuthorizedSampleDate` for every observable v1 metric when Apple Health restricts history.
-    func earliestAuthorizedDates() async -> [String: Date] {
-        guard HKHealthStore.isHealthDataAvailable() else { return [:] }
+    /// Returns `nil` if the lookup itself fails so callers preserve prior known cutoffs.
+    func earliestAuthorizedDates() async -> [String: Date]? {
+        guard HKHealthStore.isHealthDataAvailable() else { return nil }
         let pairs = HealthMetricKey.observableTypes
         let sampleTypes = Set(pairs.map(\.type))
         guard let map = try? await Self.store.earliestAuthorizedSampleDate(for: sampleTypes) else {
-            return [:]
+            return nil
         }
         var result: [String: Date] = [:]
         for (key, sampleType) in pairs {
@@ -239,7 +261,8 @@ nonisolated final class HealthReader: HealthReading, Sendable {
             let upserts = result.addedSamples.compactMap { Self.readingRow(of: $0, metric: metric) }
             let deleted = result.deletedObjects.map(\.uuid.uuidString)
             let archived = try NSKeyedArchiver.archivedData(withRootObject: result.newAnchor, requiringSecureCoding: true)
-            return ReadingPage(upsert: upserts, deleted: deleted, anchor: archived)
+            let rawCount = result.addedSamples.count + result.deletedObjects.count
+            return ReadingPage(upsert: upserts, deleted: deleted, anchor: archived, fetchedCount: rawCount)
         } catch {
             throw Self.classify(error)
         }
@@ -263,7 +286,8 @@ nonisolated final class HealthReader: HealthReading, Sendable {
             let upserts = result.addedSamples.map(Self.workoutRow(of:))
             let deleted = result.deletedObjects.map(\.uuid.uuidString)
             let archived = try NSKeyedArchiver.archivedData(withRootObject: result.newAnchor, requiringSecureCoding: true)
-            return WorkoutPage(upsert: upserts, deleted: deleted, anchor: archived)
+            let rawCount = result.addedSamples.count + result.deletedObjects.count
+            return WorkoutPage(upsert: upserts, deleted: deleted, anchor: archived, fetchedCount: rawCount)
         } catch {
             throw Self.classify(error)
         }
@@ -674,19 +698,30 @@ nonisolated final class HealthReader: HealthReading, Sendable {
     }
 
     private static func explicitTimeZone(of sample: HKSample) -> (zone: String?, offset: Int?) {
-        guard let identifier = sample.metadata?[HKMetadataKeyTimeZone] as? String,
-              let zone = TimeZone(identifier: identifier)
+        guard let rawIdentifier = sample.metadata?[HKMetadataKeyTimeZone] as? String,
+              let resolved = HealthDates.resolveMetadataTimeZone(rawIdentifier)
         else { return (nil, nil) }
-        let offset = zone.secondsFromGMT(for: sample.startDate) / 60
+        let offset = resolved.zone.secondsFromGMT(for: sample.startDate) / 60
         guard (-1080...1080).contains(offset) else { return (nil, nil) }
-        return (zone.identifier, offset)
+        return (resolved.iana, offset)
     }
 
-    private static func clamped(_ text: String?, max length: Int) -> String? {
+    /// Clamps text to at most `length` UTF-16 code units (matching JS `String.length`
+    /// validation on the Mac without splitting emoji / surrogate pairs).
+    static func clamped(_ text: String?, max length: Int) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
-        return trimmed.count <= length ? trimmed : String(trimmed.prefix(length))
+        if trimmed.utf16.count <= length { return trimmed }
+        var out = ""
+        var units = 0
+        for ch in trimmed {
+            let len = ch.utf16.count
+            if units + len > length { break }
+            out.append(ch)
+            units += len
+        }
+        return out.isEmpty ? nil : out
     }
 
     private static func unarchiveAnchor(_ data: Data?) throws(HealthProblem) -> HKQueryAnchor? {

@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// This iPhone › Apple Health: connect Apple Health, compact snapshot,
-/// Sync now (with Stop while running), calm status line, and Read History Again.
+/// This iPhone › Apple Health: explicit per-pairing Connect Apple Health,
+/// compact snapshot, Sync now (with Stop while running), calm status line,
+/// and Read History Again.
 struct HealthView: View {
     let health: HealthSync
     let person: String
     private let reader = HealthReader()
     @Environment(Theme.self) private var theme
 
-    /// Whether Rufi asked Apple Health already; unknown until read.
-    @State private var asked: Bool?
     @State private var snapshot = HealthReader.Snapshot(
         heartRate: nil, restingHeartRate: nil, todaySteps: nil, lastNightSleepMinutes: nil)
     @State private var earliest: [String: Date] = [:]
@@ -18,20 +17,19 @@ struct HealthView: View {
     var body: some View {
         Form {
             Group {
-                if asked == false {
+                if !health.connected {
                     Section {
                         Button("Connect Apple Health", systemImage: "heart") {
                             Task {
                                 await reader.ask()
-                                let didAsk = await reader.asked()
-                                if didAsk { health.startObservers() }
+                                health.connect()
                                 await read()
                             }
                         }
                     } footer: {
                         Text("Rufi reads your health data from Apple Health and keeps it on your Mac.")
                     }
-                } else if asked == true {
+                } else {
                     Section {
                         LabeledContent("Heart rate", value: heartRateWords)
                         LabeledContent("Resting heart rate", value: restingHeartRateWords)
@@ -87,11 +85,13 @@ struct HealthView: View {
     }
 
     private func read() async {
-        asked = await reader.asked()
-        guard asked == true else { return }
-        if !health.wasConnected { health.startObservers() }
+        guard health.connected else { return }
         snapshot = await reader.snapshot()
-        earliest = await reader.earliestAuthorizedDates()
+        if let fetched = await reader.earliestAuthorizedDates() {
+            earliest = fetched
+        } else {
+            earliest = health.earliestAllowed
+        }
     }
 
     private var heartRateWords: String {

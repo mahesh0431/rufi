@@ -54,7 +54,7 @@ enum Seed {
     private static let hrv = HKQuantityType(.heartRateVariabilitySDNN)
     private static let spo2 = HKQuantityType(.oxygenSaturation)
     private static let distance = HKQuantityType(.distanceWalkingRunning)
-    private static let exercise = HKQuantityType(.appleExerciseTime)
+    private static let distanceCycling = HKQuantityType(.distanceCycling)
     private static let flights = HKQuantityType(.flightsClimbed)
     private static let sleep = HKCategoryType(.sleepAnalysis)
     private static let systolic = HKQuantityType(.bloodPressureSystolic)
@@ -88,7 +88,7 @@ enum Seed {
 
     private static var shareTypes: Set<HKSampleType> {
         [
-            heartRate, steps, activeEnergy, resting, hrv, spo2, distance, exercise, flights,
+            heartRate, steps, activeEnergy, resting, hrv, spo2, distance, distanceCycling, flights,
             sleep, systolic, diastolic, weight, bodyFat, glucose, workout,
         ]
     }
@@ -130,7 +130,7 @@ enum Seed {
                 }
             }
 
-            // Daily summary metrics (resting HR, HRV, SpO2, distance, exercise minutes, flights).
+            // Daily summary metrics (resting HR, HRV, SpO2, distance, flights).
             if day > 0 {
                 samples.append(HKQuantitySample(type: resting, quantity: bpm(Double(56 + day % 4)),
                                                 start: start, end: start.addingTimeInterval(86_399),
@@ -144,8 +144,6 @@ enum Seed {
                                                 start: morning, end: morning, device: watch, metadata: meta))
                 samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: Double(4200 + day * 450)),
                                                 start: morning, end: morning.addingTimeInterval(3600), device: watch, metadata: meta))
-                samples.append(HKQuantitySample(type: exercise, quantity: HKQuantity(unit: .minute(), doubleValue: Double(25 + day * 3)),
-                                                start: morning, end: morning.addingTimeInterval(1800), device: watch, metadata: meta))
                 samples.append(HKQuantitySample(type: flights, quantity: HKQuantity(unit: .count(), doubleValue: Double(6 + day)),
                                                 start: morning, end: morning.addingTimeInterval(1800), device: watch, metadata: meta))
             }

@@ -30,6 +30,19 @@ nonisolated struct HealthMemory: Sendable {
         nonmutating set { defaults.set(max(1, newValue), forKey: key("generation")) }
     }
 
+    /// Pinned canonical IANA reporting time zone established on first committed sync,
+    /// so travel doesn't shift daily boundaries against the Mac.
+    var reportingZoneId: String? {
+        get { defaults.string(forKey: key("reportingZone")) }
+        nonmutating set {
+            if let newValue {
+                defaults.set(newValue, forKey: key("reportingZone"))
+            } else {
+                defaults.removeObject(forKey: key("reportingZone"))
+            }
+        }
+    }
+
     var lastSyncAt: Date? {
         get { date(forKey: key("lastSyncAt")) }
         nonmutating set { setDate(newValue, forKey: key("lastSyncAt")) }
@@ -102,6 +115,32 @@ nonisolated struct HealthMemory: Sendable {
         setDate(date, forKey: key("allowedFrom.\(metricKey)"))
     }
 
+    /// Metric keys whose `allowedFrom` restriction was lifted and must send explicit
+    /// `"allowedFrom": null` until ACKed so the Mac clears `device_sync.allowed_from`.
+    var pendingClearAllowedFromKeys: Set<String> {
+        Set(defaults.stringArray(forKey: key("pendingClearAllowedFrom")) ?? [])
+    }
+
+    func markAllowedFromCleared(_ metricKey: String) {
+        var set = pendingClearAllowedFromKeys
+        set.insert(metricKey)
+        defaults.set(Array(set).sorted(), forKey: key("pendingClearAllowedFrom"))
+    }
+
+    func isPendingClearAllowedFrom(_ metricKey: String) -> Bool {
+        pendingClearAllowedFromKeys.contains(metricKey)
+    }
+
+    func clearPendingAllowedFrom(_ metricKey: String) {
+        var set = pendingClearAllowedFromKeys
+        set.remove(metricKey)
+        if set.isEmpty {
+            defaults.removeObject(forKey: key("pendingClearAllowedFrom"))
+        } else {
+            defaults.set(Array(set).sorted(), forKey: key("pendingClearAllowedFrom"))
+        }
+    }
+
     // MARK: - Dirty & Pending Reset Sets
 
     var dirtyKeys: Set<String> {
@@ -146,10 +185,11 @@ nonisolated struct HealthMemory: Sendable {
         }
     }
 
-    /// Bumps generation, resets all anchors & summary cursors, and queues `reset: true`
-    /// on the first non-empty slice of each metric/grain.
+    /// Bumps generation, resets all anchors, summary cursors, and pinned reporting zone,
+    /// and queues `reset: true` on the first non-empty slice of each metric/grain.
     func resetForReadAgain() {
         generation = generation + 1
+        reportingZoneId = nil
         for metric in ReadingMetric.allCases {
             clearReadingAnchor(metric)
         }
@@ -203,7 +243,7 @@ nonisolated struct HealthMemory: Sendable {
     private func key(_ name: String) -> String { "health.\(app).\(name)" }
 }
 
-/// Ensures an `HKObserverQueryCompletionHandler` is invoked exactly once.
+/// Ensures an `HKObserverQueryCompletionHandler` (or continuation) is invoked exactly once.
 nonisolated private final class CompletionOnce: Sendable {
     private let state: Mutex<(@Sendable () -> Void)?>
 
@@ -222,7 +262,7 @@ nonisolated private final class CompletionOnce: Sendable {
 }
 
 /// Serialized Apple Health v2 sync coordinator.
-/// Handles observer wakes (with strict 15s budget and guaranteed completionHandler),
+/// Handles observer wakes (with strict independent 15s deadline and guaranteed completionHandler),
 /// unlock retries, BGAppRefresh, silent foreground cooldown, manual Sync now,
 /// newest-first backfill, Read History Again, monthly daily reconcile, and unpair cleanup.
 @Observable
@@ -275,8 +315,10 @@ final class HealthSync {
     private(set) var state = State.idle
     private(set) var lastSyncAt: Date?
     private(set) var earliestAllowed: [String: Date] = [:]
+    /// True ONLY after the user explicitly tapped Connect Apple Health on this pairing.
+    private(set) var connected: Bool
     var running: Bool { run != nil }
-    var wasConnected: Bool { memory.connected }
+    var wasConnected: Bool { connected }
 
     private let reader: any HealthReading
     private let door: any SyncSending
@@ -287,6 +329,7 @@ final class HealthSync {
     private let reportingZone: @Sendable () -> TimeZone
     private let backgroundBudget: TimeInterval
 
+    private var ended = false
     private var run: Task<Void, Never>?
     private var activeTrigger: Trigger?
     @ObservationIgnored private var backgroundTaskId = UIBackgroundTaskIdentifier.invalid
@@ -310,13 +353,24 @@ final class HealthSync {
         self.reportingZone = reportingZone
         self.backgroundBudget = backgroundBudget
         self.lastSyncAt = memory.lastSyncAt
+        self.connected = memory.connected
     }
 
     // MARK: - Observers & Lifecycle Hooks
 
-    /// Registers `HKObserverQuery` + hourly background delivery if HealthKit is connected.
-    func startObservers() {
+    /// Called ONLY when the user explicitly taps Connect Apple Health on this pairing.
+    func connect() {
+        guard !ended else { return }
         memory.connected = true
+        connected = true
+        startObservers()
+    }
+
+    /// Registers `HKObserverQuery` + hourly background delivery for this pairing.
+    func startObservers() {
+        guard !ended else { return }
+        memory.connected = true
+        connected = true
         reader.startObservers { [weak self] metricKey, completionHandler in
             guard let self else {
                 completionHandler()
@@ -326,51 +380,48 @@ final class HealthSync {
         }
     }
 
-    /// Called at launch: starts observers immediately when connected, and also detects
-    /// upgrades from v1 where the user already granted HealthKit access before `connected` existed.
+    /// Called at launch: starts observers ONLY when this pairing was explicitly connected.
+    /// Never infers connection from app-wide HealthKit authorization (prevents cross-person leaks after re-pair).
     func startObserversIfConnected() {
-        if memory.connected {
-            startObservers()
-            return
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            if await self.reader.asked() {
-                self.startObservers()
-            }
-        }
+        guard !ended, memory.connected else { return }
+        startObservers()
     }
 
     /// Handles an `HKObserverQuery` wake with 3-strikes safety:
-    /// always persists dirty state, calls `completionHandler()` immediately when locked,
-    /// and races background sync against the strict 15-second budget with `defer { completionHandler() }`.
+    /// - After `end()`, acknowledges once immediately with zero reads/writes/uploads.
+    /// - Persists dirty state and acknowledges immediately when locked.
+    /// - Schedules an independent 15-second timer calling `completionHandler()` directly,
+    ///   without blocking on a slow HealthKit call or cancelling an ongoing foreground/manual sync.
     nonisolated func handleObserverUpdate(
         metricKey: String,
         completionHandler: @escaping @Sendable () -> Void
     ) {
         let once = CompletionOnce(completionHandler)
         Task { @MainActor [weak self] in
-            defer { once.call() }
-            guard let self else { return }
+            guard let self, !self.ended else {
+                once.call()
+                return
+            }
             self.memory.markDirty(metricKey)
             guard self.isProtectedDataAvailable() else {
                 if !self.running { self.state = .locked }
+                once.call()
                 return
             }
-            await self.runWithinBudget(trigger: .observer(metricKey), budget: self.backgroundBudget)
+            self.runObserverWithDeadline(trigger: .observer(metricKey), budget: self.backgroundBudget, once: once)
         }
     }
 
     /// Called on `UIApplication.protectedDataDidBecomeAvailableNotification`.
     func onDeviceUnlocked() {
-        guard memory.connected else { return }
+        guard !ended, memory.connected else { return }
         guard !memory.dirtyKeys.isEmpty || state == .locked else { return }
         sync(trigger: .unlock)
     }
 
     /// Triggers sync if due for `.foreground` (5-min silent cooldown) or `.backgroundRefresh` (15s budget).
     func syncIfDue(trigger: Trigger) async {
-        guard memory.connected else { return }
+        guard !ended, memory.connected else { return }
         switch trigger {
         case .foreground:
             let hasDirty = !memory.dirtyKeys.isEmpty
@@ -392,7 +443,10 @@ final class HealthSync {
                 if !running { state = .locked }
                 return
             }
-            await runWithinBudget(trigger: .backgroundRefresh, budget: backgroundBudget)
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let once = CompletionOnce { cont.resume() }
+                runObserverWithDeadline(trigger: .backgroundRefresh, budget: backgroundBudget, once: once)
+            }
 
         default:
             await sync(trigger: trigger).value
@@ -403,6 +457,7 @@ final class HealthSync {
 
     @discardableResult
     func sync(trigger: Trigger = .manual) -> Task<Void, Never> {
+        guard !ended else { return Task {} }
         if let existing = run {
             if trigger.keepsScreenAwake {
                 UIApplication.shared.isIdleTimerDisabled = true
@@ -444,16 +499,21 @@ final class HealthSync {
         await existing.value
     }
 
-    /// Resets local anchors/cursors, bumps generation, and starts a fresh newest-first sync.
+    /// Resets local anchors/cursors/pinned timezone, bumps generation, and starts a fresh newest-first sync.
     @discardableResult
     func readAgain() async -> Task<Void, Never> {
+        guard !ended else { return Task {} }
         await stop()
+        guard !ended else { return Task {} }
         memory.resetForReadAgain()
         return sync(trigger: .readAgain)
     }
 
-    /// Unpairing: stops observers, cancels in-flight sync, and wipes all per-pairing `HealthMemory`.
+    /// Unpairing: synchronously marks ended before any await, stops observers, cancels in-flight sync,
+    /// and wipes all per-pairing `HealthMemory`.
     func end() async {
+        ended = true
+        connected = false
         reader.stopObservers()
         await stop()
         memory.forget()
@@ -472,6 +532,7 @@ final class HealthSync {
     }
 
     func statusText(person: String) -> String {
+        let zone = displayZone()
         switch state {
         case .syncing:
             return "Syncing…"
@@ -485,7 +546,7 @@ final class HealthSync {
             return message
         case .idle:
             if let last = lastSyncAt {
-                return Self.syncedLabel(last, now: now(), zone: reportingZone())
+                return Self.syncedLabel(last, now: now(), zone: zone)
             }
             return "Sync sends \(person)'s Apple Health data to Rufi on your Mac."
         }
@@ -497,13 +558,11 @@ final class HealthSync {
             return "Syncing…"
         case .locked:
             return "Unlock to sync"
-        case .unreachable:
-            return "Can't reach Rufi"
-        case .error:
+        case .unreachable, .error:
             return "Can't reach Rufi"
         case .idle:
             guard let last = lastSyncAt else { return "" }
-            return Self.compactSyncedLabel(last, now: now(), zone: reportingZone())
+            return Self.compactSyncedLabel(last, now: now(), zone: displayZone())
         }
     }
 
@@ -531,33 +590,58 @@ final class HealthSync {
         return "Synced \(date.formatted(style))"
     }
 
-    // MARK: - Serialized Sync Pipeline
+    // MARK: - Non-Blocking Observer Deadline
 
-    private func runWithinBudget(trigger: Trigger, budget: TimeInterval) async {
+    private func runObserverWithDeadline(trigger: Trigger, budget: TimeInterval, once: CompletionOnce) {
+        let alreadyRunning = (run != nil)
         let task = sync(trigger: trigger)
-        let isBg = activeTrigger?.isBackground ?? true
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                await task.value
+        let ownsBackgroundRun = !alreadyRunning && (activeTrigger?.isBackground == true)
+
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(budget))
+            guard !Task.isCancelled else { return }
+            once.call()
+            if ownsBackgroundRun {
+                await MainActor.run { [weak self] in
+                    if let self, self.run == task, self.activeTrigger?.isBackground == true {
+                        task.cancel()
+                    }
+                }
             }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(budget))
-            }
-            await group.next()
-            if isBg {
-                task.cancel()
-            }
-            group.cancelAll()
+        }
+
+        Task {
+            await task.value
+            timer.cancel()
+            once.call()
         }
     }
 
+    // MARK: - Serialized Sync Pipeline
+
     private func budgetExhausted(_ deadline: Date?) -> Bool {
-        if Task.isCancelled { return true }
+        if ended || Task.isCancelled { return true }
         if let deadline, now() >= deadline { return true }
         return false
     }
 
+    /// Uses the pinned IANA reporting zone once established, or canonicalizes the current zone
+    /// (falling back to UTC if non-IANA).
+    private func resolveReportingZone() -> TimeZone {
+        if let saved = memory.reportingZoneId,
+           let tz = TimeZone(identifier: saved),
+           HealthDates.canonicalIANAIdentifier(for: tz) != nil {
+            return tz
+        }
+        return HealthDates.canonicalReportingZone(from: reportingZone())
+    }
+
+    private func displayZone() -> TimeZone {
+        HealthDates.canonicalReportingZone(from: reportingZone())
+    }
+
     private func performSync(trigger: Trigger, deadline: Date?) async {
+        guard !ended else { return }
         guard isProtectedDataAvailable() else {
             memory.markDirty("*")
             state = .locked
@@ -565,40 +649,40 @@ final class HealthSync {
         }
 
         state = .syncing
-        let zone = reportingZone()
+        let zone = resolveReportingZone()
 
         do {
-            // Phase 1: Check earliestAuthorizedSampleDate and reset anchors/backfill if it moved earlier.
-            let currentAllowed = await reader.earliestAuthorizedDates()
-            earliestAllowed = currentAllowed
-            reconcileAllowedFrom(currentAllowed)
+            // Phase 1: Check earliestAuthorizedSampleDate; preserve prior cutoffs on lookup error,
+            // and reset anchor/backfill + queue explicit `allowedFrom: null` if a restriction lifted.
+            let effectiveAllowed = await resolveAllowedFrom()
+            guard !ended else { return }
 
             // Phase 2: Anchored readings & workouts (page <= 500, anchor saved only after 200 OK).
             for metric in ReadingMetric.allCases {
                 if budgetExhausted(deadline) { return finishPaused() }
-                try await syncReadingMetric(metric, allowed: currentAllowed[metric.rawValue], zone: zone, deadline: deadline)
+                try await syncReadingMetric(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
             }
             if budgetExhausted(deadline) { return finishPaused() }
-            try await syncWorkouts(allowed: currentAllowed[HealthMetricKey.workout], zone: zone, deadline: deadline)
+            try await syncWorkouts(effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
 
-            // Phase 3: Rolling summaries window min(lastOkDay, today - 7d)..now (day + 15m).
+            // Phase 3: Rolling summaries window min(lastOkDay, today - 7d)..now in bounded chunks (day + 15m).
             for metric in SummaryMetric.allCases {
                 if budgetExhausted(deadline) { return finishPaused() }
-                try await syncRollingSummary(metric, allowed: currentAllowed[metric.rawValue], zone: zone, deadline: deadline)
+                try await syncRollingSummary(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
             }
 
             // Phase 4: Backfill newest month first toward historyFrom -> allowedFrom / earliestSampleDate.
             for metric in SummaryMetric.allCases where !memory.backfillDone(metric) {
                 if budgetExhausted(deadline) { return finishPaused() }
-                try await backfillSummary(metric, allowed: currentAllowed[metric.rawValue], zone: zone, deadline: deadline)
+                try await backfillSummary(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
             }
 
             // Phase 5: Monthly full-history daily reconcile (>30 days since last full daily pass).
             if !budgetExhausted(deadline) {
-                try await reconcileFullDailyHistoryIfDue(allowedMap: currentAllowed, zone: zone, deadline: deadline)
+                try await reconcileFullDailyHistoryIfDue(effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
             }
 
-            // All phases finished cleanly (or hit cancellation right at the end).
+            guard !ended else { return }
             if Task.isCancelled {
                 finishPaused()
                 return
@@ -612,7 +696,10 @@ final class HealthSync {
             handleHealthError(error)
         } catch let error as Door.Problem {
             handleDoorError(error)
+        } catch is CancellationError {
+            finishPaused()
         } catch {
+            guard !ended else { return }
             if Task.isCancelled {
                 finishPaused()
             } else {
@@ -623,7 +710,7 @@ final class HealthSync {
     }
 
     private func finishPaused() {
-        // When stopped by user or background budget, keep partial progress already ACKed.
+        guard !ended else { return }
         if lastSyncAt == nil, let stored = memory.lastSyncAt {
             lastSyncAt = stored
         }
@@ -631,6 +718,7 @@ final class HealthSync {
     }
 
     private func handleHealthError(_ problem: HealthProblem) {
+        guard !ended else { return }
         if Task.isCancelled {
             finishPaused()
             return
@@ -650,6 +738,7 @@ final class HealthSync {
     }
 
     private func handleDoorError(_ problem: Door.Problem) {
+        guard !ended else { return }
         if Task.isCancelled {
             finishPaused()
             return
@@ -660,7 +749,9 @@ final class HealthSync {
             state = .unreachable
         case .unpaired:
             unpaired()
-            state = .error("This iPhone was unpaired on your Mac. Pair again to sync.")
+            if !ended {
+                state = .error("This iPhone was unpaired on your Mac. Pair again to sync.")
+            }
         case let .refused(words):
             state = .error(words)
         case .codeExpired, .mismatch:
@@ -668,10 +759,25 @@ final class HealthSync {
         }
     }
 
-    private func reconcileAllowedFrom(_ current: [String: Date]) {
+    private func resolveAllowedFrom() async -> [String: Date] {
+        guard let fetched = await reader.earliestAuthorizedDates() else {
+            // Lookup failed: preserve previously known cutoffs instead of treating as unrestricted.
+            var preserved: [String: Date] = [:]
+            for (metricKey, _) in HealthMetricKey.observableTypes {
+                if let saved = memory.allowedFrom(metricKey) {
+                    preserved[metricKey] = saved
+                }
+            }
+            if !ended { earliestAllowed = preserved }
+            return preserved
+        }
+        guard !ended else { return fetched }
+        earliestAllowed = fetched
+
         for (metricKey, _) in HealthMetricKey.observableTypes {
             let previous = memory.allowedFrom(metricKey)
-            let updated = current[metricKey]
+            let updated = fetched[metricKey]
+            let lifted = (previous != nil && updated == nil)
             let movedEarlier: Bool = switch (previous, updated) {
             case (.some, .none): true
             case let (.some(prev), .some(next)): next < prev
@@ -686,35 +792,52 @@ final class HealthSync {
                     memory.saveBackfillDone(false, for: summary)
                 }
             }
+            if lifted {
+                memory.markAllowedFromCleared(metricKey)
+            } else if updated != nil {
+                memory.clearPendingAllowedFrom(metricKey)
+            }
             memory.saveAllowedFrom(updated, for: metricKey)
         }
+        return fetched
+    }
+
+    private func allowedFromField(for metricKey: String, effectiveAllowed: [String: Date]) -> NullableField<String> {
+        if let date = effectiveAllowed[metricKey] {
+            return .value(HealthDates.isoUTC(date))
+        }
+        if memory.isPendingClearAllowedFrom(metricKey) {
+            return .null
+        }
+        return .omit
     }
 
     private func syncReadingMetric(
         _ metric: ReadingMetric,
-        allowed: Date?,
+        effectiveAllowed: [String: Date],
         zone: TimeZone,
         deadline: Date?
     ) async throws {
         while !budgetExhausted(deadline) {
             let existingAnchor = memory.readingAnchor(metric)
             let page = try await reader.readingPage(for: metric, from: existingAnchor, limit: Self.anchoredPageSize)
-            if page.entries == 0 {
-                if existingAnchor != nil, page.anchor != existingAnchor {
-                    memory.saveReadingAnchor(page.anchor, for: metric)
-                }
+            guard !ended else { throw CancellationError() }
+
+            let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
+            if page.fetchedCount == 0 && allowedField != .null {
                 memory.clearDirty(metric.rawValue)
                 break
             }
 
+            let hasMore = page.fetchedCount >= Self.anchoredPageSize
             let wantReset = memory.isPendingReset(metric.rawValue) && !page.upsert.isEmpty
             let slice = ReadingSlice(
                 metric: metric,
                 upsert: page.upsert,
                 delete: page.deleted,
-                allowedFrom: allowed.map(HealthDates.isoUTC),
+                allowedFrom: allowedField,
                 historyFrom: nil,
-                backfillDone: page.entries < Self.anchoredPageSize ? true : nil,
+                backfillDone: !hasMore ? true : nil,
                 reset: wantReset ? true : nil
             )
             let payload = DeviceSyncPayload(
@@ -726,43 +849,48 @@ final class HealthSync {
                 readings: [slice],
                 workouts: nil
             )
-            let body = try payload.encodeJSON()
-            _ = try await door.sync(body)
+            try await sendPayload(payload, zone: zone)
 
             // Persist anchor ONLY after 200 OK from the Mac.
-            memory.saveReadingAnchor(page.anchor, for: metric)
+            if page.fetchedCount > 0 {
+                memory.saveReadingAnchor(page.anchor, for: metric)
+            }
             if wantReset {
                 memory.clearPendingReset(metric.rawValue)
             }
+            if allowedField == .null {
+                memory.clearPendingAllowedFrom(metric.rawValue)
+            }
             memory.clearDirty(metric.rawValue)
 
-            if page.entries < Self.anchoredPageSize { break }
+            if !hasMore { break }
         }
     }
 
     private func syncWorkouts(
-        allowed: Date?,
+        effectiveAllowed: [String: Date],
         zone: TimeZone,
         deadline: Date?
     ) async throws {
         while !budgetExhausted(deadline) {
             let existingAnchor = memory.workoutAnchor
             let page = try await reader.workoutPage(from: existingAnchor, limit: Self.anchoredPageSize)
-            if page.entries == 0 {
-                if existingAnchor != nil, page.anchor != existingAnchor {
-                    memory.saveWorkoutAnchor(page.anchor)
-                }
+            guard !ended else { throw CancellationError() }
+
+            let allowedField = allowedFromField(for: HealthMetricKey.workout, effectiveAllowed: effectiveAllowed)
+            if page.fetchedCount == 0 && allowedField != .null {
                 memory.clearDirty(HealthMetricKey.workout)
                 break
             }
 
+            let hasMore = page.fetchedCount >= Self.anchoredPageSize
             let wantReset = memory.isPendingReset(HealthMetricKey.workout) && !page.upsert.isEmpty
             let slice = WorkoutSlice(
                 upsert: page.upsert,
                 delete: page.deleted,
-                allowedFrom: allowed.map(HealthDates.isoUTC),
+                allowedFrom: allowedField,
                 historyFrom: nil,
-                backfillDone: page.entries < Self.anchoredPageSize ? true : nil,
+                backfillDone: !hasMore ? true : nil,
                 reset: wantReset ? true : nil
             )
             let payload = DeviceSyncPayload(
@@ -774,23 +902,27 @@ final class HealthSync {
                 readings: nil,
                 workouts: slice
             )
-            let body = try payload.encodeJSON()
-            _ = try await door.sync(body)
+            try await sendPayload(payload, zone: zone)
 
             // Persist anchor ONLY after 200 OK from the Mac.
-            memory.saveWorkoutAnchor(page.anchor)
+            if page.fetchedCount > 0 {
+                memory.saveWorkoutAnchor(page.anchor)
+            }
             if wantReset {
                 memory.clearPendingReset(HealthMetricKey.workout)
             }
+            if allowedField == .null {
+                memory.clearPendingAllowedFrom(HealthMetricKey.workout)
+            }
             memory.clearDirty(HealthMetricKey.workout)
 
-            if page.entries < Self.anchoredPageSize { break }
+            if !hasMore { break }
         }
     }
 
     private func syncRollingSummary(
         _ metric: SummaryMetric,
-        allowed: Date?,
+        effectiveAllowed: [String: Date],
         zone: TimeZone,
         deadline: Date?
     ) async throws {
@@ -798,129 +930,126 @@ final class HealthSync {
         let today = HealthDates.localDate(of: currentNow, in: zone)
         let tomorrow = HealthDates.addDays(1, to: today, in: zone)
         let sevenDaysAgo = HealthDates.addDays(-7, to: today, in: zone)
-        let thirtyOneDaysAgo = HealthDates.addDays(-31, to: today, in: zone)
+        let allowed = effectiveAllowed[metric.rawValue]
 
-        var startDay = sevenDaysAgo
+        var cursorDay = sevenDaysAgo
         if let lastOk = memory.lastOkDay(metric) {
-            startDay = max(thirtyOneDaysAgo, min(lastOk, sevenDaysAgo))
+            cursorDay = min(lastOk, sevenDaysAgo)
         }
         if let allowed {
             let allowedDay = HealthDates.localDate(of: allowed, in: zone)
-            startDay = max(startDay, allowedDay)
+            cursorDay = max(cursorDay, allowedDay)
         }
-        if startDay > today {
-            startDay = today
+        if cursorDay > today {
+            cursorDay = today
         }
 
-        guard let dayStart = HealthDates.startOfLocalDate(startDay, in: zone),
-              let dayEnd = HealthDates.startOfLocalDate(tomorrow, in: zone),
-              dayEnd > dayStart
-        else { return }
-
-        let dayRows = try await reader.summaryRows(
-            for: metric,
-            grain: .day,
-            rangeStart: dayStart,
-            rangeEnd: dayEnd,
-            reportingZone: zone
-        )
-
+        let stepDays = metric.has15m ? Self.max15mSliceDays : 365
         let dayResetKey = HealthMemory.summaryResetKey(metric, .day)
-        let wantDayReset = memory.isPendingReset(dayResetKey) && !dayRows.isEmpty
-        let historyFromDay = memory.historyFrom(metric) ?? startDay
-        let daySlice = SummarySlice(
-            metric: metric,
-            grain: .day,
-            rangeStartMs: HealthDates.epochMs(dayStart),
-            rangeEndMs: HealthDates.epochMs(dayEnd),
-            rows: dayRows,
-            allowedFrom: allowed.map(HealthDates.isoUTC),
-            historyFrom: historyFromDay,
-            backfillDone: nil,
-            reset: wantDayReset ? true : nil
-        )
+        let m15ResetKey = HealthMemory.summaryResetKey(metric, .m15)
+        let nowCeil15mMs = HealthDates.ceil15mMs(HealthDates.epochMs(currentNow))
 
-        var slices: [SummarySlice] = [daySlice]
-        var clearedDayReset = false
-        var cleared15mReset = false
-        if metric.has15m {
-            let m15EndMs = HealthDates.ceil15mMs(HealthDates.epochMs(currentNow))
-            var m15StartMs = HealthDates.floor15mMs(HealthDates.epochMs(dayStart))
-            if let allowed {
-                m15StartMs = max(m15StartMs, HealthDates.floor15mMs(HealthDates.epochMs(allowed)))
-            }
-            if m15EndMs > m15StartMs {
-                let chunkSpanMs = Int64(Self.max15mSliceDays) * 24 * 60 * 60 * 1000
-                var cursorMs = m15StartMs
-                let m15ResetKey = HealthMemory.summaryResetKey(metric, .m15)
-                while cursorMs < m15EndMs {
-                    if budgetExhausted(deadline) { return }
-                    let nextMs = min(m15EndMs, cursorMs + chunkSpanMs)
+        while cursorDay <= today {
+            if budgetExhausted(deadline) { return }
+            let nextDay = min(tomorrow, HealthDates.addDays(stepDays, to: cursorDay, in: zone))
+            let chunkEndOkDay = HealthDates.addDays(-1, to: nextDay, in: zone)
+
+            guard let dayStart = HealthDates.startOfLocalDate(cursorDay, in: zone),
+                  let dayEnd = HealthDates.startOfLocalDate(nextDay, in: zone),
+                  dayEnd > dayStart
+            else { break }
+
+            let dayRows = try await reader.summaryRows(
+                for: metric,
+                grain: .day,
+                rangeStart: dayStart,
+                rangeEnd: dayEnd,
+                reportingZone: zone
+            )
+            guard !ended else { throw CancellationError() }
+
+            let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
+            let wantDayReset = memory.isPendingReset(dayResetKey) && !dayRows.isEmpty
+            let historyFromDay = memory.historyFrom(metric) ?? cursorDay
+            var slices: [SummarySlice] = [
+                SummarySlice(
+                    metric: metric,
+                    grain: .day,
+                    rangeStartMs: HealthDates.epochMs(dayStart),
+                    rangeEndMs: HealthDates.epochMs(dayEnd),
+                    rows: dayRows,
+                    allowedFrom: allowedField,
+                    historyFrom: historyFromDay,
+                    backfillDone: nil,
+                    reset: wantDayReset ? true : nil
+                )
+            ]
+
+            var want15mReset = false
+            if metric.has15m {
+                var m15StartMs = HealthDates.floor15mMs(HealthDates.epochMs(dayStart))
+                if let allowed {
+                    m15StartMs = max(m15StartMs, HealthDates.floor15mMs(HealthDates.epochMs(allowed)))
+                }
+                let rawEndMs = (nextDay == tomorrow) ? nowCeil15mMs : HealthDates.ceil15mMs(HealthDates.epochMs(dayEnd))
+                let m15EndMs = min(rawEndMs, nowCeil15mMs)
+                if m15EndMs > m15StartMs {
                     let m15Rows = try await reader.summaryRows(
                         for: metric,
                         grain: .m15,
-                        rangeStart: Date(timeIntervalSince1970: Double(cursorMs) / 1000.0),
-                        rangeEnd: Date(timeIntervalSince1970: Double(nextMs) / 1000.0),
+                        rangeStart: Date(timeIntervalSince1970: Double(m15StartMs) / 1000.0),
+                        rangeEnd: Date(timeIntervalSince1970: Double(m15EndMs) / 1000.0),
                         reportingZone: zone
                     )
-                    let want15mReset = !cleared15mReset && memory.isPendingReset(m15ResetKey) && !m15Rows.isEmpty
-                    let m15Slice = SummarySlice(
-                        metric: metric,
-                        grain: .m15,
-                        rangeStartMs: cursorMs,
-                        rangeEndMs: nextMs,
-                        rows: m15Rows,
-                        allowedFrom: allowed.map(HealthDates.isoUTC),
-                        historyFrom: historyFromDay,
-                        backfillDone: nil,
-                        reset: want15mReset ? true : nil
+                    guard !ended else { throw CancellationError() }
+                    want15mReset = memory.isPendingReset(m15ResetKey) && !m15Rows.isEmpty
+                    slices.append(
+                        SummarySlice(
+                            metric: metric,
+                            grain: .m15,
+                            rangeStartMs: m15StartMs,
+                            rangeEndMs: m15EndMs,
+                            rows: m15Rows,
+                            allowedFrom: allowedField,
+                            historyFrom: historyFromDay,
+                            backfillDone: nil,
+                            reset: want15mReset ? true : nil
+                        )
                     )
-                    if cursorMs == m15StartMs {
-                        slices.append(m15Slice)
-                        try await sendSummarySlices(slices, zone: zone)
-                        slices = []
-                        if wantDayReset {
-                            memory.clearPendingReset(dayResetKey)
-                            clearedDayReset = true
-                        }
-                    } else {
-                        try await sendSummarySlices([m15Slice], zone: zone)
-                    }
-                    if want15mReset {
-                        memory.clearPendingReset(m15ResetKey)
-                        cleared15mReset = true
-                    }
-                    cursorMs = nextMs
                 }
             }
-        }
 
-        if !slices.isEmpty {
             try await sendSummarySlices(slices, zone: zone)
-            if wantDayReset && !clearedDayReset {
-                memory.clearPendingReset(dayResetKey)
+
+            // Persist rolling cursors ONLY after 200 OK.
+            memory.saveLastOkDay(chunkEndOkDay, for: metric)
+            if memory.historyFrom(metric) == nil {
+                memory.saveHistoryFrom(cursorDay, for: metric)
             }
+            if wantDayReset { memory.clearPendingReset(dayResetKey) }
+            if want15mReset { memory.clearPendingReset(m15ResetKey) }
+            if allowedField == .null { memory.clearPendingAllowedFrom(metric.rawValue) }
+
+            cursorDay = nextDay
         }
 
-        // Persist rolling cursors ONLY after 200 OK.
-        memory.saveLastOkDay(today, for: metric)
-        if memory.historyFrom(metric) == nil {
-            memory.saveHistoryFrom(startDay, for: metric)
-        }
         memory.clearDirty(metric.rawValue)
     }
 
     private func backfillSummary(
         _ metric: SummaryMetric,
-        allowed: Date?,
+        effectiveAllowed: [String: Date],
         zone: TimeZone,
         deadline: Date?
     ) async throws {
         guard let earliestSample = try await reader.earliestSampleDate(for: metric) else {
+            guard !ended else { throw CancellationError() }
             memory.saveBackfillDone(true, for: metric)
             return
         }
+        guard !ended else { throw CancellationError() }
 
+        let allowed = effectiveAllowed[metric.rawValue]
         let targetDate = allowed.map { max(earliestSample, $0) } ?? earliestSample
         let targetDay = HealthDates.localDate(of: targetDate, in: zone)
         let today = HealthDates.localDate(of: now(), in: zone)
@@ -956,7 +1085,9 @@ final class HealthSync {
                 rangeEnd: chunkEnd,
                 reportingZone: zone
             )
+            guard !ended else { throw CancellationError() }
 
+            let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
             let dayResetKey = HealthMemory.summaryResetKey(metric, .day)
             let wantDayReset = memory.isPendingReset(dayResetKey) && !dayRows.isEmpty
             var slices: [SummarySlice] = [
@@ -966,7 +1097,7 @@ final class HealthSync {
                     rangeStartMs: HealthDates.epochMs(chunkStart),
                     rangeEndMs: HealthDates.epochMs(chunkEnd),
                     rows: dayRows,
-                    allowedFrom: allowed.map(HealthDates.isoUTC),
+                    allowedFrom: allowedField,
                     historyFrom: chunkStartDay,
                     backfillDone: isFinal ? true : nil,
                     reset: wantDayReset ? true : nil
@@ -989,6 +1120,7 @@ final class HealthSync {
                         rangeEnd: Date(timeIntervalSince1970: Double(m15EndMs) / 1000.0),
                         reportingZone: zone
                     )
+                    guard !ended else { throw CancellationError() }
                     want15mReset = memory.isPendingReset(m15ResetKey) && !m15Rows.isEmpty
                     slices.append(
                         SummarySlice(
@@ -997,7 +1129,7 @@ final class HealthSync {
                             rangeStartMs: m15StartMs,
                             rangeEndMs: m15EndMs,
                             rows: m15Rows,
-                            allowedFrom: allowed.map(HealthDates.isoUTC),
+                            allowedFrom: allowedField,
                             historyFrom: chunkStartDay,
                             backfillDone: isFinal ? true : nil,
                             reset: want15mReset ? true : nil
@@ -1012,6 +1144,7 @@ final class HealthSync {
             memory.saveHistoryFrom(chunkStartDay, for: metric)
             if wantDayReset { memory.clearPendingReset(dayResetKey) }
             if want15mReset { memory.clearPendingReset(m15ResetKey) }
+            if allowedField == .null { memory.clearPendingAllowedFrom(metric.rawValue) }
             if isFinal {
                 memory.saveBackfillDone(true, for: metric)
                 break
@@ -1020,7 +1153,7 @@ final class HealthSync {
     }
 
     private func reconcileFullDailyHistoryIfDue(
-        allowedMap: [String: Date],
+        effectiveAllowed: [String: Date],
         zone: TimeZone,
         deadline: Date?
     ) async throws {
@@ -1037,7 +1170,7 @@ final class HealthSync {
 
         for metric in SummaryMetric.allCases {
             guard var cursorDay = memory.historyFrom(metric), cursorDay <= today else { continue }
-            if let allowed = allowedMap[metric.rawValue] {
+            if let allowed = effectiveAllowed[metric.rawValue] {
                 cursorDay = max(cursorDay, HealthDates.localDate(of: allowed, in: zone))
             }
             while cursorDay <= today {
@@ -1055,18 +1188,22 @@ final class HealthSync {
                     rangeEnd: end,
                     reportingZone: zone
                 )
+                guard !ended else { throw CancellationError() }
+
+                let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
                 let slice = SummarySlice(
                     metric: metric,
                     grain: .day,
                     rangeStartMs: HealthDates.epochMs(start),
                     rangeEndMs: HealthDates.epochMs(end),
                     rows: rows,
-                    allowedFrom: allowedMap[metric.rawValue].map(HealthDates.isoUTC),
+                    allowedFrom: allowedField,
                     historyFrom: memory.historyFrom(metric),
                     backfillDone: true,
                     reset: nil
                 )
                 try await sendSummarySlices([slice], zone: zone)
+                if allowedField == .null { memory.clearPendingAllowedFrom(metric.rawValue) }
                 cursorDay = nextDay
             }
         }
@@ -1083,8 +1220,17 @@ final class HealthSync {
             readings: nil,
             workouts: nil
         )
+        try await sendPayload(payload, zone: zone)
+    }
+
+    private func sendPayload(_ payload: DeviceSyncPayload, zone: TimeZone) async throws {
         let body = try payload.encodeJSON()
         _ = try await door.sync(body)
+        guard !ended else { throw CancellationError() }
+        // Pin reporting zone on the first committed sync so travel doesn't shift daily buckets.
+        if memory.reportingZoneId == nil {
+            memory.reportingZoneId = zone.identifier
+        }
     }
 
     private func endBackgroundTask() {
