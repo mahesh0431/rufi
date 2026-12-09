@@ -1,6 +1,6 @@
 # Device data
 
-Device data is what your devices measure, such as your heart rate through the day and your resting heart rate each day, from Apple Health. Rufi keeps it apart from your health record: nobody confirms each value in the chat, and the AI doesn't read it yet. Nothing in Rufi shows it yet except [Settings › Data](rufi:/settings/data) › **Device data**, and the latest two numbers on your iPhone. This page says how your iPhone sends it, what Rufi keeps, how long, and what Settings tells you.
+Device data is what your devices measure, such as your heart rate, steps, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts from Apple Health. Rufi keeps it apart from your health record: nobody confirms each synced value in the chat, and Rufi AI reads it through dedicated read-only tools whenever you ask about trends, a specific time window, or recent readings. On your Mac, [Settings › Data](rufi:/settings/data) › **Device data** shows your connected sources, **Keep values**, and **Clear**. This page says how your iPhone sends it, what Rufi keeps, how the AI reads it, and how Settings manages it.
 
 Rufi on your iPhone sends it (see [Apple Health from your iPhone](#apple-health-from-your-iphone)). A developer can also put fictional device data in with the terminal (see [For developers](#for-developers)).
 
@@ -38,6 +38,16 @@ Unpairing the iPhone, on either side, stops its syncs; what it sent stays on you
 - **Readings.** Individual events and intervals keyed by the source's own ID: sleep stages, paired blood pressure, weight, body fat, blood glucose (with meal context), AFib burden, high/low heart rate and rhythm/hypertension alerts, and ECG classification.
 - **Workouts.** Exercise sessions with activity, duration, distance, active calories, and average/max heart rate.
 - **Sync coverage.** When each metric last synced, how far back history reaches, and whether an empty read from Apple Health was guarded so existing history stayed intact.
+
+## How Rufi AI reads device data
+
+In the chat, Rufi AI reads only the active person's device data through three bounded, read-only tools (it never queries the database directly):
+
+- **Trends:** daily, weekly, or monthly summaries, nightly sleep totals (with circular bedtime averages), workouts, and sparse readings, alongside coverage so missing days are never treated as zero.
+- **Time window (up to 72 hours):** 15-minute heart rate, steps, and active energy, single-night sleep stage hypnograms, and all clinical readings, alerts, and workouts in local reporting time so they line up with your medicine dose log.
+- **Readings list:** bounded, newest-first lists of clinical readings, workouts, or summarized sleep nights.
+
+Sleep nights are worked out on read from stored sleep stage intervals: asleep intervals within 90 minutes cluster into one episode, one source wins each episode so Watch and third-party apps never double-count, and each episode belongs to the day you woke up (the longest is your main sleep; shorter ones are naps).
 
 A day with no value means nothing was measured or sent that day, not zero. If Apple Health returns no data for a summary range where Rufi already has history (for example, if read permission was turned off), Rufi keeps what it has rather than erasing it.
 

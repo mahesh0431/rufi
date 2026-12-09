@@ -2858,6 +2858,239 @@
       ]
     },
     {
+      "name": "rufi.get_device_trends",
+      "description": "The active person's device data trends across 1 to 10 metrics (heart_rate, steps, active_energy, resting_heart_rate, walking_heart_rate_average, hrv_sdnn, spo2, respiratory_rate, vo2_max, wrist_temperature, distance_walking_running, exercise_minutes, flights_climbed, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden) from local day `from` to `to`, grouped by `day` (default), `week`, or `month`. Caps at 400 periods per call (ask with a coarser `by` or shorter range beyond that). Missing days are omitted and never filled with zero: check `coverage` for `days_observed`, `days_missing`, `last_synced_at`, `allowed_from`, `history_from`, and `status` (`ok`, `empty_guarded`, or `no_data`). Sleep nights are grouped by wake date in `reporting_zone` (longest episode = main sleep, rest = naps), with weekly/monthly bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "heart_rate",
+                "steps",
+                "active_energy",
+                "resting_heart_rate",
+                "walking_heart_rate_average",
+                "hrv_sdnn",
+                "spo2",
+                "respiratory_rate",
+                "vo2_max",
+                "wrist_temperature",
+                "distance_walking_running",
+                "exercise_minutes",
+                "flights_climbed",
+                "sleep",
+                "workout",
+                "weight",
+                "body_fat",
+                "blood_pressure",
+                "blood_glucose",
+                "afib_burden"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "1 to 10 device metrics to read (daily summaries, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden)."
+          },
+          "from": {
+            "type": "string",
+            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+          },
+          "to": {
+            "type": "string",
+            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "Period grouping: day (default), week (ISO Monday-start), or month."
+          }
+        },
+        "required": [
+          "metrics",
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "metrics": [
+            "steps",
+            "resting_heart_rate",
+            "sleep"
+          ],
+          "from": "2026-10-01",
+          "to": "2026-10-31",
+          "by": "day"
+        },
+        {
+          "metrics": [
+            "weight",
+            "blood_pressure",
+            "workout"
+          ],
+          "from": "2026-01-01",
+          "to": "2026-12-31",
+          "by": "month"
+        }
+      ]
+    },
+    {
+      "name": "rufi.get_device_window",
+      "description": "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (interpreted in `reporting_zone`) or ISO 8601 instants with offset/Z. Timestamps come back in `reporting_zone` local time with `utc_offset` to correlate directly with `read_doses`. Read only. Rufi chooses the person, not you.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 40,
+            "description": "A local time 'YYYY-MM-DDTHH:MM' (in the reporting zone) or ISO 8601 instant with offset/Z."
+          },
+          "to": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 40,
+            "description": "A local time 'YYYY-MM-DDTHH:MM' (in the reporting zone) or ISO 8601 instant with offset/Z."
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "from": "2026-10-08T13:00",
+          "to": "2026-10-08T16:00"
+        },
+        {
+          "from": "2026-10-07T21:00",
+          "to": "2026-10-08T10:00"
+        }
+      ]
+    },
+    {
+      "name": "rufi.get_device_readings",
+      "description": "Bounded reverse-chronological list of the active person's discrete device events: clinical/alert `readings` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), `workouts`, or summarized `sleep_nights` (main sleep and naps). Returns at most 300 items (default 100) and 32 KB of JSON per call; when more exist, `complete` is false and `next` gives an opaque cursor bound to the same filters to pass as `after`. Read only. Rufi chooses the person, not you.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "readings",
+              "workouts",
+              "sleep_nights"
+            ],
+            "description": "What to list: clinical/alert readings, workouts, or summarized sleep nights."
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "sleep",
+              "blood_pressure",
+              "weight",
+              "body_fat",
+              "blood_glucose",
+              "afib_burden",
+              "high_heart_rate_alert",
+              "low_heart_rate_alert",
+              "irregular_rhythm_alert",
+              "hypertension_alert",
+              "ecg"
+            ],
+            "description": "Only with kind 'readings': filter to one reading metric (e.g. blood_pressure, weight, blood_glucose, ecg). Leave out for all non-sleep readings."
+          },
+          "activity": {
+            "type": "string",
+            "enum": [
+              "running",
+              "walking",
+              "cycling",
+              "swimming",
+              "strength_training",
+              "yoga",
+              "hiit",
+              "hiking",
+              "rowing",
+              "elliptical",
+              "pilates",
+              "core_training",
+              "mixed_cardio",
+              "functional_strength",
+              "cooldown",
+              "dance",
+              "badminton",
+              "tennis",
+              "cricket",
+              "basketball",
+              "soccer",
+              "stair_climbing",
+              "other"
+            ],
+            "description": "Only with kind 'workouts': filter to one canonical activity (e.g. running, walking)."
+          },
+          "from": {
+            "type": "string",
+            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+          },
+          "to": {
+            "type": "string",
+            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "description": "Maximum rows to return (1..300, default 100)."
+          },
+          "after": {
+            "type": "string",
+            "description": "The `next` cursor from the previous answer, to continue reading with the exact same filters."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "kind": "readings",
+          "metric": "blood_pressure",
+          "from": "2026-10-01"
+        },
+        {
+          "kind": "workouts",
+          "activity": "running",
+          "limit": 50
+        },
+        {
+          "kind": "sleep_nights",
+          "from": "2026-09-01",
+          "to": "2026-10-31"
+        }
+      ]
+    },
+    {
       "name": "rufi.show_face",
       "description": "Shows a face on Rufi, the dog at the top of the app's sidebar, from this call until your next reply starts: question (you ask the user to decide something), found (you found something worth a look), tip (you give a hint), playful (a light moment), alert (you bring up something new). Optional and playful, about the conversation: most replies need none, and the last call in a reply wins. Never use it to react to a health value or result. It changes nothing and answers ok.",
       "callers": "model",
