@@ -59,6 +59,43 @@ extension Words {
         models.first { $0.0 == id }?.1 ?? id
     }
 
+    /// Which provider runs `modelId`; Codex when unknown or unset.
+    static func provider(of modelId: String?) -> String {
+        guard let modelId else { return "codex" }
+        return models.first { $0.0 == modelId }?.2 ?? "codex"
+    }
+
+    /// Signed-out refusals from the server (packages/contracts).
+    static let codexSignedOut = "You're signed out. Sign in with ChatGPT to chat."
+    static let claudeSignedOut = "You're signed out of Claude. Sign in to Claude to chat."
+    static let antigravitySignedOut = "You're signed out of Antigravity. Sign in to Antigravity to chat."
+
+    static func isSignedOut(_ text: String?) -> Bool {
+        guard let text else { return false }
+        return text == codexSignedOut || text == claudeSignedOut || text == antigravitySignedOut
+    }
+
+    static func isCodexSignedOut(_ text: String?) -> Bool {
+        guard let text else { return false }
+        return text == codexSignedOut
+            || (text.localizedCaseInsensitiveContains("chatgpt") && text.localizedCaseInsensitiveContains("signed out"))
+    }
+
+    /// Which provider a signed-out message names, if any.
+    static func signedOutProvider(of text: String?) -> String? {
+        guard let text else { return nil }
+        if isCodexSignedOut(text) { return "codex" }
+        if text == claudeSignedOut
+            || (text.localizedCaseInsensitiveContains("claude") && text.localizedCaseInsensitiveContains("signed out")) {
+            return "claude"
+        }
+        if text == antigravitySignedOut
+            || (text.localizedCaseInsensitiveContains("antigravity") && text.localizedCaseInsensitiveContains("signed out")) {
+            return "antigravity"
+        }
+        return nil
+    }
+
     static func effort(_ id: String) -> String {
         efforts.first { $0.0 == id }?.1 ?? id
     }

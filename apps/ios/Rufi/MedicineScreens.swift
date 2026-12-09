@@ -62,6 +62,12 @@ final class NewestRead {
         answered = this
         return answer
     }
+
+    /// Marks every read started so far as older than what is now known.
+    func invalidate() {
+        started += 1
+        answered = started
+    }
 }
 
 extension Today {

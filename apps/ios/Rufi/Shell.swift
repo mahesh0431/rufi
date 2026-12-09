@@ -28,6 +28,8 @@ final class Shell {
     private let refresh: () -> Void
     let door: Door
     let theme: Theme
+    /// Provider sign-in status, shared by Chat and This iPhone.
+    let providers: ProviderStatusStore
     /// The person's chat: its transcript, stream and box.
     let chat: ChatModel
     /// The chat is open over the page on top, as a sheet.
@@ -115,7 +117,9 @@ final class Shell {
         self.seen = seen
         self.door = Door(origin: pairing.origin, key: key)
         self.unpaired = unpaired
-        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing)
+        self.providers = ProviderStatusStore(door: door, unpaired: unpaired)
+        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing,
+                         providers: providers)
         screens = Screens(origin: pairing.origin)
         let navigator = Navigator(person: pairing.person.id, at: .chat)
         self.navigator = navigator
@@ -543,6 +547,7 @@ struct ShellView: View {
     @Bindable var shell: Shell
     @State private var settings = false
     @State private var reminding = false
+    @State private var signingIn = false
     let app: AppModel
 
     var body: some View {
@@ -560,7 +565,8 @@ struct ShellView: View {
                 if shell.native(shell.navigator.top) == nil, shell.webBox, shell.state == .open {
                     VStack(spacing: 8) {
                         ReachPill(shell: shell)
-                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat, away: shell.away) {
+                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat, away: shell.away,
+                               signIn: { signingIn = true }) {
                             shell.chatShown = true
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
@@ -601,7 +607,12 @@ struct ShellView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $settings) {
-            ThisIPhoneView(app: app, pairing: shell.pairing)
+            ThisIPhoneView(app: app, shell: shell)
+        }
+        .sheet(isPresented: $signingIn) {
+            SignInSheet(shell: shell) {
+                Task { await shell.chat.readStatus(confirmed: ["codex"]) }
+            }
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
@@ -671,7 +682,7 @@ struct ShellView: View {
                         VStack(spacing: 8) {
                             ReachPill(shell: shell)
                             AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat,
-                                   away: shell.away) {
+                                   away: shell.away, signIn: { signingIn = true }) {
                                 shell.chatShown = true
                             }
                         }

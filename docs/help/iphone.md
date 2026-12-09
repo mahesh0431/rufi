@@ -71,7 +71,9 @@ To add a document, tap the paperclip in the chat, or **Add** (+) on Documents: *
 
 Text follows the iPhone's Text Size (Settings › Accessibility › Display & Text Size), and Rufi is light or dark as the iPhone is, in the colour theme chosen on the Mac (Settings › Appearance there); the sidebar and This iPhone take it too. To keep Rufi light or dark on this iPhone whatever the iPhone is set to, choose **Light** or **Dark** under **Appearance** in **This iPhone**; **System** follows the iPhone again. A theme changed on the Mac shows the next time Rufi opens on the iPhone. Rufi's own text size and the Mac's light or dark setting are for the Mac.
 
-Settings, sign-in and backups are on the Mac only.
+**Signing in to AI providers.** In **This iPhone** under **AI**, you can see whether ChatGPT (Codex), Claude and Antigravity are signed in on your Mac. If ChatGPT signs out while you are away from your Mac, tap **Sign in** there or on a message held for sign-in, or **Sign in with ChatGPT** in the chat's model menu: Rufi shows a one-time code, and **Copy code & open ChatGPT** opens ChatGPT in your browser so you can enter it. This uses ChatGPT's device code sign-in: turn it on in ChatGPT **Settings › Security** if ChatGPT asks (for a managed or workspace ChatGPT account, a workspace admin may also need to enable it). Claude and Antigravity sign in on your Mac.
+
+Settings and backups are on the Mac only.
 
 ## Medicine reminders on the iPhone
 

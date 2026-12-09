@@ -5,14 +5,17 @@ import UserNotifications
 /// lets Rufi ring and until when reminders are set, Apple Health, and Unpair.
 struct ThisIPhoneView: View {
     let app: AppModel
-    let pairing: Pairing
+    let shell: Shell
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(Theme.self) private var theme
     @State private var unpairing = false
+    @State private var signingIn = false
     @AppStorage(Appearance.stored) private var appearance = Appearance.system
     /// Whether iOS lets Rufi ring: unknown until read.
     @State private var notifications: UNAuthorizationStatus?
+
+    private var pairing: Pairing { shell.pairing }
 
     var body: some View {
         @Bindable var lock = app.lock
@@ -27,6 +30,11 @@ struct ThisIPhoneView: View {
                                 Text("Paired with Rufi on \(pairing.mac)").foregroundStyle(.secondary)
                             }
                         }
+                    }
+                    Section("AI") {
+                        aiRow(name: "ChatGPT", provider: "codex")
+                        aiRow(name: "Claude", provider: "claude")
+                        aiRow(name: "Antigravity", provider: "antigravity")
                     }
                     Section("Appearance") {
                         Picker("Appearance", selection: $appearance) {
@@ -104,7 +112,18 @@ struct ThisIPhoneView: View {
                 .listRowBackground(theme.surface)
             }
             .themed(theme)
-            .task { await readNotifications() }
+            .task {
+                await readNotifications()
+                await readAI()
+            }
+            .onChange(of: shell.away) { _, away in
+                if !away { Task { await readAI() } }
+            }
+            .sheet(isPresented: $signingIn) {
+                SignInSheet(shell: shell) {
+                    Task { await shell.chat.readStatus(confirmed: ["codex"]) }
+                }
+            }
             .navigationTitle("This iPhone")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -121,6 +140,40 @@ struct ThisIPhoneView: View {
 
     private func readNotifications() async {
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func readAI() async {
+        guard !shell.away else { return }
+        await shell.chat.readStatus()
+    }
+
+    @ViewBuilder
+    private func aiRow(name: String, provider: String) -> some View {
+        if shell.away || shell.providers.state == .unreachable {
+            LabeledContent(name, value: "Can't reach Rufi")
+        } else if case let .loaded(map) = shell.providers.state, let status = map[provider] {
+            switch status.state {
+            case "signed_in":
+                if provider == "codex", let account = status.account, !account.isEmpty {
+                    LabeledContent(name, value: account)
+                } else {
+                    LabeledContent(name, value: "Signed in")
+                }
+            case "signed_out":
+                if provider == "codex" {
+                    LabeledContent(name) {
+                        Button("Sign in", systemImage: "key") { signingIn = true }
+                            .disabled(shell.away)
+                    }
+                } else {
+                    LabeledContent(name, value: "Sign in on your Mac")
+                }
+            default:
+                LabeledContent(name, value: "Unavailable")
+            }
+        } else {
+            LabeledContent(name, value: "")
+        }
     }
 
     /// "Sent 09:15", as the last sync went.
