@@ -688,16 +688,26 @@ nonisolated enum HealthDates {
 
     /// Returns a valid IANA time zone identifier (accepted by Node's `Intl.DateTimeFormat`)
     /// for `zone`, or `nil` for fixed-offset / non-IANA identifiers like `"GMT+0530"`.
+    /// Note: Apple's `knownTimeZoneIdentifiers` lists legacy canonical names (`Asia/Calcutta`),
+    /// while valid IANA aliases (`Asia/Kolkata`, `Etc/UTC`) also contain `"/"`.
     static func canonicalIANAIdentifier(for zone: TimeZone) -> String? {
-        if knownIANAIdentifiers.contains(zone.identifier) {
-            return zone.identifier
+        let id = zone.identifier
+        if id == "UTC" || id == "GMT" || knownIANAIdentifiers.contains(id) || id.contains("/") {
+            return id
         }
         return nil
     }
 
     /// Resolves a raw HealthKit `HKMetadataKeyTimeZone` string: always preserves the
     /// `TimeZone` for computing `utcOffset`, while emitting `iana` ONLY when canonical.
+    /// Canonicalizes abbreviations (e.g. `"IST"` -> `"Asia/Kolkata"`, `"BST"` -> `"Europe/London"`)
+    /// and omits fixed-offset identifiers like `"GMT+0530"`.
     static func resolveMetadataTimeZone(_ raw: String) -> (zone: TimeZone, iana: String?)? {
+        if !raw.contains("/"), raw != "UTC", raw != "GMT",
+           let mapped = TimeZone.abbreviationDictionary[raw],
+           let tz = TimeZone(identifier: mapped) {
+            return (tz, canonicalIANAIdentifier(for: tz))
+        }
         if let tz = TimeZone(identifier: raw) {
             return (tz, canonicalIANAIdentifier(for: tz))
         }
@@ -707,7 +717,7 @@ nonisolated enum HealthDates {
         return nil
     }
 
-    /// Returns a guaranteed IANA `TimeZone` (falling back to UTC if the current zone isn't IANA).
+    /// Returns a guaranteed IANA `TimeZone` (falling back to UTC/GMT if the current zone isn't IANA).
     static func canonicalReportingZone(from zone: TimeZone) -> TimeZone {
         if let iana = canonicalIANAIdentifier(for: zone), let valid = TimeZone(identifier: iana) {
             return valid

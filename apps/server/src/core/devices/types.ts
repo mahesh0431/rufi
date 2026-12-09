@@ -133,7 +133,7 @@ const SUMMARY_SPECS: readonly SummaryMetricSpec[] = [
   },
   {
     key: "wrist_temperature",
-    label: "Sleeping wrist temperature (delta)",
+    label: "Sleeping wrist temperature",
     storage: "summary",
     grains: ["day"],
     aggregation: "discrete",

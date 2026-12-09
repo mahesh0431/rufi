@@ -35,7 +35,7 @@ Unpairing the iPhone, on either side, stops background observers, cancels any sy
 ## What Rufi keeps
 
 - **Device sources.** A source is one device, such as your iPhone, connected for one person for good. Its data goes only into that person's device data, with its reporting time zone saved on first sync so short trips don't shift daily history.
-- **Summaries.** Source-merged daily totals and averages (steps, active energy, heart rate, resting heart rate, HRV, SpO₂, VO₂ max, respiratory rate, sleeping wrist temperature, distance, exercise minutes, flights climbed), plus 15-minute UTC-aligned buckets for heart rate, steps, and active energy.
+- **Summaries.** Source-merged daily totals and averages (steps, active energy, heart rate, resting heart rate, HRV, SpO₂, VO₂ max, respiratory rate, sleeping wrist temperature in °C, distance, exercise minutes, flights climbed), plus 15-minute UTC-aligned buckets for heart rate, steps, and active energy.
 - **Readings.** Individual events and intervals keyed by the source's own ID: sleep stages, paired blood pressure, weight, body fat, blood glucose (with meal context), AFib burden, high/low heart rate and rhythm/hypertension alerts, and ECG classification.
 - **Workouts.** Exercise sessions with activity, duration, distance, active calories, and average/max heart rate.
 - **Sync coverage.** When each metric last synced, how far back history reaches, and whether an empty read from Apple Health was guarded so existing history stayed intact.

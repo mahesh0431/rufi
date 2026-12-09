@@ -202,7 +202,7 @@ struct HealthReaderTests {
             rangeStartMs: 1_796_774_400_000,
             rangeEndMs: 1_796_775_300_000,
             rows: [row],
-            allowedFrom: nil,
+            allowedFrom: .omit,
             historyFrom: nil,
             backfillDone: nil,
             reset: nil
@@ -226,5 +226,61 @@ struct HealthReaderTests {
         #expect(firstRow["localDate"] == nil)
         #expect(firstRow["avg"] == nil)
         #expect(firstRow["sum"] as? Double == 240)
+        #expect(slices.first?["allowedFrom"] == nil)
+
+        // Explicit `.null` encodes JSON `null` so Mac clears stale `device_sync.allowed_from`.
+        let clearedSlice = SummarySlice(
+            metric: .steps,
+            grain: .m15,
+            rangeStartMs: 1_796_774_400_000,
+            rangeEndMs: 1_796_775_300_000,
+            rows: [row],
+            allowedFrom: .null,
+            historyFrom: nil,
+            backfillDone: nil,
+            reset: nil
+        )
+        let clearedPayload = DeviceSyncPayload(
+            syncId: "sync-2",
+            reportingZone: "Asia/Kolkata",
+            policyVersion: 1,
+            generation: 1,
+            summaries: [clearedSlice],
+            readings: nil,
+            workouts: nil
+        )
+        let clearedData = try clearedPayload.encodeJSON()
+        let clearedJSON = try #require(JSONSerialization.jsonObject(with: clearedData) as? [String: Any])
+        let clearedSlices = try #require(clearedJSON["summaries"] as? [[String: Any]])
+        #expect(clearedSlices.first?.keys.contains("allowedFrom") == true)
+        #expect(clearedSlices.first?["allowedFrom"] is NSNull)
+    }
+
+    @Test func nonIANATimeZoneKeepsUTCOffsetAndOmitsTimeZoneName() throws {
+        let at = Date(timeIntervalSince1970: 1_796_774_400)
+        let sample = HKQuantitySample(
+            type: HKQuantityType(.bodyMass),
+            quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 71.2),
+            start: at,
+            end: at,
+            metadata: [HKMetadataKeyTimeZone: "GMT+0530"]
+        )
+        let row = try #require(HealthReader.readingRow(of: sample, metric: .weight))
+        #expect(row.utcOffset == 330)
+        #expect(row.timeZone == nil)
+
+        let fixedZone = TimeZone(identifier: "GMT+0530")!
+        #expect(HealthDates.canonicalIANAIdentifier(for: fixedZone) == nil)
+        let fallback = HealthDates.canonicalReportingZone(from: fixedZone)
+        #expect(fallback.secondsFromGMT() == 0)
+        #expect(HealthDates.canonicalIANAIdentifier(for: fallback) != nil)
+    }
+
+    @Test func clampedLimitsUTF16CodeUnitsWithoutSplittingEmoji() throws {
+        // 120 emoji = 240 UTF-16 code units; clamping to 200 UTF-16 units yields 100 intact emoji.
+        let emoji = String(repeating: "😀", count: 120)
+        let clamped = try #require(HealthReader.clamped(emoji, max: 200))
+        #expect(clamped.utf16.count == 200)
+        #expect(clamped.count == 100)
     }
 }
