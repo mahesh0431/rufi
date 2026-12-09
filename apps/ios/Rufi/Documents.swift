@@ -46,8 +46,12 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     let lab: String?
     let place: Place?
     let notSorted: Bool
-    /// not_read, reading, done or failed.
+    /// not_read, reading or done.
     let status: String
+    /// The document's status in words for the list: "Not saved · 2 results".
+    let statusLabel: String
+    /// Retry would read something: not read yet, or a reading that can.
+    let canRetry: Bool
     /// The agent Rufi AI set to read it; none when none.
     let reader: String?
     let reading: Reading?

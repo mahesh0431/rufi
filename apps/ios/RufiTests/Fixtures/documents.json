@@ -10,6 +10,8 @@
       "notSorted": false,
       "reader": null,
       "status": "done",
+      "statusLabel": "To check",
+      "canRetry": true,
       "reading": {
         "saved": 1,
         "of": 1,
@@ -40,6 +42,8 @@
       "notSorted": false,
       "reader": null,
       "status": "done",
+      "statusLabel": "Not saved · 2 results",
+      "canRetry": false,
       "reading": {
         "saved": 2,
         "of": 2,

@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { beforeEach, describe, expect, it } from "vitest";
 import { databasePath, openWritable, type Store } from "../store/database.ts";
-import { documents, NotADocument, type NewFile } from "./documents.ts";
+import {
+  documents,
+  documentStatus,
+  NotADocument,
+  type NewFile,
+} from "./documents.ts";
 import { filesPath } from "./originals.ts";
 import { addSent } from "../../../tests/sent.ts";
 
@@ -127,5 +132,138 @@ describe("documents", () => {
     expect(
       await docs.file("asha", added[0] ?? "", "../rufi.sqlite", false),
     ).toBeUndefined();
+  });
+
+  it("returns server-computed statusLabel and canRetry in list()", async () => {
+    const docs = documents(store, home);
+    await addSent(docs, store, "asha", [await fixture("thyroid-recheck.jpg")]);
+    const [document] = await docs.list("asha");
+    expect(document?.status).toBe("not_read");
+    expect(document?.statusLabel).toBe("Not read yet");
+    expect(document?.canRetry).toBe(true);
+  });
+});
+
+describe("documentStatus", () => {
+  const reading = (
+    over: Partial<
+      NonNullable<Parameters<typeof documentStatus>[0]["reading"]>
+    > = {},
+  ) => ({
+    saved: 2,
+    of: 2,
+    results: 0,
+    toCheck: 0,
+    hasPending: false,
+    itemsSaved: 0,
+    itemsSetAside: 0,
+    canRetry: false,
+    error: null,
+    ...over,
+  });
+
+  it.each([
+    [
+      "active reader at work",
+      {
+        status: "reading" as const,
+        reader: "agent-1",
+        notSorted: false,
+        reading: reading({ saved: 0, of: 2, canRetry: true }),
+      },
+      { statusLabel: "Reading", canRetry: false },
+    ],
+    [
+      "older reading in progress",
+      {
+        status: "reading" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ saved: 1, of: 3 }),
+      },
+      { statusLabel: "Reading · read 1 of 3", canRetry: false },
+    ],
+    [
+      "not read yet",
+      {
+        status: "not_read" as const,
+        reader: null,
+        notSorted: false,
+        reading: null,
+      },
+      { statusLabel: "Not read yet", canRetry: true },
+    ],
+    [
+      "not sorted yet",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: true,
+        reading: reading({ canRetry: false }),
+      },
+      { statusLabel: "Not sorted yet", canRetry: false },
+    ],
+    [
+      "pending current results (singular)",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ hasPending: true, results: 1 }),
+      },
+      { statusLabel: "Not saved · 1 result", canRetry: false },
+    ],
+    [
+      "pending earlier-only results",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ hasPending: true, results: 0, canRetry: true }),
+      },
+      { statusLabel: "Not saved", canRetry: true },
+    ],
+    [
+      "done with retryable pages and no pending items",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ canRetry: true }),
+      },
+      { statusLabel: "To check", canRetry: true },
+    ],
+    [
+      "saved items",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ itemsSaved: 3 }),
+      },
+      { statusLabel: "Saved · 3 results", canRetry: false },
+    ],
+    [
+      "set aside items",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading({ itemsSetAside: 1 }),
+      },
+      { statusLabel: "Set aside · 1 result", canRetry: false },
+    ],
+    [
+      "nothing to save",
+      {
+        status: "done" as const,
+        reader: null,
+        notSorted: false,
+        reading: reading(),
+      },
+      { statusLabel: "Nothing to save", canRetry: false },
+    ],
+  ])("derives label and canRetry for %s", (_name, input, expected) => {
+    expect(documentStatus(input)).toEqual(expected);
   });
 });
