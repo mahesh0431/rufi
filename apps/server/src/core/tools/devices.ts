@@ -1,9 +1,10 @@
 // Vendor-neutral AI read tools for device data (docs/adr/0039):
 // - get_device_trends: daily, weekly, or monthly merged trends (<= 400 periods)
 // - get_device_window: high-resolution <= 72 h view (15m buckets, sleep
-//   hypnograms, readings, workouts) in reporting_zone local time
+//   hypnograms, readings, workouts) in reporting_zone with actual UTC offsets
 // - get_device_readings: bounded reverse-chronological list of clinical
-//   readings, workouts, or sleep nights (<= 300 items / <= 32 KB, cursor paged)
+//   readings, workouts, or sleep nights (<= 300 items and <= 32,768 UTF-8
+//   bytes total response, cursor paged)
 //
 // Strictly read-only and person-scoped from ToolContext.personId, matching
 // get_records and read_doses. Never zero-fills missing days.
@@ -20,6 +21,7 @@ import {
   averageClockTimeFrom1800,
   formatInZone,
   localToUtcMs,
+  resolveStrictLocalToUtcMs,
   SLEEP_QUERY_PAD_MS,
   sleepHypnogram,
   summarizeSleepNights,
@@ -34,7 +36,7 @@ const WINDOW_MAX_MS = 72 * 60 * 60 * 1000;
 const TREND_PERIODS_MAX = 400;
 const READINGS_LIMIT_DEFAULT = 100;
 const READINGS_LIMIT_MAX = 300;
-const READINGS_BYTES_MAX = 32_000;
+const MAX_READINGS_BYTES = 32_768;
 
 const SPARSE_TREND_READINGS = [
   "weight",
@@ -67,7 +69,7 @@ const WindowTime = Schema.String.check(
   Schema.isMaxLength(40),
 ).annotate({
   description:
-    "A local time 'YYYY-MM-DDTHH:MM' (in the reporting zone) or ISO 8601 instant with offset/Z.",
+    "A local time 'YYYY-MM-DDTHH:MM' (in reporting_zone; nonexistent or repeated DST times require an explicit offset) or ISO 8601 instant with offset/Z.",
 });
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -87,32 +89,51 @@ function addDays(day: string, delta: number): string {
   return new Date(ms + delta * DAY_MS).toISOString().slice(0, 10);
 }
 
-const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const ISO_OFFSET_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
+type ParsedBound =
+  | { ok: true; ms: number }
+  | { ok: false; problem: "invalid" | "nonexistent" | "ambiguous" };
+
 /** Parses a local 'YYYY-MM-DDTHH:MM' (in `zone`) or ISO 8601 instant to UTC ms. */
-function parseWindowBound(text: string, zone: string): number | undefined {
+function parseWindowBound(text: string, zone: string): ParsedBound {
   const local = LOCAL_TIME_RE.exec(text);
   if (local !== null) {
-    const [, y = "", mo = "", d = "", h = "", mi = ""] = local;
-    if (parseDayUtcMs(`${y}-${mo}-${d}`) === undefined) return undefined;
-    if (Number(h) > 23 || Number(mi) > 59) return undefined;
-    return localToUtcMs(text, zone);
+    const [, y = "", mo = "", d = "", h = "", mi = "", s = "00"] = local;
+    if (parseDayUtcMs(`${y}-${mo}-${d}`) === undefined) {
+      return { ok: false, problem: "invalid" };
+    }
+    if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) {
+      return { ok: false, problem: "invalid" };
+    }
+    const resolved = resolveStrictLocalToUtcMs(
+      `${y}-${mo}-${d}T${h}:${mi}:${s}`,
+      zone,
+    );
+    if (!resolved.ok) return { ok: false, problem: resolved.kind };
+    return { ok: true, ms: resolved.ms };
   }
   const iso = ISO_OFFSET_RE.exec(text);
   if (iso !== null) {
     const [, y = "", mo = "", d = "", h = "", mi = "", s = "0", , , oh, om] =
       iso;
-    if (parseDayUtcMs(`${y}-${mo}-${d}`) === undefined) return undefined;
-    if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return undefined;
+    if (parseDayUtcMs(`${y}-${mo}-${d}`) === undefined) {
+      return { ok: false, problem: "invalid" };
+    }
+    if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) {
+      return { ok: false, problem: "invalid" };
+    }
     if (oh !== undefined && (Number(oh) > 18 || Number(om) > 59)) {
-      return undefined;
+      return { ok: false, problem: "invalid" };
     }
     const ms = Date.parse(text);
-    return Number.isNaN(ms) ? undefined : ms;
+    return Number.isNaN(ms)
+      ? { ok: false, problem: "invalid" }
+      : { ok: true, ms };
   }
-  return undefined;
+  return { ok: false, problem: "invalid" };
 }
 
 /** ISO 8601 week key ('YYYY-Www', Monday-based) for a calendar day 'YYYY-MM-DD'. */
@@ -283,7 +304,7 @@ function formatReadingRow(
     details: string | null;
   },
   zone: string,
-) {
+): Record<string, unknown> {
   const start = formatInZone(row.start_ms, zone);
   const end = formatInZone(row.end_ms, zone);
   const unit = UNIT_BY_KEY.get(row.metric) ?? null;
@@ -325,7 +346,7 @@ function formatWorkoutRow(
     details: string | null;
   },
   zone: string,
-) {
+): Record<string, unknown> {
   const start = formatInZone(row.start_ms, zone);
   const end = formatInZone(row.end_ms, zone);
   const details = parseDetails(row.details);
@@ -412,6 +433,75 @@ function verifyCursor(
   return obj as CursorPayload;
 }
 
+/**
+ * Packs formatted items into the response envelope so the FULL serialized
+ * UTF-8 JSON (outer envelope + items + `next` cursor) stays <= MAX_READINGS_BYTES.
+ * If even the first item alone exceeds the budget, strips its optional `details`
+ * field (setting `details_omitted: true`) so pagination never stalls or overflows.
+ */
+function paginateToByteBudget<
+  Row,
+  Envelope extends Record<string, unknown>,
+>(args: {
+  rows: readonly Row[];
+  limit: number;
+  format: (row: Row) => Record<string, unknown>;
+  makeCursor: (row: Row) => string;
+  buildEnvelope: (
+    items: Record<string, unknown>[],
+    complete: boolean,
+    next: string | undefined,
+  ) => Envelope;
+}): Envelope {
+  const { rows, limit, format, makeCursor, buildEnvelope } = args;
+  const items: Record<string, unknown>[] = [];
+  let lastIncluded: Row | undefined;
+  let capped = false;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row === undefined) break;
+    if (items.length === limit) {
+      capped = true;
+      break;
+    }
+    const candidate = format(row);
+    const moreAfterThis = i < rows.length - 1;
+    const candidateNext = moreAfterThis ? makeCursor(row) : undefined;
+    const trial = buildEnvelope(
+      [...items, candidate],
+      !moreAfterThis,
+      candidateNext,
+    );
+    const size = Buffer.byteLength(JSON.stringify(trial), "utf8");
+    if (size <= MAX_READINGS_BYTES) {
+      items.push(candidate);
+      lastIncluded = row;
+      continue;
+    }
+    if (items.length > 0) {
+      capped = true;
+      break;
+    }
+    // Single item alone exceeds 32 KB: strip optional `details` and mark omitted.
+    const { details: _dropped, ...slimBase } = candidate;
+    const slim: Record<string, unknown> =
+      "details" in candidate
+        ? { ...slimBase, details_omitted: true }
+        : candidate;
+    items.push(slim);
+    lastIncluded = row;
+    if (moreAfterThis) {
+      capped = true;
+      break;
+    }
+  }
+
+  const next =
+    capped && lastIncluded !== undefined ? makeCursor(lastIncluded) : undefined;
+  return buildEnvelope(items, !capped, next);
+}
+
 // ---------------------------------------------------------------------------
 // 1. get_device_trends
 // ---------------------------------------------------------------------------
@@ -435,7 +525,7 @@ const TrendsInput = Schema.Struct({
 
 export const getDeviceTrends = defineTool({
   name: "get_device_trends",
-  description: `The active person's device data trends across 1 to 10 metrics (${TREND_METRICS.join(", ")}) from local day \`from\` to \`to\`, grouped by \`day\` (default), \`week\`, or \`month\`. Caps at ${String(TREND_PERIODS_MAX)} periods per call (ask with a coarser \`by\` or shorter range beyond that). Missing days are omitted and never filled with zero: check \`coverage\` for \`days_observed\`, \`days_missing\`, \`last_synced_at\`, \`allowed_from\`, \`history_from\`, and \`status\` (\`ok\`, \`empty_guarded\`, or \`no_data\`). Sleep nights are grouped by wake date in \`reporting_zone\` (longest episode = main sleep, rest = naps), with weekly/monthly bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.`,
+  description: `The active person's device data trends across 1 to 10 metrics (${TREND_METRICS.join(", ")}) from local day \`from\` to \`to\`, grouped by \`day\` (default), \`week\`, or \`month\`. Caps at ${String(TREND_PERIODS_MAX)} periods per call (ask with a coarser \`by\` or shorter range beyond that). Missing days are omitted and never filled with zero: check \`coverage\` for \`days_observed\`, \`days_missing\`, \`last_synced_at\`, \`allowed_from\`, \`history_from\`, and \`status\` (\`ok\`, \`empty_guarded\`, or \`no_data\`). Sleep nights are grouped by wake date in \`reporting_zone\` (longest episode = main sleep, rest = naps; unstaged nights have null core/deep/rem), with weekly/monthly stage averages computed across staged nights only and bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.`,
   input: TrendsInput,
   callers: "model",
   readOnly: true,
@@ -699,32 +789,62 @@ export const getDeviceTrends = defineTool({
       } else {
         const buckets = new Map<
           string,
-          { mains: SleepEpisodeSummary[]; naps: SleepEpisodeSummary[] }
+          {
+            days: Set<string>;
+            mains: SleepEpisodeSummary[];
+            naps: SleepEpisodeSummary[];
+          }
         >();
         for (const [date, { main, naps }] of byDate.entries()) {
           const pk = periodKeyOf(date, by);
-          const entry = buckets.get(pk) ?? { mains: [], naps: [] };
+          const entry = buckets.get(pk) ?? {
+            days: new Set<string>(),
+            mains: [],
+            naps: [],
+          };
+          entry.days.add(date);
           if (main !== undefined) entry.mains.push(main);
           entry.naps.push(...naps);
           buckets.set(pk, entry);
         }
         series["sleep"] = [...buckets.entries()]
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([period, { mains, naps }]) => {
+          .map(([period, { days, mains, naps }]) => {
             const n = Math.max(1, mains.length);
+            // Average sleep stages only over nights with actual stage data.
+            const staged = mains.filter(
+              (
+                m,
+              ): m is SleepEpisodeSummary & {
+                core_min: number;
+                deep_min: number;
+                rem_min: number;
+              } =>
+                m.core_min !== null &&
+                m.deep_min !== null &&
+                m.rem_min !== null,
+            );
+            const sn = staged.length;
             return {
               period,
+              days_observed: days.size,
               nights_observed: mains.length,
+              staged_nights: sn,
               avg_asleep_min: round1(
                 mains.reduce((a, b) => a + b.asleep_min, 0) / n,
               ),
-              avg_core_min: round1(
-                mains.reduce((a, b) => a + b.core_min, 0) / n,
-              ),
-              avg_deep_min: round1(
-                mains.reduce((a, b) => a + b.deep_min, 0) / n,
-              ),
-              avg_rem_min: round1(mains.reduce((a, b) => a + b.rem_min, 0) / n),
+              avg_core_min:
+                sn > 0
+                  ? round1(staged.reduce((a, b) => a + b.core_min, 0) / sn)
+                  : null,
+              avg_deep_min:
+                sn > 0
+                  ? round1(staged.reduce((a, b) => a + b.deep_min, 0) / sn)
+                  : null,
+              avg_rem_min:
+                sn > 0
+                  ? round1(staged.reduce((a, b) => a + b.rem_min, 0) / sn)
+                  : null,
               avg_awake_min: round1(
                 mains.reduce((a, b) => a + b.awake_min, 0) / n,
               ),
@@ -759,33 +879,56 @@ export const getDeviceTrends = defineTool({
         .execute();
 
       const observedDays = new Set<string>();
-      const buckets = new Map<string, typeof workouts>();
+      const buckets = new Map<
+        string,
+        { days: Set<string>; list: typeof workouts }
+      >();
       for (const w of workouts) {
         const date = formatInZone(w.start_ms, reportingZone).date;
         if (date < input.from || date > input.to) continue;
         observedDays.add(date);
         const pk = periodKeyOf(date, by);
-        const list = buckets.get(pk) ?? [];
-        list.push(w);
-        buckets.set(pk, list);
+        const entry = buckets.get(pk) ?? { days: new Set<string>(), list: [] };
+        entry.days.add(date);
+        entry.list.push(w);
+        buckets.set(pk, entry);
       }
       recordCoverage("workout", observedDays.size);
       series["workout"] = [...buckets.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([period, list]) => {
-          const kcal = list.reduce(
-            (acc, w) => acc + (w.active_energy_kcal ?? 0),
-            0,
+        .map(([period, { days, list }]) => {
+          const withEnergy = list.filter(
+            (w): w is typeof w & { active_energy_kcal: number } =>
+              w.active_energy_kcal !== null,
           );
-          const dist = list.reduce((acc, w) => acc + (w.distance_m ?? 0), 0);
+          const withDistance = list.filter(
+            (w): w is typeof w & { distance_m: number } =>
+              w.distance_m !== null,
+          );
           return {
-            ...(by === "day" ? { date: period } : { period }),
+            ...(by === "day"
+              ? { date: period }
+              : { period, days_observed: days.size }),
             workouts: list.length,
             duration_min: round1(
               list.reduce((acc, w) => acc + w.duration_s, 0) / 60,
             ),
-            ...(kcal > 0 && { active_energy_kcal: round1(kcal) }),
-            ...(dist > 0 && { distance_m: round1(dist) }),
+            ...(withEnergy.length > 0 && {
+              active_energy_kcal: round1(
+                withEnergy.reduce((acc, w) => acc + w.active_energy_kcal, 0),
+              ),
+              ...(withEnergy.length < list.length && {
+                energy_workouts: withEnergy.length,
+              }),
+            }),
+            ...(withDistance.length > 0 && {
+              distance_m: round1(
+                withDistance.reduce((acc, w) => acc + w.distance_m, 0),
+              ),
+              ...(withDistance.length < list.length && {
+                distance_workouts: withDistance.length,
+              }),
+            }),
           };
         });
     }
@@ -811,27 +954,36 @@ export const getDeviceTrends = defineTool({
             r.metric === metric && r.value !== null,
         );
         const observedDays = new Set<string>();
-        const buckets = new Map<string, typeof mine>();
+        const buckets = new Map<
+          string,
+          { days: Set<string>; list: typeof mine }
+        >();
         for (const row of mine) {
           const date = formatInZone(row.start_ms, reportingZone).date;
           if (date < input.from || date > input.to) continue;
           observedDays.add(date);
           const pk = periodKeyOf(date, by);
-          const list = buckets.get(pk) ?? [];
-          list.push(row);
-          buckets.set(pk, list);
+          const entry = buckets.get(pk) ?? {
+            days: new Set<string>(),
+            list: [],
+          };
+          entry.days.add(date);
+          entry.list.push(row);
+          buckets.set(pk, entry);
         }
         recordCoverage(metric, observedDays.size);
         series[metric] = [...buckets.entries()]
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([period, list]) => {
+          .map(([period, { days, list }]) => {
             const vals = list.map((r) => r.value);
             if (metric === "blood_pressure") {
               const dias = list
                 .map((r) => r.value2)
                 .filter((v): v is number => v !== null);
               return {
-                ...(by === "day" ? { date: period } : { period }),
+                ...(by === "day"
+                  ? { date: period }
+                  : { period, days_observed: days.size }),
                 readings: list.length,
                 systolic_avg: round1(
                   vals.reduce((a, b) => a + b, 0) / vals.length,
@@ -848,7 +1000,9 @@ export const getDeviceTrends = defineTool({
               };
             }
             return {
-              ...(by === "day" ? { date: period } : { period }),
+              ...(by === "day"
+                ? { date: period }
+                : { period, days_observed: days.size }),
               readings: list.length,
               avg: round2(vals.reduce((a, b) => a + b, 0) / vals.length),
               min: round2(Math.min(...vals)),
@@ -881,7 +1035,7 @@ const WindowInput = Schema.Struct({
 export const getDeviceWindow = defineTool({
   name: "get_device_window",
   description:
-    "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (interpreted in `reporting_zone`) or ISO 8601 instants with offset/Z. Timestamps come back in `reporting_zone` local time with `utc_offset` to correlate directly with `read_doses`. Read only. Rufi chooses the person, not you.",
+    "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (in `reporting_zone`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in `reporting_zone` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Read only. Rufi chooses the person, not you.",
   input: WindowInput,
   callers: "model",
   readOnly: true,
@@ -898,13 +1052,35 @@ export const getDeviceWindow = defineTool({
       );
     }
     const reportingZone = await resolveReportingZone(store, personId);
-    const fromMs = parseWindowBound(input.from, reportingZone);
-    const toMs = parseWindowBound(input.to, reportingZone);
-    if (fromMs === undefined || toMs === undefined || toMs <= fromMs) {
+    const parsedFrom = parseWindowBound(input.from, reportingZone);
+    const parsedTo = parseWindowBound(input.to, reportingZone);
+    for (const [label, parsed, raw] of [
+      ["from", parsedFrom, input.from],
+      ["to", parsedTo, input.to],
+    ] as const) {
+      if (!parsed.ok) {
+        if (parsed.problem === "nonexistent") {
+          throw new Refusal(
+            `${label} ('${raw}') does not exist in ${reportingZone} due to a daylight saving spring-forward jump. Give an offset-bearing ISO 8601 timestamp instead.`,
+          );
+        }
+        if (parsed.problem === "ambiguous") {
+          throw new Refusal(
+            `${label} ('${raw}') occurred twice in ${reportingZone} due to a daylight saving fall-back transition. Give an ISO 8601 timestamp with an explicit UTC offset.`,
+          );
+        }
+        throw new Refusal(
+          "Give from and to as real times ('YYYY-MM-DDTHH:MM' or ISO 8601 with offset), with from before to.",
+        );
+      }
+    }
+    if (!parsedFrom.ok || !parsedTo.ok || parsedTo.ms <= parsedFrom.ms) {
       throw new Refusal(
         "Give from and to as real times ('YYYY-MM-DDTHH:MM' or ISO 8601 with offset), with from before to.",
       );
     }
+    const fromMs = parsedFrom.ms;
+    const toMs = parsedTo.ms;
     if (toMs - fromMs > WINDOW_MAX_MS) {
       throw new Refusal(
         "get_device_window covers at most 72 hours. Use a narrower window, or use get_device_trends for longer ranges.",
@@ -1061,6 +1237,11 @@ export const getDeviceWindow = defineTool({
       .filter(([, c]) => c.status === "empty_guarded")
       .map(([m]) => m)
       .toSorted();
+    const metricsCoverage = Object.fromEntries(
+      [...syncMap.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([metric, cov]) => [metric, cov]),
+    );
 
     const fromLocal = formatInZone(fromMs, reportingZone);
     const toLocal = formatInZone(toMs, reportingZone);
@@ -1087,6 +1268,7 @@ export const getDeviceWindow = defineTool({
               ? "ok"
               : "no_data",
         ...(guardedMetrics.length > 0 && { guarded_metrics: guardedMetrics }),
+        metrics: metricsCoverage,
       },
     };
   },
@@ -1142,7 +1324,7 @@ const ReadingsInput = Schema.Struct({
 
 export const getDeviceReadings = defineTool({
   name: "get_device_readings",
-  description: `Bounded reverse-chronological list of the active person's discrete device events: clinical/alert \`readings\` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), \`workouts\`, or summarized \`sleep_nights\` (main sleep and naps). Returns at most ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(READINGS_BYTES_MAX / 1000)} KB of JSON per call; when more exist, \`complete\` is false and \`next\` gives an opaque cursor bound to the same filters to pass as \`after\`. Read only. Rufi chooses the person, not you.`,
+  description: `Bounded reverse-chronological list of the active person's discrete device events: clinical/alert \`readings\` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), \`workouts\`, or summarized \`sleep_nights\` (main sleep and naps). Returns at most ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(MAX_READINGS_BYTES)} UTF-8 bytes of JSON total per call (including envelope and cursor); when more exist, \`complete\` is false and \`next\` gives an opaque cursor bound to the same filters to pass as \`after\`. Read only. Rufi chooses the person, not you.`,
   input: ReadingsInput,
   callers: "model",
   readOnly: true,
@@ -1242,10 +1424,19 @@ export const getDeviceReadings = defineTool({
       ...(guardedMetrics.length > 0 && { guarded_metrics: guardedMetrics }),
     };
 
-    const items: Record<string, unknown>[] = [];
-    let bytes = 0;
-    let capped = false;
-    let nextCursor: string | undefined;
+    const buildEnvelope = (
+      items: Record<string, unknown>[],
+      complete: boolean,
+      next: string | undefined,
+    ) => ({
+      kind: input.kind,
+      reporting_zone: reportingZone,
+      items,
+      returned: items.length,
+      complete,
+      ...(next !== undefined && { next }),
+      coverage,
+    });
 
     if (input.kind === "readings") {
       const afterSql =
@@ -1284,30 +1475,22 @@ export const getDeviceReadings = defineTool({
         ORDER BY start_ms DESC, system DESC, external_id DESC
         LIMIT ${limit + 1}`.execute(store.query);
 
-      let lastIncluded: (typeof rows)[number] | undefined;
-      for (const row of rows) {
-        const formatted = formatReadingRow(row, reportingZone);
-        const size = Buffer.byteLength(JSON.stringify(formatted));
-        if (
-          items.length === limit ||
-          (bytes + size > READINGS_BYTES_MAX && items.length > 0)
-        ) {
-          capped = true;
-          break;
-        }
-        items.push(formatted);
-        bytes += size;
-        lastIncluded = row;
-      }
-      if (capped && lastIncluded !== undefined) {
-        nextCursor = signCursor({
-          ...scope,
-          s: lastIncluded.start_ms,
-          y: lastIncluded.system,
-          e: lastIncluded.external_id,
-        });
-      }
-    } else if (input.kind === "workouts") {
+      return paginateToByteBudget({
+        rows,
+        limit,
+        format: (row) => formatReadingRow(row, reportingZone),
+        makeCursor: (row) =>
+          signCursor({
+            ...scope,
+            s: row.start_ms,
+            y: row.system,
+            e: row.external_id,
+          }),
+        buildEnvelope,
+      });
+    }
+
+    if (input.kind === "workouts") {
       const afterSql =
         cursor !== undefined && cursor.y !== undefined && cursor.e !== undefined
           ? sql`AND (start_ms < ${cursor.s}
@@ -1347,127 +1530,97 @@ export const getDeviceReadings = defineTool({
         ORDER BY start_ms DESC, system DESC, external_id DESC
         LIMIT ${limit + 1}`.execute(store.query);
 
-      let lastIncluded: (typeof rows)[number] | undefined;
-      for (const row of rows) {
-        const formatted = formatWorkoutRow(row, reportingZone);
-        const size = Buffer.byteLength(JSON.stringify(formatted));
-        if (
-          items.length === limit ||
-          (bytes + size > READINGS_BYTES_MAX && items.length > 0)
-        ) {
-          capped = true;
-          break;
-        }
-        items.push(formatted);
-        bytes += size;
-        lastIncluded = row;
-      }
-      if (capped && lastIncluded !== undefined) {
-        nextCursor = signCursor({
-          ...scope,
-          s: lastIncluded.start_ms,
-          y: lastIncluded.system,
-          e: lastIncluded.external_id,
-        });
-      }
-    } else {
-      // sleep_nights
-      let query = store.query
-        .selectFrom("device_readings")
-        .select(["start_ms", "end_ms", "label", "producer_id", "producer_name"])
-        .where("person_id", "=", personId)
-        .where("metric", "=", "sleep");
-      if (fromMs !== undefined) {
-        query = query.where("end_ms", ">", fromMs - SLEEP_QUERY_PAD_MS);
-      }
-      if (toMs !== undefined) {
-        query = query.where("start_ms", "<", toMs + SLEEP_QUERY_PAD_MS);
-      }
-      const sleepRows = await query.execute();
-
-      const episodes = summarizeSleepNights(
-        sleepRows
-          .filter((r): r is typeof r & { label: string } => r.label !== null)
-          .map((r) => ({
-            start_ms: r.start_ms,
-            end_ms: r.end_ms,
-            label: r.label,
-            producer_id: r.producer_id,
-            producer_name: r.producer_name,
-          })),
-        {
-          reportingZone,
-          ...(input.from !== undefined && { fromDate: input.from }),
-          ...(input.to !== undefined && { toDate: input.to }),
-        },
-      )
-        .sort(
-          (a, b) =>
-            b.wake_date.localeCompare(a.wake_date) ||
-            b.sleep_start_ms - a.sleep_start_ms,
-        )
-        .filter((ep) => {
-          if (cursor === undefined || cursor.w === undefined) return true;
-          return (
-            ep.wake_date < cursor.w ||
-            (ep.wake_date === cursor.w && ep.sleep_start_ms < cursor.s)
-          );
-        });
-
-      let lastIncluded: SleepEpisodeSummary | undefined;
-      for (const ep of episodes) {
-        const formatted = {
-          wake_date: ep.wake_date,
-          kind: ep.kind,
-          sleep_start: ep.sleep_start,
-          sleep_end: ep.sleep_end,
-          utc_offset: ep.utc_offset,
-          ...(ep.in_bed_start !== undefined && {
-            in_bed_start: ep.in_bed_start,
-            in_bed_end: ep.in_bed_end,
-            in_bed_min: ep.in_bed_min,
+      return paginateToByteBudget({
+        rows,
+        limit,
+        format: (row) => formatWorkoutRow(row, reportingZone),
+        makeCursor: (row) =>
+          signCursor({
+            ...scope,
+            s: row.start_ms,
+            y: row.system,
+            e: row.external_id,
           }),
-          asleep_min: ep.asleep_min,
-          core_min: ep.core_min,
-          deep_min: ep.deep_min,
-          rem_min: ep.rem_min,
-          ...(ep.unspecified_min > 0 && {
-            unspecified_min: ep.unspecified_min,
-          }),
-          awake_min: ep.awake_min,
-          awakenings: ep.awakenings,
-          ...(ep.unknown_min !== undefined && { unknown_min: ep.unknown_min }),
-          producer: ep.producer_name,
-        };
-        const size = Buffer.byteLength(JSON.stringify(formatted));
-        if (
-          items.length === limit ||
-          (bytes + size > READINGS_BYTES_MAX && items.length > 0)
-        ) {
-          capped = true;
-          break;
-        }
-        items.push(formatted);
-        bytes += size;
-        lastIncluded = ep;
-      }
-      if (capped && lastIncluded !== undefined) {
-        nextCursor = signCursor({
-          ...scope,
-          w: lastIncluded.wake_date,
-          s: lastIncluded.sleep_start_ms,
-        });
-      }
+        buildEnvelope,
+      });
     }
 
-    return {
-      kind: input.kind,
-      reporting_zone: reportingZone,
-      items,
-      returned: items.length,
-      complete: !capped,
-      ...(nextCursor !== undefined && { next: nextCursor }),
-      coverage,
-    };
+    // sleep_nights
+    let query = store.query
+      .selectFrom("device_readings")
+      .select(["start_ms", "end_ms", "label", "producer_id", "producer_name"])
+      .where("person_id", "=", personId)
+      .where("metric", "=", "sleep");
+    if (fromMs !== undefined) {
+      query = query.where("end_ms", ">", fromMs - SLEEP_QUERY_PAD_MS);
+    }
+    if (toMs !== undefined) {
+      query = query.where("start_ms", "<", toMs + SLEEP_QUERY_PAD_MS);
+    }
+    const sleepRows = await query.execute();
+
+    const episodes = summarizeSleepNights(
+      sleepRows
+        .filter((r): r is typeof r & { label: string } => r.label !== null)
+        .map((r) => ({
+          start_ms: r.start_ms,
+          end_ms: r.end_ms,
+          label: r.label,
+          producer_id: r.producer_id,
+          producer_name: r.producer_name,
+        })),
+      {
+        reportingZone,
+        ...(input.from !== undefined && { fromDate: input.from }),
+        ...(input.to !== undefined && { toDate: input.to }),
+      },
+    )
+      .sort(
+        (a, b) =>
+          b.wake_date.localeCompare(a.wake_date) ||
+          b.sleep_start_ms - a.sleep_start_ms,
+      )
+      .filter((ep) => {
+        if (cursor === undefined || cursor.w === undefined) return true;
+        return (
+          ep.wake_date < cursor.w ||
+          (ep.wake_date === cursor.w && ep.sleep_start_ms < cursor.s)
+        );
+      });
+
+    return paginateToByteBudget({
+      rows: episodes,
+      limit,
+      format: (ep: SleepEpisodeSummary) => ({
+        wake_date: ep.wake_date,
+        kind: ep.kind,
+        sleep_start: ep.sleep_start,
+        sleep_end: ep.sleep_end,
+        utc_offset: ep.utc_offset,
+        ...(ep.in_bed_start !== undefined && {
+          in_bed_start: ep.in_bed_start,
+          in_bed_end: ep.in_bed_end,
+          in_bed_min: ep.in_bed_min,
+        }),
+        asleep_min: ep.asleep_min,
+        core_min: ep.core_min,
+        deep_min: ep.deep_min,
+        rem_min: ep.rem_min,
+        ...(ep.unspecified_min > 0 && {
+          unspecified_min: ep.unspecified_min,
+        }),
+        awake_min: ep.awake_min,
+        awakenings: ep.awakenings,
+        ...(ep.unknown_min !== undefined && { unknown_min: ep.unknown_min }),
+        producer: ep.producer_name,
+      }),
+      makeCursor: (ep) =>
+        signCursor({
+          ...scope,
+          w: ep.wake_date,
+          s: ep.sleep_start_ms,
+        }),
+      buildEnvelope,
+    });
   },
 });

@@ -7,13 +7,17 @@
 //    the max producer's asleep time; else largest asleep time; deterministic
 //    producer_id tie-break.
 // 3. Sweep-line merge within the winning producer: specific stages override
-//    asleep_unspecified; conflicting specific stages become 'unknown'; awake
-//    intervals inside [firstAsleep, lastAsleep] give awakeMin and awakenings.
-// 4. Match in_bed separately within ±90 minutes (prefer winning producer, fall
+//    asleep_unspecified; conflicting specific stages become 'unknown' while
+//    remaining counted in asleep_min; raw input 'unknown' stays outside
+//    asleep_min; awake intervals inside [firstAsleep, lastAsleep] give
+//    awake_min and awakenings.
+// 4. Unstaged nights (no core/deep/rem evidence) emit null for core/deep/rem
+//    instead of 0 so weekly/monthly stage averages aren't diluted.
+// 5. Match in_bed separately within ±90 minutes (prefer winning producer, fall
 //    back to another producer such as iPhone Sleep Schedule).
-// 5. Group episodes by wake-date (last asleep end in reporting_zone): longest
+// 6. Group episodes by wake-date (last asleep end in reporting_zone): longest
 //    episode per wake-date is 'main', the rest are 'nap'.
-// 6. Average bedtimes and wake times circularly from 18:00 local time.
+// 7. Average bedtimes and wake times circularly from 18:00 local time.
 
 type SleepStage =
   | "in_bed"
@@ -54,9 +58,9 @@ export interface SleepEpisodeSummary {
   in_bed_end?: string;
   in_bed_min?: number;
   asleep_min: number;
-  core_min: number;
-  deep_min: number;
-  rem_min: number;
+  core_min: number | null;
+  deep_min: number | null;
+  rem_min: number | null;
   unspecified_min: number;
   awake_min: number;
   awakenings: number;
@@ -101,16 +105,30 @@ function formatterFor(zone: string): Intl.DateTimeFormat {
   return fmt;
 }
 
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** Formats a UTC offset in minutes as '±HH:MM' (e.g. +05:30, -04:00, +00:00). */
+function formatUtcOffset(minutes: number): string {
+  const sign = minutes >= 0 ? "+" : "-";
+  const abs = Math.abs(minutes);
+  return `${sign}${two(Math.floor(abs / 60))}:${two(abs % 60)}`;
+}
+
 export interface LocalParts {
   date: string;
   time: string;
+  /** Offset-bearing ISO 8601 local timestamp, e.g. '2026-10-08T14:15:00+05:30'. */
   local: string;
+  year: number;
+  month: number;
+  day: number;
   hour: number;
   minute: number;
+  second: number;
   utcOffset: number;
 }
 
-/** Formats a UTC epoch ms timestamp in an IANA time zone with exact UTC offset. */
+/** Formats a UTC epoch ms timestamp in an IANA time zone with its actual offset. */
 export function formatInZone(ms: number, zone: string): LocalParts {
   const parts = formatterFor(zone).formatToParts(new Date(ms));
   let year = 0;
@@ -127,7 +145,6 @@ export function formatInZone(ms: number, zone: string): LocalParts {
     else if (part.type === "minute") minute = Number(part.value);
     else if (part.type === "second") second = Number(part.value);
   }
-  const two = (n: number) => String(n).padStart(2, "0");
   const date = `${String(year).padStart(4, "0")}-${two(month)}-${two(day)}`;
   const time = `${two(hour)}:${two(minute)}`;
   const localAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
@@ -136,11 +153,60 @@ export function formatInZone(ms: number, zone: string): LocalParts {
   return {
     date,
     time,
-    local: `${date}T${time}`,
+    local: `${date}T${time}:${two(second)}${formatUtcOffset(utcOffset)}`,
+    year,
+    month,
+    day,
     hour,
     minute,
+    second,
     utcOffset,
   };
+}
+
+/**
+ * Resolves a wall-clock local time ('YYYY-MM-DDTHH:MM' or 'YYYY-MM-DDTHH:MM:SS')
+ * in `zone`, detecting nonexistent spring-forward times and repeated fall-back
+ * times so callers can refuse ambiguous offset-free timestamps cleanly.
+ */
+export function resolveStrictLocalToUtcMs(
+  local: string,
+  zone: string,
+): { ok: true; ms: number } | { ok: false; kind: "nonexistent" | "ambiguous" } {
+  const [datePart = "", timePart = "00:00:00"] = local.split("T");
+  const [y = 0, m = 1, d = 1] = datePart.split("-").map(Number);
+  const [h = 0, min = 0, sec = 0] = timePart.split(":").map(Number);
+  const wallUtc = Date.UTC(y, m - 1, d, h, min, sec, 0);
+
+  // Probe offsets around the approximate UTC instant (±3 hours covers all DST jumps).
+  const approxOff = formatInZone(wallUtc, zone).utcOffset;
+  const approxMs = wallUtc - approxOff * 60_000;
+  const offsets = new Set<number>([
+    approxOff,
+    formatInZone(approxMs - 3 * 3_600_000, zone).utcOffset,
+    formatInZone(approxMs, zone).utcOffset,
+    formatInZone(approxMs + 3 * 3_600_000, zone).utcOffset,
+  ]);
+
+  const valid: number[] = [];
+  for (const off of offsets) {
+    const candMs = wallUtc - off * 60_000;
+    const round = formatInZone(candMs, zone);
+    if (
+      round.year === y &&
+      round.month === m &&
+      round.day === d &&
+      round.hour === h &&
+      round.minute === min &&
+      round.second === sec
+    ) {
+      valid.push(candMs);
+    }
+  }
+  valid.sort((a, b) => a - b);
+  if (valid.length === 0) return { ok: false, kind: "nonexistent" };
+  if (valid.length > 1) return { ok: false, kind: "ambiguous" };
+  return { ok: true, ms: valid[0] ?? approxMs };
 }
 
 /** Converts a local 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' in `zone` to UTC epoch ms. */
@@ -194,20 +260,26 @@ interface RawSegment {
   startMs: number;
   endMs: number;
   stage: Exclude<SleepStage, "in_bed">;
+  /** True when two specific asleep stages overlapped: counts in asleep_min. */
+  asleepConflict: boolean;
 }
 
 function resolveStageAt(
   active: ReadonlySet<string>,
-): RawSegment["stage"] | null {
+): { stage: RawSegment["stage"]; asleepConflict: boolean } | null {
   const specific: ("core" | "deep" | "rem")[] = [];
   if (active.has("core")) specific.push("core");
   if (active.has("deep")) specific.push("deep");
   if (active.has("rem")) specific.push("rem");
-  if (specific.length > 1) return "unknown";
-  if (specific[0] !== undefined) return specific[0];
-  if (active.has("asleep_unspecified")) return "asleep_unspecified";
-  if (active.has("awake")) return "awake";
-  if (active.has("unknown")) return "unknown";
+  if (specific.length > 1) return { stage: "unknown", asleepConflict: true };
+  if (specific[0] !== undefined) {
+    return { stage: specific[0], asleepConflict: false };
+  }
+  if (active.has("asleep_unspecified")) {
+    return { stage: "asleep_unspecified", asleepConflict: false };
+  }
+  if (active.has("awake")) return { stage: "awake", asleepConflict: false };
+  if (active.has("unknown")) return { stage: "unknown", asleepConflict: false };
   return null;
 }
 
@@ -232,13 +304,23 @@ function mergeProducerStages(
     for (const iv of intervals) {
       if (iv.start <= t0 && iv.end >= t1) active.add(iv.label);
     }
-    const stage = resolveStageAt(active);
-    if (stage === null) continue;
+    const resolved = resolveStageAt(active);
+    if (resolved === null) continue;
     const prev = out.at(-1);
-    if (prev && prev.stage === stage && prev.endMs === t0) {
+    if (
+      prev &&
+      prev.stage === resolved.stage &&
+      prev.asleepConflict === resolved.asleepConflict &&
+      prev.endMs === t0
+    ) {
       prev.endMs = t1;
     } else {
-      out.push({ startMs: t0, endMs: t1, stage });
+      out.push({
+        startMs: t0,
+        endMs: t1,
+        stage: resolved.stage,
+        asleepConflict: resolved.asleepConflict,
+      });
     }
   }
   return out;
@@ -357,6 +439,7 @@ function computeEpisodes(
     let deepMs = 0;
     let remMs = 0;
     let unspecMs = 0;
+    let conflictAsleepMs = 0;
     let awakeMs = 0;
     let awakenings = 0;
     let unknownMs = 0;
@@ -381,10 +464,13 @@ function computeEpisodes(
           break;
         case "unknown":
           unknownMs += dur;
+          if (seg.asleepConflict) conflictAsleepMs += dur;
           break;
       }
     }
-    const asleepMs = coreMs + deepMs + remMs + unspecMs;
+    // Overlapping specific asleep stages still represent observed sleep time;
+    // raw input 'unknown' intervals without asleep evidence do not.
+    const asleepMs = coreMs + deepMs + remMs + unspecMs + conflictAsleepMs;
 
     // Separate in_bed layer: prefer winning producer, else fallback producer.
     const overlappingInBed = inBedRows.filter(
@@ -448,9 +534,9 @@ function computeEpisodes(
           in_bed_min: roundMin(inBedUnion.totalMs),
         }),
         asleep_min: roundMin(asleepMs),
-        core_min: roundMin(coreMs),
-        deep_min: roundMin(deepMs),
-        rem_min: roundMin(remMs),
+        core_min: winner.hasStages ? roundMin(coreMs) : null,
+        deep_min: winner.hasStages ? roundMin(deepMs) : null,
+        rem_min: winner.hasStages ? roundMin(remMs) : null,
         unspecified_min: roundMin(unspecMs),
         awake_min: roundMin(awakeMs),
         awakenings,
@@ -519,22 +605,42 @@ export function sleepHypnogram(
         e.summary.sleep_start_ms < options.toMs &&
         e.summary.sleep_end_ms > options.fromMs,
     )
-    .map((e) => ({
-      ...e.summary,
-      stages: e.segments.map((seg) => {
-        const startLocal = formatInZone(seg.startMs, options.reportingZone);
-        const endLocal = formatInZone(seg.endMs, options.reportingZone);
-        return {
-          start: startLocal.local,
-          end: endLocal.local,
-          start_ms: seg.startMs,
-          end_ms: seg.endMs,
-          utc_offset: startLocal.utcOffset,
-          stage: seg.stage,
-          duration_min: roundMin(seg.endMs - seg.startMs),
-        };
-      }),
-    }));
+    .map((e) => {
+      // Coalesce adjacent 'unknown' segments for cleaner hypnogram output.
+      const merged: {
+        startMs: number;
+        endMs: number;
+        stage: RawSegment["stage"];
+      }[] = [];
+      for (const seg of e.segments) {
+        const prev = merged.at(-1);
+        if (prev && prev.stage === seg.stage && prev.endMs === seg.startMs) {
+          prev.endMs = seg.endMs;
+        } else {
+          merged.push({
+            startMs: seg.startMs,
+            endMs: seg.endMs,
+            stage: seg.stage,
+          });
+        }
+      }
+      return {
+        ...e.summary,
+        stages: merged.map((seg) => {
+          const startLocal = formatInZone(seg.startMs, options.reportingZone);
+          const endLocal = formatInZone(seg.endMs, options.reportingZone);
+          return {
+            start: startLocal.local,
+            end: endLocal.local,
+            start_ms: seg.startMs,
+            end_ms: seg.endMs,
+            utc_offset: startLocal.utcOffset,
+            stage: seg.stage,
+            duration_min: roundMin(seg.endMs - seg.startMs),
+          };
+        }),
+      };
+    });
 }
 
 /**
@@ -556,5 +662,5 @@ export function averageClockTimeFrom1800(
   const clockMin = (1080 + avgOffset) % 1440;
   const h = Math.floor(clockMin / 60);
   const m = clockMin % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `${two(h)}:${two(m)}`;
 }

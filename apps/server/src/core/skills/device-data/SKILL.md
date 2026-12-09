@@ -10,7 +10,7 @@ Device data comes from connected devices such as Apple Health and stays outside 
 Choosing a tool:
 
 - Use `get_device_trends` for multi-day, multi-week, or multi-month patterns across daily summaries, sleep nights, workouts, or sparse readings. Pick `week` or `month` for multi-year spans.
-- Use `get_device_window` (up to 72 hours) for a specific time, symptom, or single night: it gives 15-minute heart rate, steps, and active energy, full sleep stage hypnograms, and every reading, alert, and workout in that window, all in the person's reporting time zone so times line up with `read_doses`.
+- Use `get_device_window` (up to 72 hours) for a specific time, symptom, or single night: it gives 15-minute heart rate, steps, and active energy, full sleep stage hypnograms, and every reading, alert, and workout in that window, with timestamps in the person's `reporting_zone` and their actual UTC offset (align zones if comparing with `read_doses`, which uses the Mac's local time).
 - Use `get_device_readings` to scan individual workouts, sleep nights, or clinical readings (blood pressure pairs, weight, body fat, blood glucose, AFib burden, rhythm or heart rate alerts, ECGs).
 
 Reading the numbers honestly:

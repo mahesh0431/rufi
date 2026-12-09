@@ -98,6 +98,65 @@ function isRealLocalDate(date: string): boolean {
   return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === date;
 }
 
+const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * UTC epoch ms for 00:00 local time on `date` (`YYYY-MM-DD`) in `timeZone`.
+ * Two-pass offset lookup handles DST transitions cleanly.
+ */
+function localMidnightUtcMs(date: string, timeZone: string): number {
+  const utcGuess = Date.parse(`${date}T00:00:00Z`);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const offsetAt = (ms: number): number => {
+    const parts = Object.fromEntries(
+      fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
+    );
+    const asUtc = Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour),
+      Number(parts.minute),
+      Number(parts.second),
+    );
+    return asUtc - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  return utcGuess - offsetAt(first);
+}
+
+/**
+ * Parses a metric's `allowedFrom` boundary (`YYYY-MM-DD` or ISO 8601 UTC
+ * timestamp) so summary replacement never deletes rows older than the phone's
+ * current permission boundary.
+ */
+function parseAllowedBoundary(
+  allowedFrom: string | null,
+  timeZone: string,
+): {
+  localDate?: string;
+  startMs?: number;
+} {
+  if (allowedFrom === null) return {};
+  if (LOCAL_DATE_RE.test(allowedFrom) && isRealLocalDate(allowedFrom)) {
+    return {
+      localDate: allowedFrom,
+      startMs: localMidnightUtcMs(allowedFrom, timeZone),
+    };
+  }
+  const ms = Date.parse(allowedFrom);
+  return Number.isNaN(ms) ? {} : { startMs: ms };
+}
+
 /**
  * Validates the entire sync request (schema + semantic invariants) before
  * touching SQLite. Any problem refuses the whole request with zero writes.
@@ -245,38 +304,75 @@ export function devices(store: Store, now: () => string) {
     return isKeep(row?.value) ? row.value : "forever";
   };
 
+  async function readSyncMeta(trx: Trx, source: SourceRow, metric: string) {
+    return trx
+      .selectFrom("device_sync")
+      .selectAll()
+      .where("person_id", "=", source.person_id)
+      .where("source_id", "=", source.id)
+      .where("metric", "=", metric)
+      .executeTakeFirst();
+  }
+
   async function upsertSyncMeta(
     trx: Trx,
     source: SourceRow,
     at: string,
     req: DeviceSyncRequest,
     meta: SyncMetaUpdate,
-  ): Promise<void> {
-    const existing = await trx
-      .selectFrom("device_sync")
-      .selectAll()
-      .where("person_id", "=", source.person_id)
-      .where("source_id", "=", source.id)
-      .where("metric", "=", meta.metric)
-      .executeTakeFirst();
-
+    existing: Awaited<ReturnType<typeof readSyncMeta>>,
+  ): Promise<boolean> {
     const allowedFrom =
       meta.allowedFrom !== undefined
         ? meta.allowedFrom
         : (existing?.allowed_from ?? null);
-    const historyFrom =
-      meta.historyFrom !== undefined
-        ? meta.reset === true
+    // Once a metric enters `empty_guarded`, subsequent empty reads over other
+    // ranges keep the warning until real data is observed again.
+    const nextStatus: "ok" | "empty_guarded" =
+      meta.status === "empty_guarded"
+        ? "empty_guarded"
+        : existing?.last_status === "empty_guarded" &&
+            meta.counts.upserted === 0
+          ? "empty_guarded"
+          : "ok";
+
+    // A reset only takes effect when generation advances and at least one
+    // surviving row was written (never on an empty-guarded or no-op slice).
+    const didReset =
+      meta.reset === true &&
+      nextStatus !== "empty_guarded" &&
+      meta.counts.upserted > 0 &&
+      req.generation !== undefined &&
+      (existing === undefined || req.generation > existing.generation);
+
+    // Empty-guarded or no-op reset slices never mutate coverage or generation.
+    const ignoreCoverage =
+      meta.status === "empty_guarded" ||
+      (meta.reset === true && !didReset && meta.counts.upserted === 0);
+
+    const historyFrom = ignoreCoverage
+      ? (existing?.history_from ?? null)
+      : meta.historyFrom !== undefined
+        ? didReset || existing === undefined
           ? meta.historyFrom
-          : minDate(existing?.history_from ?? null, meta.historyFrom)
+          : minDate(existing.history_from, meta.historyFrom)
         : (existing?.history_from ?? null);
-    const backfillDone =
-      meta.backfillDone !== undefined
-        ? meta.backfillDone
+
+    // Backfill progress is monotonic (1 -> 0 only on a confirmed reset).
+    const backfillDone = ignoreCoverage
+      ? (existing?.backfill_done ?? 0)
+      : didReset
+        ? meta.backfillDone === true
           ? 1
           : 0
-        : (existing?.backfill_done ?? 0);
-    const generation = Math.max(existing?.generation ?? 1, req.generation ?? 1);
+        : existing?.backfill_done === 1 || meta.backfillDone === true
+          ? 1
+          : 0;
+
+    const generation = ignoreCoverage
+      ? (existing?.generation ?? 1)
+      : Math.max(existing?.generation ?? 1, req.generation ?? 1);
+
     const policyVersion = req.policyVersion;
     const lastCounts = JSON.stringify(meta.counts);
 
@@ -292,7 +388,7 @@ export function devices(store: Store, now: () => string) {
         backfill_done: backfillDone,
         generation,
         policy_version: policyVersion,
-        last_status: meta.status,
+        last_status: nextStatus,
         last_counts: lastCounts,
       })
       .onConflict((oc) =>
@@ -303,11 +399,13 @@ export function devices(store: Store, now: () => string) {
           backfill_done: backfillDone,
           generation,
           policy_version: policyVersion,
-          last_status: meta.status,
+          last_status: nextStatus,
           last_counts: lastCounts,
         }),
       )
       .execute();
+
+    return didReset;
   }
 
   async function applySummarySlice(
@@ -315,6 +413,8 @@ export function devices(store: Store, now: () => string) {
     source: SourceRow,
     slice: SummarySlice,
     cutoffMs: number | undefined,
+    effectiveAllowedFrom: string | null,
+    boundaryZone: string,
   ): Promise<{
     upserted: number;
     replaced: number;
@@ -337,32 +437,49 @@ export function devices(store: Store, now: () => string) {
       return { upserted: 0, replaced: 0, guarded: existing !== undefined };
     }
 
-    let replaced: number;
-    if (slice.reset === true) {
-      const del = await trx
+    const surviving =
+      cutoffMs === undefined
+        ? slice.rows
+        : slice.rows.filter((row) => row.startMs >= cutoffMs);
+    if (surviving.length === 0) {
+      // Every incoming row was older than `Keep values`; never delete newer rows.
+      return { upserted: 0, replaced: 0, guarded: false };
+    }
+
+    // Replacement is ALWAYS scoped to this slice's readable window (never an
+    // unbounded wipe, even on `reset: true`), and never deletes stored rows
+    // older than the effective `allowedFrom` permission boundary or `cutoffMs`.
+    const boundary = parseAllowedBoundary(effectiveAllowedFrom, boundaryZone);
+    let deleteStartMs = slice.rangeStartMs;
+    if (cutoffMs !== undefined) {
+      deleteStartMs = Math.max(deleteStartMs, cutoffMs);
+    }
+    if (
+      boundary.startMs !== undefined &&
+      !(slice.grain === "day" && boundary.localDate !== undefined)
+    ) {
+      deleteStartMs = Math.max(deleteStartMs, boundary.startMs);
+    }
+
+    let replaced = 0;
+    if (deleteStartMs < slice.rangeEndMs) {
+      let delQuery = trx
         .deleteFrom("device_summaries")
         .where("person_id", "=", source.person_id)
         .where("source_id", "=", source.id)
         .where("metric", "=", slice.metric)
         .where("grain", "=", slice.grain)
-        .executeTakeFirst();
-      replaced = Number(del.numDeletedRows);
-    } else {
-      const del = await trx
-        .deleteFrom("device_summaries")
-        .where("person_id", "=", source.person_id)
-        .where("source_id", "=", source.id)
-        .where("metric", "=", slice.metric)
-        .where("grain", "=", slice.grain)
-        .where("start_ms", ">=", slice.rangeStartMs)
-        .where("start_ms", "<", slice.rangeEndMs)
-        .executeTakeFirst();
+        .where("start_ms", ">=", deleteStartMs)
+        .where("start_ms", "<", slice.rangeEndMs);
+      if (slice.grain === "day" && boundary.localDate !== undefined) {
+        delQuery = delQuery.where("local_date", ">=", boundary.localDate);
+      }
+      const del = await delQuery.executeTakeFirst();
       replaced = Number(del.numDeletedRows);
     }
 
     let upserted = 0;
-    for (const row of slice.rows) {
-      if (cutoffMs !== undefined && row.startMs < cutoffMs) continue;
+    for (const row of surviving) {
       await trx
         .insertInto("device_summaries")
         .values({
@@ -406,18 +523,9 @@ export function devices(store: Store, now: () => string) {
     slice: ReadingSlice,
     cutoffMs: number | undefined,
   ): Promise<{ upserted: number; deleted: number }> {
+    // Backfill/reset pages upsert readable rows and apply explicit tombstones
+    // without wiping older history; full wipe is explicit Mac Clear only.
     let deleted = 0;
-    // Only reset existing rows when replacement data is actually present.
-    if (slice.reset === true && slice.upsert.length > 0) {
-      const res = await trx
-        .deleteFrom("device_readings")
-        .where("person_id", "=", source.person_id)
-        .where("source_id", "=", source.id)
-        .where("metric", "=", slice.metric)
-        .executeTakeFirst();
-      deleted += Number(res.numDeletedRows);
-    }
-
     let upserted = 0;
     for (const row of slice.upsert) {
       if (cutoffMs !== undefined && row.startMs < cutoffMs) continue;
@@ -485,16 +593,9 @@ export function devices(store: Store, now: () => string) {
     slice: WorkoutSlice,
     cutoffMs: number | undefined,
   ): Promise<{ upserted: number; deleted: number }> {
+    // Backfill/reset pages upsert readable workouts and apply explicit
+    // tombstones without wiping older history; full wipe is Mac Clear only.
     let deleted = 0;
-    if (slice.reset === true && slice.upsert.length > 0) {
-      const res = await trx
-        .deleteFrom("device_workouts")
-        .where("person_id", "=", source.person_id)
-        .where("source_id", "=", source.id)
-        .executeTakeFirst();
-      deleted += Number(res.numDeletedRows);
-    }
-
     let upserted = 0;
     for (const row of slice.upsert) {
       if (cutoffMs !== undefined && row.startMs < cutoffMs) continue;
@@ -577,44 +678,79 @@ export function devices(store: Store, now: () => string) {
     const cutoffMs = cutoffMsOf(await keepOf(trx), at);
     const counts = { summaries: 0, readings: 0, workouts: 0, deleted: 0 };
     const guarded = new Set<string>();
+    let anyResetSucceeded = false;
 
-    // Persist reporting_zone on first sync (and only change it later on an
-    // explicit generation reset), so short travel doesn't shift daily history.
-    const hasReset =
-      (req.summaries?.some((s) => s.reset === true) ?? false) ||
-      (req.readings?.some((r) => r.reset === true) ?? false) ||
-      req.workouts?.reset === true;
-    const nextZone =
-      req.reportingZone !== undefined &&
-      (source.reporting_zone === null ||
-        (hasReset && req.generation !== undefined))
-        ? req.reportingZone
-        : source.reporting_zone;
+    // Snapshot existing per-metric sync rows before mutating so multiple
+    // slices for the same metric (e.g. `day` + `15m`) see consistent state.
+    const existingByMetric = new Map<
+      string,
+      Awaited<ReturnType<typeof readSyncMeta>>
+    >();
+    const loadExisting = async (metric: string) => {
+      if (!existingByMetric.has(metric)) {
+        existingByMetric.set(metric, await readSyncMeta(trx, source, metric));
+      }
+      return existingByMetric.get(metric);
+    };
+
+    // Resolve per-metric `allowedFrom` across sibling slices in this request
+    // first so a `15m` slice sees a boundary carried on its sibling `day` slice.
+    const requestAllowedFrom = new Map<string, string | null>();
+    for (const slice of req.summaries ?? []) {
+      if (slice.allowedFrom !== undefined) {
+        requestAllowedFrom.set(slice.metric, slice.allowedFrom);
+      }
+    }
+    const boundaryZone = source.reporting_zone ?? req.reportingZone ?? "UTC";
 
     // Accumulate per-metric sync metadata across slices in this request (e.g.
     // a request sending both `day` and `15m` for `heart_rate`).
     const summaryMeta = new Map<string, SyncMetaUpdate>();
     for (const slice of req.summaries ?? []) {
-      const result = await applySummarySlice(trx, source, slice, cutoffMs);
+      const existing = await loadExisting(slice.metric);
+      const effectiveAllowedFrom = requestAllowedFrom.has(slice.metric)
+        ? (requestAllowedFrom.get(slice.metric) ?? null)
+        : (existing?.allowed_from ?? null);
+      const result = await applySummarySlice(
+        trx,
+        source,
+        slice,
+        cutoffMs,
+        effectiveAllowedFrom,
+        boundaryZone,
+      );
       counts.summaries += result.upserted;
       if (result.guarded) guarded.add(slice.metric);
 
       const prev = summaryMeta.get(slice.metric);
+      // A no-op reset (empty-guarded or fully retention-pruned) must not
+      // borrow a sibling slice's writes to trigger reset metadata changes.
+      const sliceResetEffective =
+        slice.reset === true && result.upserted > 0 && !result.guarded;
+      const sliceCoverageActive =
+        !result.guarded && !(slice.reset === true && !sliceResetEffective);
+      const mergedBackfillDone = !sliceCoverageActive
+        ? prev?.backfillDone
+        : sliceResetEffective
+          ? slice.backfillDone
+          : prev?.backfillDone === true || slice.backfillDone === true
+            ? true
+            : (slice.backfillDone ?? prev?.backfillDone);
       summaryMeta.set(slice.metric, {
         metric: slice.metric,
         allowedFrom:
           slice.allowedFrom !== undefined
             ? slice.allowedFrom
             : prev?.allowedFrom,
-        historyFrom:
-          slice.historyFrom !== undefined
-            ? minDate(prev?.historyFrom ?? null, slice.historyFrom)
+        historyFrom: !sliceCoverageActive
+          ? prev?.historyFrom
+          : slice.historyFrom !== undefined
+            ? sliceResetEffective
+              ? slice.historyFrom
+              : minDate(prev?.historyFrom ?? null, slice.historyFrom)
             : prev?.historyFrom,
-        backfillDone:
-          slice.backfillDone !== undefined
-            ? slice.backfillDone
-            : prev?.backfillDone,
-        reset: slice.reset === true || prev?.reset === true,
+        backfillDone: mergedBackfillDone,
+        reset: sliceResetEffective || prev?.reset === true,
         status:
           result.guarded || prev?.status === "empty_guarded"
             ? "empty_guarded"
@@ -627,29 +763,45 @@ export function devices(store: Store, now: () => string) {
       });
     }
     for (const meta of summaryMeta.values()) {
-      await upsertSyncMeta(trx, source, at, req, meta);
+      const existing = await loadExisting(meta.metric);
+      if (await upsertSyncMeta(trx, source, at, req, meta, existing)) {
+        anyResetSucceeded = true;
+      }
     }
 
     for (const slice of req.readings ?? []) {
+      const existing = await loadExisting(slice.metric);
       const result = await applyReadingSlice(trx, source, slice, cutoffMs);
       counts.readings += result.upserted;
       counts.deleted += result.deleted;
-      await upsertSyncMeta(trx, source, at, req, {
-        metric: slice.metric,
-        allowedFrom: slice.allowedFrom,
-        historyFrom: slice.historyFrom,
-        backfillDone: slice.backfillDone,
-        reset: slice.reset,
-        status: "ok",
-        counts: {
-          upserted: result.upserted,
-          replaced: 0,
-          deleted: result.deleted,
-        },
-      });
+      if (
+        await upsertSyncMeta(
+          trx,
+          source,
+          at,
+          req,
+          {
+            metric: slice.metric,
+            allowedFrom: slice.allowedFrom,
+            historyFrom: slice.historyFrom,
+            backfillDone: slice.backfillDone,
+            reset: slice.reset,
+            status: "ok",
+            counts: {
+              upserted: result.upserted,
+              replaced: 0,
+              deleted: result.deleted,
+            },
+          },
+          existing,
+        )
+      ) {
+        anyResetSucceeded = true;
+      }
     }
 
     if (req.workouts !== undefined) {
+      const existing = await loadExisting("workout");
       const result = await applyWorkoutSlice(
         trx,
         source,
@@ -658,20 +810,40 @@ export function devices(store: Store, now: () => string) {
       );
       counts.workouts += result.upserted;
       counts.deleted += result.deleted;
-      await upsertSyncMeta(trx, source, at, req, {
-        metric: "workout",
-        allowedFrom: req.workouts.allowedFrom,
-        historyFrom: req.workouts.historyFrom,
-        backfillDone: req.workouts.backfillDone,
-        reset: req.workouts.reset,
-        status: "ok",
-        counts: {
-          upserted: result.upserted,
-          replaced: 0,
-          deleted: result.deleted,
-        },
-      });
+      if (
+        await upsertSyncMeta(
+          trx,
+          source,
+          at,
+          req,
+          {
+            metric: "workout",
+            allowedFrom: req.workouts.allowedFrom,
+            historyFrom: req.workouts.historyFrom,
+            backfillDone: req.workouts.backfillDone,
+            reset: req.workouts.reset,
+            status: "ok",
+            counts: {
+              upserted: result.upserted,
+              replaced: 0,
+              deleted: result.deleted,
+            },
+          },
+          existing,
+        )
+      ) {
+        anyResetSucceeded = true;
+      }
     }
+
+    // Persist reporting_zone on first sync (and only change it later when a
+    // generation-bumped reset actually wrote data), so short travel or an
+    // empty-guarded reset never shifts daily history.
+    const nextZone =
+      req.reportingZone !== undefined &&
+      (source.reporting_zone === null || anyResetSucceeded)
+        ? req.reportingZone
+        : source.reporting_zone;
 
     await trx
       .updateTable("device_sources")
@@ -887,21 +1059,23 @@ export function devices(store: Store, now: () => string) {
       let values = 0;
       const people = await db.selectFrom("people").select("id").execute();
       for (const { id: personId } of people) {
-        for (;;) {
-          const gone = await db.transaction().execute(async (trx) => {
-            const cutoffMs = cutoffMsOf(await keepOf(trx), now());
-            if (cutoffMs === undefined) return 0;
-            const res = await sql`
-              DELETE FROM device_summaries WHERE (person_id, source_id, metric, grain, start_ms) IN (
-                SELECT person_id, source_id, metric, grain, start_ms FROM device_summaries
-                WHERE person_id = ${personId} AND start_ms < ${cutoffMs}
-                LIMIT ${CHUNK}
-              )`.execute(trx);
-            return Number(res.numAffectedRows ?? 0);
-          });
-          values += gone;
-          await nextTurn();
-          if (gone < CHUNK) break;
+        for (const grain of ["15m", "day"] as const) {
+          for (;;) {
+            const gone = await db.transaction().execute(async (trx) => {
+              const cutoffMs = cutoffMsOf(await keepOf(trx), now());
+              if (cutoffMs === undefined) return 0;
+              const res = await sql`
+                DELETE FROM device_summaries WHERE (person_id, source_id, metric, grain, start_ms) IN (
+                  SELECT person_id, source_id, metric, grain, start_ms FROM device_summaries
+                  WHERE person_id = ${personId} AND grain = ${grain} AND start_ms < ${cutoffMs}
+                  LIMIT ${CHUNK}
+                )`.execute(trx);
+              return Number(res.numAffectedRows ?? 0);
+            });
+            values += gone;
+            await nextTurn();
+            if (gone < CHUNK) break;
+          }
         }
         for (;;) {
           const gone = await db.transaction().execute(async (trx) => {
