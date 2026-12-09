@@ -100,13 +100,13 @@ private struct DocumentLine: View {
                 Text([document.kind.flatMap { Words.kinds[$0] }, document.date.map(Words.printed),
                       "Added \(Words.printedDay(document.addedAt))"].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
-                Text(Words.status(of: document)).font(.subheadline.weight(.medium))
+                Text(document.statusLabel).font(.subheadline.weight(.medium))
             }
             }
             .padding(.vertical, 2)
         }
         .contextMenu {
-            if Words.canRetry(document) {
+            if document.canRetry {
                 Button("Retry", systemImage: "arrow.clockwise") { Task { await retry(shell, document) } }
             }
             if document.reading != nil { Button("View reading", systemImage: "text.viewfinder", action: viewReading) }
@@ -200,7 +200,6 @@ private struct DocumentPage: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 Text(Words.about(document, pages: items.pages.count)).font(.subheadline).foregroundStyle(.secondary)
-                if document.status == "failed" { Text("Failed · \(document.reading?.error ?? "it stopped")") }
                 if document.notSorted { Text("Not sorted yet") }
                 Text(Words.settled(items) ?? "What the reader read, not saved. These become part of your health record only when you save them in the chat.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -220,7 +219,7 @@ private struct DocumentPage: View {
                 Task { await shell.show(document.id, document.files.map { (id: $0.id, name: $0.name) }) }
             }
             if document.reading != nil { Button("View reading", systemImage: "text.viewfinder") { viewing = true } }
-            if Words.canRetry(document) {
+            if document.canRetry {
                 Button("Retry", systemImage: "arrow.clockwise") { Task { await retry(shell, document) } }
             }
         }

@@ -45,7 +45,21 @@ struct RecordTests {
         _ = try read("today", as: Today.self)
         _ = try read("doses", as: Doses.self)
 
-        _ = try read("documents", as: DocumentList.self)
+        let docs = try read("documents", as: DocumentList.self)
+        #expect(!docs.documents.isEmpty)
+        // Older Macs omit statusLabel and canRetry; iPhone must still decode the list.
+        let docsFile = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/documents.json")
+        let rawDocs = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: docsFile)) as? [String: Any])
+        let legacyRows = try #require(rawDocs["documents"] as? [[String: Any]]).map { row in
+            var copy = row
+            copy.removeValue(forKey: "statusLabel")
+            copy.removeValue(forKey: "canRetry")
+            return copy
+        }
+        let legacyData = try JSONSerialization.data(withJSONObject: ["documents": legacyRows])
+        let legacyDocs = try JSONDecoder().decode(DocumentList.self, from: legacyData)
+        #expect(legacyDocs.documents.count == docs.documents.count)
+        #expect(legacyDocs.documents.allSatisfy { !$0.statusLabel.isEmpty })
         _ = try read("document-items", as: DocumentItems.self)
         _ = try read("document-reading", as: ReadingView.self)
         _ = try read("document-reading-older", as: ReadingView.self)

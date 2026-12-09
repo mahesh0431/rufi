@@ -57,6 +57,54 @@ interface Looked extends NewFile {
 
 const isPhoto = (file: Looked) => file.mediaType !== "application/pdf";
 
+const results = (count: number) =>
+  count === 1 ? "1 result" : `${String(count)} results`;
+
+/**
+ * A document's UI status label and retry eligibility, from its reading's
+ * state and its items' counts: while any item waits (an earlier value too)
+ * it is Not saved; once none waits, Saved when any was saved, else Set
+ * aside, else nothing was found.
+ */
+export function documentStatus(
+  document: Pick<
+    DocumentSummary,
+    "status" | "reader" | "notSorted" | "reading"
+  >,
+): { statusLabel: string; canRetry: boolean } {
+  const { reading } = document;
+  const canRetry =
+    document.status !== "reading" &&
+    (document.status === "not_read" || reading?.canRetry === true);
+
+  let statusLabel: string;
+  // Its reader at work: it saves its pages at once, so no count yet.
+  if (document.status === "reading" && document.reader !== null) {
+    statusLabel = "Reading";
+  } else if (document.status === "not_read" || reading === null) {
+    statusLabel = "Not read yet";
+  } else if (document.status === "reading") {
+    statusLabel = `Reading · read ${String(reading.saved)} of ${String(reading.of)}`;
+  } else if (document.notSorted) {
+    statusLabel = "Not sorted yet";
+  } else if (reading.hasPending) {
+    statusLabel =
+      reading.results > 0
+        ? `Not saved · ${results(reading.results)}`
+        : "Not saved";
+  } else if (reading.canRetry) {
+    statusLabel = "To check";
+  } else if (reading.itemsSaved > 0) {
+    statusLabel = `Saved · ${results(reading.itemsSaved)}`;
+  } else if (reading.itemsSetAside > 0) {
+    statusLabel = `Set aside · ${results(reading.itemsSetAside)}`;
+  } else {
+    statusLabel = "Nothing to save";
+  }
+
+  return { statusLabel, canRetry };
+}
+
 export function documents(
   store: Store,
   home: string,
@@ -241,6 +289,28 @@ export function documents(
         let document = list.at(-1);
         if (document?.id !== row.id) {
           const reading = statuses?.get(row.id);
+          const status = reading?.status ?? "not_read";
+          const reader = reading?.agent ?? null;
+          const notSorted = waiting.has(row.id);
+          const summaryReading = reading
+            ? {
+                saved: reading.saved,
+                of: reading.of,
+                results: reading.results,
+                hasPending: reading.hasPending,
+                toCheck: reading.toCheck,
+                itemsSaved: reading.itemsSaved,
+                itemsSetAside: reading.itemsSetAside,
+                canRetry: reading.canRetry,
+                error: reading.error,
+              }
+            : null;
+          const { statusLabel, canRetry } = documentStatus({
+            status,
+            reader,
+            notSorted,
+            reading: summaryReading,
+          });
           document = {
             id: row.id,
             addedAt: row.added_at,
@@ -253,22 +323,12 @@ export function documents(
                 ? { pages: place.positions, of: place.of }
                 : null;
             })(),
-            notSorted: waiting.has(row.id),
-            reader: reading?.agent ?? null,
-            status: reading?.status ?? "not_read",
-            reading: reading
-              ? {
-                  saved: reading.saved,
-                  of: reading.of,
-                  results: reading.results,
-                  hasPending: reading.hasPending,
-                  toCheck: reading.toCheck,
-                  itemsSaved: reading.itemsSaved,
-                  itemsSetAside: reading.itemsSetAside,
-                  canRetry: reading.canRetry,
-                  error: reading.error,
-                }
-              : null,
+            notSorted,
+            reader,
+            status,
+            statusLabel,
+            canRetry,
+            reading: summaryReading,
             files: [],
           };
           list.push(document);

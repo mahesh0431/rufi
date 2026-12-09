@@ -221,11 +221,9 @@ function Checking({
             </p>
           )}
         </div>
-        {document.status !== "reading" &&
-          (document.status === "not_read" ||
-            document.reading?.canRetry === true) && (
-            <RetryButton personId={person.id} documentId={document.id} />
-          )}
+        {document.canRetry && (
+          <RetryButton personId={person.id} documentId={document.id} />
+        )}
         <Button
           icon={FileText}
           onClick={() => {
