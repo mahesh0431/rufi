@@ -31,7 +31,7 @@ function SourceLine({
 }: {
   source: DeviceSource;
   clearing: boolean;
-  onClear: () => void;
+  onClear: (done: () => void) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const system = SYSTEMS[source.system];
@@ -87,8 +87,9 @@ function SourceLine({
               icon={Trash2}
               busy={clearing && "Clearing…"}
               onClick={() => {
-                onClear();
-                setConfirming(false);
+                onClear(() => {
+                  setConfirming(false);
+                });
               }}
             >
               Clear
@@ -164,8 +165,8 @@ export function DeviceDataSection() {
               key={source.id}
               source={source}
               clearing={clear.isPending && clear.variables === source.id}
-              onClear={() => {
-                clear.mutate(source.id);
+              onClear={(done) => {
+                clear.mutate(source.id, { onSuccess: done });
               }}
             />
           ))}
