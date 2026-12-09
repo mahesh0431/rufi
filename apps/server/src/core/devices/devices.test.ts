@@ -742,5 +742,97 @@ describe("device data v2", () => {
       { local_date: "2026-10-02", sum: 8000 },
       { local_date: "2026-10-04", sum: 7100 },
     ]);
+
+    // 15m buckets in a negative UTC offset (America/Los_Angeles, UTC-7) also
+    // honor a date-only allowedFrom supplied on a sibling daily slice.
+    store.db.exec(
+      "UPDATE device_sources SET reporting_zone = 'America/Los_Angeles' WHERE person_id = 'asha'",
+    );
+    const oct2Evening = Date.parse("2026-10-03T02:00:00.000Z"); // 2026-10-02 19:00 PDT
+    const oct3Morning = Date.parse("2026-10-03T15:00:00.000Z"); // 2026-10-03 08:00 PDT
+    const oct3Noon = Date.parse("2026-10-03T19:00:00.000Z"); // 2026-10-03 12:00 PDT
+    expect(
+      (
+        await data.syncApp(
+          { id: "app-asha", personId: "asha" },
+          {
+            syncId: "sync-la-seed",
+            policyVersion: 1,
+            summaries: [
+              {
+                metric: "heart_rate",
+                grain: "15m",
+                rangeStartMs: oct2Evening,
+                rangeEndMs: oct3Noon + 900_000,
+                rows: [
+                  {
+                    startMs: oct2Evening,
+                    endMs: oct2Evening + 900_000,
+                    avg: 68,
+                  },
+                  {
+                    startMs: oct3Morning,
+                    endMs: oct3Morning + 900_000,
+                    avg: 72,
+                  },
+                  { startMs: oct3Noon, endMs: oct3Noon + 900_000, avg: 75 },
+                ],
+              },
+            ],
+          },
+        )
+      ).status,
+    ).toBe("ok");
+
+    // Sibling day slice carries allowedFrom = '2026-10-03'; 15m slice omits oct3Morning.
+    expect(
+      (
+        await data.syncApp(
+          { id: "app-asha", personId: "asha" },
+          {
+            syncId: "sync-la-straddle",
+            policyVersion: 1,
+            summaries: [
+              {
+                metric: "heart_rate",
+                grain: "15m",
+                rangeStartMs: oct2Evening,
+                rangeEndMs: oct3Noon + 900_000,
+                rows: [
+                  { startMs: oct3Noon, endMs: oct3Noon + 900_000, avg: 76 },
+                ],
+              },
+              {
+                metric: "heart_rate",
+                grain: "day",
+                rangeStartMs: Date.parse("2026-10-03T07:00:00.000Z"),
+                rangeEndMs: Date.parse("2026-10-04T07:00:00.000Z"),
+                allowedFrom: "2026-10-03",
+                rows: [
+                  {
+                    startMs: Date.parse("2026-10-03T07:00:00.000Z"),
+                    endMs: Date.parse("2026-10-04T07:00:00.000Z"),
+                    localDate: "2026-10-03",
+                    utcOffset: -420,
+                    avg: 76,
+                  },
+                ],
+              },
+            ],
+          },
+        )
+      ).status,
+    ).toBe("ok");
+
+    const hrBuckets = store.db
+      .prepare(
+        "SELECT start_ms, avg FROM device_summaries WHERE metric = 'heart_rate' AND grain = '15m' ORDER BY start_ms",
+      )
+      .all() as Array<{ start_ms: number; avg: number }>;
+    // oct2Evening (before 2026-10-03 PDT) survived; oct3Morning (readable) was deleted; oct3Noon updated.
+    expect(hrBuckets).toEqual([
+      { start_ms: oct2Evening, avg: 68 },
+      { start_ms: oct3Noon, avg: 76 },
+    ]);
   });
 });

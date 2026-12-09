@@ -101,11 +101,48 @@ function isRealLocalDate(date: string): boolean {
 const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * UTC epoch ms for 00:00 local time on `date` (`YYYY-MM-DD`) in `timeZone`.
+ * Two-pass offset lookup handles DST transitions cleanly.
+ */
+function localMidnightUtcMs(date: string, timeZone: string): number {
+  const utcGuess = Date.parse(`${date}T00:00:00Z`);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const offsetAt = (ms: number): number => {
+    const parts = Object.fromEntries(
+      fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
+    );
+    const asUtc = Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour),
+      Number(parts.minute),
+      Number(parts.second),
+    );
+    return asUtc - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  return utcGuess - offsetAt(first);
+}
+
+/**
  * Parses a metric's `allowedFrom` boundary (`YYYY-MM-DD` or ISO 8601 UTC
  * timestamp) so summary replacement never deletes rows older than the phone's
  * current permission boundary.
  */
-function parseAllowedBoundary(allowedFrom: string | null): {
+function parseAllowedBoundary(
+  allowedFrom: string | null,
+  timeZone: string,
+): {
   localDate?: string;
   startMs?: number;
 } {
@@ -113,7 +150,7 @@ function parseAllowedBoundary(allowedFrom: string | null): {
   if (LOCAL_DATE_RE.test(allowedFrom) && isRealLocalDate(allowedFrom)) {
     return {
       localDate: allowedFrom,
-      startMs: Date.parse(`${allowedFrom}T00:00:00Z`),
+      startMs: localMidnightUtcMs(allowedFrom, timeZone),
     };
   }
   const ms = Date.parse(allowedFrom);
@@ -289,37 +326,6 @@ export function devices(store: Store, now: () => string) {
       meta.allowedFrom !== undefined
         ? meta.allowedFrom
         : (existing?.allowed_from ?? null);
-    // A reset only takes effect when generation advances and at least one
-    // surviving row was written (never on an empty-guarded or no-op slice).
-    const didReset =
-      meta.reset === true &&
-      meta.status !== "empty_guarded" &&
-      meta.counts.upserted > 0 &&
-      req.generation !== undefined &&
-      (existing === undefined || req.generation > existing.generation);
-
-    const historyFrom =
-      meta.historyFrom !== undefined
-        ? didReset || existing === undefined
-          ? meta.historyFrom
-          : minDate(existing.history_from, meta.historyFrom)
-        : (existing?.history_from ?? null);
-
-    // Backfill progress is monotonic (1 -> 0 only on a confirmed reset).
-    const backfillDone = didReset
-      ? meta.backfillDone === true
-        ? 1
-        : 0
-      : existing?.backfill_done === 1 || meta.backfillDone === true
-        ? 1
-        : 0;
-
-    const generation =
-      meta.status === "empty_guarded" ||
-      (meta.reset === true && !didReset && meta.counts.upserted === 0)
-        ? (existing?.generation ?? 1)
-        : Math.max(existing?.generation ?? 1, req.generation ?? 1);
-
     // Once a metric enters `empty_guarded`, subsequent empty reads over other
     // ranges keep the warning until real data is observed again.
     const nextStatus: "ok" | "empty_guarded" =
@@ -329,6 +335,43 @@ export function devices(store: Store, now: () => string) {
             meta.counts.upserted === 0
           ? "empty_guarded"
           : "ok";
+
+    // A reset only takes effect when generation advances and at least one
+    // surviving row was written (never on an empty-guarded or no-op slice).
+    const didReset =
+      meta.reset === true &&
+      nextStatus !== "empty_guarded" &&
+      meta.counts.upserted > 0 &&
+      req.generation !== undefined &&
+      (existing === undefined || req.generation > existing.generation);
+
+    // Empty-guarded or no-op reset slices never mutate coverage or generation.
+    const ignoreCoverage =
+      meta.status === "empty_guarded" ||
+      (meta.reset === true && !didReset && meta.counts.upserted === 0);
+
+    const historyFrom = ignoreCoverage
+      ? (existing?.history_from ?? null)
+      : meta.historyFrom !== undefined
+        ? didReset || existing === undefined
+          ? meta.historyFrom
+          : minDate(existing.history_from, meta.historyFrom)
+        : (existing?.history_from ?? null);
+
+    // Backfill progress is monotonic (1 -> 0 only on a confirmed reset).
+    const backfillDone = ignoreCoverage
+      ? (existing?.backfill_done ?? 0)
+      : didReset
+        ? meta.backfillDone === true
+          ? 1
+          : 0
+        : existing?.backfill_done === 1 || meta.backfillDone === true
+          ? 1
+          : 0;
+
+    const generation = ignoreCoverage
+      ? (existing?.generation ?? 1)
+      : Math.max(existing?.generation ?? 1, req.generation ?? 1);
 
     const policyVersion = req.policyVersion;
     const lastCounts = JSON.stringify(meta.counts);
@@ -371,6 +414,7 @@ export function devices(store: Store, now: () => string) {
     slice: SummarySlice,
     cutoffMs: number | undefined,
     effectiveAllowedFrom: string | null,
+    boundaryZone: string,
   ): Promise<{
     upserted: number;
     replaced: number;
@@ -405,7 +449,7 @@ export function devices(store: Store, now: () => string) {
     // Replacement is ALWAYS scoped to this slice's readable window (never an
     // unbounded wipe, even on `reset: true`), and never deletes stored rows
     // older than the effective `allowedFrom` permission boundary or `cutoffMs`.
-    const boundary = parseAllowedBoundary(effectiveAllowedFrom);
+    const boundary = parseAllowedBoundary(effectiveAllowedFrom, boundaryZone);
     let deleteStartMs = slice.rangeStartMs;
     if (cutoffMs !== undefined) {
       deleteStartMs = Math.max(deleteStartMs, cutoffMs);
@@ -649,42 +693,64 @@ export function devices(store: Store, now: () => string) {
       return existingByMetric.get(metric);
     };
 
+    // Resolve per-metric `allowedFrom` across sibling slices in this request
+    // first so a `15m` slice sees a boundary carried on its sibling `day` slice.
+    const requestAllowedFrom = new Map<string, string | null>();
+    for (const slice of req.summaries ?? []) {
+      if (slice.allowedFrom !== undefined) {
+        requestAllowedFrom.set(slice.metric, slice.allowedFrom);
+      }
+    }
+    const boundaryZone = source.reporting_zone ?? req.reportingZone ?? "UTC";
+
     // Accumulate per-metric sync metadata across slices in this request (e.g.
     // a request sending both `day` and `15m` for `heart_rate`).
     const summaryMeta = new Map<string, SyncMetaUpdate>();
     for (const slice of req.summaries ?? []) {
       const existing = await loadExisting(slice.metric);
-      const effectiveAllowedFrom =
-        slice.allowedFrom !== undefined
-          ? slice.allowedFrom
-          : (existing?.allowed_from ?? null);
+      const effectiveAllowedFrom = requestAllowedFrom.has(slice.metric)
+        ? (requestAllowedFrom.get(slice.metric) ?? null)
+        : (existing?.allowed_from ?? null);
       const result = await applySummarySlice(
         trx,
         source,
         slice,
         cutoffMs,
         effectiveAllowedFrom,
+        boundaryZone,
       );
       counts.summaries += result.upserted;
       if (result.guarded) guarded.add(slice.metric);
 
       const prev = summaryMeta.get(slice.metric);
-      const mergedBackfillDone =
-        prev?.backfillDone === true || slice.backfillDone === true
-          ? true
-          : (slice.backfillDone ?? prev?.backfillDone);
+      // A no-op reset (empty-guarded or fully retention-pruned) must not
+      // borrow a sibling slice's writes to trigger reset metadata changes.
+      const sliceResetEffective =
+        slice.reset === true && result.upserted > 0 && !result.guarded;
+      const sliceCoverageActive =
+        !result.guarded && !(slice.reset === true && !sliceResetEffective);
+      const mergedBackfillDone = !sliceCoverageActive
+        ? prev?.backfillDone
+        : sliceResetEffective
+          ? slice.backfillDone
+          : prev?.backfillDone === true || slice.backfillDone === true
+            ? true
+            : (slice.backfillDone ?? prev?.backfillDone);
       summaryMeta.set(slice.metric, {
         metric: slice.metric,
         allowedFrom:
           slice.allowedFrom !== undefined
             ? slice.allowedFrom
             : prev?.allowedFrom,
-        historyFrom:
-          slice.historyFrom !== undefined
-            ? minDate(prev?.historyFrom ?? null, slice.historyFrom)
+        historyFrom: !sliceCoverageActive
+          ? prev?.historyFrom
+          : slice.historyFrom !== undefined
+            ? sliceResetEffective
+              ? slice.historyFrom
+              : minDate(prev?.historyFrom ?? null, slice.historyFrom)
             : prev?.historyFrom,
         backfillDone: mergedBackfillDone,
-        reset: slice.reset === true || prev?.reset === true,
+        reset: sliceResetEffective || prev?.reset === true,
         status:
           result.guarded || prev?.status === "empty_guarded"
             ? "empty_guarded"
