@@ -51,7 +51,6 @@ const EVENTS = new Set([
   "documents.deleted",
   "documents.cleanup_failed",
   "work.cleanup_failed",
-  "devices.batch_failed",
   "devices.failed",
   "devices.cleaned",
   "signin.started",
@@ -61,7 +60,7 @@ const EVENTS = new Set([
   "remote.refused",
   "remote.unpaired",
   "remote.failed",
-  "remote.batch",
+  "remote.sync",
   "remote.set_up",
 ] as const);
 
@@ -128,11 +127,11 @@ const FIELDS: Record<string, (value: unknown) => boolean> = {
       )),
   status: (value) =>
     value === "completed" || value === "failed" || value === "interrupted",
-  // The door's answer to a paired app's batch (server/remote.ts).
+  // The door's answer to a paired app's device sync (server/remote.ts).
   answer: (value) =>
-    value === "got_it" ||
-    value === "already_got" ||
+    value === "ok" ||
     value === "refused" ||
+    value === "unpaired" ||
     value === "couldnt_store",
   provider: (value) =>
     value === "codex" || value === "claude" || value === "antigravity",

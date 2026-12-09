@@ -104,23 +104,23 @@ export interface Tables {
     details: string | null;
     removed: number;
   };
-  device_batches: {
-    id: string;
+  device_readings: {
     person_id: string;
+    system: string;
+    external_id: string;
     source_id: string;
-    seq: number;
-    sender_batch_id: string;
-    received_at: string;
-    body: Uint8Array;
-    body_sha256: string;
-    body_bytes: number;
-    status: string;
-    tries: number;
-    retry_at: string | null;
-    reason: string | null;
-    done_at: string | null;
-    counts: string | null;
-    skipped: string | null;
+    metric: string;
+    start_ms: number;
+    end_ms: number;
+    utc_offset: number | null;
+    time_zone: string | null;
+    value: number | null;
+    value2: number | null;
+    label: string | null;
+    producer_id: string;
+    producer_name: string;
+    device: string | null;
+    details: string | null;
   };
   device_sources: {
     id: string;
@@ -128,25 +128,58 @@ export interface Tables {
     system: string;
     name: string;
     created_at: string;
-    last_batch_at: string | null;
+    last_sync_at: string | null;
+    reporting_zone: string | null;
     paired_app_id: string | null;
   };
-  device_values: {
+  device_summaries: {
+    person_id: string;
+    source_id: string;
+    metric: string;
+    grain: string;
+    start_ms: number;
+    end_ms: number;
+    local_date: string | null;
+    utc_offset: number | null;
+    sum: number | null;
+    avg: number | null;
+    min: number | null;
+    max: number | null;
+    sample_count: number | null;
+  };
+  device_sync: {
+    person_id: string;
+    source_id: string;
+    metric: string;
+    synced_at: string;
+    allowed_from: string | null;
+    history_from: string | null;
+    backfill_done: number;
+    generation: number;
+    policy_version: number;
+    last_status: string;
+    last_counts: string | null;
+  };
+  device_workouts: {
     person_id: string;
     system: string;
     external_id: string;
     source_id: string;
-    type: string;
-    value: number;
-    start_at: string;
-    end_at: string;
+    activity: string;
+    start_ms: number;
+    end_ms: number;
+    duration_s: number;
     utc_offset: number | null;
     time_zone: string | null;
+    distance_m: number | null;
+    active_energy_kcal: number | null;
+    avg_hr: number | null;
+    max_hr: number | null;
+    indoor: number | null;
+    producer_id: string;
+    producer_name: string;
     device: string | null;
-    context: string | null;
-    series: string | null;
-    batch_id: string | null;
-    removed_at: string | null;
+    details: string | null;
   };
   document_pages: {
     person_id: string;

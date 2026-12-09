@@ -11,7 +11,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import { strFromU8, unzipSync } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { devices } from "../devices/devices.ts";
@@ -153,11 +152,10 @@ describe("open export", () => {
     },
   );
 
-  it("preserves raw values in JSON, CSV, and base64-gzip device batches", async () => {
+  it("preserves raw values in JSON, CSV, and v2 device tables with metric dictionary", async () => {
     const store = openWritable(databasePath(home));
-    const page = new TextEncoder().encode(
-      '{"batch":"p-1","values":[],"deleted":[]}',
-    );
+    const dayStart = Date.parse("2026-10-07T18:30:00.000Z");
+    const dayEnd = Date.parse("2026-10-08T18:30:00.000Z");
     try {
       store.db.exec(`
         INSERT INTO people (id, display_name) VALUES ('asha', 'Asha "Ammu", Fictional');
@@ -171,7 +169,46 @@ second line', NULL, '');
         system: "apple_health",
       });
       if (!("source" in made)) throw new Error("no source");
-      await data.receive(made.source.id, page);
+      const synced = await data.syncSource(made.source.id, {
+        syncId: "sync-export-1",
+        reportingZone: "Asia/Kolkata",
+        policyVersion: 1,
+        summaries: [
+          {
+            metric: "steps",
+            grain: "day",
+            rangeStartMs: dayStart,
+            rangeEndMs: dayEnd,
+            rows: [
+              {
+                startMs: dayStart,
+                endMs: dayEnd,
+                localDate: "2026-10-08",
+                utcOffset: 330,
+                sum: 8420,
+              },
+            ],
+          },
+        ],
+        readings: [
+          {
+            metric: "blood_pressure",
+            upsert: [
+              {
+                externalId: "bp-1",
+                startMs: dayStart + 3_600_000,
+                endMs: dayStart + 3_600_000,
+                value: 122,
+                value2: 78,
+                producerId: "com.omron.app",
+                producerName: "Omron",
+              },
+            ],
+            delete: [],
+          },
+        ],
+      });
+      expect(synced.status).toBe("ok");
     } finally {
       store.close();
     }
@@ -197,21 +234,42 @@ second line', NULL, '');
       strFromU8(files[`${FOLDER}/csv/follow_ups.csv`] ?? new Uint8Array()),
     ).toContain('"f1","asha","रक्त जाँच\nsecond line",,"","open"');
 
-    const batches = JSON.parse(
+    const summaries = JSON.parse(
       strFromU8(
-        files[`${FOLDER}/json/device_batches.json`] ?? new Uint8Array(),
+        files[`${FOLDER}/json/device_summaries.json`] ?? new Uint8Array(),
       ),
-    ) as { rows: { body: string }[] };
-    expect(
-      new Uint8Array(
-        gunzipSync(Buffer.from(batches.rows[0]?.body ?? "", "base64")),
+    ) as { rows: Record<string, unknown>[] };
+    expect(summaries.rows).toContainEqual(
+      expect.objectContaining({
+        metric: "steps",
+        grain: "day",
+        local_date: "2026-10-08",
+        sum: 8420,
+      }),
+    );
+    const readings = JSON.parse(
+      strFromU8(
+        files[`${FOLDER}/json/device_readings.json`] ?? new Uint8Array(),
       ),
-    ).toEqual(page);
+    ) as { rows: Record<string, unknown>[] };
+    expect(readings.rows).toContainEqual(
+      expect.objectContaining({
+        metric: "blood_pressure",
+        external_id: "bp-1",
+        value: 122,
+        value2: 78,
+      }),
+    );
     const deviceTypes = JSON.parse(
       strFromU8(files[`${FOLDER}/json/device_types.json`] ?? new Uint8Array()),
     ) as { rows: Record<string, unknown>[] };
     expect(deviceTypes.rows).toContainEqual(
-      expect.objectContaining({ key: "resting_heart_rate", unit: "/min" }),
+      expect.objectContaining({
+        key: "resting_heart_rate",
+        storage: "summary",
+        unit: "/min",
+        loinc: "40443-4",
+      }),
     );
   });
 });

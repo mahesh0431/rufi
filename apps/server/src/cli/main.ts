@@ -76,7 +76,7 @@ import {
   codexSignIn,
 } from "../server/signin.ts";
 import { ask } from "./ask.ts";
-import { importBatches, peopleLines, sourceLine } from "./devices.ts";
+import { importSyncs, peopleLines, sourceLine } from "./devices.ts";
 import { appChannel, closeAppChannel } from "./app.ts";
 
 const USAGE = `Usage: pnpm rufi <command>
@@ -329,7 +329,7 @@ const deviceImport = (file: string, source: string) =>
     const data = yield* deviceData;
     const path = resolve(process.env["INIT_CWD"] ?? process.cwd(), file);
     const finished = yield* run(() =>
-      importBatches(data, source, path, (line) => {
+      importSyncs(data, source, path, (line) => {
         console.log(line);
       }),
     );

@@ -1,41 +1,44 @@
-// Device data (docs/adr/0023): what a person's devices measured, kept
-// outside the record. A batch is stored first, as it came, in one
-// transaction; the converter turns it into values later, one batch in one
-// transaction. Batches convert in arrival order within a group (one
-// person's batches from one system), so a deletion never comes before the
-// value it deletes. A failure holds back its group only, and is tried again;
-// an item that can't be converted is skipped with its reason, and its batch
-// is kept until it is deleted.
-import { createHash } from "node:crypto";
+// Device data (docs/adr/0039): what a person's devices measured, kept outside
+// the record in five vendor-neutral tables (device_sources, device_sync,
+// device_summaries, device_readings, device_workouts). Syncs validate whole
+// and apply synchronously in one SQLite transaction, deriving person and
+// source strictly from the paired app or source ID. An ambiguous empty summary
+// read never wipes existing Mac history.
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { gunzipSync, gzipSync } from "node:zlib";
+import {
+  DeviceSyncRequest,
+  SLEEP_STAGES,
+  type DeviceSource,
+  type DeviceSyncAnswer,
+  type KeepValues,
+  type ReadingSlice,
+  type SummarySlice,
+  type WorkoutSlice,
+} from "@rufi/contracts/devices";
+import { Result, Schema } from "effect";
 import { sql, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
 import { errorCode } from "../../platform/logs.ts";
-import {
-  convertDeletion,
-  convertValue,
-  type ConvertedValue,
-  type Skip,
-} from "./convert.ts";
+import { summarySpec } from "./types.ts";
 
 type Trx = Transaction<Tables>;
 
-/** The biggest batch Rufi takes, counted on its bytes as sent. */
-export const MAX_BATCH_BYTES = 4 * 1024 * 1024;
-/** The most values and deletions one batch holds together. */
-export const MAX_ENTRIES = 5_000;
-/** The longest sender's batch ID. */
-const MAX_BATCH_ID = 200;
+/** Max decompressed JSON size after gunzip (8 MB, gzip bomb guard). */
+export const MAX_SYNC_UNCOMPRESSED_BYTES = 8 * 1024 * 1024;
+/** Max rows across all slices in a single sync request. */
+export const MAX_SYNC_ENTRIES = 5_000;
+
+const BUCKET_15M_MS = 15 * 60 * 1000;
+const SLEEP_STAGE_SET = new Set<string>(SLEEP_STAGES);
 
 export const SYSTEMS = ["apple_health"] as const;
 export type System = (typeof SYSTEMS)[number];
 
-/** How long values are kept, for everyone in the data folder. */
-const KEEPS = ["30d", "12m", "forever"] as const;
-export type Keep = (typeof KEEPS)[number];
+/** How long device data is kept, for everyone in the data folder. */
+const KEEPS: readonly KeepValues[] = ["30d", "12m", "forever"];
+export type Keep = KeepValues;
 const KEEP_SETTING = "device.keep_values";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_MS: Record<Keep, number | undefined> = {
@@ -43,43 +46,10 @@ const KEEP_MS: Record<Keep, number | undefined> = {
   "12m": 365 * DAY_MS,
   forever: undefined,
 };
-/** A done batch with nothing skipped goes this long after it was converted. */
-const BATCH_KEEP_MS = 30 * DAY_MS;
-/** Rows one clean-up transaction deletes at most, so receives aren't held up. */
+/** Rows deleted per retention clean-up transaction so reads stay responsive. */
 const CHUNK = 5_000;
-const BATCH_CHUNK = 100;
 
-/** After a failed try, the next comes after these; then once an hour. */
-const RETRY_MS = [30_000, 60_000, 120_000];
-const RETRY_LAST_MS = 60 * 60 * 1000;
-
-export type Problem =
-  | "no_such_source"
-  | "too_big"
-  | "not_json"
-  | "no_batch_id"
-  | "lists_missing"
-  | "too_many_entries"
-  | "batch_id_reused";
-
-export type Receipt =
-  | { answer: "got_it" | "already_got"; batch: string }
-  | { answer: "refused"; problems: Problem[] };
-
-export type Step =
-  | { done: string }
-  | { failed: string; reason: string }
-  | { idle: true; wake: string | undefined };
-
-interface Counts {
-  added: number;
-  changed: number;
-  already_had: number;
-  removed: number;
-  unknown_removal: number;
-  skipped: number;
-  older_than_kept: number;
-}
+const STRICT = { onExcessProperty: "error", errors: "all" } as const;
 
 export type AddSource =
   | {
@@ -92,24 +62,13 @@ export type AddSource =
     }
   | { needsPerson: { id: string; name: string }[] };
 
-export interface SourceSummary {
-  id: string;
-  name: string;
-  system: System;
-  person: { id: string; name: string };
-  values: number;
-  lastBatchAt: string | null;
-  /** Batches received but not converted yet. */
-  waiting: number;
-  /** Items skipped in the batches still kept. */
-  skipped: number;
-  /** This source's batch that failed, holding back its group. */
-  failed: { reason: string; tries: number; retryAt: string | null } | null;
-  /** Another source's failed batch this source's batches wait behind. */
-  waitsBehind: string | null;
-}
+export type SyncOutcome =
+  | { status: "ok"; answer: DeviceSyncAnswer }
+  | { status: "invalid"; reason: string }
+  | { status: "unpaired" }
+  | { status: "no_such_source" };
 
-/** Why a try failed, as fixed words and a code: never what it held. */
+/** Why a DB write failed, as fixed words and a code: never health text. */
 export function failureReason(error: unknown): string {
   const sqlite = (error as { errcode?: unknown } | null)?.errcode;
   const code = typeof sqlite === "number" ? sqlite & 0xff : undefined;
@@ -118,44 +77,220 @@ export function failureReason(error: unknown): string {
   return `error:${typeof sqlite === "number" ? String(sqlite) : errorCode(error)}`;
 }
 
-/**
- * A batch's bytes as JSON, read the same way at receive and at conversion:
- * UTF-8, a leading byte order mark dropped. The bytes are stored as they came.
- */
-const readPage = (bytes: Uint8Array): unknown =>
-  JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-
 const isKeep = (value: unknown): value is Keep => KEEPS.includes(value as Keep);
 
-/** The instant before which values aren't kept, or none. */
-function cutoffOf(keep: Keep, now: string): string | undefined {
+function cutoffMsOf(keep: Keep, nowIso: string): number | undefined {
   const ms = KEEP_MS[keep];
-  return ms === undefined
-    ? undefined
-    : new Date(Date.parse(now) - ms).toISOString();
+  return ms === undefined ? undefined : Date.parse(nowIso) - ms;
 }
 
-const sameContent = (row: Tables["device_values"], value: ConvertedValue) =>
-  row.type === value.type &&
-  row.value === value.value &&
-  row.start_at === value.startAt &&
-  row.end_at === value.endAt &&
-  row.utc_offset === value.utcOffset &&
-  row.time_zone === value.timeZone &&
-  row.device === value.device &&
-  row.context === value.context &&
-  row.series === value.series;
+function isValidTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-type Head = {
+function isRealLocalDate(date: string): boolean {
+  const ms = Date.parse(`${date}T00:00:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === date;
+}
+
+const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * UTC epoch ms for 00:00 local time on `date` (`YYYY-MM-DD`) in `timeZone`.
+ * Two-pass offset lookup handles DST transitions cleanly.
+ */
+function localMidnightUtcMs(date: string, timeZone: string): number {
+  const utcGuess = Date.parse(`${date}T00:00:00Z`);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const offsetAt = (ms: number): number => {
+    const parts = Object.fromEntries(
+      fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
+    );
+    const asUtc = Date.UTC(
+      Number(parts.year),
+      Number(parts.month) - 1,
+      Number(parts.day),
+      Number(parts.hour),
+      Number(parts.minute),
+      Number(parts.second),
+    );
+    return asUtc - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  return utcGuess - offsetAt(first);
+}
+
+/**
+ * Parses a metric's `allowedFrom` boundary (`YYYY-MM-DD` or ISO 8601 UTC
+ * timestamp) so summary replacement never deletes rows older than the phone's
+ * current permission boundary.
+ */
+function parseAllowedBoundary(
+  allowedFrom: string | null,
+  timeZone: string,
+): {
+  localDate?: string;
+  startMs?: number;
+} {
+  if (allowedFrom === null) return {};
+  if (LOCAL_DATE_RE.test(allowedFrom) && isRealLocalDate(allowedFrom)) {
+    return {
+      localDate: allowedFrom,
+      startMs: localMidnightUtcMs(allowedFrom, timeZone),
+    };
+  }
+  const ms = Date.parse(allowedFrom);
+  return Number.isNaN(ms) ? {} : { startMs: ms };
+}
+
+/**
+ * Validates the entire sync request (schema + semantic invariants) before
+ * touching SQLite. Any problem refuses the whole request with zero writes.
+ */
+function parseSyncRequest(
+  raw: unknown,
+): { ok: true; request: DeviceSyncRequest } | { ok: false; reason: string } {
+  const decoded = Schema.decodeUnknownResult(DeviceSyncRequest, STRICT)(raw);
+  if (Result.isFailure(decoded)) {
+    return { ok: false, reason: "invalid_schema" };
+  }
+  const req = decoded.success;
+  if (req.reportingZone !== undefined && !isValidTimeZone(req.reportingZone)) {
+    return { ok: false, reason: "invalid_reporting_zone" };
+  }
+
+  let totalEntries = 0;
+
+  for (const slice of req.summaries ?? []) {
+    totalEntries += slice.rows.length;
+    if (slice.rangeEndMs <= slice.rangeStartMs) {
+      return { ok: false, reason: "invalid_summary_range" };
+    }
+    const spec = summarySpec(slice.metric);
+    if (!spec.grains.includes(slice.grain)) {
+      return { ok: false, reason: "grain_not_allowed" };
+    }
+    for (const row of slice.rows) {
+      if (row.endMs <= row.startMs) {
+        return { ok: false, reason: "invalid_summary_span" };
+      }
+      if (row.startMs < slice.rangeStartMs || row.startMs >= slice.rangeEndMs) {
+        return { ok: false, reason: "summary_row_outside_range" };
+      }
+      if (slice.grain === "15m") {
+        if (
+          row.startMs % BUCKET_15M_MS !== 0 ||
+          row.endMs - row.startMs !== BUCKET_15M_MS ||
+          row.localDate !== undefined
+        ) {
+          return { ok: false, reason: "invalid_15m_bucket" };
+        }
+      } else if (
+        row.localDate === undefined ||
+        !isRealLocalDate(row.localDate)
+      ) {
+        return { ok: false, reason: "invalid_local_date" };
+      }
+      if (spec.aggregation === "sum") {
+        if (
+          row.sum === undefined ||
+          row.avg !== undefined ||
+          row.min !== undefined ||
+          row.max !== undefined
+        ) {
+          return { ok: false, reason: "invalid_sum_fields" };
+        }
+      } else {
+        if (row.avg === undefined || row.sum !== undefined) {
+          return { ok: false, reason: "invalid_discrete_fields" };
+        }
+      }
+    }
+  }
+
+  for (const slice of req.readings ?? []) {
+    totalEntries += slice.upsert.length + slice.delete.length;
+    for (const row of slice.upsert) {
+      if (row.endMs < row.startMs) {
+        return { ok: false, reason: "invalid_reading_span" };
+      }
+      if (row.value == null && row.label == null) {
+        return { ok: false, reason: "empty_reading" };
+      }
+      if (row.value2 != null && row.value == null) {
+        return { ok: false, reason: "value2_without_value" };
+      }
+      if (slice.metric === "sleep") {
+        if (row.label == null || !SLEEP_STAGE_SET.has(row.label)) {
+          return { ok: false, reason: "invalid_sleep_stage" };
+        }
+      }
+      if (slice.metric === "blood_pressure") {
+        if (row.value == null || row.value2 == null) {
+          return { ok: false, reason: "incomplete_blood_pressure" };
+        }
+      }
+      if (row.timeZone != null && !isValidTimeZone(row.timeZone)) {
+        return { ok: false, reason: "invalid_time_zone" };
+      }
+    }
+  }
+
+  if (req.workouts !== undefined) {
+    totalEntries += req.workouts.upsert.length + req.workouts.delete.length;
+    for (const row of req.workouts.upsert) {
+      if (row.endMs < row.startMs) {
+        return { ok: false, reason: "invalid_workout_span" };
+      }
+      if (row.timeZone != null && !isValidTimeZone(row.timeZone)) {
+        return { ok: false, reason: "invalid_time_zone" };
+      }
+    }
+  }
+
+  if (totalEntries > MAX_SYNC_ENTRIES) {
+    return { ok: false, reason: "too_many_entries" };
+  }
+
+  return { ok: true, request: req };
+}
+
+interface SourceRow {
   id: string;
   person_id: string;
-  source_id: string;
-  seq: number;
-  status: string;
-  retry_at: string | null;
-  tries: number;
   system: string;
-};
+  reporting_zone: string | null;
+}
+
+interface SyncMetaUpdate {
+  metric: string;
+  allowedFrom?: string | null | undefined;
+  historyFrom?: string | null | undefined;
+  backfillDone?: boolean | undefined;
+  reset?: boolean | undefined;
+  status: "ok" | "empty_guarded";
+  counts: { upserted: number; replaced: number; deleted: number };
+}
+
+function minDate(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return a <= b ? a : b;
+}
 
 export function devices(store: Store, now: () => string) {
   const db = store.query;
@@ -169,141 +304,560 @@ export function devices(store: Store, now: () => string) {
     return isKeep(row?.value) ? row.value : "forever";
   };
 
-  /** Each group's lowest batch not done, in arrival order. */
-  const heads = async (): Promise<Head[]> => {
-    const result = await sql<Head>`
-      SELECT id, person_id, source_id, seq, status, retry_at, tries, system FROM (
-        SELECT b.id, b.person_id, b.source_id, b.seq, b.status, b.retry_at, b.tries, s.system,
-               ROW_NUMBER() OVER (PARTITION BY b.person_id, s.system ORDER BY b.seq) AS n
-        FROM device_batches b
-        JOIN device_sources s ON s.person_id = b.person_id AND s.id = b.source_id
-        WHERE b.status <> 'done'
-      ) WHERE n = 1 ORDER BY seq`.execute(db);
-    return result.rows;
-  };
+  async function readSyncMeta(trx: Trx, source: SourceRow, metric: string) {
+    return trx
+      .selectFrom("device_sync")
+      .selectAll()
+      .where("person_id", "=", source.person_id)
+      .where("source_id", "=", source.id)
+      .where("metric", "=", metric)
+      .executeTakeFirst();
+  }
 
-  async function convertBatch(trx: Trx, head: Head): Promise<void> {
-    const at = now();
-    const cutoff = cutoffOf(await keepOf(trx), at);
-    const { body } = await trx
-      .selectFrom("device_batches")
-      .select("body")
-      .where("person_id", "=", head.person_id)
-      .where("id", "=", head.id)
-      .executeTakeFirstOrThrow();
-    // Receive checked the envelope: here it is only read, the same way.
-    const page = readPage(gunzipSync(body)) as {
-      values: unknown[];
-      deleted: unknown[];
-    };
-    const counts: Counts = {
-      added: 0,
-      changed: 0,
-      already_had: 0,
-      removed: 0,
-      unknown_removal: 0,
-      skipped: 0,
-      older_than_kept: 0,
-    };
-    const skipped: Skip[] = [];
-    const find = (externalId: string) =>
-      trx
-        .selectFrom("device_values")
-        .selectAll()
-        .where("person_id", "=", head.person_id)
-        .where("system", "=", head.system)
-        .where("external_id", "=", externalId)
-        .executeTakeFirst();
+  async function upsertSyncMeta(
+    trx: Trx,
+    source: SourceRow,
+    at: string,
+    req: DeviceSyncRequest,
+    meta: SyncMetaUpdate,
+    existing: Awaited<ReturnType<typeof readSyncMeta>>,
+  ): Promise<boolean> {
+    const allowedFrom =
+      meta.allowedFrom !== undefined
+        ? meta.allowedFrom
+        : (existing?.allowed_from ?? null);
+    // Once a metric enters `empty_guarded`, subsequent empty reads over other
+    // ranges keep the warning until real data is observed again.
+    const nextStatus: "ok" | "empty_guarded" =
+      meta.status === "empty_guarded"
+        ? "empty_guarded"
+        : existing?.last_status === "empty_guarded" &&
+            meta.counts.upserted === 0
+          ? "empty_guarded"
+          : "ok";
 
-    for (const item of page.values) {
-      const result = convertValue(head.system, item);
-      if ("skip" in result) {
-        counts.skipped++;
-        skipped.push(result.skip);
-        continue;
-      }
-      const value = result.value;
-      if (cutoff !== undefined && value.startAt < cutoff) {
-        counts.older_than_kept++;
-        continue;
-      }
-      const content = {
-        type: value.type,
-        value: value.value,
-        start_at: value.startAt,
-        end_at: value.endAt,
-        utc_offset: value.utcOffset,
-        time_zone: value.timeZone,
-        device: value.device,
-        context: value.context,
-        series: value.series,
-      };
-      const row = await find(value.externalId);
-      if (row === undefined) {
-        await trx
-          .insertInto("device_values")
-          .values({
-            person_id: head.person_id,
-            system: head.system,
-            external_id: value.externalId,
-            source_id: head.source_id,
-            batch_id: head.id,
-            ...content,
-          })
-          .execute();
-        counts.added++;
-      } else if (row.removed_at !== null || sameContent(row, value)) {
-        // A removed value stays removed.
-        counts.already_had++;
-      } else {
-        await trx
-          .updateTable("device_values")
-          // The value keeps the source that first sent it.
-          .set({ ...content, batch_id: head.id })
-          .where("person_id", "=", head.person_id)
-          .where("system", "=", head.system)
-          .where("external_id", "=", value.externalId)
-          .execute();
-        counts.changed++;
-      }
-    }
+    // A reset only takes effect when generation advances and at least one
+    // surviving row was written (never on an empty-guarded or no-op slice).
+    const didReset =
+      meta.reset === true &&
+      nextStatus !== "empty_guarded" &&
+      meta.counts.upserted > 0 &&
+      req.generation !== undefined &&
+      (existing === undefined || req.generation > existing.generation);
 
-    // After the values, so a batch that adds and deletes a value removes it.
-    for (const item of page.deleted) {
-      const result = convertDeletion(item);
-      if ("skip" in result) {
-        counts.skipped++;
-        skipped.push(result.skip);
-        continue;
-      }
-      const row = await find(result.id);
-      if (row === undefined) counts.unknown_removal++;
-      else if (row.removed_at !== null) counts.already_had++;
-      else {
-        await trx
-          .updateTable("device_values")
-          .set({ removed_at: at, batch_id: head.id })
-          .where("person_id", "=", head.person_id)
-          .where("system", "=", head.system)
-          .where("external_id", "=", result.id)
-          .execute();
-        counts.removed++;
-      }
-    }
+    // Empty-guarded or no-op reset slices never mutate coverage or generation.
+    const ignoreCoverage =
+      meta.status === "empty_guarded" ||
+      (meta.reset === true && !didReset && meta.counts.upserted === 0);
+
+    const historyFrom = ignoreCoverage
+      ? (existing?.history_from ?? null)
+      : meta.historyFrom !== undefined
+        ? didReset || existing === undefined
+          ? meta.historyFrom
+          : minDate(existing.history_from, meta.historyFrom)
+        : (existing?.history_from ?? null);
+
+    // Backfill progress is monotonic (1 -> 0 only on a confirmed reset).
+    const backfillDone = ignoreCoverage
+      ? (existing?.backfill_done ?? 0)
+      : didReset
+        ? meta.backfillDone === true
+          ? 1
+          : 0
+        : existing?.backfill_done === 1 || meta.backfillDone === true
+          ? 1
+          : 0;
+
+    const generation = ignoreCoverage
+      ? (existing?.generation ?? 1)
+      : Math.max(existing?.generation ?? 1, req.generation ?? 1);
+
+    const policyVersion = req.policyVersion;
+    const lastCounts = JSON.stringify(meta.counts);
 
     await trx
-      .updateTable("device_batches")
-      .set({
-        status: "done",
-        done_at: at,
-        counts: JSON.stringify(counts),
-        skipped: skipped.length === 0 ? null : JSON.stringify(skipped),
-        retry_at: null,
-        reason: null,
+      .insertInto("device_sync")
+      .values({
+        person_id: source.person_id,
+        source_id: source.id,
+        metric: meta.metric,
+        synced_at: at,
+        allowed_from: allowedFrom,
+        history_from: historyFrom,
+        backfill_done: backfillDone,
+        generation,
+        policy_version: policyVersion,
+        last_status: nextStatus,
+        last_counts: lastCounts,
       })
-      .where("person_id", "=", head.person_id)
-      .where("id", "=", head.id)
+      .onConflict((oc) =>
+        oc.columns(["person_id", "source_id", "metric"]).doUpdateSet({
+          synced_at: at,
+          allowed_from: allowedFrom,
+          history_from: historyFrom,
+          backfill_done: backfillDone,
+          generation,
+          policy_version: policyVersion,
+          last_status: nextStatus,
+          last_counts: lastCounts,
+        }),
+      )
       .execute();
+
+    return didReset;
+  }
+
+  async function applySummarySlice(
+    trx: Trx,
+    source: SourceRow,
+    slice: SummarySlice,
+    cutoffMs: number | undefined,
+    effectiveAllowedFrom: string | null,
+    boundaryZone: string,
+  ): Promise<{
+    upserted: number;
+    replaced: number;
+    guarded: boolean;
+  }> {
+    if (slice.rows.length === 0) {
+      // Empty-read safety guard: an ambiguous empty query (indistinguishable
+      // from a switched-off HealthKit permission) NEVER wipes existing history.
+      const existing = await trx
+        .selectFrom("device_summaries")
+        .select("start_ms")
+        .where("person_id", "=", source.person_id)
+        .where("source_id", "=", source.id)
+        .where("metric", "=", slice.metric)
+        .where("grain", "=", slice.grain)
+        .where("start_ms", ">=", slice.rangeStartMs)
+        .where("start_ms", "<", slice.rangeEndMs)
+        .limit(1)
+        .executeTakeFirst();
+      return { upserted: 0, replaced: 0, guarded: existing !== undefined };
+    }
+
+    const surviving =
+      cutoffMs === undefined
+        ? slice.rows
+        : slice.rows.filter((row) => row.startMs >= cutoffMs);
+    if (surviving.length === 0) {
+      // Every incoming row was older than `Keep values`; never delete newer rows.
+      return { upserted: 0, replaced: 0, guarded: false };
+    }
+
+    // Replacement is ALWAYS scoped to this slice's readable window (never an
+    // unbounded wipe, even on `reset: true`), and never deletes stored rows
+    // older than the effective `allowedFrom` permission boundary or `cutoffMs`.
+    const boundary = parseAllowedBoundary(effectiveAllowedFrom, boundaryZone);
+    let deleteStartMs = slice.rangeStartMs;
+    if (cutoffMs !== undefined) {
+      deleteStartMs = Math.max(deleteStartMs, cutoffMs);
+    }
+    if (
+      boundary.startMs !== undefined &&
+      !(slice.grain === "day" && boundary.localDate !== undefined)
+    ) {
+      deleteStartMs = Math.max(deleteStartMs, boundary.startMs);
+    }
+
+    let replaced = 0;
+    if (deleteStartMs < slice.rangeEndMs) {
+      let delQuery = trx
+        .deleteFrom("device_summaries")
+        .where("person_id", "=", source.person_id)
+        .where("source_id", "=", source.id)
+        .where("metric", "=", slice.metric)
+        .where("grain", "=", slice.grain)
+        .where("start_ms", ">=", deleteStartMs)
+        .where("start_ms", "<", slice.rangeEndMs);
+      if (slice.grain === "day" && boundary.localDate !== undefined) {
+        delQuery = delQuery.where("local_date", ">=", boundary.localDate);
+      }
+      const del = await delQuery.executeTakeFirst();
+      replaced = Number(del.numDeletedRows);
+    }
+
+    let upserted = 0;
+    for (const row of surviving) {
+      await trx
+        .insertInto("device_summaries")
+        .values({
+          person_id: source.person_id,
+          source_id: source.id,
+          metric: slice.metric,
+          grain: slice.grain,
+          start_ms: row.startMs,
+          end_ms: row.endMs,
+          local_date: row.localDate ?? null,
+          utc_offset: row.utcOffset ?? null,
+          sum: row.sum ?? null,
+          avg: row.avg ?? null,
+          min: row.min ?? null,
+          max: row.max ?? null,
+          sample_count: row.sampleCount ?? null,
+        })
+        .onConflict((oc) =>
+          oc
+            .columns(["person_id", "source_id", "metric", "grain", "start_ms"])
+            .doUpdateSet({
+              end_ms: row.endMs,
+              local_date: row.localDate ?? null,
+              utc_offset: row.utcOffset ?? null,
+              sum: row.sum ?? null,
+              avg: row.avg ?? null,
+              min: row.min ?? null,
+              max: row.max ?? null,
+              sample_count: row.sampleCount ?? null,
+            }),
+        )
+        .execute();
+      upserted++;
+    }
+    return { upserted, replaced, guarded: false };
+  }
+
+  async function applyReadingSlice(
+    trx: Trx,
+    source: SourceRow,
+    slice: ReadingSlice,
+    cutoffMs: number | undefined,
+  ): Promise<{ upserted: number; deleted: number }> {
+    // Backfill/reset pages upsert readable rows and apply explicit tombstones
+    // without wiping older history; full wipe is explicit Mac Clear only.
+    let deleted = 0;
+    let upserted = 0;
+    for (const row of slice.upsert) {
+      if (cutoffMs !== undefined && row.startMs < cutoffMs) continue;
+      const details =
+        row.details === undefined || row.details === null
+          ? null
+          : JSON.stringify(row.details);
+      await trx
+        .insertInto("device_readings")
+        .values({
+          person_id: source.person_id,
+          system: source.system,
+          external_id: row.externalId,
+          source_id: source.id,
+          metric: slice.metric,
+          start_ms: row.startMs,
+          end_ms: row.endMs,
+          utc_offset: row.utcOffset ?? null,
+          time_zone: row.timeZone ?? null,
+          value: row.value ?? null,
+          value2: row.value2 ?? null,
+          label: row.label ?? null,
+          producer_id: row.producerId,
+          producer_name: row.producerName,
+          device: row.device ?? null,
+          details,
+        })
+        .onConflict((oc) =>
+          oc.columns(["person_id", "system", "external_id"]).doUpdateSet({
+            source_id: source.id,
+            metric: slice.metric,
+            start_ms: row.startMs,
+            end_ms: row.endMs,
+            utc_offset: row.utcOffset ?? null,
+            time_zone: row.timeZone ?? null,
+            value: row.value ?? null,
+            value2: row.value2 ?? null,
+            label: row.label ?? null,
+            producer_id: row.producerId,
+            producer_name: row.producerName,
+            device: row.device ?? null,
+            details,
+          }),
+        )
+        .execute();
+      upserted++;
+    }
+
+    for (const externalId of slice.delete) {
+      const res = await trx
+        .deleteFrom("device_readings")
+        .where("person_id", "=", source.person_id)
+        .where("system", "=", source.system)
+        .where("external_id", "=", externalId)
+        .executeTakeFirst();
+      deleted += Number(res.numDeletedRows);
+    }
+
+    return { upserted, deleted };
+  }
+
+  async function applyWorkoutSlice(
+    trx: Trx,
+    source: SourceRow,
+    slice: WorkoutSlice,
+    cutoffMs: number | undefined,
+  ): Promise<{ upserted: number; deleted: number }> {
+    // Backfill/reset pages upsert readable workouts and apply explicit
+    // tombstones without wiping older history; full wipe is Mac Clear only.
+    let deleted = 0;
+    let upserted = 0;
+    for (const row of slice.upsert) {
+      if (cutoffMs !== undefined && row.startMs < cutoffMs) continue;
+      const details =
+        row.details === undefined || row.details === null
+          ? null
+          : JSON.stringify(row.details);
+      const indoor =
+        row.indoor === undefined || row.indoor === null
+          ? null
+          : row.indoor
+            ? 1
+            : 0;
+      await trx
+        .insertInto("device_workouts")
+        .values({
+          person_id: source.person_id,
+          system: source.system,
+          external_id: row.externalId,
+          source_id: source.id,
+          activity: row.activity,
+          start_ms: row.startMs,
+          end_ms: row.endMs,
+          duration_s: row.durationS,
+          utc_offset: row.utcOffset ?? null,
+          time_zone: row.timeZone ?? null,
+          distance_m: row.distanceM ?? null,
+          active_energy_kcal: row.activeEnergyKcal ?? null,
+          avg_hr: row.avgHr ?? null,
+          max_hr: row.maxHr ?? null,
+          indoor,
+          producer_id: row.producerId,
+          producer_name: row.producerName,
+          device: row.device ?? null,
+          details,
+        })
+        .onConflict((oc) =>
+          oc.columns(["person_id", "system", "external_id"]).doUpdateSet({
+            source_id: source.id,
+            activity: row.activity,
+            start_ms: row.startMs,
+            end_ms: row.endMs,
+            duration_s: row.durationS,
+            utc_offset: row.utcOffset ?? null,
+            time_zone: row.timeZone ?? null,
+            distance_m: row.distanceM ?? null,
+            active_energy_kcal: row.activeEnergyKcal ?? null,
+            avg_hr: row.avgHr ?? null,
+            max_hr: row.maxHr ?? null,
+            indoor,
+            producer_id: row.producerId,
+            producer_name: row.producerName,
+            device: row.device ?? null,
+            details,
+          }),
+        )
+        .execute();
+      upserted++;
+    }
+
+    for (const externalId of slice.delete) {
+      const res = await trx
+        .deleteFrom("device_workouts")
+        .where("person_id", "=", source.person_id)
+        .where("system", "=", source.system)
+        .where("external_id", "=", externalId)
+        .executeTakeFirst();
+      deleted += Number(res.numDeletedRows);
+    }
+
+    return { upserted, deleted };
+  }
+
+  async function applySync(
+    trx: Trx,
+    source: SourceRow,
+    req: DeviceSyncRequest,
+  ): Promise<DeviceSyncAnswer> {
+    const at = now();
+    const cutoffMs = cutoffMsOf(await keepOf(trx), at);
+    const counts = { summaries: 0, readings: 0, workouts: 0, deleted: 0 };
+    const guarded = new Set<string>();
+    let anyResetSucceeded = false;
+
+    // Snapshot existing per-metric sync rows before mutating so multiple
+    // slices for the same metric (e.g. `day` + `15m`) see consistent state.
+    const existingByMetric = new Map<
+      string,
+      Awaited<ReturnType<typeof readSyncMeta>>
+    >();
+    const loadExisting = async (metric: string) => {
+      if (!existingByMetric.has(metric)) {
+        existingByMetric.set(metric, await readSyncMeta(trx, source, metric));
+      }
+      return existingByMetric.get(metric);
+    };
+
+    // Resolve per-metric `allowedFrom` across sibling slices in this request
+    // first so a `15m` slice sees a boundary carried on its sibling `day` slice.
+    const requestAllowedFrom = new Map<string, string | null>();
+    for (const slice of req.summaries ?? []) {
+      if (slice.allowedFrom !== undefined) {
+        requestAllowedFrom.set(slice.metric, slice.allowedFrom);
+      }
+    }
+    const boundaryZone = source.reporting_zone ?? req.reportingZone ?? "UTC";
+
+    // Accumulate per-metric sync metadata across slices in this request (e.g.
+    // a request sending both `day` and `15m` for `heart_rate`).
+    const summaryMeta = new Map<string, SyncMetaUpdate>();
+    for (const slice of req.summaries ?? []) {
+      const existing = await loadExisting(slice.metric);
+      const effectiveAllowedFrom = requestAllowedFrom.has(slice.metric)
+        ? (requestAllowedFrom.get(slice.metric) ?? null)
+        : (existing?.allowed_from ?? null);
+      const result = await applySummarySlice(
+        trx,
+        source,
+        slice,
+        cutoffMs,
+        effectiveAllowedFrom,
+        boundaryZone,
+      );
+      counts.summaries += result.upserted;
+      if (result.guarded) guarded.add(slice.metric);
+
+      const prev = summaryMeta.get(slice.metric);
+      // A no-op reset (empty-guarded or fully retention-pruned) must not
+      // borrow a sibling slice's writes to trigger reset metadata changes.
+      const sliceResetEffective =
+        slice.reset === true && result.upserted > 0 && !result.guarded;
+      const sliceCoverageActive =
+        !result.guarded && !(slice.reset === true && !sliceResetEffective);
+      const mergedBackfillDone = !sliceCoverageActive
+        ? prev?.backfillDone
+        : sliceResetEffective
+          ? slice.backfillDone
+          : prev?.backfillDone === true || slice.backfillDone === true
+            ? true
+            : (slice.backfillDone ?? prev?.backfillDone);
+      summaryMeta.set(slice.metric, {
+        metric: slice.metric,
+        allowedFrom:
+          slice.allowedFrom !== undefined
+            ? slice.allowedFrom
+            : prev?.allowedFrom,
+        historyFrom: !sliceCoverageActive
+          ? prev?.historyFrom
+          : slice.historyFrom !== undefined
+            ? sliceResetEffective
+              ? slice.historyFrom
+              : minDate(prev?.historyFrom ?? null, slice.historyFrom)
+            : prev?.historyFrom,
+        backfillDone: mergedBackfillDone,
+        reset: sliceResetEffective || prev?.reset === true,
+        status:
+          result.guarded || prev?.status === "empty_guarded"
+            ? "empty_guarded"
+            : "ok",
+        counts: {
+          upserted: (prev?.counts.upserted ?? 0) + result.upserted,
+          replaced: (prev?.counts.replaced ?? 0) + result.replaced,
+          deleted: 0,
+        },
+      });
+    }
+    for (const meta of summaryMeta.values()) {
+      const existing = await loadExisting(meta.metric);
+      if (await upsertSyncMeta(trx, source, at, req, meta, existing)) {
+        anyResetSucceeded = true;
+      }
+    }
+
+    for (const slice of req.readings ?? []) {
+      const existing = await loadExisting(slice.metric);
+      const result = await applyReadingSlice(trx, source, slice, cutoffMs);
+      counts.readings += result.upserted;
+      counts.deleted += result.deleted;
+      if (
+        await upsertSyncMeta(
+          trx,
+          source,
+          at,
+          req,
+          {
+            metric: slice.metric,
+            allowedFrom: slice.allowedFrom,
+            historyFrom: slice.historyFrom,
+            backfillDone: slice.backfillDone,
+            reset: slice.reset,
+            status: "ok",
+            counts: {
+              upserted: result.upserted,
+              replaced: 0,
+              deleted: result.deleted,
+            },
+          },
+          existing,
+        )
+      ) {
+        anyResetSucceeded = true;
+      }
+    }
+
+    if (req.workouts !== undefined) {
+      const existing = await loadExisting("workout");
+      const result = await applyWorkoutSlice(
+        trx,
+        source,
+        req.workouts,
+        cutoffMs,
+      );
+      counts.workouts += result.upserted;
+      counts.deleted += result.deleted;
+      if (
+        await upsertSyncMeta(
+          trx,
+          source,
+          at,
+          req,
+          {
+            metric: "workout",
+            allowedFrom: req.workouts.allowedFrom,
+            historyFrom: req.workouts.historyFrom,
+            backfillDone: req.workouts.backfillDone,
+            reset: req.workouts.reset,
+            status: "ok",
+            counts: {
+              upserted: result.upserted,
+              replaced: 0,
+              deleted: result.deleted,
+            },
+          },
+          existing,
+        )
+      ) {
+        anyResetSucceeded = true;
+      }
+    }
+
+    // Persist reporting_zone on first sync (and only change it later when a
+    // generation-bumped reset actually wrote data), so short travel or an
+    // empty-guarded reset never shifts daily history.
+    const nextZone =
+      req.reportingZone !== undefined &&
+      (source.reporting_zone === null || anyResetSucceeded)
+        ? req.reportingZone
+        : source.reporting_zone;
+
+    await trx
+      .updateTable("device_sources")
+      .set({ last_sync_at: at, reporting_zone: nextZone })
+      .where("person_id", "=", source.person_id)
+      .where("id", "=", source.id)
+      .execute();
+
+    return {
+      ok: true,
+      syncedAt: at,
+      counts,
+      guarded: [...guarded].toSorted(),
+    };
   }
 
   return {
@@ -336,198 +890,159 @@ export function devices(store: Store, now: () => string) {
           created_at: now(),
         })
         .execute();
-      return { source: { id, name: input.name, system: input.system, person } };
+      return {
+        source: { id, name: input.name, system: input.system, person },
+      };
     },
 
     /**
-     * The Apple Health source of a paired app, under the app's person: the
-     * one made at its first batch, or made now, named as the app is.
+     * Synchronous atomic sync from a paired app: validates the request whole,
+     * re-checks that the pairing is still active inside the transaction,
+     * binds the source strictly to the app's person, and commits all slices.
      */
-    appSource: (app: { id: string; personId: string }): Promise<string> =>
-      db.transaction().execute(async (trx) => {
-        const had = await trx
+    syncApp: async (
+      app: { id: string; personId: string },
+      raw: unknown,
+    ): Promise<SyncOutcome> => {
+      const parsed = parseSyncRequest(raw);
+      if (!parsed.ok) return { status: "invalid", reason: parsed.reason };
+      return db.transaction().execute(async (trx): Promise<SyncOutcome> => {
+        const paired = await trx
+          .selectFrom("paired_apps")
+          .select(["id", "name", "revoked_at"])
+          .where("person_id", "=", app.personId)
+          .where("id", "=", app.id)
+          .executeTakeFirst();
+        if (paired === undefined || paired.revoked_at !== null) {
+          return { status: "unpaired" };
+        }
+        let source = await trx
           .selectFrom("device_sources")
-          .select("id")
+          .select(["id", "person_id", "system", "reporting_zone"])
           .where("person_id", "=", app.personId)
           .where("paired_app_id", "=", app.id)
           .executeTakeFirst();
-        if (had !== undefined) return had.id;
-        const { name } = await trx
-          .selectFrom("paired_apps")
-          .select("name")
-          .where("person_id", "=", app.personId)
-          .where("id", "=", app.id)
-          .executeTakeFirstOrThrow();
-        const id = uuid();
-        await trx
-          .insertInto("device_sources")
-          .values({
+        if (source === undefined) {
+          const id = uuid();
+          await trx
+            .insertInto("device_sources")
+            .values({
+              id,
+              person_id: app.personId,
+              system: "apple_health",
+              name: paired.name,
+              created_at: now(),
+              paired_app_id: app.id,
+            })
+            .execute();
+          source = {
             id,
             person_id: app.personId,
             system: "apple_health",
-            name,
-            created_at: now(),
-            paired_app_id: app.id,
-          })
-          .execute();
-        return id;
-      }),
-
-    /**
-     * Stores a batch as it came, waiting to be converted; or says it has it,
-     * or refuses it with every problem and stores nothing. It doesn't look
-     * inside the items.
-     */
-    receive: async (sourceId: string, bytes: Uint8Array): Promise<Receipt> => {
-      const source = await db
-        .selectFrom("device_sources")
-        .select(["id", "person_id"])
-        .where("id", "=", sourceId)
-        .executeTakeFirst();
-      if (source === undefined)
-        return { answer: "refused", problems: ["no_such_source"] };
-      if (bytes.byteLength > MAX_BATCH_BYTES)
-        return { answer: "refused", problems: ["too_big"] };
-      let page: unknown;
-      try {
-        page = readPage(bytes);
-      } catch {
-        return { answer: "refused", problems: ["not_json"] };
-      }
-      const envelope = (
-        typeof page === "object" && page !== null && !Array.isArray(page)
-          ? page
-          : {}
-      ) as Record<string, unknown>;
-      const problems: Problem[] = [];
-      const batchId = envelope.batch;
-      if (
-        typeof batchId !== "string" ||
-        batchId.length === 0 ||
-        batchId.length > MAX_BATCH_ID
-      )
-        problems.push("no_batch_id");
-      const { values, deleted } = envelope;
-      if (!Array.isArray(values) || !Array.isArray(deleted))
-        problems.push("lists_missing");
-      else if (values.length + deleted.length > MAX_ENTRIES)
-        problems.push("too_many_entries");
-      if (problems.length > 0) return { answer: "refused", problems };
-
-      const sha = createHash("sha256").update(bytes).digest("hex");
-      const body = gzipSync(bytes);
-      return db.transaction().execute(async (trx): Promise<Receipt> => {
-        const had = await trx
-          .selectFrom("device_batches")
-          .select(["id", "body_sha256"])
-          .where("source_id", "=", source.id)
-          .where("sender_batch_id", "=", batchId as string)
-          .executeTakeFirst();
-        if (had !== undefined) {
-          return had.body_sha256 === sha
-            ? { answer: "already_got", batch: had.id }
-            : { answer: "refused", problems: ["batch_id_reused"] };
+            reporting_zone: null,
+          };
         }
-        const at = now();
-        const { last } = await trx
-          .selectFrom("device_batches")
-          .select((eb) => eb.fn.max<number | null>("seq").as("last"))
-          .executeTakeFirstOrThrow();
-        const id = uuid();
-        await trx
-          .insertInto("device_batches")
-          .values({
-            id,
-            person_id: source.person_id,
-            source_id: source.id,
-            seq: (last ?? 0) + 1,
-            sender_batch_id: batchId as string,
-            received_at: at,
-            body,
-            body_sha256: sha,
-            body_bytes: bytes.byteLength,
-            status: "waiting",
-            tries: 0,
-          })
-          .execute();
-        await trx
-          .updateTable("device_sources")
-          .set({ last_batch_at: at })
-          .where("id", "=", source.id)
-          .execute();
-        return { answer: "got_it", batch: id };
+        const answer = await applySync(trx, source, parsed.request);
+        return { status: "ok", answer };
       });
     },
 
-    /** At start: each failed group head is tried once at once (a start may follow a fix or freed space). */
-    retryFailedNow: async () => {
-      await db
-        .updateTable("device_batches")
-        .set({ retry_at: now() })
-        .where("status", "=", "failed")
-        .execute();
+    /** Synchronous atomic sync into an existing source ID (CLI import & tests). */
+    syncSource: async (
+      sourceId: string,
+      raw: unknown,
+    ): Promise<SyncOutcome> => {
+      const parsed = parseSyncRequest(raw);
+      if (!parsed.ok) return { status: "invalid", reason: parsed.reason };
+      return db.transaction().execute(async (trx): Promise<SyncOutcome> => {
+        const source = await trx
+          .selectFrom("device_sources")
+          .select(["id", "person_id", "system", "reporting_zone"])
+          .where("id", "=", sourceId)
+          .executeTakeFirst();
+        if (source === undefined) return { status: "no_such_source" };
+        const answer = await applySync(trx, source, parsed.request);
+        return { status: "ok", answer };
+      });
     },
 
     /**
-     * Converts the next batch that is due, in one transaction. A failure
-     * rolls it back and marks the batch failed with its reason; if even that
-     * can't be written, the error is thrown and the batch stays as it was.
+     * Explicit manual clear for one source: removes all its summaries,
+     * readings, workouts, and sync coverage in one transaction, keeping the
+     * source binding itself. Returns false if the source does not exist.
      */
-    convertNext: async (): Promise<Step> => {
-      const at = now();
-      const all = await heads();
-      const head = all.find(
-        (one) => one.status === "waiting" || (one.retry_at ?? "") <= at,
-      );
-      if (head === undefined) {
-        const wake = all
-          .map((one) => one.retry_at)
-          .filter((one) => one !== null)
-          .sort()[0];
-        return { idle: true, wake };
-      }
-      try {
-        await db.transaction().execute((trx) => convertBatch(trx, head));
-        return { done: head.id };
-      } catch (error) {
-        const reason = failureReason(error);
-        const tries = head.tries + 1;
-        const wait = RETRY_MS[tries - 1] ?? RETRY_LAST_MS;
-        await db
-          .updateTable("device_batches")
-          .set({
-            status: "failed",
-            reason,
-            tries,
-            retry_at: new Date(Date.parse(now()) + wait).toISOString(),
-          })
-          .where("person_id", "=", head.person_id)
-          .where("id", "=", head.id)
+    clearSource: (sourceId: string): Promise<boolean> =>
+      db.transaction().execute(async (trx) => {
+        const source = await trx
+          .selectFrom("device_sources")
+          .select(["id", "person_id"])
+          .where("id", "=", sourceId)
+          .executeTakeFirst();
+        if (source === undefined) return false;
+        await trx
+          .deleteFrom("device_summaries")
+          .where("person_id", "=", source.person_id)
+          .where("source_id", "=", source.id)
           .execute();
-        return { failed: head.id, reason };
-      }
-    },
+        await trx
+          .deleteFrom("device_readings")
+          .where("person_id", "=", source.person_id)
+          .where("source_id", "=", source.id)
+          .execute();
+        await trx
+          .deleteFrom("device_workouts")
+          .where("person_id", "=", source.person_id)
+          .where("source_id", "=", source.id)
+          .execute();
+        await trx
+          .deleteFrom("device_sync")
+          .where("person_id", "=", source.person_id)
+          .where("source_id", "=", source.id)
+          .execute();
+        await trx
+          .updateTable("device_sources")
+          .set({ last_sync_at: null, reporting_zone: null })
+          .where("person_id", "=", source.person_id)
+          .where("id", "=", source.id)
+          .execute();
+        return true;
+      }),
 
     keep: () => keepOf(db),
 
     /**
-     * What keeping values for `keep` would delete now: exactly what the
-     * clean-up deletes, every value measured before the cutoff, removed ones too.
+     * What keeping device data for `keep` would delete now: every summary,
+     * reading, and workout measured before the cutoff.
      */
     preview: async (
       keep: Keep,
     ): Promise<{ values: number; before: string | null }> => {
-      const before = cutoffOf(keep, now());
-      if (before === undefined) return { values: 0, before: null };
-      const { count } = await db
-        .selectFrom("device_values")
-        .select((eb) => eb.fn.countAll<number>().as("count"))
-        .where("start_at", "<", before)
-        .executeTakeFirstOrThrow();
-      return { values: count, before };
+      const cutoffMs = cutoffMsOf(keep, now());
+      if (cutoffMs === undefined) return { values: 0, before: null };
+      const [summaries, readings, workouts] = await Promise.all([
+        db
+          .selectFrom("device_summaries")
+          .select((eb) => eb.fn.countAll<number>().as("count"))
+          .where("start_ms", "<", cutoffMs)
+          .executeTakeFirstOrThrow(),
+        db
+          .selectFrom("device_readings")
+          .select((eb) => eb.fn.countAll<number>().as("count"))
+          .where("start_ms", "<", cutoffMs)
+          .executeTakeFirstOrThrow(),
+        db
+          .selectFrom("device_workouts")
+          .select((eb) => eb.fn.countAll<number>().as("count"))
+          .where("start_ms", "<", cutoffMs)
+          .executeTakeFirstOrThrow(),
+      ]);
+      return {
+        values: summaries.count + readings.count + workouts.count,
+        before: new Date(cutoffMs).toISOString(),
+      };
     },
 
-    /** Saves how long values are kept; a shorter time is cleaned at once by the caller. */
+    /** Saves how long device data is kept; a shorter time is cleaned at once by the caller. */
     setKeep: async (keep: Keep) => {
       await db
         .insertInto("settings")
@@ -537,149 +1052,131 @@ export function devices(store: Store, now: () => string) {
     },
 
     /**
-     * Deletes values older than the kept time, and done batches 30 days
-     * after they were converted unless they have skipped items, in chunks.
-     * Each chunk works out its cutoff in its own transaction.
+     * Deletes summaries, readings, and workouts older than the kept time, in
+     * bounded chunks so other reads and writes stay responsive.
      */
-    cleanUp: async (): Promise<{ values: number; batches: number }> => {
+    cleanUp: async (): Promise<{ values: number }> => {
       let values = 0;
-      let batches = 0;
-      for (;;) {
-        const gone = await db.transaction().execute(async (trx) => {
-          const cutoff = cutoffOf(await keepOf(trx), now());
-          if (cutoff === undefined) return 0;
-          const result = await sql`
-            DELETE FROM device_values WHERE (person_id, system, external_id) IN (
-              SELECT person_id, system, external_id FROM device_values WHERE start_at < ${cutoff} LIMIT ${CHUNK}
-            )`.execute(trx);
-          return Number(result.numAffectedRows ?? 0);
-        });
-        values += gone;
-        // A chunk at a time: saves and the screens go between them.
-        await nextTurn();
-        if (gone < CHUNK) break;
-      }
-      for (;;) {
-        const gone = await db.transaction().execute(async (trx) => {
-          const before = new Date(
-            Date.parse(now()) - BATCH_KEEP_MS,
-          ).toISOString();
-          const old = await trx
-            .selectFrom("device_batches")
-            .select(["person_id", "id"])
-            .where("status", "=", "done")
-            .where("done_at", "<", before)
-            .where("skipped", "is", null)
-            .limit(BATCH_CHUNK)
-            .execute();
-          for (const batch of old) {
-            // A value keeps its row; only its link to the batch goes.
-            await trx
-              .updateTable("device_values")
-              .set({ batch_id: null })
-              .where("person_id", "=", batch.person_id)
-              .where("batch_id", "=", batch.id)
-              .execute();
-            await trx
-              .deleteFrom("device_batches")
-              .where("person_id", "=", batch.person_id)
-              .where("id", "=", batch.id)
-              .execute();
+      const people = await db.selectFrom("people").select("id").execute();
+      for (const { id: personId } of people) {
+        for (const grain of ["15m", "day"] as const) {
+          for (;;) {
+            const gone = await db.transaction().execute(async (trx) => {
+              const cutoffMs = cutoffMsOf(await keepOf(trx), now());
+              if (cutoffMs === undefined) return 0;
+              const res = await sql`
+                DELETE FROM device_summaries WHERE (person_id, source_id, metric, grain, start_ms) IN (
+                  SELECT person_id, source_id, metric, grain, start_ms FROM device_summaries
+                  WHERE person_id = ${personId} AND grain = ${grain} AND start_ms < ${cutoffMs}
+                  LIMIT ${CHUNK}
+                )`.execute(trx);
+              return Number(res.numAffectedRows ?? 0);
+            });
+            values += gone;
+            await nextTurn();
+            if (gone < CHUNK) break;
           }
-          return old.length;
-        });
-        batches += gone;
-        await nextTurn();
-        if (gone < BATCH_CHUNK) break;
+        }
+        for (;;) {
+          const gone = await db.transaction().execute(async (trx) => {
+            const cutoffMs = cutoffMsOf(await keepOf(trx), now());
+            if (cutoffMs === undefined) return 0;
+            const res = await sql`
+              DELETE FROM device_readings WHERE (person_id, system, external_id) IN (
+                SELECT person_id, system, external_id FROM device_readings
+                WHERE person_id = ${personId} AND start_ms < ${cutoffMs}
+                LIMIT ${CHUNK}
+              )`.execute(trx);
+            return Number(res.numAffectedRows ?? 0);
+          });
+          values += gone;
+          await nextTurn();
+          if (gone < CHUNK) break;
+        }
+        for (;;) {
+          const gone = await db.transaction().execute(async (trx) => {
+            const cutoffMs = cutoffMsOf(await keepOf(trx), now());
+            if (cutoffMs === undefined) return 0;
+            const res = await sql`
+              DELETE FROM device_workouts WHERE (person_id, system, external_id) IN (
+                SELECT person_id, system, external_id FROM device_workouts
+                WHERE person_id = ${personId} AND start_ms < ${cutoffMs}
+                LIMIT ${CHUNK}
+              )`.execute(trx);
+            return Number(res.numAffectedRows ?? 0);
+          });
+          values += gone;
+          await nextTurn();
+          if (gone < CHUNK) break;
+        }
       }
-      return { values, batches };
+      return { values };
     },
 
-    /** Each source with what Settings shows of it. */
-    sources: async (): Promise<SourceSummary[]> => {
-      const sources = await db
-        .selectFrom("device_sources as s")
-        .innerJoin("people as p", "p.id", "s.person_id")
-        .select([
-          "s.id",
-          "s.name",
-          "s.system",
-          "s.person_id",
-          "p.display_name",
-          "s.last_batch_at",
-        ])
-        .orderBy("p.display_name")
-        .orderBy("s.created_at")
-        .execute();
-      const values = await db
-        .selectFrom("device_values")
-        .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
-        .where("removed_at", "is", null)
-        .groupBy("source_id")
-        .execute();
-      const batches = await db
-        .selectFrom("device_batches")
-        .select([
-          "source_id",
-          "status",
-          "skipped",
-          "reason",
-          "tries",
-          "retry_at",
-          "person_id",
-          "seq",
-        ])
-        .where((eb) =>
-          eb.or([eb("status", "<>", "done"), eb("skipped", "is not", null)]),
-        )
-        .orderBy("seq")
-        .execute();
-      const failedHeads = (await heads()).filter(
-        (head) => head.status === "failed",
-      );
-      const names = new Map(sources.map((source) => [source.id, source.name]));
-      return sources.map((source) => {
-        const own = batches.filter((batch) => batch.source_id === source.id);
-        const failed = failedHeads.find((head) => head.source_id === source.id);
-        const blocking = failedHeads.find(
-          (head) =>
-            head.person_id === source.person_id &&
-            head.system === source.system &&
-            head.source_id !== source.id,
-        );
-        const skipped = own.reduce(
-          (sum, batch) =>
-            sum +
-            (batch.skipped === null
-              ? 0
-              : (JSON.parse(batch.skipped) as unknown[]).length),
-          0,
-        );
-        const failedRow =
-          failed && own.find((batch) => batch.seq === failed.seq);
-        return {
-          id: source.id,
-          name: source.name,
-          system: source.system as System,
-          person: { id: source.person_id, name: source.display_name },
-          values: values.find((row) => row.source_id === source.id)?.count ?? 0,
-          lastBatchAt: source.last_batch_at,
-          waiting: own.filter((batch) => batch.status !== "done").length,
-          skipped,
-          failed: failedRow
-            ? {
-                reason: failedRow.reason ?? "error:other",
-                tries: failedRow.tries,
-                retryAt: failedRow.retry_at,
-              }
-            : null,
-          waitsBehind:
-            blocking !== undefined &&
-            own.some((batch) => batch.status !== "done")
-              ? (names.get(blocking.source_id) ?? null)
-              : null,
-        };
-      });
+    /** Each source with what Settings › Data › Device data shows of it. */
+    sources: async (): Promise<DeviceSource[]> => {
+      const [sources, summaries, readings, workouts, guarded] =
+        await Promise.all([
+          db
+            .selectFrom("device_sources as s")
+            .innerJoin("people as p", "p.id", "s.person_id")
+            .select([
+              "s.id",
+              "s.name",
+              "s.system",
+              "s.person_id",
+              "p.display_name",
+              "s.last_sync_at",
+              "s.reporting_zone",
+            ])
+            .orderBy("p.display_name")
+            .orderBy("s.created_at")
+            .execute(),
+          db
+            .selectFrom("device_summaries")
+            .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+            .groupBy("source_id")
+            .execute(),
+          db
+            .selectFrom("device_readings")
+            .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+            .groupBy("source_id")
+            .execute(),
+          db
+            .selectFrom("device_workouts")
+            .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+            .groupBy("source_id")
+            .execute(),
+          db
+            .selectFrom("device_sync")
+            .select(["source_id", "metric"])
+            .where("last_status", "=", "empty_guarded")
+            .orderBy("metric")
+            .execute(),
+        ]);
+
+      const sumMap = new Map(summaries.map((r) => [r.source_id, r.count]));
+      const readMap = new Map(readings.map((r) => [r.source_id, r.count]));
+      const workMap = new Map(workouts.map((r) => [r.source_id, r.count]));
+      const guardMap = new Map<string, string[]>();
+      for (const row of guarded) {
+        const list = guardMap.get(row.source_id) ?? [];
+        list.push(row.metric);
+        guardMap.set(row.source_id, list);
+      }
+
+      return sources.map((source) => ({
+        id: source.id,
+        name: source.name,
+        system: source.system as System,
+        person: { id: source.person_id, name: source.display_name },
+        summaries: sumMap.get(source.id) ?? 0,
+        readings: readMap.get(source.id) ?? 0,
+        workouts: workMap.get(source.id) ?? 0,
+        lastSyncAt: source.last_sync_at,
+        reportingZone: source.reporting_zone,
+        guardedMetrics: guardMap.get(source.id) ?? [],
+      }));
     },
   };
 }

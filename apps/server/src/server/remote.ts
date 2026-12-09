@@ -15,6 +15,7 @@ import { request as httpsRequest } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { serve, type HttpBindings, type ServerType } from "@hono/node-server";
 import {
   StartSignIn,
@@ -26,7 +27,6 @@ import {
 import {
   PairRequest,
   REMOTE_API,
-  type BatchAnswer,
   type Paired,
   type PairedApps as Listed,
   type Pairing,
@@ -34,7 +34,11 @@ import {
   type RouteKind,
 } from "@rufi/contracts/remote";
 import { Hono, type Context, type Next } from "hono";
-import { failureReason, type Receipt } from "../core/devices/devices.ts";
+import {
+  failureReason,
+  MAX_SYNC_UNCOMPRESSED_BYTES,
+  type SyncOutcome,
+} from "../core/devices/devices.ts";
 import type { KeyHolder, PairedApps } from "../core/paired/paired-apps.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
 import type { SettingsReads } from "./api.ts";
@@ -94,10 +98,10 @@ export interface RemoteDeps {
   /** A person's routes, as the screens have them. */
   person: PersonDeps;
   /**
-   * Stores a batch from `app` as it came, in the app's own device source
-   * under its person, and has it converted soon.
+   * Synchronously validates and applies a device sync payload from `app`
+   * into the app's own device source under its person.
    */
-  receive: (app: KeyHolder, bytes: Uint8Array) => Promise<Receipt>;
+  sync: (app: KeyHolder, raw: unknown) => Promise<SyncOutcome>;
   /** Rufi's settings, as the screens read them. */
   read: SettingsReads;
   /** The sign-ins, as the screens read them. */
@@ -453,17 +457,69 @@ export function remote(deps: RemoteDeps): Remote {
     return c.json({});
   });
 
-  // Apple Health batches, by the app's key: the person is the app's, never
-  // the batch's (ADR 0023).
-  door.post("/api/batches", async (c) => {
+  // Device sync (docs/adr/0039), by the paired app's Bearer key only: the
+  // person and device source come strictly from the app, never the payload.
+  // Accepts gzipped or plain JSON (1 MB wire cap in http.ts, 8 MB gunzip cap).
+  door.post("/api/device/sync", async (c) => {
     const app = asker(c);
     const bytes = new Uint8Array(await c.req.arrayBuffer());
-    let receipt: Receipt;
+    const encoding = (c.req.header("content-encoding") ?? "")
+      .trim()
+      .toLowerCase();
+    let jsonBytes: Uint8Array;
+    if (encoding === "" || encoding === "identity") {
+      jsonBytes = bytes;
+    } else if (encoding === "gzip") {
+      try {
+        jsonBytes = gunzipSync(bytes, {
+          maxOutputLength: MAX_SYNC_UNCOMPRESSED_BYTES,
+        });
+      } catch (error) {
+        if ((error as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE") {
+          log("remote.sync", { answer: "refused", count: bytes.byteLength });
+          throw new HttpError(
+            413,
+            "This sync payload is larger than Rufi takes.",
+            { problem: "too_big" },
+          );
+        }
+        log("remote.sync", { answer: "refused", count: bytes.byteLength });
+        throw new HttpError(
+          400,
+          "Rufi couldn't decompress that sync payload.",
+          {
+            problem: "bad_gzip",
+          },
+        );
+      }
+    } else {
+      throw new HttpError(400, "Unsupported content encoding.", {
+        problem: "bad_encoding",
+      });
+    }
+
+    let raw: unknown;
     try {
-      receipt = await deps.receive(app, bytes);
+      raw = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(jsonBytes),
+      );
+    } catch {
+      log("remote.sync", { answer: "refused", count: bytes.byteLength });
+      return c.json(
+        {
+          problem: "not_json",
+          error: "That sync payload isn't valid JSON.",
+        },
+        400,
+      );
+    }
+
+    let outcome: SyncOutcome;
+    try {
+      outcome = await deps.sync(app, raw);
     } catch (error) {
       const reason = failureReason(error);
-      log("remote.batch", { answer: "couldnt_store", reason });
+      log("remote.sync", { answer: "couldnt_store", reason });
       return c.json(
         {
           problem: "couldnt_store",
@@ -474,18 +530,26 @@ export function remote(deps: RemoteDeps): Remote {
         503,
       );
     }
-    log("remote.batch", { answer: receipt.answer, count: bytes.byteLength });
-    if (receipt.answer === "refused") {
+
+    if (outcome.status === "unpaired") {
+      log("remote.sync", { answer: "unpaired" });
+      throw unpaired();
+    }
+    if (outcome.status !== "ok") {
+      log("remote.sync", { answer: "refused", count: bytes.byteLength });
       return c.json(
         {
-          answer: "refused",
-          problems: receipt.problems,
-          error: `Rufi on your Mac refused a batch (${receipt.problems.join(", ")}). Update Rufi on your iPhone (or on your Mac) so they match.`,
-        } satisfies BatchAnswer,
+          problem: "invalid_sync",
+          reason:
+            outcome.status === "invalid" ? outcome.reason : outcome.status,
+          error:
+            "Rufi on your Mac refused this sync payload. Update Rufi on your iPhone (or on your Mac) so they match.",
+        },
         422,
       );
     }
-    return c.json({ answer: receipt.answer } satisfies BatchAnswer);
+    log("remote.sync", { answer: "ok", count: bytes.byteLength });
+    return c.json(outcome.answer);
   });
 
   // What a person does here is their paired app's.

@@ -74,14 +74,15 @@ export interface ApiDeps extends PersonDeps {
   /** Signing in from the screens. */
   signIn: SignInFlow;
   backups: BackupJob;
-  /** Device data: its sources for Settings, and how long values are kept. */
-  devices: Pick<Devices, "sources" | "keep" | "preview" | "setKeep"> & {
-    /** Cleans up now, in the converter's loop, without waiting for it. */
+  /** Device data: its sources for Settings, how long values are kept, and manual clear. */
+  devices: Pick<
+    Devices,
+    "sources" | "keep" | "preview" | "setKeep" | "clearSource"
+  > & {
+    /** Cleans up now, in the background, without waiting for it. */
     cleanSoon: () => void;
     /** Whether a clean-up is asked for or running. */
     cleaning: () => boolean;
-    /** Why the converter couldn't even save a failure, while that lasts. */
-    trouble: () => string | null;
   };
   /** The data folder in use, and how it was chosen; `show` shows it in Finder. */
   folder: DataFolder & { show: () => Promise<void> };
@@ -346,7 +347,6 @@ export function api(deps: ApiDeps): App {
   app.get("/api/devices", async (c) =>
     c.json({
       sources: await deps.devices.sources(),
-      trouble: deps.devices.trouble(),
       cleaning: deps.devices.cleaning(),
     } satisfies DeviceData),
   );
@@ -356,6 +356,12 @@ export function api(deps: ApiDeps): App {
     if (Option.isNone(keep))
       throw new HttpError(400, "That request isn't valid.");
     return c.json(await deps.devices.preview(keep.value));
+  });
+  // Explicit manual clear of all synced data for one source (local Mac only).
+  app.delete("/api/devices/sources/:id/data", async (c) => {
+    const cleared = await deps.devices.clearSource(c.req.param("id"));
+    if (!cleared) throw new HttpError(404, "That device source isn't here.");
+    return c.json({ ok: true });
   });
   // Back up: answers when it is done; a failure shows in the status.
   app.post("/api/backups", async (c) => {

@@ -255,7 +255,7 @@ describe("schema person scope and constraints", () => {
     }).toThrow("FOREIGN KEY constraint failed");
   });
 
-  it("keeps device batches, values, and sources scoped to their person and paired app", () => {
+  it("keeps all five device tables scoped to their person and paired app, and enforces shape constraints", () => {
     insert("paired_apps", {
       id: "app-a",
       person_id: "amma",
@@ -283,47 +283,82 @@ describe("schema person scope and constraints", () => {
       });
     }).toThrow("FOREIGN KEY constraint failed");
 
-    const batch = (id: string, person: string) => ({
-      id,
+    const t0 = Date.parse("2026-10-08T00:00:00.000Z");
+    const t15 = t0 + 900_000;
+    const syncRow = (person: string) => ({
       person_id: person,
       source_id: "src-a",
-      seq: id === "b-a" ? 1 : 2,
-      sender_batch_id: id,
-      received_at: now,
-      body: new Uint8Array(),
-      body_sha256: "",
-      body_bytes: 0,
-      status: "waiting",
+      metric: "heart_rate",
+      synced_at: now,
     });
-    const value = (person: string, batchId: string | null) => ({
+    const summaryRow = (person: string) => ({
+      person_id: person,
+      source_id: "src-a",
+      metric: "heart_rate",
+      grain: "15m",
+      start_ms: t0,
+      end_ms: t15,
+      avg: 72,
+    });
+    const readingRow = (person: string) => ({
       person_id: person,
       system: "apple_health",
-      external_id: `v-${person}`,
+      external_id: `r-${person}`,
       source_id: "src-a",
-      type: "resting_heart_rate",
-      value: 54,
-      start_at: now,
-      end_at: now,
-      batch_id: batchId,
+      metric: "sleep",
+      start_ms: t0,
+      end_ms: t15,
+      label: "deep",
+      producer_id: "com.apple.health",
+      producer_name: "Apple Watch",
     });
-    insert("device_batches", batch("b-a", "amma"));
-    insert("device_values", value("amma", "b-a"));
-    expect(() => {
-      insert("device_batches", batch("b-n", "nanna"));
-    }).toThrow("FOREIGN KEY constraint failed");
-    expect(() => {
-      insert("device_values", value("nanna", null));
-    }).toThrow("FOREIGN KEY constraint failed");
-    insert("device_sources", {
-      id: "src-n",
-      person_id: "nanna",
+    const workoutRow = (person: string) => ({
+      person_id: person,
       system: "apple_health",
-      name: "Nanna's iPhone",
-      created_at: now,
+      external_id: `w-${person}`,
+      source_id: "src-a",
+      activity: "running",
+      start_ms: t0,
+      end_ms: t15,
+      duration_s: 900,
+      producer_id: "com.apple.health",
+      producer_name: "Apple Watch",
     });
+
+    insert("device_sync", syncRow("amma"));
+    insert("device_summaries", summaryRow("amma"));
+    insert("device_readings", readingRow("amma"));
+    insert("device_workouts", workoutRow("amma"));
+
+    // Cross-person source references must fail on every device table.
     expect(() => {
-      insert("device_values", { ...value("nanna", "b-a"), source_id: "src-n" });
+      insert("device_sync", syncRow("nanna"));
     }).toThrow("FOREIGN KEY constraint failed");
+    expect(() => {
+      insert("device_summaries", summaryRow("nanna"));
+    }).toThrow("FOREIGN KEY constraint failed");
+    expect(() => {
+      insert("device_readings", readingRow("nanna"));
+    }).toThrow("FOREIGN KEY constraint failed");
+    expect(() => {
+      insert("device_workouts", workoutRow("nanna"));
+    }).toThrow("FOREIGN KEY constraint failed");
+
+    // Shape checks: unaligned 15m summary and invalid sleep stage are refused.
+    expect(() => {
+      insert("device_summaries", {
+        ...summaryRow("amma"),
+        start_ms: t0 + 1_000,
+        end_ms: t15 + 1_000,
+      });
+    }).toThrow("CHECK constraint failed");
+    expect(() => {
+      insert("device_readings", {
+        ...readingRow("amma"),
+        external_id: "r-bad-stage",
+        label: "not_a_stage",
+      });
+    }).toThrow("CHECK constraint failed");
   });
 
   it("requires results.category to be lab or measurement", () => {

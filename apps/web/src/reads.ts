@@ -141,18 +141,15 @@ export const useBackups = () =>
   });
 
 /**
- * Each device source and its state. Rufi converts by itself, so an open page
- * asks again: often while batches wait, then now and then.
+ * Each device source and its state. Polls quickly while a retention clean-up
+ * runs, then now and then.
  */
 export const useDevices = () =>
   useQuery({
     queryKey: ["devices"],
     queryFn: () => read(DeviceData, "GET", "/api/devices"),
     refetchInterval: (query) =>
-      query.state.data?.cleaning === true ||
-      query.state.data?.sources.some((source) => source.waiting > 0)
-        ? 2_000
-        : 60_000,
+      query.state.data?.cleaning === true ? 2_000 : 60_000,
   });
 
 /** Where Rufi keeps its data; it changes only while Rufi isn't running. */

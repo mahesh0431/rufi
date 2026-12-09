@@ -1,6 +1,6 @@
 # 0023 · Device data comes in without a chat and stays outside the record
 
-**Date:** 25 Oct 2026 · **Status:** accepted
+**Date:** 25 Oct 2026 · **Status:** partially superseded by [ADR 0039](0039-device-data-syncs-typed-summaries-readings-and-workouts.md) (separation from the record and person-from-source still hold; the raw batch inbox, converter queue, and `POST /api/batches` are retired)
 
 A person's devices measure things (their resting heart rate each day, later their heart rate through the day) and Apple Health keeps them. The phone app will send them to Rufi in batches. That data doesn't fit the record's rules: nobody says yes to each value in a chat, there are years of it, and the source takes values back.
 

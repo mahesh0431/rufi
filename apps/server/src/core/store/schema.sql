@@ -743,82 +743,119 @@ CREATE TABLE paired_apps (
   UNIQUE (person_id, id)
 ) STRICT;
 
--- Device data (docs/adr/0023): what a person's devices and apps measured,
+-- Device data (docs/adr/0039): what a person's devices and apps measured,
 -- kept outside the record, with no chat and no save. A device source is a
 -- connection ("Apple Health on Asha's iPhone"), bound to one person for good:
--- a batch's person comes only from its source, never from what it says.
+-- every synced row's person comes only from its source, never the request.
 CREATE TABLE device_sources (
   id TEXT PRIMARY KEY,         -- UUIDv7
   person_id TEXT NOT NULL REFERENCES people (id),
-  system TEXT NOT NULL CHECK (system IN ('apple_health')), -- the space its values' IDs live in
+  system TEXT NOT NULL CHECK (system IN ('apple_health')), -- the space its external_ids live in
   name TEXT NOT NULL,          -- as given
   created_at TEXT NOT NULL,
-  last_batch_at TEXT,          -- the last batch received: kept here, since batches go
+  last_sync_at TEXT,           -- last committed sync (ISO 8601 UTC)
+  reporting_zone TEXT,         -- IANA zone for daily summaries and sleep wake-dates
   paired_app_id TEXT,          -- the paired app that sends it, of the same person; none for the import command's
   UNIQUE (person_id, id),
   UNIQUE (person_id, id, system),
   FOREIGN KEY (person_id, paired_app_id) REFERENCES paired_apps (person_id, id)
 ) STRICT;
 
--- One page a source sent, its bytes exactly as they came (gzip), and its
--- conversion's state: waiting, done, or failed with a reason and the time
--- of its next try. seq is the order of arrival across all sources; within
--- one person and system (a group), only the lowest batch not done may be
--- converted, so a deletion never comes before the value it deletes. A done
--- batch goes 30 days after it was converted, unless items were skipped
--- (skipped is null when none were): then it holds the only copy of data
--- Rufi got but couldn't read, and stays.
-CREATE TABLE device_batches (
-  id TEXT PRIMARY KEY,         -- UUIDv7
+-- Per-metric sync coverage and trace: lets the AI tell "no data" from "not
+-- synced yet" or "empty read guarded", and keeps the last commit's counts.
+CREATE TABLE device_sync (
   person_id TEXT NOT NULL,
   source_id TEXT NOT NULL,
-  seq INTEGER NOT NULL UNIQUE, -- 1, 2, 3...: set by receive in its transaction
-  sender_batch_id TEXT NOT NULL, -- the sender's ID for the page: the same page again is the same batch
-  received_at TEXT NOT NULL,
-  body BLOB NOT NULL,          -- the page's bytes exactly, gzip
-  body_sha256 TEXT NOT NULL,   -- of the bytes before gzip
-  body_bytes INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'done', 'failed')),
-  tries INTEGER NOT NULL DEFAULT 0, -- failed tries
-  retry_at TEXT,               -- a failed batch's next try
-  reason TEXT,                 -- why the last try failed: a fixed code, never health text
-  done_at TEXT,
-  counts TEXT,                 -- JSON: what came of it (added, changed, already_had...)
-  skipped TEXT,                -- JSON: [{id, reason}] of the items not converted; null when none
-  UNIQUE (person_id, id),
-  UNIQUE (source_id, sender_batch_id),
-  FOREIGN KEY (person_id, source_id) REFERENCES device_sources (person_id, id),
-  CHECK ((status = 'done') = (done_at IS NOT NULL))
-) STRICT;
+  metric TEXT NOT NULL,        -- a key from Rufi's metric list (including 'sleep' and 'workout')
+  synced_at TEXT NOT NULL,     -- last committed sync (ISO 8601 UTC)
+  allowed_from TEXT,           -- earliest authorized/available date reported by source
+  history_from TEXT,           -- oldest date backfill has reached (YYYY-MM-DD)
+  backfill_done INTEGER NOT NULL DEFAULT 0 CHECK (backfill_done IN (0, 1)),
+  generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+  policy_version INTEGER NOT NULL DEFAULT 1 CHECK (policy_version >= 1),
+  last_status TEXT NOT NULL DEFAULT 'ok' CHECK (last_status IN ('ok', 'empty_guarded')),
+  last_counts TEXT CHECK (last_counts IS NULL OR json_valid(last_counts)), -- JSON: {"upserted":N,"replaced":N,"deleted":N}
+  PRIMARY KEY (person_id, source_id, metric),
+  FOREIGN KEY (person_id, source_id) REFERENCES device_sources (person_id, id)
+) STRICT, WITHOUT ROWID;
 
--- One thing a device measured, in Rufi's terms: a type key from Rufi's type
--- list (core/devices/types.ts), the number in that type's unit, the
--- instants in UTC, and where it was taken (utc_offset, time_zone) only when
--- the source knew it. Keyed by the source system's own ID, so the same
--- value sent again, or by a second phone on the same Apple Health, is kept
--- once. A series holds the single values a condensed sample stands for;
--- value is then the source's average. batch_id is the batch that last
--- wrote it, emptied when that batch goes. A value the source deleted is
--- marked removed_at.
-CREATE TABLE device_values (
+-- Source-merged numeric rollups: daily rows in the reporting zone for every
+-- summary metric, plus 15-minute UTC-aligned rows for heart_rate, steps and
+-- active_energy.
+CREATE TABLE device_summaries (
+  person_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  grain TEXT NOT NULL CHECK (grain IN ('15m', 'day')),
+  start_ms INTEGER NOT NULL,   -- half-open [start_ms, end_ms) UTC epoch ms
+  end_ms INTEGER NOT NULL,
+  local_date TEXT,             -- 'YYYY-MM-DD' in reporting_zone; required for 'day', null for '15m'
+  utc_offset INTEGER,          -- minutes east of UTC at start_ms (for 'day')
+  sum REAL,                    -- cumulative metrics
+  avg REAL,                    -- discrete metrics
+  min REAL,                    -- discrete metrics
+  max REAL,                    -- discrete metrics
+  sample_count INTEGER CHECK (sample_count IS NULL OR sample_count >= 0),
+  PRIMARY KEY (person_id, source_id, metric, grain, start_ms),
+  FOREIGN KEY (person_id, source_id) REFERENCES device_sources (person_id, id),
+  CHECK (end_ms > start_ms),
+  CHECK (grain != '15m' OR (start_ms % 900000 = 0 AND end_ms - start_ms = 900000 AND local_date IS NULL)),
+  CHECK (grain != 'day' OR local_date IS NOT NULL),
+  CHECK (sum IS NOT NULL OR avg IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+
+-- Individual events and intervals keyed by the source system's own ID: sleep
+-- stages, blood pressure (value = systolic, value2 = diastolic), weight, body
+-- fat, blood glucose (+ meal label), rhythm/HR/hypertension alerts, ECG, AFib.
+CREATE TABLE device_readings (
   person_id TEXT NOT NULL,
   system TEXT NOT NULL,
-  external_id TEXT NOT NULL,   -- the source system's ID, such as Apple's UUID
-  source_id TEXT NOT NULL,     -- the source that first sent it
-  type TEXT NOT NULL,          -- a key of the type list, never removed or renamed
-  value REAL NOT NULL,
-  start_at TEXT NOT NULL,
-  end_at TEXT NOT NULL,
-  utc_offset INTEGER,          -- minutes east of UTC at the start, when the source knew it
-  time_zone TEXT,              -- an IANA name, when the source gave one
-  device TEXT,                 -- what measured it, as the source named it
-  context TEXT,                -- JSON: the metadata the type keeps, as sent
-  series TEXT,                 -- JSON: [{start_at, end_at, value}], or null
-  batch_id TEXT,
-  removed_at TEXT,
+  external_id TEXT NOT NULL,   -- the source system's stable ID
+  source_id TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  utc_offset INTEGER,          -- minutes east of UTC at start_ms
+  time_zone TEXT,              -- IANA zone when the source explicitly gave one
+  value REAL,                  -- primary numeric value in metric's canonical unit
+  value2 REAL,                 -- paired secondary value (blood_pressure diastolic)
+  label TEXT,                  -- canonical stage, meal context, ECG class or alert tag
+  producer_id TEXT NOT NULL,   -- stable producer key (bundle id + device discriminator)
+  producer_name TEXT NOT NULL, -- human-readable producer name ("Apple Watch", "Omron")
+  device TEXT,                 -- hardware model/name when supplied
+  details TEXT CHECK (details IS NULL OR json_valid(details)), -- whitelisted metadata only
   PRIMARY KEY (person_id, system, external_id),
   FOREIGN KEY (person_id, source_id, system) REFERENCES device_sources (person_id, id, system),
-  FOREIGN KEY (person_id, batch_id) REFERENCES device_batches (person_id, id)
+  CHECK (end_ms >= start_ms),
+  CHECK (value IS NOT NULL OR label IS NOT NULL),
+  CHECK (value2 IS NULL OR value IS NOT NULL),
+  CHECK (metric != 'sleep' OR label IN ('in_bed', 'awake', 'asleep_unspecified', 'core', 'deep', 'rem', 'unknown'))
+) STRICT, WITHOUT ROWID;
+
+-- Multi-metric exercise sessions (no raw HR series).
+CREATE TABLE device_workouts (
+  person_id TEXT NOT NULL,
+  system TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  activity TEXT NOT NULL,      -- canonical vendor-neutral activity key
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  duration_s REAL NOT NULL CHECK (duration_s >= 0), -- active duration, distinct from elapsed span
+  utc_offset INTEGER,
+  time_zone TEXT,
+  distance_m REAL,
+  active_energy_kcal REAL,
+  avg_hr REAL,
+  max_hr REAL,
+  indoor INTEGER CHECK (indoor IS NULL OR indoor IN (0, 1)),
+  producer_id TEXT NOT NULL,
+  producer_name TEXT NOT NULL,
+  device TEXT,
+  details TEXT CHECK (details IS NULL OR json_valid(details)),
+  PRIMARY KEY (person_id, system, external_id),
+  FOREIGN KEY (person_id, source_id, system) REFERENCES device_sources (person_id, id, system),
+  CHECK (end_ms >= start_ms)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX documents_by_added ON documents (person_id, added_at);
@@ -840,10 +877,12 @@ CREATE INDEX changes_by_record ON record_changes (person_id, record_id);
 CREATE INDEX sources_by_record ON record_sources (person_id, record_id);
 CREATE INDEX sources_by_visit ON record_sources (person_id, visit_id);
 CREATE INDEX drafts_by_document ON draft_items (person_id, document_id, page, seq);
-CREATE INDEX device_batches_by_status ON device_batches (status, seq);
-CREATE INDEX device_batches_by_done ON device_batches (done_at);
-CREATE INDEX device_values_by_type ON device_values (person_id, type, start_at);
-CREATE INDEX device_values_by_batch ON device_values (person_id, batch_id) WHERE batch_id IS NOT NULL;
+CREATE UNIQUE INDEX device_sources_by_app ON device_sources (person_id, paired_app_id) WHERE paired_app_id IS NOT NULL;
+CREATE INDEX device_summaries_by_day ON device_summaries (person_id, metric, local_date) WHERE grain = 'day';
+CREATE INDEX device_summaries_by_time ON device_summaries (person_id, grain, start_ms);
+CREATE INDEX device_readings_by_metric ON device_readings (person_id, metric, start_ms);
+CREATE INDEX device_readings_by_time ON device_readings (person_id, start_ms);
+CREATE INDEX device_workouts_by_time ON device_workouts (person_id, start_ms);
 
 -- Which person and chat each agent of the agent system belongs to
 -- (packages/agents, its own agents.sqlite, docs/adr/0024): the agent system
@@ -887,4 +926,4 @@ CREATE TABLE agent_cursor (
 ) STRICT;
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 37;
+PRAGMA user_version = 38;

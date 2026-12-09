@@ -72,7 +72,7 @@ function tablesOf(db: DatabaseSync): TableInfo[] {
     })),
     {
       name: DEVICE_TYPES_TABLE,
-      columns: ["key", "label", "unit", "loinc"],
+      columns: ["key", "label", "storage", "unit", "loinc"],
       rows: DEVICE_TYPES.length,
     },
   ];
@@ -82,7 +82,7 @@ function tablesOf(db: DatabaseSync): TableInfo[] {
 function* rowsOf(db: DatabaseSync, table: TableInfo): Generator<Value[]> {
   if (table.name === DEVICE_TYPES_TABLE) {
     for (const type of DEVICE_TYPES) {
-      yield [type.key, type.label, type.unit, type.loinc];
+      yield [type.key, type.label, type.storage, type.unit, type.loinc];
     }
     return;
   }
@@ -314,18 +314,23 @@ record, your chat, your documents and Rufi's settings, as Rufi stored it.
   written (\`as_written\`, Markdown).
 - \`record_sources\`: where each record came from: your message, a page of
   a document, or a visit.
-- \`device_values\`: what your devices measured (Apple Health), outside your
-  record, each with its source's own ID. \`type\` is a key in
-  \`device_types\`, which gives its name, unit (UCUM) and LOINC code; a
-  value with \`removed_at\` was deleted at its source. \`device_sources\` is
-  each connected device and whose it is.
+- \`device_sources\`: each connected device (such as Apple Health on an iPhone)
+  and whose it is, with its \`reporting_zone\` and \`last_sync_at\`.
+- \`device_sync\`: per-metric sync coverage and freshness for each device source.
+- \`device_summaries\`: source-merged daily rollups and 15-minute UTC-aligned
+  buckets (heart rate, steps, active energy), outside your record. \`metric\`
+  is a key in \`device_types\`.
+- \`device_readings\`: individual device events and intervals (sleep stages,
+  blood pressure pairs, weight, body fat, blood glucose, rhythm/HR/hypertension
+  alerts, ECG, AFib burden), keyed by the source system's own ID.
+- \`device_workouts\`: exercise sessions (activity, duration, distance, active
+  calories, average and max heart rate).
 - \`dose_log\`: what you logged for each dose of a medicine, outside your
   record, each log as you made it: \`taken\`, \`skipped\` or \`cleared\`
   (an undo). A dose's state is its log with the latest \`logged_at\`.
-- \`device_batches\`: each batch a device sent, kept for a while: \`body\` is
-  the batch exactly as it came, as base64 of gzip of its JSON.
-- \`device_types\`: Rufi's list of what device values measure. Not a table
-  of Rufi's database: it is written from Rufi's own list.
+- \`device_types\`: Rufi's list of device metrics (storage shape, UCUM unit,
+  and LOINC code). Not a table of Rufi's database: it is written from Rufi's
+  own list.
 
 Dates and times are as Rufi stored them: ISO 8601, times in UTC; a date you
 gave in your own words keeps those words next to it.

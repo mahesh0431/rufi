@@ -1,13 +1,13 @@
-// Settings → Device data (docs/help/device-data.md): each device source
-// with what Rufi has from it and what holds it back, and how long values
-// are kept. Shown only when a device source exists. A shorter time says what
-// it deletes and deletes only once confirmed.
+// Settings → Data → Device data (docs/help/device-data.md): each device
+// source with what Rufi has from it, explicit clear, and how long values are
+// kept. Shown only when a device source exists. A shorter time or a clear asks
+// before deleting.
 import type { DeviceSource } from "@rufi/contracts/devices";
 import { KeepPreview, type KeepValues } from "@rufi/contracts/devices";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Trash2, X } from "lucide-react";
-import { read } from "./api.ts";
+import { read, request } from "./api.ts";
 import { printedDay, printedTime } from "./dates.ts";
 import { queries, saveSettings, useDevices, useSettings } from "./reads.ts";
 import { Button, Section } from "./ui.tsx";
@@ -24,48 +24,78 @@ const LENGTH: Record<KeepValues, number> = { "30d": 0, "12m": 1, forever: 2 };
 const counted = (n: number, one: string, many: string) =>
   `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
-/** What a failed batch's reason asks of the person. */
-function failedWords(reason: string): string {
-  if (reason === "disk_full") {
-    return " because the disk is full. Free some space on your Mac; Rufi tries again every hour.";
-  }
-  if (reason === "io_error") {
-    return " because your Mac couldn't read or write its disk. Rufi tries again every hour.";
-  }
-  return `. This may need a fix in Rufi. Code: ${reason}.`;
-}
-
-function SourceLine({ source }: { source: DeviceSource }) {
+function SourceLine({
+  source,
+  clearing,
+  onClear,
+}: {
+  source: DeviceSource;
+  clearing: boolean;
+  onClear: (done: () => void) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
   const system = SYSTEMS[source.system];
+  const total = source.summaries + source.readings + source.workouts;
   const parts = [
     `${system} on ${source.name}`,
-    counted(source.values, "value", "values"),
-    ...(source.lastBatchAt === null
+    source.person.name,
+    counted(total, "item", "items"),
+    ...(source.lastSyncAt === null
       ? []
-      : [`last batch ${printedTime(source.lastBatchAt).replace(/^at /, "")}`]),
-    ...(source.skipped > 0
-      ? [`${counted(source.skipped, "value", "values")} skipped`]
-      : []),
+      : [`synced ${printedTime(source.lastSyncAt).replace(/^at /, "")}`]),
   ];
-  const waits = counted(source.waiting, "batch waits", "batches wait");
   return (
-    <li className="flex flex-col gap-0.5">
-      <p>{parts.join(" · ")}</p>
-      {source.failed ? (
-        <p role="alert" className="text-accent-ink">
-          {source.person.name}'s {system} is stopped: a batch from this device
-          couldn't be converted{failedWords(source.failed.reason)} {waits}.
-        </p>
-      ) : source.waitsBehind !== null ? (
+    <li className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <p>{parts.join(" · ")}</p>
+        {total > 0 && !confirming && (
+          <Button
+            icon={Trash2}
+            disabled={clearing}
+            onClick={() => {
+              setConfirming(true);
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
+      {source.guardedMetrics.length > 0 && (
         <p className="text-muted">
-          {waits} behind the failure on {source.waitsBehind}.
+          {system} returned no data for some metrics; kept what Rufi has.
         </p>
-      ) : (
-        source.waiting > 0 && (
-          <p className="text-muted">
-            Converting: {counted(source.waiting, "batch", "batches")} to go.
+      )}
+      {confirming && (
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-page p-3">
+          <p>
+            This clears all {counted(total, "item", "items")} synced from{" "}
+            {source.name} for {source.person.name}. Your iPhone can sync again
+            later.
           </p>
-        )
+          <div className="flex gap-2">
+            <Button
+              icon={X}
+              disabled={clearing}
+              onClick={() => {
+                setConfirming(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              look="delete"
+              icon={Trash2}
+              busy={clearing && "Clearing…"}
+              onClick={() => {
+                onClear(() => {
+                  setConfirming(false);
+                });
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        </div>
       )}
     </li>
   );
@@ -91,10 +121,19 @@ export function DeviceDataSection() {
       else setAsked({ keep, ...found });
     },
   });
+  const clear = useMutation({
+    mutationFn: (sourceId: string) =>
+      request(
+        "DELETE",
+        `/api/devices/sources/${encodeURIComponent(sourceId)}/data`,
+      ),
+    onSuccess: () => {
+      void queries.invalidateQueries({ queryKey: ["devices"] });
+    },
+  });
   const sources = devices.data?.sources ?? [];
   const kept = settings.data?.deviceKeepValues;
   if (sources.length === 0 || kept === undefined) return null;
-  const trouble = devices.data?.trouble ?? null;
   // What was just picked shows at once, while its preview or save runs.
   const shown =
     (preview.isPending ? preview.variables : undefined) ??
@@ -115,14 +154,6 @@ export function DeviceDataSection() {
   return (
     <Section title="Device data">
       <div className="flex flex-col gap-3">
-        {trouble !== null && (
-          <p role="alert" className="text-accent-ink">
-            Rufi couldn't save its work on device data
-            {trouble === "disk_full"
-              ? " because the disk is full. Free some space on your Mac; Rufi tries again."
-              : `. This may need a fix in Rufi. Code: ${trouble}.`}
-          </p>
-        )}
         {devices.data?.cleaning === true && (
           <p role="status" className="text-muted">
             Deleting values older than you keep…
@@ -130,7 +161,14 @@ export function DeviceDataSection() {
         )}
         <ul className="flex flex-col gap-2">
           {sources.map((source) => (
-            <SourceLine key={source.id} source={source} />
+            <SourceLine
+              key={source.id}
+              source={source}
+              clearing={clear.isPending && clear.variables === source.id}
+              onClear={(done) => {
+                clear.mutate(source.id, { onSuccess: done });
+              }}
+            />
           ))}
         </ul>
         <div className="flex items-center gap-3">
@@ -198,16 +236,13 @@ export function DeviceDataSection() {
           </div>
         ) : (
           <p className="text-muted">
-            For everyone in this data folder. Values are what Rufi keeps from
-            your devices, such as your resting heart rate each day. Each batch
-            is also kept as it came for 30 days after Rufi converts it; a batch
-            with skipped values is kept until it is deleted. Older backups may
-            still hold what was deleted until Rufi prunes them.
+            For everyone in this data folder. Older backups may still hold what
+            was deleted until Rufi prunes them.
           </p>
         )}
-        {(save.error ?? preview.error) && (
+        {(save.error ?? preview.error ?? clear.error) && (
           <p role="alert" className="text-muted">
-            {(save.error ?? preview.error)?.message}
+            {(save.error ?? preview.error ?? clear.error)?.message}
           </p>
         )}
       </div>
