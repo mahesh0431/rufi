@@ -721,12 +721,14 @@ export type Status = typeof Status.Type;
 
 /**
  * How a sign-in from the screens goes, one at a time: the provider's own
- * sign-in in the browser; waiting has its link once it is known.
+ * sign-in in the browser or with a device code; waiting has its link (and
+ * one-time code for device-code sign-in) once known.
  */
 export const SignInState = Schema.Struct({
   provider: Schema.NullOr(Provider),
   state: Schema.Literals(["idle", "waiting", "done", "failed"]),
   link: Schema.NullOr(Schema.String),
+  code: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.NullOr(Schema.String),
 });
 export type SignInState = typeof SignInState.Type;

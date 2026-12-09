@@ -17,7 +17,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { serve, type HttpBindings, type ServerType } from "@hono/node-server";
-import type { Status } from "@rufi/contracts";
+import { StartSignIn, type SignInState, type Status } from "@rufi/contracts";
 import {
   OpenRequest,
   PairRequest,
@@ -47,6 +47,7 @@ import {
   type Routes,
 } from "./remote-route.ts";
 import { appSessions } from "./session.ts";
+import type { SignInFlow } from "./signin.ts";
 import {
   visualCardRoute,
   visualFrameRoute,
@@ -100,6 +101,8 @@ export interface RemoteDeps {
   read: SettingsReads;
   /** The sign-ins, as the screens read them. */
   account: () => Promise<Status>;
+  /** Signing in to a provider (device-code flow on the door). */
+  signIn: SignInFlow;
   /** The built screens' folder; none in tests that only use the API. */
   screens?: string;
   log: Log;
@@ -414,6 +417,57 @@ export function remote(deps: RemoteDeps): Remote {
   });
   door.get("/api/settings", async (c) => c.json(await deps.read.settings(c)));
   door.get("/api/status", async (c) => c.json(await deps.account()));
+
+  /**
+   * Sign-in state for the door: only contract fields, and never a Mac
+   * browser OAuth URL when a Mac-started browser login is waiting.
+   */
+  const doorSignInState = (): SignInState => {
+    const current = deps.signIn.state();
+    const browserWaiting =
+      current.state === "waiting" && deps.signIn.waitingMode() !== "device";
+    return {
+      provider: current.provider,
+      state: current.state,
+      link: browserWaiting ? null : current.link,
+      code: browserWaiting ? null : (current.code ?? null),
+      error: current.error,
+    };
+  };
+
+  // Provider sign-in from a paired app (Codex device code only), by the
+  // app's key only: never by a web view session, and never while signed in.
+  door.get("/api/signin", (c) => {
+    byKey(c);
+    return c.json(doorSignInState());
+  });
+  door.post("/api/signin", async (c) => {
+    byKey(c);
+    const { provider } = await body(c, StartSignIn);
+    if (provider === "claude") {
+      throw new HttpError(409, "Sign in to Claude on your Mac.");
+    }
+    if (provider === "antigravity") {
+      throw new HttpError(409, "Sign in to Antigravity on your Mac.");
+    }
+    if ((await deps.account())[provider].state === "signed_in") {
+      throw new HttpError(409, "Already signed in.");
+    }
+    if (
+      deps.signIn.state().state === "waiting" &&
+      deps.signIn.waitingMode() !== "device"
+    ) {
+      throw new HttpError(409, "A sign-in is already waiting on your Mac.");
+    }
+    deps.signIn.start(provider, { mode: "device" });
+    await deps.signIn.untilReady();
+    return c.json(doorSignInState());
+  });
+  door.post("/api/signin/cancel", (c) => {
+    byKey(c);
+    deps.signIn.cancel();
+    return c.json(doorSignInState());
+  });
 
   // The app's web view opens Rufi's screens with a launch link, never its key.
   door.post("/api/open", async (c) => {

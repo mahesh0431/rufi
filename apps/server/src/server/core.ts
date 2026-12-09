@@ -615,6 +615,7 @@ export const startCore = (options: CoreOptions) =>
           },
           read: settingsReads({ transcripts, devices: deviceData }),
           account,
+          signIn,
           ...(options.screens !== undefined && { screens: options.screens }),
           log,
         }),

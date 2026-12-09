@@ -327,6 +327,7 @@ export function api(deps: ApiDeps): App {
     const { provider } = await body(c, StartSignIn);
     return c.json(deps.signIn.start(provider));
   });
+  app.post("/api/signin/cancel", (c) => c.json(deps.signIn.cancel()));
 
   const backups = (): Backups => {
     const { last, failed, running } = deps.backups.status();

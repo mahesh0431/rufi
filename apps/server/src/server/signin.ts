@@ -27,18 +27,46 @@ const WAIT_MS = 5 * 60_000;
 /** How often Rufi asks each provider again how it's signed in. */
 const KEEP_MS = 5 * 60_000;
 
+/** How a sign-in runs: in the browser on this Mac, or with a device code. */
+export type SignInMode = "browser" | "device";
+
 /** A provider's sign-in: how it stands, and how to start it. */
 export interface ProviderSignIn {
   /** As the provider reports it; aborting `signal` ends the asking. */
   status: (signal: AbortSignal) => Promise<ProviderStatus>;
   /**
-   * Runs the provider's own sign-in: shows its link, and resolves once it
-   * has finished. Aborting `signal` cancels it.
+   * Runs the provider's own sign-in in the browser on this Mac: shows its
+   * link, and resolves once it has finished. Aborting `signal` cancels it.
    */
   start: (handlers: {
     showLink: (link: string) => void;
     signal: AbortSignal;
   }) => Promise<void>;
+  /**
+   * Runs the provider's device-code sign-in without opening a browser on
+   * this Mac: shows its verification link and one-time code, and resolves
+   * once it has finished. Aborting `signal` cancels it.
+   */
+  startDevice?: (handlers: {
+    showCode: (link: string, code: string) => void;
+    signal: AbortSignal;
+  }) => Promise<void>;
+}
+
+const IDLE: SignInState = {
+  provider: null,
+  state: "idle",
+  link: null,
+  code: null,
+  error: null,
+};
+
+interface Attempt {
+  readonly provider: Provider;
+  readonly mode: SignInMode;
+  readonly cancel: AbortController;
+  readonly ready: PromiseWithResolvers<void>;
+  cancelled: boolean;
 }
 
 export function signInFlow(
@@ -47,19 +75,22 @@ export function signInFlow(
   /** Done once Rufi has heard the provider is signed in. */
   signedIn: (provider: Provider) => Promise<void> = () => Promise.resolve(),
 ) {
-  let state: SignInState = {
-    provider: null,
-    state: "idle",
-    link: null,
-    error: null,
-  };
-  /** Rufi stops: the sign-in under way ends with it. */
+  let state: SignInState = IDLE;
+  let current: Attempt | undefined;
+  /** Rufi stops: every sign-in under way ends with it. */
   const stopping = new AbortController();
-  let running: Promise<void> | undefined;
+  /** Every attempt whose promise hasn't settled yet, including cancelled ones. */
+  const inFlight = new Set<Promise<void>>();
   return {
     state: (): SignInState => state,
+    /** The mode of the currently waiting sign-in, or null when none waits. */
+    waitingMode: (): SignInMode | null =>
+      state.state === "waiting" ? (current?.mode ?? null) : null,
     /** Starts a provider's sign-in, or gives the one already waiting. */
-    start: (provider: Provider): SignInState => {
+    start: (
+      provider: Provider,
+      { mode = "browser" }: { mode?: SignInMode } = {},
+    ): SignInState => {
       if (state.state === "waiting") return state;
       const signIn = providers[provider];
       if (!signIn) {
@@ -67,47 +98,157 @@ export function signInFlow(
           provider,
           state: "failed",
           link: null,
+          code: null,
           error: "This Rufi can't sign in from the app. Use pnpm rufi signin.",
         };
         return state;
       }
-      state = { provider, state: "waiting", link: null, error: null };
+      if (mode === "device" && !signIn.startDevice) {
+        state = {
+          provider,
+          state: "failed",
+          link: null,
+          code: null,
+          error:
+            "This provider can't sign in with a code. Sign in on your Mac.",
+        };
+        return state;
+      }
+      const attempt: Attempt = {
+        provider,
+        mode,
+        cancel: new AbortController(),
+        ready: Promise.withResolvers(),
+        cancelled: false,
+      };
+      current = attempt;
+      state = {
+        provider,
+        state: "waiting",
+        link: null,
+        code: null,
+        error: null,
+      };
+      log("signin.started", { provider, mode });
       const signal = AbortSignal.any([
         AbortSignal.timeout(WAIT_MS),
         stopping.signal,
+        attempt.cancel.signal,
       ]);
-      running = signIn
-        .start({
-          showLink: (link) => {
-            state = { provider, state: "waiting", link, error: null };
-          },
-          signal,
+      const startDevice = signIn.startDevice;
+      const done = Promise.resolve()
+        .then(() =>
+          mode === "device" && startDevice
+            ? startDevice({
+                showCode: (link, code) => {
+                  if (current !== attempt) return;
+                  state = {
+                    provider,
+                    state: "waiting",
+                    link,
+                    code,
+                    error: null,
+                  };
+                  attempt.ready.resolve();
+                },
+                signal,
+              })
+            : signIn.start({
+                showLink: (link) => {
+                  if (current !== attempt) return;
+                  state = {
+                    provider,
+                    state: "waiting",
+                    link,
+                    code: null,
+                    error: null,
+                  };
+                  attempt.ready.resolve();
+                },
+                signal,
+              }),
+        )
+        .then(async () => {
+          if (current !== attempt) return;
+          await signedIn(provider);
+          if (current !== attempt) return;
+          current = undefined;
+          state = {
+            provider,
+            state: "done",
+            link: null,
+            code: null,
+            error: null,
+          };
+          attempt.ready.resolve();
         })
-        .then(
-          async () => {
-            await signedIn(provider);
-            state = { provider, state: "done", link: null, error: null };
-          },
-          (error: unknown) => {
-            log("signin.failed", { error: errorCode(error) });
-            state = {
-              provider,
-              state: "failed",
-              link: null,
-              error: signal.aborted
-                ? "The sign-in didn't finish in 5 minutes. Try again."
-                : error instanceof Error
-                  ? error.message
-                  : "The sign-in didn't finish. Try again.",
-            };
-          },
-        );
+        .catch((error: unknown) => {
+          if (attempt.cancelled || current !== attempt) {
+            attempt.ready.resolve();
+            return;
+          }
+          current = undefined;
+          log("signin.failed", { provider, mode, error: errorCode(error) });
+          state = {
+            provider,
+            state: "failed",
+            link: null,
+            code: null,
+            error: signal.aborted
+              ? "The sign-in didn't finish in 5 minutes. Try again."
+              : error instanceof Error
+                ? error.message
+                : "The sign-in didn't finish. Try again.",
+          };
+          attempt.ready.resolve();
+        })
+        .finally(() => {
+          inFlight.delete(done);
+        });
+      inFlight.add(done);
+      return state;
+    },
+    /** Waits until the waiting sign-in has its link/code or leaves waiting. */
+    untilReady: async (timeoutMs = 5_000): Promise<SignInState> => {
+      const active = current;
+      if (
+        !active ||
+        state.state !== "waiting" ||
+        state.link !== null ||
+        (state.code ?? null) !== null
+      ) {
+        return state;
+      }
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          active.ready.promise,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+            timer.unref();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return state;
+    },
+    /** Cancels the waiting sign-in, if any, and returns cleanly to idle. */
+    cancel: (): SignInState => {
+      const active = current;
+      if (!active) return state;
+      active.cancelled = true;
+      current = undefined;
+      state = IDLE;
+      log("signin.cancelled", { provider: active.provider, mode: active.mode });
+      active.cancel.abort();
+      active.ready.resolve();
       return state;
     },
     /** Ends the sign-in under way, its provider's process too, and waits for it. */
     close: async () => {
       stopping.abort();
-      await running;
+      await Promise.allSettled(inFlight);
     },
   };
 }
@@ -208,11 +349,11 @@ const unavailable = (error: unknown): ProviderStatus => ({
 });
 
 /**
- * Codex's sign-in, as Codex reports it; its own ChatGPT sign-in, opened in
- * the browser.
+ * Codex's sign-in, as Codex reports it: ChatGPT sign-in in the browser on
+ * this Mac, or device-code sign-in (never opening a browser on the Mac).
  */
 export const codexSignIn = (
-  codex: Pick<CodexAdapter, "account" | "signIn">,
+  codex: Pick<CodexAdapter, "account" | "signIn" | "signInDeviceCode">,
   openBrowser: (link: string) => void,
 ): ProviderSignIn => ({
   status: () =>
@@ -229,6 +370,11 @@ export const codexSignIn = (
     const { link, done } = await codex.signIn(signal);
     showLink(link);
     openBrowser(link);
+    await done;
+  },
+  startDevice: async ({ showCode, signal }) => {
+    const { link, code, done } = await codex.signInDeviceCode(signal);
+    showCode(link, code);
     await done;
   },
 });

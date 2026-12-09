@@ -33,6 +33,8 @@ import { callTool, initialize, type McpServerConfig } from "./mcp-client.ts";
 export interface Scenario {
   /** Signed out until a sign-in finishes (signed in when not said). */
   signedIn?: false;
+  /** How account/login/start behaves: hang until cancelled, fail, or delay. */
+  login?: { hold?: boolean; fail?: string; delayMs?: number };
   /** Words that choose what every turn does, as if its message had them. */
   words?: string;
   /** Feature flags as Codex reports them, over what config.toml asked for. */
@@ -166,6 +168,7 @@ const optional = (key: string, value: unknown) =>
 let queuedCount = 0;
 let command: ReturnType<typeof spawn> | undefined;
 let commandRunning = false;
+const pendingLogins = new Map<string, NodeJS.Timeout>();
 
 /** Whether anything of process group `pgid` is left, also not yet reaped. */
 function groupLeft(pgid: number): boolean {
@@ -666,24 +669,48 @@ async function handle(
         requiresOpenaiAuth: true,
       };
     case "account/login/start": {
+      if (scenario.login?.fail !== undefined) {
+        throw new Error(scenario.login.fail);
+      }
       const loginId = randomUUID();
-      setTimeout(() => {
-        writeFileSync(authFile(), '{"fictional": true}');
-        send({
-          method: "account/login/completed",
-          params: {
-            loginId,
-            success: true,
-            error: null,
-            onboardingEntrypoint: null,
-          },
-        });
-      }, 50);
+      if (!scenario.login?.hold) {
+        const timer = setTimeout(() => {
+          pendingLogins.delete(loginId);
+          writeFileSync(authFile(), '{"fictional": true}');
+          send({
+            method: "account/login/completed",
+            params: {
+              loginId,
+              success: true,
+              error: null,
+              onboardingEntrypoint: null,
+            },
+          });
+        }, scenario.login?.delayMs ?? 50);
+        pendingLogins.set(loginId, timer);
+      }
+      if (params["type"] === "chatgptDeviceCode") {
+        return {
+          type: "chatgptDeviceCode",
+          loginId,
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "FICT-1234",
+        };
+      }
       return {
         type: "chatgpt",
         loginId,
         authUrl: "https://auth.openai.com/oauth/authorize?fictional=1",
       };
+    }
+    case "account/login/cancel": {
+      const loginId = String(params["loginId"]);
+      const timer = pendingLogins.get(loginId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        pendingLogins.delete(loginId);
+      }
+      return { status: "canceled" };
     }
     case "config/read":
       return {

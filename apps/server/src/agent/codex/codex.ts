@@ -40,8 +40,10 @@ import type { AccountLoginCompletedNotification } from "./protocol/v2/AccountLog
 import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
 import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.ts";
+import type { CancelLoginAccountParams } from "./protocol/v2/CancelLoginAccountParams.ts";
 import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.ts";
 import type { ItemStartedNotification } from "./protocol/v2/ItemStartedNotification.ts";
+import type { LoginAccountParams } from "./protocol/v2/LoginAccountParams.ts";
 import type { LoginAccountResponse } from "./protocol/v2/LoginAccountResponse.ts";
 import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
@@ -155,6 +157,13 @@ export interface CodexRuntime extends AgentRuntime {
   signIn: (
     signal: AbortSignal,
   ) => Promise<{ link: string; done: Promise<void> }>;
+  /**
+   * Starts Codex's ChatGPT device-code sign-in: the verification link, the
+   * one-time code, and once it has finished. Aborting `signal` cancels it.
+   */
+  signInDeviceCode: (
+    signal: AbortSignal,
+  ) => Promise<{ link: string; code: string; done: Promise<void> }>;
   /** The models Codex offers now, with their efforts. */
   catalog: (signal?: AbortSignal) => Promise<CodexModel[]>;
   /** Codex's usage limits as it last reported them. */
@@ -948,6 +957,68 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     return app;
   }
 
+  /** Starts a Codex login and cancels any late login created after abort. */
+  async function startLogin(
+    params: Extract<
+      LoginAccountParams,
+      { type: "chatgpt" } | { type: "chatgptDeviceCode" }
+    >,
+    signal: AbortSignal,
+  ): Promise<{ app: AppServer; started: LoginAccountResponse }> {
+    const app = await up(signal);
+    const pending = request<LoginAccountResponse>(
+      app,
+      "account/login/start",
+      params,
+    );
+    let started: LoginAccountResponse;
+    try {
+      started = await abortable(pending, signal);
+    } catch (error) {
+      if (signal.aborted) {
+        void pending.then(
+          (late) => {
+            if ("loginId" in late) {
+              void request(app, "account/login/cancel", {
+                loginId: late.loginId,
+              } satisfies CancelLoginAccountParams).catch(() => undefined);
+            }
+          },
+          () => undefined,
+        );
+      }
+      throw error;
+    }
+    return { app, started };
+  }
+
+  /** Tracks one started login until `account/login/completed` or abort. */
+  function trackLogin(
+    app: AppServer,
+    loginId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (signal.aborted) {
+      void request(app, "account/login/cancel", {
+        loginId,
+      } satisfies CancelLoginAccountParams).catch(() => undefined);
+      return Promise.reject(new Error("The sign-in didn't finish."));
+    }
+    const login = Promise.withResolvers<undefined>();
+    logins.set(loginId, login);
+    const onAbort = () => {
+      if (!logins.delete(loginId)) return;
+      login.reject(new Error("The sign-in didn't finish."));
+      void request(app, "account/login/cancel", {
+        loginId,
+      } satisfies CancelLoginAccountParams).catch(() => undefined);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    return login.promise.finally(() => {
+      signal.removeEventListener("abort", onAbort);
+    });
+  }
+
   return {
     provider: "codex",
 
@@ -967,26 +1038,29 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     },
 
     signIn: async (signal) => {
-      const app = await up(signal);
-      const started = await request<LoginAccountResponse>(
-        app,
-        "account/login/start",
-        { type: "chatgpt" },
-      );
+      const { app, started } = await startLogin({ type: "chatgpt" }, signal);
       if (started.type !== "chatgpt") {
         throw new Error("Codex didn't start its ChatGPT sign-in.");
       }
-      const { loginId } = started;
-      const login = Promise.withResolvers<undefined>();
-      logins.set(loginId, login);
-      signal.addEventListener("abort", () => {
-        if (!logins.delete(loginId)) return;
-        login.reject(new Error("The sign-in didn't finish."));
-        void request(app, "account/login/cancel", { loginId }).catch(
-          () => undefined,
-        );
-      });
-      return { link: started.authUrl, done: login.promise };
+      return {
+        link: started.authUrl,
+        done: trackLogin(app, started.loginId, signal),
+      };
+    },
+
+    signInDeviceCode: async (signal) => {
+      const { app, started } = await startLogin(
+        { type: "chatgptDeviceCode" },
+        signal,
+      ).catch(deviceCodeStartFailed);
+      if (started.type !== "chatgptDeviceCode") {
+        throw new Error("Codex didn't start its device-code sign-in.");
+      }
+      return {
+        link: started.verificationUrl,
+        code: started.userCode,
+        done: trackLogin(app, started.loginId, signal),
+      };
     },
 
     models: async (signal) =>
@@ -1236,6 +1310,40 @@ function toolsFailed(error: unknown): never {
       "Rufi's tools didn't start for the AI, so it can't reply now. Try again; if it keeps happening, restart Rufi.",
       { cause: error },
     );
+  }
+  throw error;
+}
+
+/**
+ * Turns Codex's JSON-RPC refusal of `chatgptDeviceCode` into a clean
+ * user-facing line (never exposing raw RPC method names), keeping `cause`.
+ */
+function deviceCodeStartFailed(error: unknown): never {
+  if (error instanceof Stopped) throw error;
+  if (error instanceof RpcError) {
+    const lower = error.message.toLowerCase();
+    const disabled =
+      (lower.includes("device") &&
+        (lower.includes("not enabled") ||
+          lower.includes("disabled") ||
+          lower.includes("enable") ||
+          lower.includes("security") ||
+          lower.includes("forbidden") ||
+          lower.includes("403") ||
+          lower.includes("404"))) ||
+      lower.includes("device_code_disabled") ||
+      lower.includes("device_auth_disabled");
+    throw new Error(
+      disabled
+        ? "Turn on device code sign-in in ChatGPT Settings › Security, then try again."
+        : "ChatGPT couldn't start device-code sign-in right now. Try again.",
+      { cause: error },
+    );
+  }
+  if (error instanceof Error && error.message.includes("account/login/start")) {
+    throw new Error("ChatGPT didn't answer in time. Try again.", {
+      cause: error,
+    });
   }
   throw error;
 }

@@ -18,11 +18,13 @@ import {
   TOKEN,
   type StandInApi,
 } from "../../tests/cloudflare-standin.ts";
+import type { Scenario } from "../../tests/fake-codex.ts";
 import { codexAdapter } from "../agent/codex/adapter.ts";
 import { databasePath, openWritable } from "../core/store/database.ts";
 import { PROOF_HEADER } from "./api.ts";
 import { agentSetup, startCore, type Core } from "./core.ts";
 import type { Reach } from "./remote.ts";
+import { codexSignIn } from "./signin.ts";
 import type { ServeConfig, Tailscale } from "./tailscale.ts";
 
 const FAKE = join(import.meta.dirname, "../../tests/fake-codex.ts");
@@ -149,20 +151,30 @@ const throughServe: Reach = async (url, init) => {
   return new Response(JSON.stringify(answer.body), { status: answer.status });
 };
 
-async function start(screens?: string): Promise<Core> {
+async function start(
+  screens?: string,
+  options?: { scenario?: Scenario; openBrowser?: (link: string) => void },
+): Promise<Core> {
   const opened = await Effect.runPromise(Scope.make());
+  const codex = codexAdapter({
+    home,
+    ...agentSetup(home),
+    command: { file: process.execPath, args: [FAKE] },
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      FAKE_CODEX: JSON.stringify(options?.scenario ?? {}),
+    },
+    version: "0.0.0",
+  });
   const core = await Effect.runPromise(
     startCore({
       home,
-      adapters: [
-        codexAdapter({
-          home,
-          ...agentSetup(home),
-          command: { file: process.execPath, args: [FAKE] },
-          env: { PATH: process.env["PATH"] ?? "", FAKE_CODEX: "{}" },
-          version: "0.0.0",
-        }),
-      ],
+      adapters: [codex],
+      ...(options?.scenario !== undefined && {
+        signIns: {
+          codex: codexSignIn(codex, options.openBrowser ?? (() => undefined)),
+        },
+      }),
       log: (event) => logged.push(event),
       tailscale: standIn(),
       reach: throughServe,
@@ -369,9 +381,12 @@ function tooLarge(
 const within = (promise: Promise<unknown>, ms: number) =>
   Promise.race([promise.then(() => true), sleep(ms).then(() => false)]);
 
-async function until(ready: () => boolean, ms = 5_000): Promise<void> {
+async function until(
+  ready: () => boolean | Promise<boolean>,
+  ms = 5_000,
+): Promise<void> {
   const end = Date.now() + ms;
-  while (!ready()) {
+  while (!(await ready())) {
     if (Date.now() > end) throw new Error("timed out waiting");
     await sleep(20);
   }
@@ -983,5 +998,145 @@ describe("remote door", () => {
     expect(setUp.body["route"]).toMatchObject({
       cloudflare: { installed: true, address: "rufi.example.com" },
     });
+  });
+
+  it("gates door /api/signin behind app key only, refuses signed-in Codex and non-Codex providers, and redacts Mac browser logins", async () => {
+    // Signed-in Codex: webview sessions are rejected, already-signed-in and non-Codex are 409.
+    const core = await start(undefined, { scenario: {} });
+    const api = await settings(core);
+    const { port, key } = await paired(api);
+    const page = await webView(port, await launchOf(port, key));
+
+    for (const [method, path, body] of [
+      ["GET", "/api/signin", undefined],
+      ["POST", "/api/signin", { provider: "codex" }],
+      ["POST", "/api/signin/cancel", undefined],
+    ] as const) {
+      expect((await door(port, method, path, page.headers, body)).status).toBe(
+        404,
+      );
+      expect((await door(port, method, path, {}, body)).status).toBe(401);
+    }
+
+    const already = await door(
+      port,
+      "POST",
+      "/api/signin",
+      { key },
+      { provider: "codex" },
+    );
+    expect(already.status).toBe(409);
+    expect(already.body["error"]).toBe("Already signed in.");
+
+    const claude = await door(
+      port,
+      "POST",
+      "/api/signin",
+      { key },
+      { provider: "claude" },
+    );
+    expect(claude.status).toBe(409);
+    expect(claude.body["error"]).toBe("Sign in to Claude on your Mac.");
+
+    const antigravity = await door(
+      port,
+      "POST",
+      "/api/signin",
+      { key },
+      { provider: "antigravity" },
+    );
+    expect(antigravity.status).toBe(409);
+    expect(antigravity.body["error"]).toBe(
+      "Sign in to Antigravity on your Mac.",
+    );
+
+    // Signed-out Codex with a Mac browser login waiting: door never leaks its link and refuses 409 until cancelled.
+    await stop();
+    const openBrowser = vi.fn();
+    const macCore = await start(undefined, {
+      scenario: { signedIn: false, login: { hold: true } },
+      openBrowser,
+    });
+    const macApi = await settings(macCore);
+    const app2 = await paired(macApi);
+    await macApi("POST", "/api/signin", { provider: "codex" });
+    await until(() => openBrowser.mock.calls.length === 1);
+
+    const peek = await door(app2.port, "GET", "/api/signin", { key: app2.key });
+    expect(peek.status).toBe(200);
+    expect(peek.body).toEqual({
+      provider: "codex",
+      state: "waiting",
+      link: null,
+      code: null,
+      error: null,
+    });
+    const conflict = await door(
+      app2.port,
+      "POST",
+      "/api/signin",
+      { key: app2.key },
+      { provider: "codex" },
+    );
+    expect(conflict.status).toBe(409);
+
+    const cancelled = await door(app2.port, "POST", "/api/signin/cancel", {
+      key: app2.key,
+    });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body).toEqual({
+      provider: null,
+      state: "idle",
+      link: null,
+      code: null,
+      error: null,
+    });
+  });
+
+  it("runs signed-out Codex device-code sign-in over the door without opening a Mac browser", async () => {
+    const openBrowser = vi.fn();
+    const core = await start(undefined, {
+      scenario: { signedIn: false, login: { delayMs: 120 } },
+      openBrowser,
+    });
+    const api = await settings(core);
+    const { port, key } = await paired(api);
+
+    const started = await door(
+      port,
+      "POST",
+      "/api/signin",
+      { key },
+      { provider: "codex" },
+    );
+    expect(started.status).toBe(200);
+    expect(started.body).toEqual({
+      provider: "codex",
+      state: "waiting",
+      link: "https://auth.openai.com/codex/device",
+      code: "FICT-1234",
+      error: null,
+    });
+    expect(openBrowser).not.toHaveBeenCalled();
+
+    let latest: Record<string, unknown> = {};
+    await until(async () => {
+      latest = (await door(port, "GET", "/api/signin", { key })).body;
+      return latest["state"] === "done";
+    });
+    expect(latest).toEqual({
+      provider: "codex",
+      state: "done",
+      link: null,
+      code: null,
+      error: null,
+    });
+
+    const status = await door(port, "GET", "/api/status", { key });
+    expect(status.body["codex"]).toMatchObject({ state: "signed_in" });
+    expect(
+      (await door(port, "POST", "/api/signin", { key }, { provider: "codex" }))
+        .status,
+    ).toBe(409);
   });
 });
