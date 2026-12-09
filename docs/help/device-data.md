@@ -44,7 +44,7 @@ Unpairing the iPhone, on either side, stops its syncs; what it sent stays on you
 In the chat, Rufi AI reads only the active person's device data through three bounded, read-only tools (it never queries the database directly):
 
 - **Trends:** daily, weekly, or monthly summaries, nightly sleep totals (with circular bedtime averages), workouts, and sparse readings, alongside coverage so missing days are never treated as zero.
-- **Time window (up to 72 hours):** 15-minute heart rate, steps, and active energy, single-night sleep stage hypnograms, and all clinical readings, alerts, and workouts in local reporting time so they line up with your medicine dose log.
+- **Time window (up to 72 hours):** 15-minute heart rate, steps, and active energy, single-night sleep stage hypnograms, and all clinical readings, alerts, and workouts returned in your reporting time zone with their UTC offset.
 - **Readings list:** bounded, newest-first lists of clinical readings, workouts, or summarized sleep nights.
 
 Sleep nights are worked out on read from stored sleep stage intervals: asleep intervals within 90 minutes cluster into one episode, one source wins each episode so Watch and third-party apps never double-count, and each episode belongs to the day you woke up (the longest is your main sleep; shorter ones are naps).
