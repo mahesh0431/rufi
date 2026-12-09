@@ -373,31 +373,34 @@ _Avoid_: sandbox, test account
 ## Device data
 
 **Device data**:
-What a person's devices measure, such as their resting heart rate each day from Apple Health. Kept apart from the record: nobody confirms it in the chat, it has no receipts, and only **Keep values** deletes it. Nothing shows it yet but Settings.
+What a person's devices measure, such as heart rate, steps, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts from Apple Health. Kept apart from the health record: nobody confirms it in the chat, it has no receipts, and only **Keep values** or **Clear** deletes it. Rufi AI reads it through dedicated read-only tools.
 _Avoid_: health data (for this alone), wearable data, record (for it)
 
 **Device source**:
-One device or app connected for one person, for good, such as their iPhone sending Apple Health. Its data goes only to that person.
+One device or app connected for one person, for good, such as their iPhone sending Apple Health. Its data goes only to that person, with its reporting time zone saved on first sync.
 _Avoid_: device (for the connection), integration, account
 
-**Batch**:
-What a device source sends in one go: values and the IDs of values it takes back. Rufi stores it first, exactly as it came, then converts it in the background, in the order batches came.
-_Avoid_: page, upload, sync
-
 **Sync**:
-On the iPhone, sending what is new in Apple Health to Rufi on the Mac, when the person taps **Sync for** their name; the first sends all Apple Health lets Rufi read. Each part goes as one batch, and the iPhone remembers how far it got only once the Mac has it.
+Sending source-merged summaries, discrete readings, and workouts from a paired iPhone to Rufi on the Mac in gzipped requests committed atomically. The iPhone advances its anchors and cursors only after the Mac commits.
 _Avoid_: upload, import, backup
 
-**Device value**:
-One thing a device measured, in Rufi's terms: its type, number and unit, when, and the device; where it was measured only when the device says. Known by the source's own ID.
-_Avoid_: reading (that is a document's), sample, data point, measurement (that is a result)
+**Device summary**:
+A source-merged numeric rollup (daily for every summary metric in the reporting time zone, plus 15-minute UTC-aligned buckets for heart rate, steps, and active energy).
+_Avoid_: aggregate, raw tick
+
+**Device reading**:
+An individual device event or interval keyed by the source's own ID (sleep stages, paired blood pressure, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG).
+_Avoid_: document reading (that is a document's), measurement (that is a saved result)
+
+**Device workout**:
+An exercise session with its activity, active duration, distance, active energy, and average/max heart rate, without raw heart rate series.
 
 **Device type**:
-What a device value measures, from Rufi's own list, such as resting heart rate, with its unit and LOINC code. Its key never changes.
-_Avoid_: metric, kind (that is a record's)
+What a device summary, reading, or workout measures, from Rufi's own list, with its storage shape, UCUM unit, and LOINC code. Its key never changes.
+_Avoid_: kind (that is a record's)
 
 **Keep values**:
-How long Rufi keeps device values, for everyone in the data folder: 30 days, 12 months or forever. A shorter time asks before it deletes.
+How long Rufi keeps device data, for everyone in the data folder: 30 days, 12 months or forever. A shorter time asks before it deletes.
 _Avoid_: retention (on screen)
 
 ## Paired apps

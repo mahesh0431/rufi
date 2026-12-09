@@ -13,6 +13,11 @@ import {
 import { ask, askedResult } from "./ask.ts";
 import { briefResult, createBrief } from "./brief.ts";
 import { readChat } from "./chat.ts";
+import {
+  getDeviceReadings,
+  getDeviceTrends,
+  getDeviceWindow,
+} from "./devices.ts";
 import { getDocuments, saveReading, sortDocuments } from "./documents.ts";
 import { logDose, logDoseFor, readDoses } from "./doses.ts";
 import { showFace } from "./face.ts";
@@ -67,6 +72,9 @@ export const TOOLS: readonly Tool[] = [
   ask,
   readDoses,
   logDose,
+  getDeviceTrends,
+  getDeviceWindow,
+  getDeviceReadings,
   showFace,
   startAgent,
   agentStatus,
