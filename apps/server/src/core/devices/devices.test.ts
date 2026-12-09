@@ -497,4 +497,250 @@ describe("device data v2", () => {
       workouts: 0,
     });
   });
+
+  it("preserves older history on partial reset pages and ignores empty-guarded reset metadata", async () => {
+    const data = open();
+    const DAY_3 = Date.parse("2026-10-04T18:30:00.000Z"); // 2026-10-05 00:00 IST
+
+    expect(
+      (await data.syncApp({ id: "app-asha", personId: "asha" }, sampleSync()))
+        .status,
+    ).toBe("ok");
+
+    // Empty-guarded reset must not clobber reporting_zone, history_from, backfill_done, or generation.
+    const emptyReset = await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-empty-reset",
+        reportingZone: "Asia/Tokyo",
+        policyVersion: 1,
+        generation: 2,
+        summaries: [
+          {
+            metric: "steps",
+            grain: "day",
+            rangeStartMs: DAY_0,
+            rangeEndMs: DAY_2,
+            rows: [],
+            historyFrom: "2026-10-03",
+            backfillDone: false,
+            reset: true,
+          },
+        ],
+      },
+    );
+    expect(emptyReset.status).toBe("ok");
+    expect((await data.sources())[0]?.reportingZone).toBe("Asia/Kolkata");
+    const syncAfterEmpty = store.db
+      .prepare(
+        "SELECT history_from, backfill_done, generation, last_status FROM device_sync WHERE metric = 'steps'",
+      )
+      .get() as {
+      history_from: string;
+      backfill_done: number;
+      generation: number;
+      last_status: string;
+    };
+    expect(syncAfterEmpty).toEqual({
+      history_from: "2026-10-02",
+      backfill_done: 1,
+      generation: 1,
+      last_status: "empty_guarded",
+    });
+
+    // Subsequent empty read on a non-overlapping range keeps `empty_guarded` sticky until real data arrives.
+    const laterEmpty = await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-later-empty",
+        policyVersion: 1,
+        summaries: [
+          {
+            metric: "steps",
+            grain: "day",
+            rangeStartMs: DAY_2,
+            rangeEndMs: DAY_3,
+            rows: [],
+            backfillDone: false,
+          },
+        ],
+      },
+    );
+    expect(laterEmpty.status).toBe("ok");
+    const syncAfterLaterEmpty = store.db
+      .prepare(
+        "SELECT backfill_done, last_status FROM device_sync WHERE metric = 'steps'",
+      )
+      .get() as { backfill_done: number; last_status: string };
+    expect(syncAfterLaterEmpty).toEqual({
+      backfill_done: 1, // monotonic: does not regress 1 -> 0
+      last_status: "empty_guarded", // sticky until real data arrives
+    });
+
+    // First Read History Again page scoped to newer data preserves older summaries, readings, and workouts.
+    const firstResetPage = await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-reset-p1",
+        reportingZone: "Asia/Kolkata",
+        policyVersion: 1,
+        generation: 2,
+        summaries: [
+          {
+            metric: "steps",
+            grain: "day",
+            rangeStartMs: DAY_2,
+            rangeEndMs: DAY_3,
+            rows: [
+              {
+                startMs: DAY_2,
+                endMs: DAY_3,
+                localDate: "2026-10-04",
+                utcOffset: 330,
+                sum: 7500,
+              },
+            ],
+            historyFrom: "2026-10-04",
+            backfillDone: false,
+            reset: true,
+          },
+        ],
+        readings: [
+          {
+            metric: "blood_pressure",
+            upsert: [
+              {
+                externalId: "bp-2",
+                startMs: DAY_2,
+                endMs: DAY_2,
+                value: 118,
+                value2: 76,
+                producerId: "com.omron",
+                producerName: "Omron",
+              },
+            ],
+            delete: [],
+            reset: true,
+          },
+        ],
+        workouts: {
+          upsert: [
+            {
+              externalId: "wk-2",
+              activity: "walking",
+              startMs: DAY_2,
+              endMs: DAY_2 + 1_800_000,
+              durationS: 1800,
+              producerId: "com.apple.watch",
+              producerName: "Apple Watch",
+            },
+          ],
+          delete: [],
+          reset: true,
+        },
+      },
+    );
+    expect(firstResetPage.status).toBe("ok");
+
+    // Older rows outside the first reset page survived across all 3 data tables.
+    expect((await data.sources())[0]).toMatchObject({
+      summaries: 4, // 2 older steps days + 1 new steps day + 1 15m HR bucket
+      readings: 3, // slp-1 + bp-1 + bp-2
+      workouts: 2, // wk-1 + wk-2
+      guardedMetrics: [], // real data cleared empty_guarded
+    });
+  });
+
+  it("preserves stored summary rows before allowedFrom while still applying deletions inside the readable portion", async () => {
+    const data = open();
+    const DAY_3 = Date.parse("2026-10-04T18:30:00.000Z"); // 2026-10-05 00:00 IST
+
+    // Seed 3 days of steps: 2026-10-02, 2026-10-03, 2026-10-04.
+    expect(
+      (
+        await data.syncApp(
+          { id: "app-asha", personId: "asha" },
+          {
+            syncId: "sync-3d",
+            reportingZone: "Asia/Kolkata",
+            policyVersion: 1,
+            summaries: [
+              {
+                metric: "steps",
+                grain: "day",
+                rangeStartMs: DAY_0,
+                rangeEndMs: DAY_3,
+                rows: [
+                  {
+                    startMs: DAY_0,
+                    endMs: DAY_1,
+                    localDate: "2026-10-02",
+                    utcOffset: 330,
+                    sum: 8000,
+                  },
+                  {
+                    startMs: DAY_1,
+                    endMs: DAY_2,
+                    localDate: "2026-10-03",
+                    utcOffset: 330,
+                    sum: 9000,
+                  },
+                  {
+                    startMs: DAY_2,
+                    endMs: DAY_3,
+                    localDate: "2026-10-04",
+                    utcOffset: 330,
+                    sum: 7000,
+                  },
+                ],
+              },
+            ],
+          },
+        )
+      ).status,
+    ).toBe("ok");
+
+    // Permission is now limited to 2026-10-03 onward; 2026-10-03 was legitimately
+    // deleted on the phone, leaving only 2026-10-04 in the rolling 3-day slice.
+    expect(
+      (
+        await data.syncApp(
+          { id: "app-asha", personId: "asha" },
+          {
+            syncId: "sync-straddle",
+            policyVersion: 1,
+            summaries: [
+              {
+                metric: "steps",
+                grain: "day",
+                rangeStartMs: DAY_0,
+                rangeEndMs: DAY_3,
+                allowedFrom: "2026-10-03",
+                rows: [
+                  {
+                    startMs: DAY_2,
+                    endMs: DAY_3,
+                    localDate: "2026-10-04",
+                    utcOffset: 330,
+                    sum: 7100,
+                  },
+                ],
+              },
+            ],
+          },
+        )
+      ).status,
+    ).toBe("ok");
+
+    const remaining = store.db
+      .prepare(
+        "SELECT local_date, sum FROM device_summaries WHERE metric = 'steps' ORDER BY local_date",
+      )
+      .all() as Array<{ local_date: string; sum: number }>;
+    // 2026-10-02 (before allowedFrom) survived; 2026-10-03 (readable) was deleted; 2026-10-04 updated.
+    expect(remaining).toEqual([
+      { local_date: "2026-10-02", sum: 8000 },
+      { local_date: "2026-10-04", sum: 7100 },
+    ]);
+  });
 });

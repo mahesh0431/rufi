@@ -211,7 +211,6 @@ What a person's devices measure comes in without a chat and stays outside the re
 - **Synchronous atomic sync.** Paired apps POST gzipped JSON to `POST /api/device/sync` (1 MB wire cap, 8 MB gunzip cap, 5,000 entries max). `core/devices/devices.ts` validates the whole payload, re-checks `paired_apps.revoked_at IS NULL` inside the SQLite transaction, applies all slices atomically, and guards against empty summary reads erasing existing history (`last_status = 'empty_guarded'`). `pnpm rufi device-import` applies JSONL sync payloads directly while Rufi is closed.
 - **Retention & manual clear.** `server/device-cleanup.ts` prunes rows older than `device.keep_values` (`30d`, `12m`, or `forever`) at start, once daily, and immediately when shortened in Settings. Settings › Data › Device data also offers an explicit **Clear** action (`DELETE /api/devices/sources/:id/data`) to wipe one source's synced rows.
 - **The metric list.** `core/devices/types.ts`: each metric's permanent key, label, storage shape, UCUM unit, and LOINC code. A shipped key never changes.
-- **Clean-up.** In the converter's loop, at start and daily, and at once after a shorter **Keep values** (the setting saves at once; Settings shows the clean-up running): values older than the kept time go, 5,000 a transaction, each working out its cutoff in its own transaction, with saves and the screens answered between chunks; a converted batch goes 30 days after it was converted (values' links to it are emptied first), unless it has skipped items.
 
 ## Paired apps and the remote door
 
