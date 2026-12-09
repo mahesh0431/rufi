@@ -609,7 +609,13 @@ export function chat(deps: ChatDeps) {
     carryAll: async () => {
       for (const { id } of await transcripts.people()) {
         const row = await transcripts.chat(id);
-        if (row) await carry(row);
+        if (!row) continue;
+        // Re-sync the root agent's config with the committed chat row in case
+        // a previous run crashed right after saving model or effort.
+        if (row.model === null || row.modelProvider !== null) {
+          await agent.configure(row);
+        }
+        await carry(row);
       }
     },
 
@@ -726,22 +732,22 @@ export function chat(deps: ChatDeps) {
 
     /**
      * Chooses the chat's model. Only when no reply runs or is starting:
-     * the next reply runs on it, in the same thread. Always updates the
-     * root agent's configuration before any async sign-in check so a
-     * returning sub-agent cannot dispatch on the previous provider; when
-     * the new provider is signed in, wakes any `signed_out`-held inputs.
+     * the next reply runs on it, in the same thread. Pauses root dispatch
+     * across the idle check, durable selection and root configuration so a
+     * returning sub-agent always sees the committed choice (and a failed
+     * save never changes the root); when the new provider is signed in,
+     * wakes any `signed_out`-held inputs.
      */
     selectModel: (chat: ChatRow, model: ModelId) =>
       inLane(chat, async (chat) => {
         const chosen = modelOf(model);
         if (!chosen) throw new ChatRefusal(NOT_A_MODEL);
-        await idle(chat, "the model");
         const updated = { ...chat, model, modelProvider: chosen.provider };
-        await agent.configure(updated, {
-          onlyWhenIdle: () =>
-            new ChatRefusal("Stop the reply before changing the model."),
+        await agent.hold(chat, async () => {
+          await idle(chat, "the model");
+          await transcripts.setModel(chat, model, chosen.provider);
+          await agent.configure(updated);
         });
-        await transcripts.setModel(chat, model, chosen.provider);
         if (closed) return;
         const status = await deps.signIn(chosen.provider);
         if (status.state !== "signed_in") return;
@@ -761,13 +767,12 @@ export function chat(deps: ChatDeps) {
      */
     selectEffort: (chat: ChatRow, effort: Effort) =>
       inLane(chat, async (chat) => {
-        await idle(chat, "the effort");
         const updated = { ...chat, effort };
-        await agent.configure(updated, {
-          onlyWhenIdle: () =>
-            new ChatRefusal("Stop the reply before changing the effort."),
+        await agent.hold(chat, async () => {
+          await idle(chat, "the effort");
+          await transcripts.setEffort(chat, effort);
+          await agent.configure(updated);
         });
-        await transcripts.setEffort(chat, effort);
       }),
 
     /** Waits for what is being saved, then ends the agent. */

@@ -832,4 +832,57 @@ describe("chat security, auditability, and provider isolation", () => {
     expect((await transcript()).turns.at(-1)?.model).toBe("claude-opus-5-5");
     expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
   });
+
+  it("keeps the previous provider when a model write fails while a sub-agent returns", async () => {
+    const claude = await scriptedClaude();
+    let releaseHelper: () => void = () => undefined;
+    const helperGate = new Promise<void>((resolve) => {
+      releaseHelper = resolve;
+    });
+    let markStarted: () => void = () => undefined;
+    const helperStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    await startChat({
+      other: claude.adapter,
+      scenario: {
+        callsByText: {
+          "Start helper": [
+            {
+              tool: "start_agent",
+              arguments: { title: "Helper", task: "helper: check" },
+            },
+          ],
+          "helper:": [{ tool: "get_overview", arguments: {} }],
+        },
+      },
+      waitFor: (tool) => {
+        if (tool !== "get_overview") return undefined;
+        markStarted();
+        return helperGate;
+      },
+    });
+    await say(await chatRow(), "Start helper");
+    await ended(1);
+    await helperStarted;
+
+    store.db.exec(`
+      CREATE TEMP TRIGGER fail_claude_switch BEFORE UPDATE OF model ON chats
+      WHEN NEW.model = 'claude-opus-5-5'
+      BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;
+    `);
+    await expect(
+      chat?.selectModel(await chatRow(), "claude-opus-5-5"),
+    ).rejects.toThrow(/simulated write failure/);
+    releaseHelper();
+    await ended(2);
+
+    expect(claude.opened).toHaveLength(0);
+    expect((await chatRow()).modelProvider).toBe("codex");
+    const codexTurns = (await readFile(join(home, "fake.jsonl"), "utf8"))
+      .split("\n")
+      .filter((line) => line.includes('"method":"turn/start"'));
+    expect(codexTurns).toHaveLength(3);
+    expect((await transcript()).turns.at(-1)?.model).toBe("gpt-6-astra");
+  });
 });

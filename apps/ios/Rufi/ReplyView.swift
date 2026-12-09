@@ -424,57 +424,81 @@ enum ReplyLink: Equatable {
         }
     }
 
-    @InlineContentBuilder
     private static func inlines(of node: Node) -> InlineContent {
-        for child in children(of: node) {
-            inline(child)
-        }
+        var skipWhitespace = false
+        return inlines(of: node, skipWhitespace: &skipWhitespace)
     }
 
-    @InlineContentBuilder
-    private static func inline(_ node: Node) -> InlineContent {
+    private static func inlines(of node: Node, skipWhitespace: inout Bool) -> InlineContent {
+        let parts = children(of: node).map { inline($0, skipWhitespace: &skipWhitespace) }
+        return InlineContentBuilder.buildArray(parts)
+    }
+
+    private static func wrap(@InlineContentBuilder _ content: () -> InlineContent) -> InlineContent {
+        content()
+    }
+
+    private static func inline(_ node: Node, skipWhitespace: inout Bool) -> InlineContent {
         switch typeName(of: node) {
         case "text":
-            literal(of: node)
+            var text = literal(of: node)
+            if skipWhitespace {
+                skipWhitespace = false
+                text = text.replacingOccurrences(of: "^\\s+", with: "", options: .regularExpression)
+            }
+            return wrap { text }
         case "softbreak":
-            SoftBreak()
+            if skipWhitespace {
+                skipWhitespace = false
+                return wrap {}
+            }
+            return wrap { SoftBreak() }
         case "linebreak":
-            LineBreak()
+            return wrap { LineBreak() }
         case "code":
-            Code(literal(of: node))
+            return wrap { Code(literal(of: node)) }
         case "html_inline":
             let raw = literal(of: node)
             if isBreakTag(raw) {
-                LineBreak()
-            } else {
-                raw
+                skipWhitespace = true
+                return wrap { LineBreak() }
             }
+            return wrap { raw }
         case "emph":
-            Emphasis { inlines(of: node) }
+            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            return wrap { Emphasis { inner } }
         case "strong":
-            Strong { inlines(of: node) }
+            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            return wrap { Strong { inner } }
         case "strikethrough":
-            Strikethrough { inlines(of: node) }
+            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            return wrap { Strikethrough { inner } }
         case "link":
             let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
+            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
             if let url = URL(string: destination), of(url, person: "_") != .nothing {
-                InlineLink(destination: url) { inlines(of: node) }
-            } else {
-                inlines(of: node)
+                return wrap { InlineLink(destination: url) { inner } }
             }
+            return inner
         case "image":
             if let source = cmark_node_get_url(node).map(String.init(cString:)), let url = URL(string: source) {
-                InlineImage(source: url)
+                return wrap { InlineImage(source: url) }
             }
+            return wrap {}
         default:
-            ""
+            return wrap {}
         }
     }
 
+    /// Matches MarkdownUI's `HTMLTag` / `TextInlineRenderer` check for `<br>` tags
+    /// (including attributed forms like `<br class="line">`).
+    private static let breakTagExpression = try! NSRegularExpression(pattern: #"<\/?([a-zA-Z0-9]+)[^>]*>"#)
+
     private static func isBreakTag(_ html: String) -> Bool {
-        let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard trimmed.hasPrefix("<br"), trimmed.hasSuffix(">") else { return false }
-        let rest = trimmed.dropFirst(3).dropLast().trimmingCharacters(in: .whitespaces)
-        return rest.isEmpty || rest == "/"
+        let range = NSRange(html.startIndex..., in: html)
+        guard let match = breakTagExpression.firstMatch(in: html, range: range),
+              let nameRange = Range(match.range(at: 1), in: html)
+        else { return false }
+        return html[nameRange].lowercased() == "br"
     }
 }

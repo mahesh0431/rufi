@@ -385,6 +385,11 @@ export interface Agents {
     },
   ) => void;
   /**
+   * Pauses new dispatch for `agent` while `fn` runs (e.g. across a two-store
+   * configuration update), then pumps once on release.
+   */
+  hold: <T>(agent: string, fn: () => Promise<T>) => Promise<T>;
+  /**
    * Puts an input in the agent's queue, behind those waiting. It goes when
    * the agent can take it; the sender is never told no.
    */
@@ -514,6 +519,8 @@ interface Live {
   places: Map<string, Map<string, number>>;
   /** Its dispatcher runs; asked again meanwhile, it looks again. */
   pumping: boolean;
+  /** Active host holds pausing new dispatch until released. */
+  pauses: number;
   asks: number;
 }
 
@@ -796,6 +803,7 @@ export function createAgents(options: {
         answers: new Map(),
         places: new Map(),
         pumping: false,
+        pauses: 0,
         asks: 0,
       };
       lives.set(agent.id, live);
@@ -1541,6 +1549,8 @@ export function createAgents(options: {
     if (live.starting) return;
     // Stopping: what waits goes on once the Stop has finished.
     if (live.stops > 0) return;
+    // Host hold: new dispatch waits until the host releases it.
+    if (live.pauses > 0) return;
     const { current } = live;
     if (current) {
       // Running: steers go in at once, in order; queued inputs wait.
@@ -2313,6 +2323,19 @@ export function createAgents(options: {
       });
     },
 
+    hold: async (id, fn) => {
+      const agent = get(id);
+      if (!agent) return fn();
+      const live = liveOf(agent);
+      live.pauses += 1;
+      try {
+        return await fn();
+      } finally {
+        live.pauses -= 1;
+        if (live.pauses === 0) pump(id);
+      }
+    },
+
     send: (id, input) => {
       const kept = row(id);
       if (!kept) throw new Error(`No agent ${id}.`);
@@ -2347,10 +2370,12 @@ export function createAgents(options: {
       store.change(({ event }) => {
         for (const input of toAdd) addInput(event, kept, input);
         for (const lifted of toRelease) {
-          db.prepare(
-            "UPDATE queue SET held = NULL, held_text = NULL, updated_at = ? WHERE id = ?",
-          ).run(now(), lifted);
-          event("input.released", id, { input: lifted });
+          const { changes } = db
+            .prepare(
+              "UPDATE queue SET held = NULL, held_text = NULL, updated_at = ? WHERE id = ? AND held IS NOT NULL",
+            )
+            .run(now(), lifted);
+          if (changes > 0) event("input.released", id, { input: lifted });
         }
         if (order.length > 0) reorderInputs(event, id, order);
       });

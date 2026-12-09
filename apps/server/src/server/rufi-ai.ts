@@ -111,14 +111,10 @@ export interface ProviderUsage {
 /** Rufi AI for today's chat: each chat's own agent, its thread its conversation. */
 export interface RufiAi {
   provider: string;
-  /**
-   * The chat's next turns run on its model and effort. When `onlyWhenIdle` is
-   * given, refuses synchronously if a turn is already starting or running.
-   */
-  configure: (
-    chat: ChatRow,
-    options?: { onlyWhenIdle?: () => Error },
-  ) => Promise<void>;
+  /** The chat's next turns run on its model and effort. */
+  configure: (chat: ChatRow) => Promise<void>;
+  /** Pauses new root dispatch while `fn` runs, then pumps once on release. */
+  hold: <T>(chat: ChatRow, fn: () => Promise<T>) => Promise<T>;
   /**
    * The chat's conversation opens again at its next turn, with what the chat
    * gives then: its own, or a new one (`fresh`). Refused while it is in use.
@@ -744,11 +740,8 @@ export async function startRufiAi(
     return {
       provider,
 
-      configure: async (row, options) => {
+      configure: async (row) => {
         const agent = await system.root(row.id);
-        if (options?.onlyWhenIdle && agents.current(agent) !== undefined) {
-          throw options.onlyWhenIdle();
-        }
         const now = agents.get(agent);
         if (!now) return;
         // Rufi AI runs on its model's provider, kept with the choice, also
@@ -762,6 +755,8 @@ export async function startRufiAi(
           effort: row.effort,
         });
       },
+
+      hold: async (row, fn) => agents.hold(await system.root(row.id), fn),
 
       reopen: async (row, fresh) => {
         const agent = await system.root(row.id);

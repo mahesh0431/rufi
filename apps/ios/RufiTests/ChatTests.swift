@@ -34,6 +34,7 @@ struct ChatTests {
         Adjacent italics: _one_*two*.
         Clickable: [Report](rufi:/documents/doc-1), [Condition](rufi:/record/condition?open=cond-1), [Query](https://example.com/a?x=1&amp;amp;y=2), [Plain HTTP](http://example.com/info).
         Code stays: `[Settings](rufi:/settings/chat)`
+        Breaks: first<br class="line">  second<br>  third
 
         ~~~~rufi-visual `meta`
         \(visualBody)
@@ -61,8 +62,34 @@ struct ChatTests {
         #expect(original.contains(#"<a href="https://example.com/a?x=1&amp;amp;y=2">Query</a>"#))
         #expect(html.contains(#"<a href="http://example.com/info">Plain HTTP</a>"#))
         #expect(html.contains("<code>[Settings](rufi:/settings/chat)</code>"))
+        #expect(html.contains("Breaks: first<br />\nsecond<br />\nthird"))
+        #expect(!html.contains(#"class="line""#))
         #expect(html.contains("&lt;p&gt;Chart&lt;/p&gt;\n~~~\n&lt;p&gt;After&lt;/p&gt;"))
         #expect(Visuals.scan(input) == [Visuals.Block(html: visualBody, whole: true)])
+
+        let breakTable = """
+        Open [Settings](rufi:/settings/chat)
+
+        | Note |
+        | --- |
+        | first<br class="line">  second<br>  third |
+        """
+        let expectedBreakTable = MarkdownContent {
+            Paragraph {
+                "Open "
+                "Settings"
+            }
+            TextTable(["row"]) {
+                TextTableColumn(title: { "Note" }) { _ in
+                    "first"
+                    LineBreak()
+                    "second"
+                    LineBreak()
+                    "third"
+                }
+            }
+        }
+        #expect(ReplyLink.markdownContent(for: breakTable) == expectedBreakTable)
     }
 
     /// A card of a kind the iPhone doesn't draw reads as its words: the
