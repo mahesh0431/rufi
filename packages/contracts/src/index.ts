@@ -374,12 +374,8 @@ export const MODELS = [
   { id: "gpt-6.1-sol", name: "GPT-6.1-Sol", provider: "codex" },
   { id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: "claude" },
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "claude" },
+  { id: "gemini-4-carbon", name: "Gemini 4 Carbon", provider: "antigravity" },
   { id: "gemini-4-neon", name: "Gemini 4 Neon", provider: "antigravity" },
-  {
-    id: "gemini-4-hydrogen",
-    name: "Gemini 4 Hydrogen",
-    provider: "antigravity",
-  },
 ] as const;
 export type ModelId = (typeof MODELS)[number]["id"];
 export const ModelId = Schema.Literals(MODELS.map((model) => model.id));
