@@ -54,6 +54,8 @@ const EVENTS = new Set([
   "devices.batch_failed",
   "devices.failed",
   "devices.cleaned",
+  "signin.started",
+  "signin.cancelled",
   "signin.failed",
   "remote.paired",
   "remote.opened",
@@ -133,6 +135,9 @@ const FIELDS: Record<string, (value: unknown) => boolean> = {
     value === "already_got" ||
     value === "refused" ||
     value === "couldnt_store",
+  provider: (value) =>
+    value === "codex" || value === "claude" || value === "antigravity",
+  mode: (value) => value === "browser" || value === "device",
   code: isCode,
   error: isCode,
   ms: (value) => typeof value === "number" && Number.isFinite(value),

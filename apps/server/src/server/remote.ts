@@ -17,7 +17,13 @@ import type { AddressInfo, Socket } from "node:net";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { serve, type HttpBindings, type ServerType } from "@hono/node-server";
-import type { Status } from "@rufi/contracts";
+import {
+  StartSignIn,
+  type Provider,
+  type ProviderStatus,
+  type SignInState,
+  type Status,
+} from "@rufi/contracts";
 import {
   OpenRequest,
   PairRequest,
@@ -47,6 +53,7 @@ import {
   type Routes,
 } from "./remote-route.ts";
 import { appSessions } from "./session.ts";
+import type { SignInFlow } from "./signin.ts";
 import {
   visualCardRoute,
   visualFrameRoute,
@@ -100,6 +107,10 @@ export interface RemoteDeps {
   read: SettingsReads;
   /** The sign-ins, as the screens read them. */
   account: () => Promise<Status>;
+  /** Asks one provider afresh how it's signed in. */
+  refreshAccount: (provider: Provider) => Promise<ProviderStatus>;
+  /** Signing in to a provider (device-code flow on the door). */
+  signIn: SignInFlow;
   /** The built screens' folder; none in tests that only use the API. */
   screens?: string;
   log: Log;
@@ -216,10 +227,11 @@ export function remote(deps: RemoteDeps): Remote {
     }
   };
 
-  /** Ends the app's launches, its session and what it has open: unpaired. */
+  /** Ends the app's launches, its session, its sign-in, and what it has open: unpaired. */
   const ended = (app: string, except?: Socket) => {
     unpairedApps.add(app);
     sessions.end(app);
+    deps.signIn.cancelForOwner(app);
     cut(app, except ? { except } : {});
   };
 
@@ -414,6 +426,107 @@ export function remote(deps: RemoteDeps): Remote {
   });
   door.get("/api/settings", async (c) => c.json(await deps.read.settings(c)));
   door.get("/api/status", async (c) => c.json(await deps.account()));
+
+  const DOOR_IDLE: SignInState = {
+    provider: null,
+    state: "idle",
+    link: null,
+    code: null,
+    error: null,
+  };
+
+  /**
+   * Sign-in state for one paired app: only its own device-code attempt.
+   * Mac-started attempts and another paired app's attempt read as idle so
+   * codes, browser links and raw Mac errors never cross the boundary.
+   */
+  const doorSignInState = (appId: string): SignInState => {
+    if (deps.signIn.mode() !== "device" || deps.signIn.ownerAppId() !== appId) {
+      return DOOR_IDLE;
+    }
+    const current = deps.signIn.state();
+    return {
+      provider: current.provider,
+      state: current.state,
+      link: current.link,
+      code: current.code ?? null,
+      error: current.error,
+    };
+  };
+
+  // Remote sign-in check + start runs one at a time so concurrent starts
+  // can't race past the fresh status check or ownership guard.
+  let signInLine: Promise<unknown> = Promise.resolve();
+  const inSignInTurn = <A>(step: () => Promise<A>): Promise<A> => {
+    const run = signInLine.then(step);
+    signInLine = run.catch(() => undefined);
+    return run;
+  };
+
+  // Provider sign-in from a paired app (Codex device code only), by the
+  // app's key only: never by a web view session, only after a fresh
+  // signed_out check, and scoped to the originating pairing.
+  door.get("/api/signin", (c) => {
+    const app = byKey(c);
+    return c.json(doorSignInState(app.id));
+  });
+  door.post("/api/signin", async (c) => {
+    const app = byKey(c);
+    const { provider } = await body(c, StartSignIn);
+    if (provider === "claude") {
+      throw new HttpError(409, "Sign in to Claude on your Mac.");
+    }
+    if (provider === "antigravity") {
+      throw new HttpError(409, "Sign in to Antigravity on your Mac.");
+    }
+    const ownWaitingOrConflict = (): boolean => {
+      if (deps.signIn.state().state !== "waiting") return false;
+      if (deps.signIn.mode() !== "device") {
+        throw new HttpError(409, "A sign-in is already waiting on your Mac.");
+      }
+      if (deps.signIn.ownerAppId() !== app.id) {
+        throw new HttpError(409, "Another device is already signing in.");
+      }
+      return true;
+    };
+    await inSignInTurn(async () => {
+      for (;;) {
+        if (ownWaitingOrConflict()) return;
+        const before = deps.signIn.sequence();
+        const status = await deps.refreshAccount(provider);
+        // Recheck pairing right after the async probe: an unpair during the
+        // probe must never start a login.
+        if (
+          unpairedApps.has(app.id) ||
+          !(await apps.byId(app.id)) ||
+          unpairedApps.has(app.id)
+        ) {
+          throw unpaired();
+        }
+        if (ownWaitingOrConflict()) return;
+        // A Mac sign-in started and finished while we probed: recheck fresh.
+        if (deps.signIn.sequence() !== before) continue;
+        if (status.state === "signed_in") {
+          throw new HttpError(409, "Already signed in.");
+        }
+        if (status.state !== "signed_out") {
+          throw new HttpError(
+            503,
+            "Can't check ChatGPT sign-in right now. Try again.",
+          );
+        }
+        deps.signIn.start(provider, { mode: "device", ownerAppId: app.id });
+        return;
+      }
+    });
+    await deps.signIn.untilReady();
+    return c.json(doorSignInState(app.id));
+  });
+  door.post("/api/signin/cancel", (c) => {
+    const app = byKey(c);
+    deps.signIn.cancelForOwner(app.id);
+    return c.json(doorSignInState(app.id));
+  });
 
   // The app's web view opens Rufi's screens with a launch link, never its key.
   door.post("/api/open", async (c) => {
