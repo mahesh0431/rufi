@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { gzipSync } from "node:zlib";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -29,10 +30,6 @@ import { codexSignIn, type ProviderSignIn } from "./signin.ts";
 import type { ServeConfig, Tailscale } from "./tailscale.ts";
 
 const FAKE = join(import.meta.dirname, "../../tests/fake-codex.ts");
-const PHONE_BATCH = join(
-  import.meta.dirname,
-  "../../tests/fixtures/device/phone-batch.json",
-);
 const NAME = "asha-mbp.tail1234.ts.net";
 const MAC = "Asha's MacBook Pro";
 
@@ -433,59 +430,210 @@ describe("remote door", () => {
     ).rejects.toThrow();
   });
 
-  it("stores Apple Health batches under key's person, deduplicates retries, and rejects >4 MB with 413", async () => {
+  it("syncs gzipped device data under key's person, blocks gzip bombs & invalid payloads, retires /api/batches, and clears locally only", async () => {
     const core = await start();
     const api = await settings(core);
     const asha = await paired(api, "asha");
     const ravi = await paired(api, "ravi");
-    const batch = await readFile(PHONE_BATCH, "utf8");
 
+    const dayStart = Date.parse("2026-10-07T18:30:00.000Z");
+    const dayEnd = Date.parse("2026-10-08T18:30:00.000Z");
+    const payload = {
+      syncId: "sync-remote-1",
+      reportingZone: "Asia/Kolkata",
+      policyVersion: 1,
+      summaries: [
+        {
+          metric: "steps",
+          grain: "day",
+          rangeStartMs: dayStart,
+          rangeEndMs: dayEnd,
+          rows: [
+            {
+              startMs: dayStart,
+              endMs: dayEnd,
+              localDate: "2026-10-08",
+              utcOffset: 330,
+              sum: 8420,
+            },
+          ],
+        },
+      ],
+      readings: [
+        {
+          metric: "weight",
+          upsert: [
+            {
+              externalId: "wt-1",
+              startMs: dayStart + 3_600_000,
+              endMs: dayStart + 3_600_000,
+              value: 64.5,
+              producerId: "com.apple.health",
+              producerName: "Apple Health",
+            },
+          ],
+          delete: [],
+        },
+      ],
+    };
+
+    const postRaw = (
+      path: string,
+      key: string,
+      bytes: Buffer,
+      extraHeaders: Record<string, string> = {},
+    ) =>
+      new Promise<{ status: number; body: Record<string, unknown> }>(
+        (resolve, reject) => {
+          const req = httpRequest(
+            {
+              host: "127.0.0.1",
+              port: asha.port,
+              method: "POST",
+              path,
+              headers: {
+                host: `${NAME}:${String(asha.port)}`,
+                authorization: `Bearer ${key}`,
+                "content-type": "application/json",
+                "content-length": String(bytes.byteLength),
+                ...extraHeaders,
+              },
+            },
+            (res) => {
+              let text = "";
+              res.setEncoding("utf8");
+              res.on("data", (chunk: string) => (text += chunk));
+              res.on("end", () => {
+                resolve({
+                  status: res.statusCode ?? 0,
+                  body: text
+                    ? (JSON.parse(text) as Record<string, unknown>)
+                    : {},
+                });
+              });
+            },
+          );
+          req.on("error", reject);
+          req.end(bytes);
+        },
+      );
+
+    // Retired POST /api/batches returns 404.
+    expect(
+      (await door(asha.port, "POST", "/api/batches", { key: asha.key }, "{}"))
+        .status,
+    ).toBe(404);
+
+    // Wire payload > 1 MB returns 413.
     expect(
       (
         await tooLarge(asha.port, {
-          path: "/api/batches",
-          bytes: 4 * 1024 * 1024,
+          path: "/api/device/sync",
+          bytes: 1024 * 1024,
           key: asha.key,
         })
       ).status,
     ).toBe(413);
 
-    for (const [key, answer] of [
-      [asha.key, "got_it"],
-      [asha.key, "already_got"],
-      [ravi.key, "got_it"],
-    ] as const) {
-      const sent = await door(
-        asha.port,
-        "POST",
-        "/api/batches",
-        { key },
-        batch,
-      );
+    // Gzip bomb (small on wire, > 8 MB uncompressed) returns 413.
+    const bomb = gzipSync(Buffer.alloc(9 * 1024 * 1024, 0x20));
+    expect(bomb.byteLength).toBeLessThan(100_000);
+    expect(
+      (
+        await postRaw("/api/device/sync", asha.key, bomb, {
+          "content-encoding": "gzip",
+        })
+      ).status,
+    ).toBe(413);
+
+    // Invalid schema (e.g. attempting to pass personId) returns 422 and writes nothing.
+    const bad = await door(
+      asha.port,
+      "POST",
+      "/api/device/sync",
+      { key: asha.key },
+      JSON.stringify({ ...payload, personId: "ravi" }),
+    );
+    expect(bad.status).toBe(422);
+
+    // Gzipped sync works for both Asha and Ravi under their own keys, idempotently.
+    const gzipped = gzipSync(Buffer.from(JSON.stringify(payload), "utf8"));
+    for (const key of [asha.key, asha.key, ravi.key]) {
+      const sent = await postRaw("/api/device/sync", key, gzipped, {
+        "content-encoding": "gzip",
+      });
       expect(sent.status).toBe(200);
-      expect(sent.body).toEqual({ answer });
+      expect(sent.body).toMatchObject({
+        ok: true,
+        counts: { summaries: 1, readings: 1, workouts: 0, deleted: 0 },
+        guarded: [],
+      });
     }
 
-    const sources = async () =>
-      (await api("GET", "/api/devices")).body["sources"] as {
-        person: { id: string };
-        values: number;
-        waiting: number;
-      }[];
-    const end = Date.now() + 5_000;
-    while ((await sources()).some((one) => one.waiting > 0)) {
-      if (Date.now() > end) throw new Error("not converted");
-      await sleep(50);
-    }
+    const sources = (await api("GET", "/api/devices")).body["sources"] as {
+      id: string;
+      person: { id: string };
+      summaries: number;
+      readings: number;
+      workouts: number;
+      reportingZone: string | null;
+    }[];
     expect(
-      (await sources()).map(({ person, values, waiting }) => ({
+      sources.map(
+        ({ person, summaries, readings, workouts, reportingZone }) => ({
+          person: person.id,
+          summaries,
+          readings,
+          workouts,
+          reportingZone,
+        }),
+      ),
+    ).toEqual([
+      {
+        person: "asha",
+        summaries: 1,
+        readings: 1,
+        workouts: 0,
+        reportingZone: "Asia/Kolkata",
+      },
+      {
+        person: "ravi",
+        summaries: 1,
+        readings: 1,
+        workouts: 0,
+        reportingZone: "Asia/Kolkata",
+      },
+    ]);
+
+    // Clear route is Mac-only (404 on remote door) and wipes only the chosen source locally.
+    const ashaSourceId = sources.find((s) => s.person.id === "asha")?.id ?? "";
+    expect(
+      (
+        await door(
+          asha.port,
+          "DELETE",
+          `/api/devices/sources/${ashaSourceId}/data`,
+          { key: asha.key },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (await api("DELETE", `/api/devices/sources/${ashaSourceId}/data`)).status,
+    ).toBe(200);
+    const afterClear = (await api("GET", "/api/devices")).body["sources"] as {
+      person: { id: string };
+      summaries: number;
+      readings: number;
+    }[];
+    expect(
+      afterClear.map(({ person, summaries, readings }) => ({
         person: person.id,
-        values,
-        waiting,
+        summaries,
+        readings,
       })),
     ).toEqual([
-      { person: "asha", values: 3, waiting: 0 },
-      { person: "ravi", values: 3, waiting: 0 },
+      { person: "asha", summaries: 0, readings: 0 },
+      { person: "ravi", summaries: 1, readings: 1 },
     ]);
   });
 

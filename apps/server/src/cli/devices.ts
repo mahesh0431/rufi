@@ -1,28 +1,15 @@
-// `pnpm rufi device-source` and `device-import`: the test tool that puts
-// device data in while Rufi is closed (docs/help/device-data.md). An import
-// file has one batch per line, as the phone will send it; each is received
-// as the phone's would be, and converted when Rufi next starts.
+// `pnpm rufi device-source` and `device-import`: developer tool for putting
+// fictional device data in while Rufi is closed (docs/help/device-data.md).
+// An import file has one DeviceSyncRequest JSON object per line, applied
+// synchronously into the named source.
 import { createReadStream } from "node:fs";
+import type { DeviceSource } from "@rufi/contracts/devices";
 import {
-  MAX_BATCH_BYTES,
-  MAX_ENTRIES,
+  MAX_SYNC_UNCOMPRESSED_BYTES,
   type Devices,
-  type Problem,
-  type SourceSummary,
 } from "../core/devices/devices.ts";
 
 const SYSTEM_NAMES = { apple_health: "Apple Health" } as const;
-
-const PROBLEMS: Record<Problem, string> = {
-  no_such_source:
-    "Rufi has no device source with that ID (pnpm rufi device-source list shows them)",
-  too_big: `it is bigger than ${String(MAX_BATCH_BYTES / 1024 / 1024)} MB`,
-  not_json: "it isn't JSON",
-  no_batch_id: "it has no batch ID",
-  lists_missing: "it needs a values list and a deleted list",
-  too_many_entries: `it has more than ${MAX_ENTRIES.toLocaleString("en")} values and deletions`,
-  batch_id_reused: "its batch ID came before with other content",
-};
 
 /**
  * The file's lines as bytes, without their line ends; a line over `max`
@@ -32,7 +19,6 @@ async function* lines(
   path: string,
   max: number,
 ): AsyncGenerator<Uint8Array | "too_big"> {
-  // The line so far: its parts, or only that it is too big.
   const line = { parts: [] as Buffer[], size: 0, tooBig: false };
   const take = (part: Buffer) => {
     if (line.tooBig || part.length === 0) return;
@@ -63,54 +49,64 @@ const blank = (line: Uint8Array) =>
   line.every((byte) => byte === 32 || byte === 9 || byte === 13);
 
 /**
- * Receives each line of the file as one batch from the source, and prints
- * what Rufi answered; stops at the first refusal. False when it stopped.
+ * Applies each JSON line of `path` as one sync payload for `sourceId`; stops
+ * at the first refusal. False when it stopped.
  */
-export async function importBatches(
-  devices: Pick<Devices, "receive">,
+export async function importSyncs(
+  devices: Pick<Devices, "syncSource">,
   sourceId: string,
   path: string,
   print: (line: string) => void,
 ): Promise<boolean> {
   let number = 0;
-  let got = 0;
-  let had = 0;
-  for await (const line of lines(path, MAX_BATCH_BYTES)) {
+  let applied = 0;
+  for await (const line of lines(path, MAX_SYNC_UNCOMPRESSED_BYTES)) {
     number++;
     if (line !== "too_big" && blank(line)) continue;
-    const receipt =
-      line === "too_big"
-        ? ({ answer: "refused", problems: ["too_big"] } as const)
-        : await devices.receive(sourceId, line);
-    if (receipt.answer === "refused") {
+    if (line === "too_big") {
       print(
-        `Line ${String(number)}: refused: ${receipt.problems.map((problem) => PROBLEMS[problem]).join("; ")}.`,
-      );
-      print(
-        `Stopped there. ${String(got)} new, ${String(had)} already got. Fix the line and run the import again: what came before is kept.`,
+        `Line ${String(number)}: refused (bigger than ${String(MAX_SYNC_UNCOMPRESSED_BYTES / 1024 / 1024)} MB).`,
       );
       return false;
     }
-    if (receipt.answer === "got_it") got++;
-    else had++;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line));
+    } catch {
+      print(`Line ${String(number)}: refused (not valid JSON).`);
+      return false;
+    }
+    const outcome = await devices.syncSource(sourceId, raw);
+    if (outcome.status === "no_such_source") {
+      print(
+        "Refused: Rufi has no device source with that ID (pnpm rufi device-source list shows them).",
+      );
+      return false;
+    }
+    if (outcome.status !== "ok") {
+      print(
+        `Line ${String(number)}: refused (${outcome.status === "invalid" ? outcome.reason : outcome.status}).`,
+      );
+      return false;
+    }
+    applied++;
+    const { summaries, readings, workouts, deleted } = outcome.answer.counts;
     print(
-      `Line ${String(number)}: ${receipt.answer === "got_it" ? "got it" : "already got"}.`,
+      `Line ${String(number)}: synced (${String(summaries)} summaries, ${String(readings)} readings, ${String(workouts)} workouts, ${String(deleted)} deleted).`,
     );
   }
-  print(
-    `Done: ${String(got)} new, ${String(had)} already got. Start Rufi to convert them.`,
-  );
+  print(`Done: ${String(applied)} sync payloads applied.`);
   return true;
 }
 
 /** One source as `device-source list` prints it. */
 export const sourceLine = (
   source: Pick<
-    SourceSummary,
-    "id" | "name" | "system" | "person" | "values" | "waiting"
+    DeviceSource,
+    "id" | "name" | "system" | "person" | "summaries" | "readings" | "workouts"
   >,
 ) =>
-  `${source.id}  ${source.name} (${SYSTEM_NAMES[source.system]}) for ${source.person.name}: ${String(source.values)} values, ${String(source.waiting)} batches waiting`;
+  `${source.id}  ${source.name} (${SYSTEM_NAMES[source.system]}) for ${source.person.name}: ${String(source.summaries)} summaries, ${String(source.readings)} readings, ${String(source.workouts)} workouts`;
 
 export const peopleLines = (people: readonly { id: string; name: string }[]) =>
   people.length === 0

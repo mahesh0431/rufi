@@ -81,7 +81,7 @@ import { generatedImages } from "../agent/codex/settings.ts";
 import { aiFiles } from "./files.ts";
 import { mcpEndpoint, mcpKeys, skillResources } from "./mcp.ts";
 import { startRufiAi } from "./rufi-ai.ts";
-import { converter as openConverter } from "./converter.ts";
+import { deviceCleanup } from "./device-cleanup.ts";
 import {
   cloudflare,
   cloudflareFolder,
@@ -485,8 +485,8 @@ export const startCore = (options: CoreOptions) =>
       (opened) => Effect.promise(() => opened.close()),
     );
 
-    const convertLoop = yield* Effect.acquireRelease(
-      Effect.sync(() => openConverter({ devices: deviceData, log })),
+    const cleanupLoop = yield* Effect.acquireRelease(
+      Effect.sync(() => deviceCleanup({ devices: deviceData, log })),
       (opened) => Effect.promise(() => opened.close()),
     );
 
@@ -602,17 +602,8 @@ export const startCore = (options: CoreOptions) =>
           macName: options.macName ?? computerName,
           working,
           person,
-          receive: async (app, bytes) => {
-            const receipt = await deviceData.receive(
-              await deviceData.appSource({
-                id: app.id,
-                personId: app.person.id,
-              }),
-              bytes,
-            );
-            if (receipt.answer === "got_it") convertLoop.convertSoon();
-            return receipt;
-          },
+          sync: (app, raw) =>
+            deviceData.syncApp({ id: app.id, personId: app.person.id }, raw),
           read: settingsReads({ transcripts, devices: deviceData }),
           account,
           refreshAccount: signedIn.refresh,
@@ -631,9 +622,8 @@ export const startCore = (options: CoreOptions) =>
       backups,
       devices: {
         ...deviceData,
-        trouble: convertLoop.trouble,
-        cleanSoon: convertLoop.cleanSoon,
-        cleaning: convertLoop.cleaning,
+        cleanSoon: cleanupLoop.cleanSoon,
+        cleaning: cleanupLoop.cleaning,
       },
       folder: {
         path: home,
@@ -732,7 +722,7 @@ export const startCore = (options: CoreOptions) =>
         lift();
       }
     });
-    convertLoop.start();
+    cleanupLoop.start();
     yield* attempt(() => door.start());
     yield* Effect.acquireRelease(
       attempt(() => writePrivateJson(coreFile(home), { port, launcher })),
