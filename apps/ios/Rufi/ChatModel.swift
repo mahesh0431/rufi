@@ -297,7 +297,7 @@ final class ChatModel {
                     reconcileSignedOut(turn.endText, fallbackModel: turn.model)
                 }
             }
-            for turn in turns where turn.endReason != "sign_in" {
+            for turn in turns where turn.status == "completed" {
                 providers.confirmWorking(Words.provider(of: turn.model))
             }
         case .queue:
@@ -464,8 +464,9 @@ final class ChatModel {
                 reconcileSignedOut(item.heldText, fallbackModel: transcript.chat?.model)
             }
         } else if hadSignedOut {
-            // The last signed_out hold cleared (e.g. signed in from the Mac).
-            Task { await readStatus(confirmed: ["codex", "claude", "antigravity"]) }
+            // Re-read status normally without dropping the local signed-out
+            // guard (e.g. if the user removed the held row or switched models).
+            Task { await readStatus() }
         }
     }
 
