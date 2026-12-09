@@ -63,6 +63,8 @@ struct ChatView: View {
             case .loading where lines.isEmpty && outgoing.isEmpty:
                 if shell.away {
                     Image("Resting").resizable().scaledToFit().frame(width: 72).accessibilityLabel("Rufi, resting")
+                } else {
+                    ProgressView()
                 }
             default:
                 EmptyView()
@@ -75,7 +77,7 @@ struct ChatView: View {
             VStack(spacing: 6) {
                 AgentsAtWork(chat: chat)
                 WaitingList(chat: chat, edit: { editing = $0 }, away: shell.away, signIn: { signingIn = true })
-                ReachPill(shell: shell)
+                ReachPill(shell: shell, syncing: chat.cached)
                 // Rufi AI's open question takes the box's place.
                 if let entry = chat.openQuestion, let card = entry.question {
                     QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card,
