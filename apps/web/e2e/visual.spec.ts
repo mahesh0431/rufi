@@ -61,6 +61,19 @@ async function send(page: Page, text: string) {
 const withVisual = (html: string, after = "As your record keeps it.") =>
   `Your HbA1c, drawn:\n\n\`\`\`rufi-visual\n${html}\n\`\`\`\n\n${after}`;
 
+/** Sends one visual reply and waits for its card and turn to finish so cards stay in order. */
+async function sendVisual(page: Page, html: string, words: string) {
+  const at = await cards(page).count();
+  await send(page, withVisual(html));
+  await expect(cards(page)).toHaveCount(at + 1);
+  const card = cards(page).nth(at);
+  await expect(
+    card.contentFrame().getByText(words, { exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(chat(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
+  return card;
+}
+
 async function frameOf(card: Locator): Promise<Frame> {
   const frame = await (await card.elementHandle()).contentFrame();
   if (!frame) throw new Error("The visual has no frame.");
@@ -293,14 +306,13 @@ test("Tailwind in a visual reaches neither the network nor Rufi's page: the brow
       [`${out}/tw-background.png`, `${own}/tw-mask.png?hba1c=6.4`],
     ];
     for (const { words } of probes) {
-      await send(page, withVisual(`<p id="probe">${words}</p>`));
+      await sendVisual(page, `<p id="probe">${words}</p>`, words);
     }
     // A plugin, in the visual's own Tailwind.
-    await send(
+    await sendVisual(
       page,
-      withVisual(
-        `<p id="probe">Plugin</p><style type="text/tailwindcss">@plugin "${out}/tw-plugin.js";</style>`,
-      ),
+      `<p id="probe">Plugin</p><style type="text/tailwindcss">@plugin "${out}/tw-plugin.js";</style>`,
+      "Plugin",
     );
     await expect(cards(page)).toHaveCount(probes.length + 1);
     for (const [at, probe] of probes.entries()) {
@@ -404,15 +416,14 @@ test("a chart whose time step doesn't move on says part of it didn't load, and i
     { words: "Days", time: { unit: "days" }, ticks: {} },
   ];
   for (const { words, time, ticks } of steps) {
-    await send(
+    await sendVisual(
       page,
-      withVisual(
-        `<p>${words}</p>${chartBlock({
-          type: "line",
-          data: { datasets: [{ label: "x", data: two }] },
-          options: { scales: { x: { type: "time", time, ticks } } },
-        })}`,
-      ),
+      `<p>${words}</p>${chartBlock({
+        type: "line",
+        data: { datasets: [{ label: "x", data: two }] },
+        options: { scales: { x: { type: "time", time, ticks } } },
+      })}`,
+      words,
     );
   }
   for (const [at, { words }] of steps.entries()) {
@@ -552,7 +563,7 @@ test("a visual's chart JSON reaches neither the network nor Rufi's page: nothing
       },
     ];
     for (const { words, block } of probes) {
-      await send(page, withVisual(`<p id="words">${words}</p>${block}`));
+      await sendVisual(page, `<p id="words">${words}</p>${block}`, words);
     }
     await expect(cards(page)).toHaveCount(probes.length);
     for (const [at, { words, draws }] of probes.entries()) {

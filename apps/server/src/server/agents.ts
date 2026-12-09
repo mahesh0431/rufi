@@ -177,14 +177,26 @@ export async function startAgents(options: {
   const unfollow = store.onCommit(() => void read());
   await read();
 
+  const making = new Map<string, Promise<string>>();
   return {
     agents,
     root: async (chatId) => {
       const found = await kept.root(chatId);
       if (found !== undefined) return found;
-      const [chat] = await kept.unrooted(chatId);
-      if (!chat) throw new Error(`No chat ${chatId}.`);
-      return make(chat);
+      let pending = making.get(chatId);
+      if (!pending) {
+        pending = (async () => {
+          const again = await kept.root(chatId);
+          if (again !== undefined) return again;
+          const [chat] = await kept.unrooted(chatId);
+          if (!chat) throw new Error(`No chat ${chatId}.`);
+          return make(chat);
+        })().finally(() => {
+          making.delete(chatId);
+        });
+        making.set(chatId, pending);
+      }
+      return pending;
     },
     close: async () => {
       unfollow();
