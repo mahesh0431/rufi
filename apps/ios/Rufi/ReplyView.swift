@@ -84,13 +84,15 @@ private struct ReplyText: View {
 struct RufiMarkdown<Code: View>: View {
     let text: String
     var muted = false
+    /// Whether links stay clickable; false for visit briefs (`brief.tsx`).
+    var links = true
     /// How a code block draws: a reply's visual draws as a card.
     @ViewBuilder var code: (CodeBlockConfiguration) -> Code
     @Environment(Rufi.Theme.self) private var theme
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
 
     var body: some View {
-        Markdown(ReplyLink.markdownContent(for: text))
+        Markdown(ReplyLink.markdownContent(for: text, links: links))
             .markdownTheme(MarkdownUI.Theme.rufi(size: muted ? size * 0.88 : size, theme: theme).codeBlock(body: code))
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
@@ -100,8 +102,8 @@ struct RufiMarkdown<Code: View>: View {
 }
 
 extension RufiMarkdown where Code == CodeBlock {
-    init(text: String, muted: Bool = false) {
-        self.init(text: text, muted: muted) { CodeBlock(configuration: $0) }
+    init(text: String, muted: Bool = false, links: Bool = true) {
+        self.init(text: text, muted: muted, links: links) { CodeBlock(configuration: $0) }
     }
 }
 
@@ -270,18 +272,20 @@ enum ReplyLink: Equatable {
         guard written.hasPrefix("/"), !written.hasPrefix("//") else { return .nothing }
         let path = written.prefix { $0 != "?" && $0 != "#" }
         let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-        if segments.first?.lowercased() == "settings" { return .nothing }
         let decoded = segments.map { $0.removingPercentEncoding ?? String($0) }
         if decoded.contains(where: { $0 == "." || $0 == ".." || $0.contains("\\") || $0.contains("/") }) { return .nothing }
         let at = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
-        return .page("/people/\(at)\(written)")
+        let target = "/people/\(at)\(written)"
+        guard NativePage.of(target, person: person) != nil else { return .nothing }
+        return .page(target)
     }
 
     /// Builds `MarkdownContent` directly from `cmark_gfm`'s parsed AST without
-    /// re-serializing to CommonMark: any link that `ReplyLink.of` rejects
-    /// passes its children through as plain non-link content, while clickable
-    /// links, formatting, tables, and visual code blocks stay untouched.
-    static func markdownContent(for markdown: String) -> MarkdownContent {
+    /// re-serializing to CommonMark: any link that `ReplyLink.of` rejects (or
+    /// every link when `links` is `false`, as on visit briefs) passes its
+    /// children through as plain non-link content, while clickable links,
+    /// formatting, tables, and visual code blocks stay untouched.
+    static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }
@@ -293,13 +297,13 @@ enum ReplyLink: Equatable {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
-        guard hasUnsupportedLink(in: document) else { return MarkdownContent(markdown) }
-        return blocks(of: document)
+        guard hasUnsupportedLink(in: document, links: links) else { return MarkdownContent(markdown) }
+        return blocks(of: document, links: links)
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>
 
-    private static func hasUnsupportedLink(in document: Node) -> Bool {
+    private static func hasUnsupportedLink(in document: Node, links: Bool) -> Bool {
         guard let iter = cmark_iter_new(document) else { return false }
         defer { cmark_iter_free(iter) }
         while true {
@@ -307,6 +311,7 @@ enum ReplyLink: Equatable {
             if event == CMARK_EVENT_DONE { return false }
             guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
                   cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
+            if !links { return true }
             let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
             guard let url = URL(string: destination), of(url, person: "_") != .nothing else { return true }
         }
@@ -331,19 +336,19 @@ enum ReplyLink: Equatable {
     }
 
     @MarkdownContentBuilder
-    private static func blocks(of node: Node) -> MarkdownContent {
+    private static func blocks(of node: Node, links: Bool) -> MarkdownContent {
         for child in children(of: node) {
-            block(child)
+            block(child, links: links)
         }
     }
 
     @MarkdownContentBuilder
-    private static func block(_ node: Node) -> MarkdownContent {
+    private static func block(_ node: Node, links: Bool) -> MarkdownContent {
         switch typeName(of: node) {
         case "block_quote":
-            Blockquote { blocks(of: node) }
+            Blockquote { blocks(of: node, links: links) }
         case "list":
-            list(node)
+            list(node, links: links)
         case "code_block":
             MarkdownUI.CodeBlock(
                 language: cmark_node_get_fence_info(node).map(String.init(cString:)),
@@ -352,13 +357,13 @@ enum ReplyLink: Equatable {
         case "html_block":
             Paragraph { literal(of: node) }
         case "paragraph":
-            Paragraph { inlines(of: node) }
+            Paragraph { inlines(of: node, links: links) }
         case "heading":
             Heading(Heading.Level(rawValue: Int(cmark_node_get_heading_level(node))) ?? .level1) {
-                inlines(of: node)
+                inlines(of: node, links: links)
             }
         case "table":
-            table(node)
+            table(node, links: links)
         case "thematic_break":
             ThematicBreak()
         default:
@@ -367,27 +372,27 @@ enum ReplyLink: Equatable {
     }
 
     @MarkdownContentBuilder
-    private static func list(_ node: Node) -> MarkdownContent {
+    private static func list(_ node: Node, links: Bool) -> MarkdownContent {
         let items = children(of: node)
         let tight = cmark_node_get_list_tight(node) != 0
         if items.contains(where: { typeName(of: $0) == "tasklist" }) {
             TaskList(of: items, tight: tight) { item in
                 TaskListItem(isCompleted: cmark_gfm_extensions_get_tasklist_item_checked(item)) {
-                    blocks(of: item)
+                    blocks(of: item, links: links)
                 }
             }
         } else if cmark_node_get_list_type(node) == CMARK_BULLET_LIST {
             BulletedList(of: items, tight: tight) { item in
-                ListItem { blocks(of: item) }
+                ListItem { blocks(of: item, links: links) }
             }
         } else {
             NumberedList(of: items, tight: tight, start: Int(cmark_node_get_list_start(node))) { item in
-                ListItem { blocks(of: item) }
+                ListItem { blocks(of: item, links: links) }
             }
         }
     }
 
-    private static func table(_ node: Node) -> MarkdownContent {
+    private static func table(_ node: Node, links: Bool) -> MarkdownContent {
         let cols = Int(cmark_gfm_extensions_get_table_columns(node))
         let rows = children(of: node)
         guard cols > 0, let header = rows.first else { return MarkdownContent {} }
@@ -401,12 +406,12 @@ enum ReplyLink: Equatable {
                         alignment: tableAlignment(rawAlignments?[col] ?? 0),
                         title: {
                             if col < headerCells.count {
-                                inlines(of: headerCells[col])
+                                inlines(of: headerCells[col], links: links)
                             }
                         },
                         content: { row in
                             if col < row.count {
-                                inlines(of: row[col])
+                                inlines(of: row[col], links: links)
                             }
                         }
                     )
@@ -424,13 +429,13 @@ enum ReplyLink: Equatable {
         }
     }
 
-    private static func inlines(of node: Node) -> InlineContent {
+    private static func inlines(of node: Node, links: Bool) -> InlineContent {
         var skipWhitespace = false
-        return inlines(of: node, skipWhitespace: &skipWhitespace)
+        return inlines(of: node, links: links, skipWhitespace: &skipWhitespace)
     }
 
-    private static func inlines(of node: Node, skipWhitespace: inout Bool) -> InlineContent {
-        let parts = children(of: node).map { inline($0, skipWhitespace: &skipWhitespace) }
+    private static func inlines(of node: Node, links: Bool, skipWhitespace: inout Bool) -> InlineContent {
+        let parts = children(of: node).map { inline($0, links: links, skipWhitespace: &skipWhitespace) }
         return InlineContentBuilder.buildArray(parts)
     }
 
@@ -438,7 +443,7 @@ enum ReplyLink: Equatable {
         content()
     }
 
-    private static func inline(_ node: Node, skipWhitespace: inout Bool) -> InlineContent {
+    private static func inline(_ node: Node, links: Bool, skipWhitespace: inout Bool) -> InlineContent {
         switch typeName(of: node) {
         case "text":
             var text = literal(of: node)
@@ -465,18 +470,18 @@ enum ReplyLink: Equatable {
             }
             return wrap { raw }
         case "emph":
-            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            let inner = inlines(of: node, links: links, skipWhitespace: &skipWhitespace)
             return wrap { Emphasis { inner } }
         case "strong":
-            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            let inner = inlines(of: node, links: links, skipWhitespace: &skipWhitespace)
             return wrap { Strong { inner } }
         case "strikethrough":
-            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
+            let inner = inlines(of: node, links: links, skipWhitespace: &skipWhitespace)
             return wrap { Strikethrough { inner } }
         case "link":
             let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
-            let inner = inlines(of: node, skipWhitespace: &skipWhitespace)
-            if let url = URL(string: destination), of(url, person: "_") != .nothing {
+            let inner = inlines(of: node, links: links, skipWhitespace: &skipWhitespace)
+            if links, let url = URL(string: destination), of(url, person: "_") != .nothing {
                 return wrap { InlineLink(destination: url) { inner } }
             }
             return inner

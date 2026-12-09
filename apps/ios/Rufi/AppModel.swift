@@ -43,12 +43,14 @@ final class AppModel {
             Keychain.forget()
             ChatCache.shared.clear()
             pending.clear()
+            theme.forget()
             UserDefaults.standard.set(true, forKey: "installed")
         }
         // Copies of originals left from a Rufi that ended while showing one.
         Originals.shown.deleteAll()
         if let pairing = Pairing.saved() {
             if let key = Keychain.key() {
+                theme.bind(app: pairing.app)
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
                 // Paired, but the lock's offer wasn't answered: it comes again.
@@ -57,6 +59,7 @@ final class AppModel {
         } else {
             ChatCache.shared.clear()
             pending.clear()
+            theme.forget()
             // Unpaired (or force-quit mid-unpair): clear any leftover notices
             // before a new pairing schedules its own.
             stopping = Task {
@@ -79,6 +82,7 @@ final class AppModel {
             let pairing = Pairing(origin: link.origin, app: paired.app.id, person: paired.person,
                                   mac: paired.mac, folder: paired.folder)
             pairing.save()
+            theme.bind(app: pairing.app)
             reminders = newReminders(pairing, paired.key)
             health = newHealth(pairing, paired.key)
             stage = .paired(pairing)
@@ -245,6 +249,7 @@ final class AppModel {
         if case let .open(shell) = stage { shell.chat.end() }
         ChatCache.shared.clear()
         pending.clear()
+        theme.forget()
         reminders = nil
         health = nil
     }

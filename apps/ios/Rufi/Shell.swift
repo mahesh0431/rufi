@@ -155,11 +155,21 @@ final class Shell {
         screens.onOriginal = { [weak self] document, files in Task { await self?.show(document, files) } }
         screens.onBriefPDF = { [weak self] brief in Task { await self?.showBrief(brief) } }
         screens.view.backgroundColor = theme.pageColour
-        screens.onTheme = { [weak self] colours, dark in
-            guard let self else { return }
-            self.theme.took(colours, dark: dark)
-            screens.view.backgroundColor = self.theme.pageColour
-        }
+        chat.onColour = { [weak self] colour in self?.applyColour(colour) }
+    }
+
+    private func applyColour(_ colour: String) {
+        guard theme.owner == pairing.app else { return }
+        theme.apply(colour: colour, for: pairing.app)
+        screens.view.backgroundColor = theme.pageColour
+    }
+
+    /// Reads the Mac's settings (`GET /api/settings`) to sync the colour theme
+    /// and chat settings natively.
+    func readSettings() async {
+        guard let settings = try? await door.settings() else { return }
+        applyColour(settings.colour)
+        chat.apply(settings)
     }
 
     func title(_ screen: Screen) -> String {
@@ -170,9 +180,9 @@ final class Shell {
         stills[screen.id]
     }
 
-    /// The page `screen` shows when the iPhone draws it.
-    func native(_ screen: Screen) -> NativePage? {
-        navigator.page(screen).flatMap { NativePage.of($0.path, person: pairing.person.id) }
+    /// The native page `screen` shows; unknown or Mac-only paths resolve to `.missing`.
+    func native(_ screen: Screen) -> NativePage {
+        navigator.page(screen).flatMap { NativePage.of($0.path, person: pairing.person.id) } ?? .missing
     }
 
     /// The person's page at `rest`: "documents/doc-1".
@@ -201,6 +211,20 @@ final class Shell {
             return answer
         } catch {
             // A read stopped because its page went isn't Rufi out of reach.
+            if error == .unreachable, !Task.isCancelled { lost() }
+            if error == .unpaired { unpaired() }
+            throw error
+        }
+    }
+
+    /// Reads a visit brief for the paired person with the same reachability
+    /// and unpairing handling as other native reads.
+    func readBrief(_ id: String) async throws(Door.Problem) -> VisitBrief {
+        do {
+            let brief = try await door.brief(person: pairing.person.id, id: id)
+            if away { Task { await reached() } }
+            return brief
+        } catch {
             if error == .unreachable, !Task.isCancelled { lost() }
             if error == .unpaired { unpaired() }
             throw error
@@ -242,10 +266,10 @@ final class Shell {
         reopening = true
         defer { reopening = false }
         do {
-            // Behind a page drawn here, Help: it holds no chat, and keeps the theme.
+            // Behind a page drawn here, Help: it holds no chat.
             let held = navigator.page(at: holder)?.path
             let page = held.flatMap { NativePage.of($0, person: pairing.person.id) } == nil ? held : nil
-            let url = try await door.open(page ?? Place.help.path(pairing.person.id))
+            let url = try await door.open(page ?? "/help")
             state = .opening
             covered = true
             live = false
@@ -329,6 +353,7 @@ final class Shell {
         } else {
             await reopen()
         }
+        await readSettings()
         await count()
     }
 
@@ -480,51 +505,26 @@ final class Shell {
     /// The person tapped a link to `path` in the page, or in the chat open
     /// over it (`chat`), which opens again on Back.
     func go(_ path: String, chat: Bool = false) async {
-        await keepStill()
-        await show(navigator.go(path, chat: chat))
+        _ = navigator.go(path, chat: chat)
     }
 
     /// A place chosen in the sidebar: the sidebar closes on its page.
     func choose(_ place: Place) async {
         sidebar = false
-        await keepStill()
-        await show(navigator.choose(place))
+        _ = navigator.choose(place)
     }
 
-    /// Shows `place` at its page: a notice was tapped. When Rufi is still
-    /// opening, once its first page has drawn.
+    /// Shows `place` at its page: a notice was tapped.
     func show(_ place: Place) async {
-        if state == .open, !covered { await go(place.path(pairing.person.id)) } else { wanted = place }
+        await go(place.path(pairing.person.id))
     }
 
-    /// The stack changed: Back, or the edge swipe, finished. The stack
-    /// follows at once; the page on top takes the web view.
+    /// The stack changed: Back, or the edge swipe, finished.
     func popped(to stack: [Screen]) {
         navigator.popped(to: stack)
         let top = navigator.top
         // Its chat was open over it when a link in the chat covered it.
         if navigator.page(top)?.chat == true, !onChat { chatShown = true }
-        if top.id != holder, native(top) == nil { Task { await hold(top) } }
-    }
-
-    /// A screen to show: a page drawn here needs nothing more; any other
-    /// takes the web view.
-    private func show(_ screen: Screen) async {
-        if native(screen) == nil { await hold(screen) }
-    }
-
-    private func keepStill() async {
-        if !covered, let image = await screens.snapshot() { stills[holder] = image }
-    }
-
-    private func hold(_ screen: Screen) async {
-        let kept = Set(navigator.screens.map(\.id))
-        stills = stills.filter { kept.contains($0.key) }
-        holder = screen.id
-        guard let path = navigator.page(screen)?.path else { return }
-        // The same page stays as it is, its chat closed or opened as it was.
-        covered = screens.path != path
-        screens.open(path, chat: navigator.page(screen)?.chat ?? false)
     }
 
     private func drawn(_ path: String, _ title: String) {
@@ -558,25 +558,6 @@ struct ShellView: View {
             }
             // Another place: a stack of its own.
             .id(shell.navigator.root.id)
-            // A bar, so the page scrolls under it in glass, as under the title.
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                // A page drawn here has its own bar (`page`); a web page
-                // with a chat box, this one.
-                if shell.native(shell.navigator.top) == nil, shell.webBox, shell.state == .open {
-                    VStack(spacing: 8) {
-                        ReachPill(shell: shell)
-                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat, away: shell.away,
-                               signIn: { signingIn = true }) {
-                            shell.chatShown = true
-                        }
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-                            shell.screens.box(top: $0)
-                        }
-                        .onDisappear { shell.screens.box(top: nil) }
-                    }
-                    .floating(shell)
-                }
-            }
         } sidebar: {
             SidebarView(name: shell.pairing.person.name, current: shell.navigator.current,
                         counts: shell.counts, theme: shell.theme) { place in
@@ -650,6 +631,7 @@ struct ShellView: View {
         }
         .task {
             shell.chat.open()
+            await shell.readSettings()
             await shell.reopen()
             await shell.count()
         }
@@ -676,21 +658,19 @@ struct ShellView: View {
         ScreenView(shell: shell, screen: screen)
             // On the page itself, so its last row scrolls above the bar.
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                if let page = shell.native(screen) {
-                    // The chat's own page has its box, and the pill over it.
-                    if page != .chat {
-                        VStack(spacing: 8) {
-                            ReachPill(shell: shell)
-                            AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat,
-                                   away: shell.away, signIn: { signingIn = true }) {
-                                shell.chatShown = true
-                            }
-                        }
-                        .floating(shell)
-                    }
-                } else if !shell.webBox || shell.state != .open {
-                    // A web page with no box: the pill alone.
+                let page = shell.native(screen)
+                if page == .missing {
                     ReachPill(shell: shell).floating(shell)
+                } else if page != .chat {
+                    // The chat's own page has its box, and the pill over it.
+                    VStack(spacing: 8) {
+                        ReachPill(shell: shell)
+                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat,
+                               away: shell.away, signIn: { signingIn = true }) {
+                            shell.chatShown = true
+                        }
+                    }
+                    .floating(shell)
                 }
             }
             .navigationTitle(shell.title(screen))
@@ -710,45 +690,13 @@ struct ShellView: View {
     }
 }
 
-/// One screen: the web view when it is on top, else a still of itself; with
-/// neither while Rufi can't be reached, the dog, resting.
+/// One screen, always rendered natively.
 struct ScreenView: View {
     let shell: Shell
     let screen: Screen
 
     var body: some View {
-        if let page = shell.native(screen) {
-            NativePageView(shell: shell, screen: screen, page: page)
-        } else {
-            web
-        }
-    }
-
-    private var web: some View {
-        ZStack {
-            shell.theme.page.ignoresSafeArea(.container)
-            switch shell.state {
-            case let .problem(words):
-                ContentUnavailableView("Rufi Can't Open", systemImage: "exclamationmark.triangle", description: Text(words))
-            case .opening, .open:
-                if shell.holder == screen.id {
-                    WebSlot(screens: shell.screens).ignoresSafeArea(.container)
-                }
-                if shell.holder != screen.id || shell.covered {
-                    if let still = shell.still(screen) {
-                        Image(uiImage: still).resizable().ignoresSafeArea(.container)
-                    } else {
-                        shell.theme.page.ignoresSafeArea(.container)
-                        if shell.away {
-                            Image("Resting").resizable().scaledToFit().frame(width: 72)
-                                .accessibilityLabel("Rufi, resting")
-                        } else if shell.state == .opening {
-                            ProgressView()
-                        }
-                    }
-                }
-            }
-        }
+        NativePageView(shell: shell, screen: screen, page: shell.native(screen))
     }
 }
 

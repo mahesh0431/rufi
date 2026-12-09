@@ -1,12 +1,12 @@
 import Foundation
 
-/// The places in the sidebar, in the Mac's order, each with its own page in
-/// Rufi's screens. Settings is on the Mac only.
+/// The places in the sidebar, in the Mac's order. Settings and Help are on
+/// the Mac only.
 nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
     case chat, overview
     case labResults = "lab_result", measurements = "measurement", medicines = "medicine_use", visits = "visit"
     case conditions = "condition", allergies = "allergy", symptoms = "symptom", careEvents = "care_event"
-    case followUps, documents, help
+    case followUps, documents
 
     /// The health record's pages, under their heading.
     static let record: [Place] = [
@@ -28,7 +28,6 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .careEvents: "Care events"
         case .followUps: "Follow-ups"
         case .documents: "Documents"
-        case .help: "Help"
         }
     }
 
@@ -46,7 +45,6 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .careEvents: "syringe"
         case .followUps: "clock"
         case .documents: "doc.text"
-        case .help: "questionmark.circle"
         }
     }
 
@@ -58,7 +56,6 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .overview: "/"
         case .followUps: "\(at)/follow-ups"
         case .documents: "\(at)/documents"
-        case .help: "/help"
         default: "\(at)/record/\(rawValue)"
         }
     }
