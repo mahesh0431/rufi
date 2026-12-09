@@ -97,7 +97,7 @@ export type Paired = typeof Paired.Type;
  */
 export const REMOTE_API = 2;
 
-/** `GET /api/me` on the door: who the key or session acts as. */
+/** `GET /api/me` on the door: who the key acts as. */
 export const PhoneMe = Schema.Struct({
   person: Person,
   mac: Schema.String,

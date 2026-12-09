@@ -28,6 +28,8 @@ final class Shell {
 
     /// Why Rufi can't open (for example, an older Mac speaking another API version).
     private(set) var problem: String?
+    /// Whether `GET /api/me` has confirmed a matching API version on the Mac.
+    private(set) var compatible = false
     /// The home indicator's area under the pages, which the bars at the
     /// bottom float into (`floating`).
     var indicator: CGFloat = 0
@@ -40,7 +42,12 @@ final class Shell {
     /// Counts the runs of asking again, after a wait that grows, while Rufi
     /// can't be reached: only the latest run goes on.
     private var tries = 0
-    private var checking = false
+    /// Whether a `GET /api/me` check is currently in flight.
+    private(set) var checking = false
+    /// Another check was requested while one was already in flight.
+    @ObservationIgnored private var recheck = false
+    /// Whether the app's scene is active; live chat only runs while active.
+    @ObservationIgnored private var isActive = true
     /// Where the person is: what the sidebar marks, the title and Back.
     private(set) var navigator: Navigator
     /// The page is slid aside, showing the sidebar.
@@ -85,7 +92,8 @@ final class Shell {
     /// Why the original couldn't be shown, in one line.
     var originalProblem: String?
 
-    init(pairing: Pairing, key: String, theme: Theme, pending: Pending, outbox: Outbox, seen: @escaping () -> Bool,
+    init(pairing: Pairing, key: String, theme: Theme, pending: Pending, outbox: Outbox,
+         cache: ChatCache? = .shared, seen: @escaping () -> Bool,
          refresh: @escaping () -> Void, unpaired: @escaping () -> Void) {
         self.pairing = pairing
         self.outbox = outbox
@@ -96,13 +104,13 @@ final class Shell {
         self.door = Door(origin: pairing.origin, key: key)
         self.unpaired = unpaired
         self.providers = ProviderStatusStore(door: door, unpaired: unpaired)
-        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: .shared, pairing: pairing,
+        chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: cache, pairing: pairing,
                          providers: providers)
         self.navigator = Navigator(person: pairing.person.id, at: .chat)
         chat.lost = { [weak self] in self?.lost() }
         chat.reached = { [weak self] in
-            guard let self, self.away else { return }
-            Task { await self.reached() }
+            guard let self, self.away || self.problem != nil || !self.compatible else { return }
+            Task { await self.check() }
         }
         chat.unpaired = unpaired
         chat.changed = { [weak self] change in
@@ -112,14 +120,19 @@ final class Shell {
             fresh += 1
             if change != .documents { refresh() }
         }
-        chat.onColour = { [weak self] colour in self?.theme.apply(colour: colour) }
+        chat.onColour = { [weak self] colour in self?.applyColour(colour) }
+    }
+
+    private func applyColour(_ colour: String) {
+        guard theme.owner == pairing.app else { return }
+        theme.apply(colour: colour, for: pairing.app)
     }
 
     /// Reads the Mac's settings (`GET /api/settings`) to sync the colour theme
     /// and chat settings natively.
     func readSettings() async {
         guard let settings = try? await door.settings() else { return }
-        theme.apply(colour: settings.colour)
+        applyColour(settings.colour)
         chat.apply(settings)
     }
 
@@ -152,9 +165,9 @@ final class Shell {
     func read<Answer: Decodable>(_ path: String, query: [String: String] = [:]) async throws(Door.Problem) -> Answer {
         do {
             let answer: Answer = try await door.read(path, for: pairing.person.id, query: query)
-            // Apart from the page's read: reaching Rufi reads the pages
-            // again, which ends the read that asked.
-            if away { Task { await reached() } }
+            // Apart from the page's read: reaching Rufi verifies compatibility
+            // and reads the pages again, which ends the read that asked.
+            if away || problem != nil || !compatible { Task { await check() } }
             return answer
         } catch {
             // A read stopped because its page went isn't Rufi out of reach.
@@ -169,7 +182,7 @@ final class Shell {
     func readBrief(_ id: String) async throws(Door.Problem) -> VisitBrief {
         do {
             let brief = try await door.brief(person: pairing.person.id, id: id)
-            if away { Task { await reached() } }
+            if away || problem != nil || !compatible { Task { await check() } }
             return brief
         } catch {
             if error == .unreachable, !Task.isCancelled { lost() }
@@ -206,44 +219,90 @@ final class Shell {
         navigator.stack.isEmpty && navigator.current == .medicines
     }
 
-    /// Checks pairing and API version on launch, then syncs theme/settings,
-    /// waiting messages and sidebar counts.
+    /// Records the scene's current active state before startup.
+    func syncActive(_ active: Bool) {
+        isActive = active
+    }
+
+    /// Scene activity changed: pause live chat in the background, and verify
+    /// the door before resuming live chat when returning to the foreground.
+    func activeChanged(_ active: Bool) {
+        isActive = active
+        if active {
+            Task { await check() }
+        } else {
+            chat.close()
+        }
+    }
+
+    /// Checks pairing and API version on launch, then opens live chat, syncs
+    /// theme/settings, delivers waiting messages and reads sidebar counts.
     func start() async {
         guard await probe() else { return }
         connected()
+        if isActive { chat.open() }
         await readSettings()
         await chat.deliver()
         await count()
     }
 
-    /// Asks whether Rufi can be reached: when it can, the pages read again,
-    /// the theme/settings sync and the waiting messages go.
+    /// Asks whether Rufi can be reached and speaks the same API version: when
+    /// it does, any problem clears, live chat resumes, pages read again,
+    /// theme/settings sync and waiting messages go.
     func check() async {
         guard await probe() else { return }
         await reached()
     }
 
     /// Calls `GET /api/me` to verify reachability, pairing and `Door.api`.
+    /// Only a successful probe clears `problem` and unlocks live chat/delivery.
     private func probe() async -> Bool {
-        guard !checking else { return false }
+        if checking {
+            recheck = true
+            return false
+        }
         checking = true
         defer { checking = false }
-        do {
-            _ = try await door.me()
-            problem = nil
-            return true
-        } catch .unreachable {
-            lost()
-        } catch .unpaired {
-            unpaired()
-        } catch .mismatch {
-            problem = "Update Rufi on your iPhone (or on your Mac) so they match."
-        } catch let .refused(words) {
-            problem = words
-        } catch {
-            lost()
+        while true {
+            recheck = false
+            do {
+                _ = try await door.me()
+                compatible = true
+                problem = nil
+                return true
+            } catch .unreachable {
+                lost()
+            } catch .unpaired {
+                compatible = false
+                stopLive()
+                unpaired()
+                return false
+            } catch .mismatch {
+                compatible = false
+                problem = "Update Rufi on your iPhone (or on your Mac) so they match."
+                stopLive()
+                stopRetrying()
+            } catch let .refused(words) {
+                compatible = false
+                problem = words
+                stopLive()
+                stopRetrying()
+            } catch {
+                lost()
+            }
+            guard recheck else { return false }
         }
-        return false
+    }
+
+    private func stopLive() {
+        chat.close()
+        chatShown = false
+        sidebar = false
+    }
+
+    private func stopRetrying() {
+        tries += 1
+        if reach == .away { reach = .reachable }
     }
 
     /// Rufi can't be reached: the line shows, and Rufi asks again after 2,
@@ -281,7 +340,7 @@ final class Shell {
         fresh += 1
         // Dose logs made meanwhile go now.
         refresh()
-        chat.reconnect()
+        if isActive { chat.reconnect() }
         await chat.deliver()
         await readSettings()
         await count()
@@ -467,20 +526,38 @@ struct ShellView: View {
     let app: AppModel
 
     var body: some View {
-        Drawer(open: $shell.sidebar, enabled: shell.navigator.stack.isEmpty, side: shell.theme.sidebar) {
-            NavigationStack(path: stack) {
-                page(shell.navigator.root, root: true)
-                    .navigationDestination(for: Screen.self) { page($0, root: false) }
-            }
-            // Another place: a stack of its own.
-            .id(shell.navigator.root.id)
-        } sidebar: {
-            SidebarView(name: shell.pairing.person.name, current: shell.navigator.current,
-                        counts: shell.counts, theme: shell.theme) { place in
-                Task { await shell.choose(place) }
-            } thisIPhone: {
-                shell.sidebar = false
-                settings = true
+        Group {
+            if let words = shell.problem {
+                ContentUnavailableView {
+                    Label("Rufi Can't Open", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(words)
+                } actions: {
+                    Button("Retry", systemImage: "arrow.clockwise") {
+                        Task { await shell.check() }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(shell.checking)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(shell.theme.page)
+            } else {
+                Drawer(open: $shell.sidebar, enabled: shell.navigator.stack.isEmpty, side: shell.theme.sidebar) {
+                    NavigationStack(path: stack) {
+                        page(shell.navigator.root, root: true)
+                            .navigationDestination(for: Screen.self) { page($0, root: false) }
+                    }
+                    // Another place: a stack of its own.
+                    .id(shell.navigator.root.id)
+                } sidebar: {
+                    SidebarView(name: shell.pairing.person.name, current: shell.navigator.current,
+                                counts: shell.counts, theme: shell.theme) { place in
+                        Task { await shell.choose(place) }
+                    } thisIPhone: {
+                        shell.sidebar = false
+                        settings = true
+                    }
+                }
             }
         }
         .background {
@@ -532,21 +609,21 @@ struct ShellView: View {
         } message: {
             Text(shell.originalProblem ?? "")
         }
+        .onChange(of: shell.problem != nil) { _, blocked in
+            if blocked {
+                settings = false
+                reminding = false
+                signingIn = false
+            }
+        }
         .onChange(of: app.seen) { _, seen in
             if seen { shell.appeared() }
         }
         .onChange(of: app.active) { _, active in
-            // Back on screen: is Rufi still there, or back? The chat's
-            // stream runs while Rufi is on screen.
-            if active {
-                shell.chat.open()
-                Task { await shell.check() }
-            } else {
-                shell.chat.close()
-            }
+            shell.activeChanged(active)
         }
         .task {
-            shell.chat.open()
+            shell.syncActive(app.active)
             await shell.start()
         }
     }
@@ -604,19 +681,13 @@ struct ShellView: View {
     }
 }
 
-/// One screen, always rendered natively (or a version/door problem).
+/// One screen, always rendered natively.
 struct ScreenView: View {
     let shell: Shell
     let screen: Screen
 
     var body: some View {
-        if let words = shell.problem {
-            ContentUnavailableView("Rufi Can't Open", systemImage: "exclamationmark.triangle", description: Text(words))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(shell.theme.page)
-        } else {
-            NativePageView(shell: shell, screen: screen, page: shell.native(screen))
-        }
+        NativePageView(shell: shell, screen: screen, page: shell.native(screen))
     }
 }
 
