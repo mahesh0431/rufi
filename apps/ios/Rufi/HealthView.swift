@@ -1,61 +1,63 @@
 import SwiftUI
 
-/// This iPhone › Apple Health: connect it, the latest resting heart rate
-/// and heart rate, Sync for the paired person, and Read History Again.
+/// This iPhone › Apple Health: explicit per-pairing Connect Apple Health,
+/// compact snapshot, Sync now (with Stop while running), calm status line,
+/// and Read History Again.
 struct HealthView: View {
     let health: HealthSync
     let person: String
     private let reader = HealthReader()
     @Environment(Theme.self) private var theme
 
-    /// Whether Rufi asked Apple Health already; unknown until read.
-    @State private var asked: Bool?
-    @State private var numbers: [HeartType: HealthReader.Latest] = [:]
-    @State private var earliest: [HeartType: Date] = [:]
+    @State private var snapshot = HealthReader.Snapshot(
+        heartRate: nil, restingHeartRate: nil, todaySteps: nil, lastNightSleepMinutes: nil)
+    @State private var earliest: [String: Date] = [:]
     @State private var readingAgain = false
 
     var body: some View {
         Form {
             Group {
-                if asked == false {
+                if !health.connected {
                     Section {
                         Button("Connect Apple Health", systemImage: "heart") {
                             Task {
                                 await reader.ask()
+                                health.connect()
                                 await read()
                             }
                         }
                     } footer: {
-                        Text("Rufi reads your heart rate and resting heart rate from Apple Health and keeps them on your Mac.")
+                        Text("Rufi reads your health data from Apple Health and keeps it on your Mac.")
                     }
-                } else if asked == true {
+                } else {
                     Section {
-                        ForEach(HeartType.allCases, id: \.self) { type in
-                            LabeledContent(type.label, value: numbers[type].map { words($0, type) } ?? "–")
-                        }
+                        LabeledContent("Heart rate", value: heartRateWords)
+                        LabeledContent("Resting heart rate", value: restingHeartRateWords)
+                        LabeledContent("Today's steps", value: stepsWords)
+                        LabeledContent("Last night's sleep", value: sleepWords)
                     } footer: {
-                        Text(numbersFooter)
+                        Text(snapshotFooter)
                     }
                     Section {
-                        if case let .sending(type, readings) = health.state {
+                        if health.running {
                             HStack {
                                 ProgressView()
-                                Text("Sending \(type.words)… \(readings.formatted())")
+                                Text(health.activeStatusText)
                                     .padding(.leading, 6)
                                 Spacer()
                                 Button("Stop", systemImage: "stop.fill") { Task { await health.stop() } }
                                     .labelStyle(.titleAndIcon)
                             }
                         } else {
-                            Button("Sync for \(person)", systemImage: "arrow.triangle.2.circlepath") {
+                            Button("Sync now", systemImage: "arrow.triangle.2.circlepath") {
                                 Task {
-                                    await health.sync().value
+                                    await health.sync(trigger: .manual).value
                                     await read()
                                 }
                             }
                         }
                     } footer: {
-                        Text(status)
+                        Text(health.statusText(person: person))
                     }
                     Section {
                         Button("Read History Again", systemImage: "clock.arrow.circlepath") { readingAgain = true }
@@ -63,13 +65,13 @@ struct HealthView: View {
                             .confirmationDialog("Read History Again?", isPresented: $readingAgain, titleVisibility: .hidden) {
                                 Button("Read History Again") {
                                     Task {
-                                        await health.readAgain()
-                                        await health.sync().value
+                                        let task = await health.readAgain()
+                                        await task.value
                                         await read()
                                     }
                                 }
                             } message: {
-                                Text("Rufi reads all the heart data Apple Health lets it read and sends it to your Mac again. What your Mac has stays.")
+                                Text("Rufi reads all the Apple Health history it can access and sends it to your Mac again.")
                             }
                     }
                 }
@@ -83,63 +85,59 @@ struct HealthView: View {
     }
 
     private func read() async {
-        asked = await reader.asked()
-        guard asked == true else { return }
-        for type in HeartType.allCases {
-            numbers[type] = await reader.latest(type)
-            earliest[type] = await reader.earliest(type)
+        guard health.connected else { return }
+        snapshot = await reader.snapshot()
+        if let fetched = await reader.earliestAuthorizedDates() {
+            earliest = fetched
+        } else {
+            earliest = health.earliestAllowed
         }
     }
 
-    /// "58 · today" for resting heart rate; "72 · 09:10" for a heart rate
-    /// measured today; the date when it wasn't.
-    private func words(_ latest: HealthReader.Latest, _ type: HeartType) -> String {
+    private var heartRateWords: String {
+        guard let latest = snapshot.heartRate else { return "–" }
         let value = latest.value.formatted(.number.precision(.fractionLength(0...1)))
-        let today = Calendar.current.isDateInToday(latest.at)
-        let when = switch (type, today) {
-        case (.restingHeartRate, true): "today"
-        case (.restingHeartRate, false): latest.at.formatted(.dateTime.day().month(.abbreviated))
-        case (.heartRate, true): latest.at.formatted(date: .omitted, time: .shortened)
-        case (.heartRate, false): latest.at.formatted(.dateTime.day().month(.abbreviated).hour().minute())
-        }
+        let when = Calendar.current.isDateInToday(latest.at)
+            ? latest.at.formatted(date: .omitted, time: .shortened)
+            : latest.at.formatted(.dateTime.day().month(.abbreviated).hour().minute())
         return "\(value) · \(when)"
     }
 
-    private var numbersFooter: String {
-        if numbers.isEmpty {
-            return "No heart data from Apple Health. To allow it: in the Health app, tap your picture, then Apps › Rufi."
-        }
-        let limited = HeartType.allCases.compactMap { type in
-            earliest[type].map {
-                "Apple Health lets Rufi read \(type.words) from \($0.formatted(.dateTime.day().month(.abbreviated).year()))."
-            }
-        }
-        if limited.isEmpty { return "From Apple Health." }
-        return (["From Apple Health."] + limited + ["To allow more: in the Health app, tap your picture, then Apps › Rufi."])
-            .joined(separator: " ")
+    private var restingHeartRateWords: String {
+        guard let latest = snapshot.restingHeartRate else { return "–" }
+        let value = latest.value.formatted(.number.precision(.fractionLength(0...1)))
+        let when = Calendar.current.isDateInToday(latest.at)
+            ? "today"
+            : latest.at.formatted(.dateTime.day().month(.abbreviated))
+        return "\(value) · \(when)"
     }
 
-    private var status: String {
-        if case let .stopped(why) = health.state { return why }
-        return health.last.map(HealthView.lastWords) ?? "Sync sends \(person)'s heart data to Rufi on your Mac."
+    private var stepsWords: String {
+        guard let steps = snapshot.todaySteps else { return "–" }
+        return Int(steps.rounded()).formatted()
     }
 
-    /// "Last sent 09:14 · 5,752 readings", or "Last checked 09:14 · nothing new".
-    static func lastWords(_ last: HealthMemory.Last) -> String {
-        let when = Calendar.current.isDateInToday(last.at)
-            ? last.at.formatted(date: .omitted, time: .shortened)
-            : last.at.formatted(.dateTime.day().month(.abbreviated).hour().minute())
-        return last.batches == 0
-            ? "Last checked \(when) · nothing new"
-            : "Last sent \(when) · \(last.readings.formatted()) \(last.readings == 1 ? "reading" : "readings")"
+    private var sleepWords: String {
+        guard let minutes = snapshot.lastNightSleepMinutes else { return "–" }
+        let hours = minutes / 60
+        let mins = minutes % 60
+        return hours > 0 ? "\(hours)h \(mins)m" : "\(mins)m"
     }
-}
 
-extension HeartType {
-    var label: String {
-        switch self {
-        case .restingHeartRate: "Resting heart rate"
-        case .heartRate: "Heart rate"
+    private var snapshotFooter: String {
+        if snapshot.isEmpty && earliest.isEmpty {
+            return "No data from Apple Health. To allow it: in the Health app, tap your picture, then Apps › Rufi."
         }
+        guard !earliest.isEmpty else { return "From Apple Health." }
+        let uniqueDates = Set(earliest.values.map { $0.formatted(.dateTime.day().month(.abbreviated).year()) })
+        let note: String
+        if uniqueDates.count == 1, let only = uniqueDates.first {
+            note = "Apple Health limits some history to \(only) onward."
+        } else if let latestCutoff = earliest.values.max() {
+            note = "Apple Health limits some history (newest cutoff \(latestCutoff.formatted(.dateTime.day().month(.abbreviated).year())))."
+        } else {
+            return "From Apple Health."
+        }
+        return "From Apple Health. \(note) To allow more: in the Health app, tap your picture, then Apps › Rufi."
     }
 }

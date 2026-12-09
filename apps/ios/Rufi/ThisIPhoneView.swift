@@ -91,7 +91,7 @@ struct ThisIPhoneView: View {
                             NavigationLink {
                                 HealthView(health: health, person: pairing.person.name)
                             } label: {
-                                LabeledContent("Apple Health", value: healthWords(health))
+                                LabeledContent("Apple Health", value: health.compactStatusText)
                             }
                         }
                     }
@@ -176,16 +176,6 @@ struct ThisIPhoneView: View {
         } else {
             LabeledContent(name, value: "")
         }
-    }
-
-    /// "Sent 09:15", as the last sync went.
-    private func healthWords(_ health: HealthSync) -> String {
-        if health.running { return "Sending…" }
-        guard let last = health.last else { return "" }
-        let when = Calendar.current.isDateInToday(last.at)
-            ? last.at.formatted(date: .omitted, time: .shortened)
-            : last.at.formatted(.dateTime.day().month(.abbreviated))
-        return last.batches == 0 ? "Checked \(when)" : "Sent \(when)"
     }
 
     private var version: String {

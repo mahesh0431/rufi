@@ -36,23 +36,72 @@ struct DoorTests {
         }
     }
 
-    /// A batch's answer: had it, or why not, in the Mac's words; an iPhone
-    /// unpaired on the Mac hears so, and a Rufi without batches says update.
-    @Test func batchAnswersKeepTheirReason() async throws {
-        func door(_ host: String) -> Door { Door(origin: URL(string: "https://\(host)")!, key: "a-key") }
+    /// Gzip compresses and decompresses empty and JSON payloads with RFC 1952 headers.
+    @Test func gzipRoundTripsEmptyAndJSONPayloads() throws {
+        let emptyCompressed = try Gzip.compress(Data())
+        #expect(emptyCompressed.prefix(2) == Data([0x1f, 0x8b]))
+        #expect(try Gzip.decompress(emptyCompressed) == Data())
 
-        #expect(try await door("got.test").batch(Data("{}".utf8)) == .gotIt)
+        let sample = Data(String(repeating: #"{"metric":"heart_rate","avg":72}"#, count: 64).utf8)
+        let compressed = try Gzip.compress(sample)
+        #expect(compressed.prefix(2) == Data([0x1f, 0x8b]))
+        #expect(compressed.count < sample.count)
+        #expect(try Gzip.decompress(compressed) == sample)
+    }
+
+    /// `Door.sync` sends gzipped JSON to `/api/device/sync` with Bearer auth,
+    /// refuses redirects (`NoRedirects`), and preserves refusal reasons.
+    @Test func syncSendsGzippedJSONRefusesRedirectsAndKeepsReasons() async throws {
+        func door(_ host: String) -> Door { Door(origin: URL(string: "https://\(host)")!, key: "sync-key") }
+
+        let okHost = "sync-ok-\(UUID().uuidString.lowercased()).test"
+        let lock = NSLock()
+        nonisolated(unsafe) var sawAuth: String?
+        nonisolated(unsafe) var sawEncoding: String?
+        nonisolated(unsafe) var sawContentType: String?
+        nonisolated(unsafe) var sawBody: Data?
+        StandInDoor.register(host: okHost) { request in
+            let raw = StandInDoor.body(of: request)
+            lock.withLock {
+                sawAuth = request.value(forHTTPHeaderField: "Authorization")
+                sawEncoding = request.value(forHTTPHeaderField: "Content-Encoding")
+                sawContentType = request.value(forHTTPHeaderField: "Content-Type")
+                sawBody = raw
+            }
+            return (200, #"{"ok":true,"syncedAt":"2026-12-09T18:05:00.000Z","counts":{"summaries":10,"readings":2,"workouts":1,"deleted":0},"guarded":[]}"#)
+        }
+        defer { StandInDoor.unregister(host: okHost) }
+
+        let input = Data(#"{"syncId":"s-1","policyVersion":1}"#.utf8)
+        let answer = try await door(okHost).sync(input)
+        #expect(answer == Door.SyncAnswer(
+            ok: true,
+            syncedAt: "2026-12-09T18:05:00.000Z",
+            counts: .init(summaries: 10, readings: 2, workouts: 1, deleted: 0),
+            guarded: []
+        ))
+        #expect(lock.withLock { sawAuth } == "Bearer sync-key")
+        #expect(lock.withLock { sawEncoding } == "gzip")
+        #expect(lock.withLock { sawContentType } == "application/json")
+        let wire = try #require(lock.withLock { sawBody })
+        #expect(wire.prefix(2) == Data([0x1f, 0x8b]))
+        #expect(try Gzip.decompress(wire) == input)
+
+        // Redirects are never followed (key never leaves the door).
+        await #expect(throws: Door.Problem.refused("Rufi on your Mac refused (302).")) {
+            try await door("sync-redirect.test").sync(input)
+        }
         await #expect(throws: Door.Problem.unpaired) {
-            try await door("unpaired.test").batch(Data("{}".utf8))
+            try await door("sync-unpaired.test").sync(input)
         }
         await #expect(throws: Door.Problem.refused("Rufi on your Mac couldn't store this.")) {
-            try await door("full.test").batch(Data("{}".utf8))
+            try await door("sync-full.test").sync(input)
         }
-        await #expect(throws: Door.Problem.refused("Rufi on your Mac refused a batch (no_batch_id).")) {
-            try await door("refused.test").batch(Data("{}".utf8))
+        await #expect(throws: Door.Problem.refused("Rufi on your Mac refused this sync payload.")) {
+            try await door("sync-refused.test").sync(input)
         }
         await #expect(throws: Door.Problem.mismatch) {
-            try await door("old.test").batch(Data("{}".utf8))
+            try await door("sync-old.test").sync(input)
         }
     }
 
@@ -203,6 +252,22 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
             custom(request, finish)
             return
         }
+        if request.url?.path() == "/api/device/sync", host == "sync-redirect.test" {
+            let redirect = HTTPURLResponse(
+                url: self.request.url!,
+                statusCode: 302,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Location": "https://evil.test/steal"]
+            )!
+            self.client?.urlProtocol(
+                self,
+                wasRedirectedTo: URLRequest(url: URL(string: "https://evil.test/steal")!),
+                redirectResponse: redirect
+            )
+            self.client?.urlProtocol(self, didReceive: redirect, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let (status, body): (Int, String) = switch (request.httpMethod, request.url?.path(), host) {
         case ("GET", "/api/signin", "signin-done.test"):
             (200, #"{"provider":"codex","state":"done","link":null,"code":null,"error":null}"#)
@@ -220,13 +285,13 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
             (503, "")
         case (_, "/api/signin", "signin-unpaired.test"):
             (401, #"{"error":"This app isn't paired.","problem":"unpaired"}"#)
-        case (_, "/api/batches", "got.test"): (200, #"{"answer":"got_it"}"#)
-        case (_, "/api/batches", "unpaired.test"): (401, #"{"error":"This app isn't paired.","problem":"unpaired"}"#)
-        case (_, "/api/batches", "full.test"):
+        case (_, "/api/device/sync", "sync-unpaired.test"):
+            (401, #"{"error":"This app isn't paired.","problem":"unpaired"}"#)
+        case (_, "/api/device/sync", "sync-full.test"):
             (503, #"{"error":"Rufi on your Mac couldn't store this.","problem":"couldnt_store","reason":"disk_full"}"#)
-        case (_, "/api/batches", "refused.test"):
-            (422, #"{"answer":"refused","problems":["no_batch_id"],"error":"Rufi on your Mac refused a batch (no_batch_id)."}"#)
-        case (_, "/api/batches", _): (404, #"{"error":"Not found."}"#)
+        case (_, "/api/device/sync", "sync-refused.test"):
+            (422, #"{"problem":"invalid_sync","reason":"invalid_schema","error":"Rufi on your Mac refused this sync payload."}"#)
+        case (_, "/api/device/sync", _): (404, #"{"error":"Not found."}"#)
         case (_, "/api/pair", _): (410, #"{"error":"That code was used or is too old.","problem":"code_expired"}"#)
         case (_, "/api/me", _): (401, #"{"error":"This iPhone isn't paired.","problem":"unpaired"}"#)
         case (_, "/api/people/ravi/briefs/brief-r1", _): (403, #"{"error":"That page isn't Asha Fictional's."}"#)

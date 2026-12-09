@@ -3,145 +3,781 @@ import Synchronization
 import Testing
 @testable import Rufi
 
-/// Sync's rules, with Apple Health and the Mac stood in for: a type's
-/// bookmark moves only after the Mac has the page; a page too large is read
-/// again from the same bookmark with half the limit; unpairing forgets its
-/// bookmarks.
+/// Unit tests for the v2 `HealthSync` coordinator:
+/// anchor-after-ACK, locked-phone deferral + unlock retry, observer completionHandler
+/// guarantee on error & timeout, newest-first backfill resumption,
+/// `earliestAuthorizedSampleDate` anchor reset, Read History Again, and unpair cleanup.
 struct HealthSyncTests {
-    let memory = HealthMemory(defaults: UserDefaults(suiteName: "health-\(UUID())")!, app: "app-asha")
+    private let utc = TimeZone(identifier: "UTC")!
+    private let fixedNow = Date(timeIntervalSince1970: 1_796_860_800) // 2026-12-10T00:00:00Z
 
-    @Test(arguments: [Door.Problem.refused("Rufi on your Mac refused a batch (no_batch_id)."), .unpaired, .mismatch, .unreachable])
-    func movesTheBookmarkOnlyWhenTheMacHasThePage(problem: Door.Problem) async {
-        let reader = StubReader { type, anchor, _ in
-            switch (type, anchor) {
-            case (.restingHeartRate, nil): .page("r1", values: 3)
-            case (.heartRate, nil): .page("h1", values: 5)
-            case (.heartRate, "h1"): .page("h2", values: 5)
-            default: .nothingNew
+    private func freshMemory() -> HealthMemory {
+        HealthMemory(defaults: UserDefaults(suiteName: "health-\(UUID())")!, app: "app-asha")
+    }
+
+    nonisolated private static func okAnswer() -> Door.SyncAnswer {
+        Door.SyncAnswer(
+            ok: true,
+            syncedAt: "2026-12-10T00:00:00.000Z",
+            counts: .init(summaries: 1, readings: 1, workouts: 0, deleted: 0),
+            guarded: []
+        )
+    }
+
+    nonisolated private static func sampleReading(_ id: String, metric: ReadingMetric = .weight) -> ReadingRow {
+        ReadingRow(
+            externalId: id,
+            startMs: 1_796_774_400_000,
+            endMs: 1_796_774_400_000,
+            utcOffset: 0,
+            timeZone: "UTC",
+            value: metric == .sleep ? nil : 70.0,
+            value2: nil,
+            label: metric == .sleep ? "core" : nil,
+            producerId: "com.apple.health",
+            producerName: "Apple Health",
+            device: "iPhone",
+            details: nil
+        )
+    }
+
+    @Test(arguments: [
+        Door.Problem.unreachable,
+        .unpaired,
+        .mismatch,
+        .refused("Rufi on your Mac couldn't store this."),
+    ])
+    func anchorsAdvanceOnlyAfter200OK(problem: Door.Problem) async {
+        let memory = freshMemory()
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .sleep, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("s-1", metric: .sleep)], deleted: [], anchor: Data("sleep-a1".utf8))
+            }
+            if metric == .weight, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("w-1", metric: .weight)], deleted: [], anchor: Data("weight-a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data("empty".utf8))
+        }
+
+        let door = StubSyncDoor { call throws(Door.Problem) in
+            if call == 1 { return Self.okAnswer() }
+            throw problem
+        }
+        var didUnpair = false
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: { didUnpair = true },
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        await sync.sync(trigger: .manual).value
+
+        #expect(memory.readingAnchor(.sleep) == Data("sleep-a1".utf8))
+        #expect(memory.readingAnchor(.weight) == nil)
+        #expect(didUnpair == (problem == .unpaired))
+        if problem == .unreachable {
+            #expect(sync.state == .unreachable)
+        }
+    }
+
+    @Test func lockedPhoneDefersObserverAndUnlockRetries() async throws {
+        let memory = freshMemory()
+        memory.connected = true
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .weight, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("w-1")], deleted: [], anchor: Data("w-a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data())
+        }
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+
+        var unlocked = false
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { unlocked },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        let completed = Mutex(false)
+        await withCheckedContinuation { cont in
+            sync.handleObserverUpdate(metricKey: "weight") {
+                completed.withLock { $0 = true }
+                cont.resume()
             }
         }
-        let door = StubDoor { call throws(Door.Problem) in
-            switch call {
-            case 1: .gotIt
-            case 2: .alreadyGot
-            default: throw problem
+
+        #expect(completed.withLock { $0 })
+        #expect(memory.dirtyKeys.contains("weight"))
+        #expect(sync.state == .locked)
+        #expect(door.sent.isEmpty)
+
+        // Now device unlocks: `onDeviceUnlocked` drains dirty work cleanly.
+        unlocked = true
+        sync.onDeviceUnlocked()
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(memory.readingAnchor(.weight) == Data("w-a1".utf8))
+        #expect(memory.dirtyKeys.isEmpty)
+        #expect(sync.state == .idle)
+        #expect(sync.lastSyncAt != nil)
+    }
+
+    @Test func observerCompletionHandlerAlwaysFiresOnErrorAndTimeout() async {
+        let memory = freshMemory()
+        memory.connected = true
+
+        // Case 1: Door throws error -> completionHandler still fires.
+        let failingReader = StubHealthReader()
+        failingReader.onReadingPage = { metric, _, _ in
+            if metric == .weight {
+                return ReadingPage(upsert: [Self.sampleReading("w-err")], deleted: [], anchor: Data("a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: Data())
+        }
+        let failingDoor = StubSyncDoor { _ throws(Door.Problem) in throw .unreachable }
+        let syncErr = HealthSync(
+            reader: failingReader,
+            door: failingDoor,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc },
+            backgroundBudget: 1.0
+        )
+        let errCalled = Mutex(0)
+        await withCheckedContinuation { cont in
+            syncErr.handleObserverUpdate(metricKey: "weight") {
+                errCalled.withLock { $0 += 1 }
+                cont.resume()
             }
         }
-        var unpaired = false
-        let health = HealthSync(reader: reader, door: door, memory: memory, unpaired: { unpaired = true })
+        #expect(errCalled.withLock { $0 } == 1)
 
-        await health.sync().value
-
-        #expect(memory.anchor(.restingHeartRate) == Data("r1".utf8))
-        #expect(memory.anchor(.heartRate) == Data("h1".utf8))
-        #expect(door.sent.count == 3)
-        #expect(health.state.stopped)
-        #expect(unpaired == (problem == .unpaired))
-    }
-
-    @Test func readsATooLargePageAgainWithHalfTheLimitAndStopsAtOneValueTooLarge() async {
-        let reader = StubReader { type, anchor, limit in
-            switch (type, anchor) {
-            case (.restingHeartRate, nil): limit > 250 ? .tooLarge : .page("r1", values: 250)
-            case (.heartRate, nil): .tooLarge
-            default: .nothingNew
+        // Case 2: Slow door exceeds budget -> timeout finishes and completionHandler fires once promptly.
+        let slowMemory = freshMemory()
+        slowMemory.connected = true
+        let slowDoor = StubSyncDoor { _ throws(Door.Problem) in
+            try? await Task.sleep(for: .seconds(5))
+            return Self.okAnswer()
+        }
+        let syncSlow = HealthSync(
+            reader: failingReader,
+            door: slowDoor,
+            memory: slowMemory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc },
+            backgroundBudget: 0.08
+        )
+        let start = Date.now
+        let timeoutCalled = Mutex(0)
+        await withCheckedContinuation { cont in
+            syncSlow.handleObserverUpdate(metricKey: "weight") {
+                timeoutCalled.withLock { $0 += 1 }
+                cont.resume()
             }
         }
-        let door = StubDoor { _ throws(Door.Problem) in .gotIt }
-        let health = HealthSync(reader: reader, door: door, memory: memory, unpaired: {})
-
-        await health.sync().value
-
-        #expect(reader.asked(.restingHeartRate) == [(nil, 1000), (nil, 500), (nil, 250), ("r1", 1000)].map(Asked.init))
-        #expect(reader.asked(.heartRate) == [1000, 500, 250, 125, 62, 31, 15, 7, 3, 1].map { Asked(nil, $0) })
-        #expect(door.sent == [Data("r1".utf8)])
-        #expect(memory.anchor(.heartRate) == nil)
-        #expect(health.state.stopped)
+        let elapsed = Date.now.timeIntervalSince(start)
+        #expect(timeoutCalled.withLock { $0 } == 1)
+        #expect(elapsed < 1.5)
     }
 
-    @Test func unpairingForgetsItsBookmarks() async {
-        let reader = StubReader { type, anchor, _ in
-            type == .restingHeartRate && anchor == nil ? .page("r1", values: 3) : .nothingNew
+    @Test func newestFirstBackfillWalksBackwardAndResumesAfterFailure() async throws {
+        let memory = freshMemory()
+        // Mark all other summary metrics as already done so we focus cleanly on `resting_heart_rate`.
+        for m in SummaryMetric.allCases where m != .restingHeartRate {
+            memory.saveBackfillDone(true, for: m)
         }
-        let door = StubDoor { _ throws(Door.Problem) in .gotIt }
-        let health = HealthSync(reader: reader, door: door, memory: memory, unpaired: {})
+        // Earliest resting HR sample is 2026-10-01 (~2.3 months before 2026-12-10).
+        let earliestRhr = HealthDates.startOfLocalDate("2026-10-01", in: utc)!
+        let reader = StubHealthReader()
+        reader.onEarliestSample = { metric in
+            metric == .restingHeartRate ? earliestRhr : nil
+        }
 
-        await health.sync().value
-        #expect(memory.anchor(.restingHeartRate) == Data("r1".utf8))
-        #expect(memory.last != nil)
+        let backfillCalls = Mutex<[String]>([])
+        let shouldFailSecondBackfill = Mutex(true)
+        let door = StubSyncDoor { _ throws(Door.Problem) in
+            return Self.okAnswer()
+        }
+        door.onPayload = { payload throws(Door.Problem) in
+            if let slice = payload.summaries?.first(where: { $0.metric == .restingHeartRate && $0.grain == .day }),
+               let historyFrom = slice.historyFrom,
+               historyFrom < "2026-12-03" {
+                let count = backfillCalls.withLock { list -> Int in
+                    list.append(historyFrom)
+                    return list.count
+                }
+                if count == 2 && shouldFailSecondBackfill.withLock({ let v = $0; $0 = false; return v }) {
+                    throw .unreachable
+                }
+            }
+            return Self.okAnswer()
+        }
 
-        await health.end()
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
 
-        #expect(memory.anchor(.restingHeartRate) == nil)
-        #expect(memory.last == nil)
+        // First run: rolling reaches 2026-12-03, first backfill chunk reaches 2026-11-03 (saved),
+        // second backfill chunk (2026-10-03) fails with `.unreachable` -> cursor stays at 2026-11-03.
+        await sync.sync(trigger: .manual).value
+        #expect(sync.state == .unreachable)
+        #expect(memory.historyFrom(.restingHeartRate) == "2026-11-03")
+        #expect(!memory.backfillDone(.restingHeartRate))
+
+        // Second run: resumes directly from 2026-11-03 -> 2026-10-03 -> 2026-10-01 and finishes!
+        await sync.sync(trigger: .manual).value
+        #expect(sync.state == .idle)
+        #expect(memory.historyFrom(.restingHeartRate) == "2026-10-01")
+        #expect(memory.backfillDone(.restingHeartRate))
+
+        let order = backfillCalls.withLock { $0 }
+        // Confirm strictly newest-first ordering: 2026-11-03 before 2026-10-03 before 2026-10-01.
+        #expect(order.first == "2026-11-03")
+        #expect(order.last == "2026-10-01")
+    }
+
+    @Test func earliestAuthorizedSampleDateMovingEarlierResetsAnchorAndBackfill() async {
+        let memory = freshMemory()
+        let aug = HealthDates.startOfLocalDate("2026-08-01", in: utc)!
+        let jan = HealthDates.startOfLocalDate("2026-01-01", in: utc)!
+
+        // Pretend prior sync ran with Aug 1 restriction and saved anchors + backfillDone.
+        memory.saveAllowedFrom(aug, for: ReadingMetric.weight.rawValue)
+        memory.saveReadingAnchor(Data("old-weight-anchor".utf8), for: .weight)
+        memory.saveAllowedFrom(aug, for: HealthMetricKey.workout)
+        memory.saveWorkoutAnchor(Data("old-workout-anchor".utf8))
+        memory.saveAllowedFrom(aug, for: SummaryMetric.restingHeartRate.rawValue)
+        memory.saveBackfillDone(true, for: .restingHeartRate)
+
+        let reader = StubHealthReader()
+        // Weight moved earlier to Jan 1; workout restriction lifted completely (nil); RHR moved earlier to Jan 1.
+        reader.earliestAllowedMap = [
+            ReadingMetric.weight.rawValue: jan,
+            SummaryMetric.restingHeartRate.rawValue: jan,
+        ]
+        let sawNilWeightAnchor = Mutex(false)
+        let sawNilWorkoutAnchor = Mutex(false)
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .weight && anchor == nil {
+                sawNilWeightAnchor.withLock { $0 = true }
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: Data("new".utf8))
+        }
+        reader.onWorkoutPage = { anchor, _ in
+            if anchor == nil { sawNilWorkoutAnchor.withLock { $0 = true } }
+            return WorkoutPage(upsert: [], deleted: [], anchor: Data("new-w".utf8))
+        }
+        reader.onEarliestSample = { metric in
+            metric == .restingHeartRate ? jan : nil
+        }
+
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        await sync.sync(trigger: .manual).value
+
+        #expect(sawNilWeightAnchor.withLock { $0 })
+        #expect(sawNilWorkoutAnchor.withLock { $0 })
+        #expect(memory.historyFrom(.restingHeartRate) == "2026-01-01")
+        #expect(memory.allowedFrom(ReadingMetric.weight.rawValue) == jan)
+        #expect(memory.allowedFrom(HealthMetricKey.workout) == nil)
+    }
+
+    @Test func readHistoryAgainBumpsGenerationAndSendsResetOnce() async {
+        let memory = freshMemory()
+        memory.saveReadingAnchor(Data("w-old".utf8), for: .weight)
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .weight, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("w-new")], deleted: [], anchor: Data("w-a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data())
+        }
+        let seenGenerations = Mutex<[Int]>([])
+        let seenWeightResets = Mutex<[Bool]>([])
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        door.onPayload = { payload throws(Door.Problem) in
+            if let gen = payload.generation {
+                seenGenerations.withLock { $0.append(gen) }
+            }
+            if let slice = payload.readings?.first(where: { $0.metric == .weight }) {
+                seenWeightResets.withLock { $0.append(slice.reset == true) }
+            }
+            return Self.okAnswer()
+        }
+
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        let task = await sync.readAgain()
+        await task.value
+
+        #expect(memory.generation == 2)
+        #expect(seenGenerations.withLock { $0.allSatisfy { $0 == 2 } })
+        #expect(seenWeightResets.withLock { $0 } == [true])
+        #expect(!memory.isPendingReset(ReadingMetric.weight.rawValue))
+    }
+
+    @Test func unpairStopsObserversAndClearsHealthMemory() async {
+        let memory = freshMemory()
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .weight, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("w-1")], deleted: [], anchor: Data("w-a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data())
+        }
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        sync.startObservers()
+        await sync.sync(trigger: .manual).value
+        #expect(memory.connected)
+        #expect(memory.readingAnchor(.weight) == Data("w-a1".utf8))
+        #expect(memory.lastSyncAt != nil)
+
+        await sync.end()
+
+        #expect(reader.stoppedObserversCount.withLock { $0 } == 1)
+        #expect(!memory.connected)
+        #expect(memory.readingAnchor(.weight) == nil)
+        #expect(memory.lastSyncAt == nil)
+        #expect(memory.lastOkDay(.heartRate) == nil)
+        #expect(sync.lastSyncAt == nil)
+        #expect(sync.state == .idle)
+    }
+
+    @Test func newPairingDoesNotAutoStartObserversWithoutExplicitConnect() {
+        let memory = freshMemory()
+        let reader = StubHealthReader()
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        // Even though reader.asked() returns true (app-wide HealthKit auth from prior pairing),
+        // launch must NOT start observers or mark connected until the user taps Connect.
+        sync.startObserversIfConnected()
+        #expect(!sync.connected)
+        #expect(reader.startedObserversCount.withLock { $0 } == 0)
+
+        sync.connect()
+        #expect(sync.connected)
+        #expect(memory.connected)
+        #expect(reader.startedObserversCount.withLock { $0 } == 1)
+    }
+
+    @Test func observerCallbackAfterEndCompletesOnceWithZeroActivity() async {
+        let memory = freshMemory()
+        let reader = StubHealthReader()
+        let readCalls = Mutex(0)
+        reader.onReadingPage = { _, anchor, _ in
+            readCalls.withLock { $0 += 1 }
+            return ReadingPage(upsert: [Self.sampleReading("late")], deleted: [], anchor: anchor ?? Data("a".utf8))
+        }
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        sync.connect()
+        let captured = reader.capturedObserver.withLock { $0 }
+        #expect(captured != nil)
+
+        await sync.end()
+
+        let completions = Mutex(0)
+        await withCheckedContinuation { cont in
+            captured?("weight") {
+                completions.withLock { $0 += 1 }
+                cont.resume()
+            }
+        }
+
+        #expect(completions.withLock { $0 } == 1)
+        #expect(readCalls.withLock { $0 } == 0)
+        #expect(door.sent.isEmpty)
+        #expect(memory.dirtyKeys.isEmpty)
+        #expect(!memory.connected)
+    }
+
+    @Test func observerFiresAtTimeoutWhileManualSyncKeepsRunning() async throws {
+        let memory = freshMemory()
+        memory.connected = true
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .weight, anchor == nil {
+                return ReadingPage(upsert: [Self.sampleReading("w-manual")], deleted: [], anchor: Data("w-m1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data())
+        }
+
+        let gate = AsyncGate()
+        let door = StubSyncDoor { call throws(Door.Problem) in
+            if call == 1 {
+                await gate.wait()
+            }
+            return Self.okAnswer()
+        }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc },
+            backgroundBudget: 0.08
+        )
+
+        // Start a foreground manual sync that pauses at the first door call.
+        let manualTask = sync.sync(trigger: .manual)
+        await gate.waitUntilArrived()
+
+        // Observer wakes during the manual sync: its completionHandler MUST fire at ~80ms
+        // WITHOUT cancelling the ongoing manual sync.
+        let startedAt = Date.now
+        let observerFired = Mutex(0)
+        await withCheckedContinuation { cont in
+            sync.handleObserverUpdate(metricKey: "steps") {
+                observerFired.withLock { $0 += 1 }
+                cont.resume()
+            }
+        }
+        let elapsed = Date.now.timeIntervalSince(startedAt)
+        #expect(observerFired.withLock { $0 } == 1)
+        #expect(elapsed < 1.0)
+        #expect(sync.running)
+
+        // Release the manual sync: it finishes cleanly and persists its anchor.
+        gate.open()
+        await manualTask.value
+        #expect(memory.readingAnchor(.weight) == Data("w-m1".utf8))
+        #expect(sync.state == .idle)
+    }
+
+    @Test func reportingZoneRemainsPinnedAcrossTravelUntilReadAgain() async {
+        let memory = freshMemory()
+        let reader = StubHealthReader()
+        let currentZone = Mutex(TimeZone(identifier: "Asia/Kolkata")!)
+        let seenZones = Mutex<[String]>([])
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        door.onPayload = { payload throws(Door.Problem) in
+            if let z = payload.reportingZone {
+                seenZones.withLock { $0.append(z) }
+            }
+            return Self.okAnswer()
+        }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { currentZone.withLock { $0 } }
+        )
+
+        // First sync establishes Asia/Kolkata.
+        await sync.sync(trigger: .manual).value
+        #expect(memory.reportingZoneId == "Asia/Kolkata")
+        #expect(seenZones.withLock { $0 }.allSatisfy { $0 == "Asia/Kolkata" })
+
+        // Travel to America/New_York: next normal sync keeps pinned Asia/Kolkata.
+        seenZones.withLock { $0.removeAll() }
+        currentZone.withLock { $0 = TimeZone(identifier: "America/New_York")! }
+        await sync.sync(trigger: .manual).value
+        #expect(memory.reportingZoneId == "Asia/Kolkata")
+        #expect(!seenZones.withLock { $0 }.isEmpty)
+        #expect(seenZones.withLock { $0 }.allSatisfy { $0 == "Asia/Kolkata" })
+
+        // Explicit Read History Again refreshes reportingZone to America/New_York.
+        seenZones.withLock { $0.removeAll() }
+        let task = await sync.readAgain()
+        await task.value
+        #expect(memory.reportingZoneId == "America/New_York")
+        #expect(!seenZones.withLock { $0 }.isEmpty)
+        #expect(seenZones.withLock { $0 }.allSatisfy { $0 == "America/New_York" })
+    }
+
+    @Test func allowedFromPreservesOnErrorAndEmitsExplicitNullWhenLifted() async throws {
+        let memory = freshMemory()
+        let aug = HealthDates.startOfLocalDate("2026-08-01", in: utc)!
+        memory.saveAllowedFrom(aug, for: ReadingMetric.weight.rawValue)
+        memory.saveReadingAnchor(Data("w-old".utf8), for: .weight)
+
+        let reader = StubHealthReader()
+        // 1. Lookup failure (`nil`) must preserve prior cutoff and keep anchor intact.
+        reader.earliestAllowedResult = nil
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        await sync.sync(trigger: .manual).value
+        #expect(memory.allowedFrom(ReadingMetric.weight.rawValue) == aug)
+        #expect(memory.readingAnchor(.weight) == Data("w-old".utf8))
+        #expect(!memory.isPendingClearAllowedFrom(ReadingMetric.weight.rawValue))
+
+        // 2. Restriction lifted (`[:]`): anchor resets AND wire JSON explicitly sends `"allowedFrom": null`.
+        reader.earliestAllowedResult = [:]
+        let weightBodies = Mutex<[Data]>([])
+        door.onRawBody = { body in
+            if let text = String(data: body, encoding: .utf8), text.contains(#""metric":"weight""#) {
+                weightBodies.withLock { $0.append(body) }
+            }
+        }
+
+        await sync.sync(trigger: .manual).value
+
+        #expect(memory.allowedFrom(ReadingMetric.weight.rawValue) == nil)
+        #expect(!memory.isPendingClearAllowedFrom(ReadingMetric.weight.rawValue))
+        let firstBody = try #require(weightBodies.withLock { $0.first })
+        let obj = try #require(JSONSerialization.jsonObject(with: firstBody) as? [String: Any])
+        let readings = try #require(obj["readings"] as? [[String: Any]])
+        let slice = try #require(readings.first(where: { ($0["metric"] as? String) == "weight" }))
+        #expect(slice.keys.contains("allowedFrom"))
+        #expect(slice["allowedFrom"] is NSNull)
+    }
+
+    @Test func anchoredPaginationUsesRawFetchedCountAndRollingClosesLongGaps() async {
+        let memory = freshMemory()
+        // All summary metrics done with backfill; heart_rate lastOkDay is 45 days ago.
+        let fortyFiveDaysAgo = HealthDates.addDays(-45, to: HealthDates.localDate(of: fixedNow, in: utc), in: utc)
+        for m in SummaryMetric.allCases {
+            memory.saveBackfillDone(true, for: m)
+            memory.saveLastOkDay(HealthDates.localDate(of: fixedNow, in: utc), for: m)
+        }
+        memory.saveLastOkDay(fortyFiveDaysAgo, for: .heartRate)
+
+        let reader = StubHealthReader()
+        let weightPages = Mutex(0)
+        reader.onReadingPage = { metric, anchor, _ in
+            guard metric == .weight else {
+                return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+            }
+            let pageNum = weightPages.withLock { $0 += 1; return $0 }
+            if pageNum == 1 {
+                // Full page of 500 raw samples that all filtered out -> fetchedCount = 500 must keep paging!
+                return ReadingPage(upsert: [], deleted: [], anchor: Data("w-p1".utf8), fetchedCount: HealthSync.anchoredPageSize)
+            }
+            if pageNum == 2 {
+                return ReadingPage(upsert: [Self.sampleReading("w-p2")], deleted: [], anchor: Data("w-p2".utf8), fetchedCount: 1)
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+        }
+
+        let hr15mRanges = Mutex<[(Int64, Int64)]>([])
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        door.onPayload = { payload throws(Door.Problem) in
+            for slice in payload.summaries ?? [] where slice.metric == .heartRate && slice.grain == .m15 {
+                hr15mRanges.withLock { $0.append((slice.rangeStartMs, slice.rangeEndMs)) }
+            }
+            return Self.okAnswer()
+        }
+
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        await sync.sync(trigger: .manual).value
+
+        #expect(weightPages.withLock { $0 } == 2)
+        #expect(memory.readingAnchor(.weight) == Data("w-p2".utf8))
+
+        // Heart rate 15m rolling sync must start at 45 days ago (not truncated to 31 days) in 14-day chunks.
+        let ranges = hr15mRanges.withLock { $0 }
+        let expectedStartMs = HealthDates.epochMs(HealthDates.startOfLocalDate(fortyFiveDaysAgo, in: utc)!)
+        #expect(ranges.count >= 4)
+        #expect(ranges.first?.0 == expectedStartMs)
+        #expect(memory.lastOkDay(.heartRate) == HealthDates.localDate(of: fixedNow, in: utc))
     }
 }
 
-/// One page asked of the stand-in for Apple Health: from which bookmark,
-/// with what limit.
-nonisolated struct Asked: Equatable {
-    let anchor: String?
-    let limit: Int
-    init(_ anchor: String?, _ limit: Int) {
-        self.anchor = anchor
-        self.limit = limit
+// MARK: - Test Doubles
+
+nonisolated final class AsyncGate: @unchecked Sendable {
+    private let state = Mutex<(arrived: Bool, opened: Bool, arrivedCont: CheckedContinuation<Void, Never>?, waitCont: CheckedContinuation<Void, Never>?)>(
+        (false, false, nil, nil)
+    )
+
+    func wait() async {
+        await withCheckedContinuation { cont in
+            let resumeArrived = state.withLock { s -> CheckedContinuation<Void, Never>? in
+                s.arrived = true
+                let ac = s.arrivedCont
+                s.arrivedCont = nil
+                if s.opened {
+                    cont.resume()
+                } else {
+                    s.waitCont = cont
+                }
+                return ac
+            }
+            resumeArrived?.resume()
+        }
+    }
+
+    func waitUntilArrived() async {
+        await withCheckedContinuation { cont in
+            let already = state.withLock { s -> Bool in
+                if s.arrived { return true }
+                s.arrivedCont = cont
+                return false
+            }
+            if already { cont.resume() }
+        }
+    }
+
+    func open() {
+        let cont = state.withLock { s -> CheckedContinuation<Void, Never>? in
+            s.opened = true
+            let wc = s.waitCont
+            s.waitCont = nil
+            return wc
+        }
+        cont?.resume()
     }
 }
 
-extension HealthPage {
-    /// A page whose body and new bookmark are both `name`.
-    nonisolated static func page(_ name: String, values: Int) -> HealthPage {
-        HealthPage(body: Data(name.utf8), values: values, entries: values, anchor: Data(name.utf8), firstStart: nil)
+nonisolated final class StubHealthReader: HealthReading, @unchecked Sendable {
+    var earliestAllowedResult: [String: Date]? = [:]
+    var earliestAllowedMap: [String: Date] {
+        get { earliestAllowedResult ?? [:] }
+        set { earliestAllowedResult = newValue }
+    }
+    var onEarliestSample: (@Sendable (SummaryMetric) -> Date?)?
+    var onSummaryRows: (@Sendable (SummaryMetric, SummaryGrain, Date, Date, TimeZone) -> [SummaryRow])?
+    var onReadingPage: (@Sendable (ReadingMetric, Data?, Int) async throws(HealthProblem) -> ReadingPage)?
+    var onWorkoutPage: (@Sendable (Data?, Int) async throws(HealthProblem) -> WorkoutPage)?
+
+    let startedObserversCount = Mutex(0)
+    let stoppedObserversCount = Mutex(0)
+    let capturedObserver = Mutex<(@Sendable (String, @escaping @Sendable () -> Void) -> Void)?>(nil)
+
+    func asked() async -> Bool { true }
+    func ask() async {}
+    func earliestAuthorizedDates() async -> [String: Date]? { earliestAllowedResult }
+
+    func earliestSampleDate(for metric: SummaryMetric) async throws(HealthProblem) -> Date? {
+        onEarliestSample?(metric)
     }
 
-    nonisolated static let nothingNew = HealthPage(body: Data(), values: 0, entries: 0, anchor: Data("end".utf8), firstStart: nil)
+    func summaryRows(
+        for metric: SummaryMetric,
+        grain: SummaryGrain,
+        rangeStart: Date,
+        rangeEnd: Date,
+        reportingZone: TimeZone
+    ) async throws(HealthProblem) -> [SummaryRow] {
+        onSummaryRows?(metric, grain, rangeStart, rangeEnd, reportingZone) ?? []
+    }
 
-    /// Over the 4 MB Rufi on the Mac takes.
-    nonisolated static let tooLarge = HealthPage(body: Data(count: HealthSync.maxBytes + 1), values: 1, entries: 1,
-                                                 anchor: Data("never".utf8),
-                                                 firstStart: Date(timeIntervalSince1970: 1_710_400_000))
+    func readingPage(for metric: ReadingMetric, from anchor: Data?, limit: Int) async throws(HealthProblem) -> ReadingPage {
+        if let onReadingPage { return try await onReadingPage(metric, anchor, limit) }
+        return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+    }
+
+    func workoutPage(from anchor: Data?, limit: Int) async throws(HealthProblem) -> WorkoutPage {
+        if let onWorkoutPage { return try await onWorkoutPage(anchor, limit) }
+        return WorkoutPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+    }
+
+    func startObservers(onChange: @escaping @Sendable (String, @escaping @Sendable () -> Void) -> Void) {
+        startedObserversCount.withLock { $0 += 1 }
+        capturedObserver.withLock { $0 = onChange }
+    }
+
+    func stopObservers() {
+        stoppedObserversCount.withLock { $0 += 1 }
+    }
 }
 
-extension HealthSync.State {
-    var stopped: Bool {
-        if case .stopped = self { true } else { false }
-    }
-}
-
-/// Apple Health stood in for: each page from `answer`, each ask recorded.
-nonisolated final class StubReader: HealthReading {
-    private let answer: @Sendable (HeartType, String?, Int) -> HealthPage
-    private let asks = Mutex<[(HeartType, Asked)]>([])
-
-    init(_ answer: @escaping @Sendable (HeartType, String?, Int) -> HealthPage) {
-        self.answer = answer
-    }
-
-    func asked(_ type: HeartType) -> [Asked] {
-        asks.withLock { $0.filter { $0.0 == type }.map(\.1) }
-    }
-
-    func page(_ type: HeartType, from anchor: Data?, limit: Int) async throws(HealthProblem) -> HealthPage {
-        let name = anchor.map { String(decoding: $0, as: UTF8.self) }
-        asks.withLock { $0.append((type, Asked(name, limit))) }
-        return answer(type, name, limit)
-    }
-}
-
-/// The Mac stood in for: the answer to each call, by its number from 1;
-/// each body sent recorded.
-nonisolated final class StubDoor: BatchSending {
-    private let answer: @Sendable (Int) async throws(Door.Problem) -> Door.Received
+nonisolated final class StubSyncDoor: SyncSending, @unchecked Sendable {
+    private let answer: @Sendable (Int) async throws(Door.Problem) -> Door.SyncAnswer
+    var onPayload: (@Sendable (DeviceSyncPayload) async throws(Door.Problem) -> Door.SyncAnswer)?
+    var onRawBody: (@Sendable (Data) -> Void)?
     private let bodies = Mutex<[Data]>([])
 
-    init(_ answer: @escaping @Sendable (Int) async throws(Door.Problem) -> Door.Received) {
+    init(_ answer: @escaping @Sendable (Int) async throws(Door.Problem) -> Door.SyncAnswer) {
         self.answer = answer
     }
 
     var sent: [Data] { bodies.withLock { $0 } }
 
-    func batch(_ body: Data) async throws(Door.Problem) -> Door.Received {
+    func sync(_ body: Data) async throws(Door.Problem) -> Door.SyncAnswer {
         let call = bodies.withLock { $0.append(body); return $0.count }
+        onRawBody?(body)
+        if let onPayload, let decoded = try? JSONDecoder().decode(DeviceSyncPayload.self, from: body) {
+            return try await onPayload(decoded)
+        }
         return try await answer(call)
     }
 }

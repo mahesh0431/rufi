@@ -90,7 +90,9 @@ struct ShellTests {
 
         // A fast reconnect signal while still on api=1 must re-probe and stay blocked.
         shell.chat.reached()
-        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<200 where lock.withLock({ seenPaths.count < 2 }) || shell.checking {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(shell.problem != nil)
         #expect(!shell.compatible)
         #expect(lock.withLock { deliveredCount } == 0)

@@ -18,6 +18,6 @@ Reading the numbers honestly:
 - Always check `coverage` before drawing conclusions. Missing days or empty ranges mean nothing was recorded or synced, never zero. Note `last_synced_at`, `allowed_from`, `history_from`, or `empty_guarded` (meaning the device returned no data for a range where Rufi already had history, so Rufi kept what it had) when coverage is partial or stale.
 - Daily summaries and 15-minute buckets are already merged by the source across devices (such as Apple Watch and iPhone).
 - Sleep nights are grouped by the day the person woke up in their reporting time zone. The longest sleep episode on that wake day is the main sleep; shorter episodes are naps.
-- Sleeping wrist temperature is a nightly deviation from the person's baseline in degrees Celsius, not an oral or fever temperature.
+- Sleeping wrist temperature is the absolute wrist skin temperature measured during sleep in degrees Celsius (not an oral or fever temperature); interpret shifts against the person's own recent nights rather than a fixed threshold.
 - When device data lines up in time with a medicine dose, symptom, or lab result, describe them as happening together rather than claiming one caused the other.
 - For heavy multi-year statistics or custom calculations, fetch the rows with these tools and work with them in your folder using the `analysis` skill.

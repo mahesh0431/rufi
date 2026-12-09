@@ -1,6 +1,6 @@
 # iPhone
 
-Rufi on your iPhone opens your own record from Rufi on your Mac, through Tailscale, Tailscale Funnel or Cloudflare Tunnel, and sends your heart data from Apple Health to it. You pair it once in [Settings › iPhone](rufi:/settings/iphone). This page says how your iPhone reaches your Mac, how to set up Cloudflare Tunnel, what pairing needs, how to pair, what the iPhone shows and keeps, how its medicine reminders work, how Rufi and its testing build Rufi Dev keep apart, how to unpair, and what to do when something fails.
+Rufi on your iPhone opens your own record from Rufi on your Mac, through Tailscale, Tailscale Funnel or Cloudflare Tunnel, and syncs your Apple Health data to it. You pair it once in [Settings › iPhone](rufi:/settings/iphone). This page says how your iPhone reaches your Mac, how to set up Cloudflare Tunnel, what pairing needs, how to pair, what the iPhone shows and keeps, how its medicine reminders work, how Rufi and its testing build Rufi Dev keep apart, how to unpair, and what to do when something fails.
 
 ## Choose how your iPhone reaches your Mac
 
@@ -108,7 +108,7 @@ If nothing rings, check **This iPhone**: **Notifications** says whether iOS lets
 
 ## Apple Health
 
-In **This iPhone** › **Apple Health**, connect Apple Health, see your latest resting heart rate and heart rate, and tap **Sync for Asha** (with the paired person's name) to send your heart data to Rufi on your Mac. See [Device data](device-data.md#apple-health-from-your-iphone) for how it works and what each line means.
+In **This iPhone** › **Apple Health**, connect Apple Health, see a quick snapshot (latest heart rate, resting heart rate, today's steps, and last night's sleep), and tap **Sync now** or let Rufi sync automatically in the background and when you open it. See [Device data](device-data.md#apple-health-from-your-iphone) for how it works and what each line means.
 
 ## What the iPhone keeps
 
@@ -117,10 +117,10 @@ In **This iPhone** › **Apple Health**, connect Apple Health, see your latest r
 - Its medicine reminders for the next week, as iOS notices: the times and the medicines, whatever a notice shows.
 - Doses you logged that aren't on your Mac yet: each medicine's name and strength, the dose's time, taken or skipped, and which Mac and person it is for. They aren't in the iPhone's backups.
 - Messages you sent, until your Mac has them (a moment, or until Rufi can be reached again): their words and what you added to them. They aren't in the iPhone's backups, and unpairing removes them.
-- For Apple Health: where each kind of heart data was sent up to (Apple's bookmark, not the values), and when the last sync was and how many readings it sent.
+- For Apple Health: sync bookmarks and date cursors (never raw health values), when it last synced, and whether background updates are waiting.
 - The Mac's chosen colour theme, so Rufi opens in it.
 
-Rufi also keeps the last synced chat page (and the pages its visuals draw in), out of the iPhone's backups, so you can read it while your Mac can't be reached; unpairing removes it. Apart from that and the messages waiting to go, nothing of your record, documents or heart data is kept by Rufi on the iPhone (your heart data stays in Apple Health, where it was): other pages are shown while Rufi is open and gone when it closes, and an original you view is a temporary copy, deleted when you close it (or the next time Rufi starts, if it was closed while showing one); photos, files and scans you add go straight to your Mac without being saved on the iPhone. Deleting the app deletes all of this; to use Rufi on that iPhone again, pair it again.
+Rufi also keeps the last synced chat page (and the pages its visuals draw in), out of the iPhone's backups, so you can read it while your Mac can't be reached; unpairing removes it. Apart from that and the messages waiting to go, nothing of your record, documents or Apple Health data is kept by Rufi on the iPhone (your health data stays in Apple Health, where it was): other pages are shown while Rufi is open and gone when it closes, and an original you view is a temporary copy, deleted when you close it (or the next time Rufi starts, if it was closed while showing one); photos, files and scans you add go straight to your Mac without being saved on the iPhone. Deleting the app deletes all of this; to use Rufi on that iPhone again, pair it again.
 
 ## Rufi and Rufi Dev
 
