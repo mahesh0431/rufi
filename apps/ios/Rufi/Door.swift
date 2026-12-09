@@ -394,37 +394,48 @@ nonisolated struct Door: Sendable {
         throw .unreachable
     }
 
-    /// What the Mac said of a batch it took.
-    enum Received: Sendable {
-        case gotIt
-        case alreadyGot
+    /// What the Mac answered for a device sync (`POST /api/device/sync`).
+    struct SyncAnswer: Decodable, Equatable, Sendable {
+        struct Counts: Decodable, Equatable, Sendable {
+            let summaries: Int
+            let readings: Int
+            let workouts: Int
+            let deleted: Int
+        }
+
+        let ok: Bool
+        let syncedAt: String
+        let counts: Counts
+        let guarded: [String]
     }
 
-    /// Sends one Apple Health batch, as it is, into this app's device source
-    /// on the Mac. A refusal comes back in the Mac's words.
-    func batch(_ body: Data) async throws(Problem) -> Received {
-        var request = URLRequest(url: origin.appending(path: "/api/batches"))
+    /// Sends one gzipped device sync payload to `POST /api/device/sync` over
+    /// the ephemeral, no-redirect session. A refusal comes back in the Mac's words.
+    func sync(_ body: Data) async throws(Problem) -> SyncAnswer {
+        let compressed: Data
+        do {
+            compressed = try Gzip.compress(body)
+        } catch {
+            throw .refused("Rufi couldn't prepare this sync payload.")
+        }
+        var request = URLRequest(url: origin.appending(path: "/api/device/sync"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.session.upload(for: request, from: body)
+            (data, response) = try await Self.session.upload(for: request, from: compressed)
         } catch {
             throw .unreachable
         }
-        // A Mac whose Rufi doesn't take batches yet.
         if (response as? HTTPURLResponse)?.statusCode == 404 { throw .mismatch }
-        // A refusal says why (unpaired, couldn't store, refused); only an
-        // answer the app can't read is a mismatch.
         let accepted = try Self.taken(data, response)
-        struct Answer: Decodable { let answer: String }
-        switch (try? JSONDecoder().decode(Answer.self, from: accepted))?.answer {
-        case "got_it": return .gotIt
-        case "already_got": return .alreadyGot
-        default: throw .mismatch
+        guard let answer = try? JSONDecoder().decode(SyncAnswer.self, from: accepted), answer.ok else {
+            throw .mismatch
         }
+        return answer
     }
 
     /// Unpairs this iPhone on the Mac.

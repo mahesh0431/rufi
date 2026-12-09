@@ -24,7 +24,12 @@ struct RufiApp: App {
                     app.lock.phase(now)
                     shield.show(now != .active || app.lock.locked, app: app)
                     if now == .background { refreshAway() }
-                    if now == .active { Task { await app.refresh() } }
+                    if now == .active {
+                        Task {
+                            await app.refresh()
+                            await app.health?.syncIfDue(trigger: .foreground)
+                        }
+                    }
                 }
                 .onChange(of: app.lock.locked) { _, locked in
                     shield.show(phase != .active || locked, app: app)
@@ -60,7 +65,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // Before launching ends, so a tap that opened Rufi is heard.
         UNUserNotificationCenter.current().delegate = self
         SystemCenter.register()
+        // Register HealthKit observers at launch so background delivery wakes Rufi reliably.
+        app.health?.startObserversIfConnected()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(protectedDataDidBecomeAvailable),
+            name: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil
+        )
         return true
+    }
+
+    @objc private func protectedDataDidBecomeAvailable() {
+        app.health?.onDeviceUnlocked()
     }
 
     /// A reminder while Rufi is open shows as it would outside.
@@ -79,9 +96,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// The background refresh: the reminders, then the next one asked for.
+    /// The background refresh: reminders, Apple Health sync if due, then schedule next.
     static func refreshInBackground() async {
         await shared?.app.refresh()
+        await shared?.app.health?.syncIfDue(trigger: .backgroundRefresh)
         await askForRefresh()
     }
 
