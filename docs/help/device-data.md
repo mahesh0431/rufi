@@ -48,7 +48,6 @@ In the chat, Rufi AI reads only the active person's device data through three bo
 - **Readings list:** bounded, newest-first lists of clinical readings, workouts, or summarized sleep nights.
 
 Sleep nights are worked out on read from stored sleep stage intervals: asleep intervals within 90 minutes cluster into one episode, one source wins each episode so Watch and third-party apps never double-count, and each episode belongs to the day you woke up (the longest is your main sleep; shorter ones are naps).
-
 A day with no value means nothing was measured or sent that day, not zero. If Apple Health returns no data for a summary range where Rufi already has history (for example, if read permission was turned off), Rufi keeps what it has rather than erasing it.
 
 ## Settings › Data › Device data
