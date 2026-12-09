@@ -418,6 +418,68 @@ export function chat(deps: ChatDeps) {
     });
   }
 
+  async function carryFresh(
+    stored: ChatRow,
+    knownStatus?: ProviderStatus,
+  ): Promise<void> {
+    let fresh = stored;
+    if (closed) return;
+    // Skip sign-in probes on startup when the chat has nothing waiting or held.
+    const queued = await queue.waiting(fresh);
+    if (queued.length === 0) return;
+    const resolved =
+      fresh.model === null ? await resolveDefaultModel() : undefined;
+    const provider =
+      resolved !== undefined
+        ? resolved.model.provider
+        : (fresh.modelProvider ?? undefined);
+    if (provider === undefined) return;
+    const { state } =
+      resolved?.status ?? knownStatus ?? (await deps.signIn(provider));
+    if (state === "signed_out") {
+      await queue.signedOut(fresh, signedOutMessage(provider));
+      return;
+    }
+    if (state !== "signed_in") return;
+    // Held as signed out, they go now the sign-in is back.
+    await queue.signedIn(fresh);
+    const rows = (await queue.waiting(fresh)).filter(
+      (row) => row.held === null,
+    );
+    const first = rows[0];
+    if (!first) return;
+    try {
+      if (fresh.model === null) {
+        const start = resolved?.model ?? MODELS[0];
+        await transcripts.setModel(fresh, start.id, start.provider);
+        fresh = { ...fresh, model: start.id, modelProvider: start.provider };
+      }
+      await agent.configure(fresh);
+    } catch (error) {
+      await queue.hold(fresh, first.id, textOf(error));
+      return;
+    }
+    const order: string[] = [];
+    const added: { id: string; sender: string; kind: "queue" | "steer" }[] = [];
+    const released: string[] = [];
+    for (const row of rows) {
+      const there = agent.input(row.id);
+      // Rufi's row goes: a hold the package kept on it lifts in the same
+      // queue update as the new rows and their order.
+      if (there?.state === "waiting") {
+        if (there.held !== null) released.push(row.id);
+        order.push(row.id);
+        continue;
+      }
+      // With the AI, or settled: the package's events say what became
+      // of it.
+      if (there) continue;
+      added.push({ id: row.id, sender: row.origin, kind: row.kind });
+      order.push(row.id);
+    }
+    await agent.queue(fresh, added, order, released);
+  }
+
   /**
    * Puts the chat's waiting rows in Rufi AI's queue, in the chat's lane, in
    * Rufi's order: what Rufi keeps decides what goes, and the package hands
@@ -425,63 +487,7 @@ export function chat(deps: ChatDeps) {
    * or after it (queue). Signed out, nothing goes: what waits is
    * held with the line on how to sign in.
    */
-  const carry = (chat: ChatRow) =>
-    inLane(chat, async (stored) => {
-      let fresh = stored;
-      if (closed) return;
-      // Skip sign-in probes on startup when the chat has nothing waiting or held.
-      const queued = await queue.waiting(fresh);
-      if (queued.length === 0) return;
-      const resolved =
-        fresh.model === null ? await resolveDefaultModel() : undefined;
-      const provider =
-        resolved !== undefined
-          ? resolved.model.provider
-          : (fresh.modelProvider ?? undefined);
-      if (provider === undefined) return;
-      const { state } = resolved?.status ?? (await deps.signIn(provider));
-      if (state === "signed_out") {
-        await queue.signedOut(fresh, signedOutMessage(provider));
-        return;
-      }
-      if (state !== "signed_in") return;
-      // Held as signed out, they go now the sign-in is back.
-      await queue.signedIn(fresh);
-      const rows = (await queue.waiting(fresh)).filter(
-        (row) => row.held === null,
-      );
-      const first = rows[0];
-      if (!first) return;
-      try {
-        if (fresh.model === null) {
-          const start = resolved?.model ?? MODELS[0];
-          await transcripts.setModel(fresh, start.id, start.provider);
-          fresh = { ...fresh, model: start.id, modelProvider: start.provider };
-        }
-        await agent.configure(fresh);
-      } catch (error) {
-        await queue.hold(fresh, first.id, textOf(error));
-        return;
-      }
-      const order: string[] = [];
-      const added: { id: string; sender: string; kind: "queue" | "steer" }[] =
-        [];
-      for (const row of rows) {
-        const there = agent.input(row.id);
-        // Rufi's row goes: a hold the package kept on it lifts too.
-        if (there?.state === "waiting") {
-          if (there.held !== null) agent.release([row.id]);
-          order.push(row.id);
-          continue;
-        }
-        // With the AI, or settled: the package's events say what became
-        // of it.
-        if (there) continue;
-        added.push({ id: row.id, sender: row.origin, kind: row.kind });
-        order.push(row.id);
-      }
-      await agent.queue(fresh, added, order);
-    });
+  const carry = (chat: ChatRow) => inLane(chat, (stored) => carryFresh(stored));
 
   /**
    * The chat as stored now: an earlier action may have given it a
@@ -603,7 +609,15 @@ export function chat(deps: ChatDeps) {
     carryAll: async () => {
       for (const { id } of await transcripts.people()) {
         const row = await transcripts.chat(id);
-        if (row) await carry(row);
+        if (!row) continue;
+        await inLane(row, async (stored) => {
+          // Re-sync the root agent's config with the committed chat row in case
+          // a previous run crashed right after saving model or effort.
+          if (stored.model === null || stored.modelProvider !== null) {
+            await agent.configure(stored);
+          }
+          await carryFresh(stored);
+        });
       }
     },
 
@@ -720,14 +734,33 @@ export function chat(deps: ChatDeps) {
 
     /**
      * Chooses the chat's model. Only when no reply runs or is starting:
-     * the next reply runs on it, in the same thread.
+     * the next reply runs on it, in the same thread. Pauses root dispatch
+     * across the idle check, durable selection and root configuration so a
+     * returning sub-agent always sees the committed choice (and a failed
+     * save never changes the root); when the new provider is signed in,
+     * wakes any `signed_out`-held inputs.
      */
     selectModel: (chat: ChatRow, model: ModelId) =>
       inLane(chat, async (chat) => {
         const chosen = modelOf(model);
         if (!chosen) throw new ChatRefusal(NOT_A_MODEL);
-        await idle(chat, "the model");
-        await transcripts.setModel(chat, model, chosen.provider);
+        const updated = { ...chat, model, modelProvider: chosen.provider };
+        await agent.hold(chat, async () => {
+          await idle(chat, "the model");
+          await transcripts.setModel(chat, model, chosen.provider);
+          await agent.configure(updated);
+        });
+        if (closed) return;
+        const status = await deps.signIn(chosen.provider);
+        if (status.state !== "signed_in") return;
+        const heldChat = (await queue.waiting(updated)).some(
+          (row) => row.held === "signed_out",
+        );
+        const heldAgent = await agent.signedOut(updated);
+        if (!heldChat && heldAgent.length === 0) return;
+        if (heldChat) await carryFresh(updated, status);
+        const remaining = await agent.signedOut(updated);
+        if (remaining.length > 0) agent.release(remaining);
       }),
 
     /**
@@ -736,8 +769,12 @@ export function chat(deps: ChatDeps) {
      */
     selectEffort: (chat: ChatRow, effort: Effort) =>
       inLane(chat, async (chat) => {
-        await idle(chat, "the effort");
-        await transcripts.setEffort(chat, effort);
+        const updated = { ...chat, effort };
+        await agent.hold(chat, async () => {
+          await idle(chat, "the effort");
+          await transcripts.setEffort(chat, effort);
+          await agent.configure(updated);
+        });
       }),
 
     /** Waits for what is being saved, then ends the agent. */

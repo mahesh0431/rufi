@@ -113,6 +113,8 @@ export interface RufiAi {
   provider: string;
   /** The chat's next turns run on its model and effort. */
   configure: (chat: ChatRow) => Promise<void>;
+  /** Pauses new root dispatch while `fn` runs, then pumps once on release. */
+  hold: <T>(chat: ChatRow, fn: () => Promise<T>) => Promise<T>;
   /**
    * The chat's conversation opens again at its next turn, with what the chat
    * gives then: its own, or a new one (`fresh`). Refused while it is in use.
@@ -131,10 +133,9 @@ export interface RufiAi {
    */
   place: (agent: string, meta: unknown) => Promise<Placed | undefined>;
   /**
-   * Puts the chat's rows in its agent's queue by their ids, each once, then
-   * the agent's waiting ones among `order` in that order. The package claims
-   * their words from the chat as they go. A steer goes into the running
-   * turn; when there is none, it starts the next.
+   * Reconciles the chat's waiting rows into its agent's queue in one
+   * transaction: adds `rows`, lifts holds on `release`, applies `order` to
+   * waiting rows among `order`, and pumps once.
    */
   queue: (
     chat: ChatRow,
@@ -144,6 +145,7 @@ export interface RufiAi {
       kind: "queue" | "steer";
     }[],
     order: readonly string[],
+    release?: readonly string[],
   ) => Promise<void>;
   /** Where a row is in its agent's queue; nothing when it isn't there. */
   input: (input: string) => { state: string; held: string | null } | undefined;
@@ -153,6 +155,8 @@ export interface RufiAi {
   steer: (input: string) => void;
   /** These rows' holds lift: they go again. */
   release: (inputs: readonly string[]) => void;
+  /** Inputs of the chat's own agent held as signed out, by id. */
+  signedOut: (chat: ChatRow) => Promise<string[]>;
   /** The person's Stop: the chat's reply stops, and what waits goes on. */
   stop: (chat: ChatRow) => Promise<void>;
   /** Rufi stops the reply `turnId` in the thread, if it runs; `end` says why. */
@@ -752,6 +756,8 @@ export async function startRufiAi(
         });
       },
 
+      hold: async (row, fn) => agents.hold(await system.root(row.id), fn),
+
       reopen: async (row, fresh) => {
         const agent = await system.root(row.id);
         await agents.reopen(agent, fresh);
@@ -797,17 +803,18 @@ export async function startRufiAi(
         };
       },
 
-      queue: async (row, rows, order) => {
+      queue: async (row, rows, order, release = []) => {
         const agent = await system.root(row.id);
-        for (const { id, sender, kind } of rows) {
-          agents.send(agent, {
+        agents.sync(agent, {
+          add: rows.map(({ id, sender, kind }) => ({
             id,
             sender,
             kind,
             ...(sender === "person" && { person: true as const }),
-          });
-        }
-        agents.reorder(agent, order);
+          })),
+          release,
+          order,
+        });
       },
 
       input: (input) => agents.input(input),
@@ -822,6 +829,14 @@ export async function startRufiAi(
 
       release: (inputs) => {
         agents.release(inputs);
+      },
+
+      signedOut: async (row) => {
+        const agent = await system.root(row.id);
+        return agents
+          .waiting(agent)
+          .filter((input) => input.held === "signed_out")
+          .map((input) => input.id);
       },
 
       stop: async (row) => {

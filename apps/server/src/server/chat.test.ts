@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ANSWER } from "@rufi/agents/contract";
+import { fakeProvider } from "@rufi/agents/fake";
 import type { OpenOptions, ProviderAdapter } from "@rufi/agents/provider";
 import {
   CLAUDE_SIGNED_OUT,
@@ -93,6 +94,7 @@ async function startChat(
     deadlines?: Partial<Deadlines>;
     waitFor?: (tool: string) => Promise<void> | undefined;
     other?: ProviderAdapter;
+    others?: ProviderAdapter[];
   } = {},
 ): Promise<Chat> {
   const again = chat !== undefined;
@@ -129,12 +131,16 @@ async function startChat(
     deadlines: { requestMs: 10_000, ...options.deadlines },
     log,
   });
+  const others = [
+    ...(options.other ? [options.other] : []),
+    ...(options.others ?? []),
+  ];
   const system = await rufiAiFor({
     home,
     record: store,
     transcripts,
     adapter: codex,
-    ...(options.other && { others: [options.other] }),
+    ...(others.length > 0 && { others }),
     tools: tools.specs.map((spec) => spec.name),
   });
   ai = system;
@@ -745,5 +751,138 @@ describe("chat security, auditability, and provider isolation", () => {
     await say(await chatRow(), "Works while Codex is signed out");
     await ended(3);
     expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
+  });
+
+  it("wakes signed-out held messages when switching to a signed-in provider", async () => {
+    const claude = await scriptedClaude();
+    const antigravity = fakeProvider({ id: "antigravity" });
+    await startChat({ others: [claude.adapter, antigravity.adapter] });
+    await transcripts.setModel(await chatRow(), "gpt-6-astra", "codex");
+    signIns["codex"] = { state: "signed_out", account: null, text: null };
+    signIns["antigravity"] = { state: "signed_out", account: null, text: null };
+
+    await chat?.event("asha", {
+      kind: "test",
+      line: "Deleted report.pdf",
+      facts: { line: "Deleted report.pdf" },
+      ask: "Tell Asha.",
+    });
+    await until(async () =>
+      (await waiting()).some(([, , held]) => held === "signed_out"),
+    );
+
+    // Switching to another signed-out provider leaves the held message asleep.
+    await chat?.selectModel(await chatRow(), "gemini-4-neon");
+    expect(await waiting()).toEqual([
+      ["Deleted report.pdf", "waiting", "signed_out"],
+    ]);
+
+    // Switching to a signed-in provider configures the agent and wakes it.
+    await chat?.selectModel(await chatRow(), "claude-opus-5-5");
+    await ended(1);
+    expect(claude.opened).toHaveLength(1);
+    expect(await waiting()).toEqual([]);
+    expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
+  });
+
+  it("routes a returning sub-agent result to the newly selected provider after selectModel", async () => {
+    const claude = await scriptedClaude();
+    let releaseHelper: () => void = () => undefined;
+    const helperGate = new Promise<void>((resolve) => {
+      releaseHelper = resolve;
+    });
+    let markStarted: () => void = () => undefined;
+    const helperStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    await startChat({
+      other: claude.adapter,
+      scenario: {
+        callsByText: {
+          "Start helper": [
+            {
+              tool: "start_agent",
+              arguments: { title: "Helper", task: "helper: check" },
+            },
+          ],
+          "helper:": [{ tool: "get_overview", arguments: {} }],
+        },
+      },
+      waitFor: (tool) => {
+        if (tool !== "get_overview") return undefined;
+        markStarted();
+        return helperGate;
+      },
+    });
+    await say(await chatRow(), "Start helper");
+    await ended(1);
+    await helperStarted;
+
+    // Switch the idle chat to Claude before the helper finishes (with no holds).
+    await chat?.selectModel(await chatRow(), "claude-opus-5-5");
+    releaseHelper();
+    await ended(2);
+
+    expect(claude.opened).toHaveLength(1);
+    const codexTurns = (await readFile(join(home, "fake.jsonl"), "utf8"))
+      .split("\n")
+      .filter((line) => line.includes('"method":"turn/start"'));
+    // Only the initial chat turn and the helper's turn ran on Codex; never the follow-up.
+    expect(codexTurns).toHaveLength(2);
+    expect((await transcript()).turns.at(-1)?.model).toBe("claude-opus-5-5");
+    expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
+  });
+
+  it("keeps the previous provider when a model write fails while a sub-agent returns", async () => {
+    const claude = await scriptedClaude();
+    let releaseHelper: () => void = () => undefined;
+    const helperGate = new Promise<void>((resolve) => {
+      releaseHelper = resolve;
+    });
+    let markStarted: () => void = () => undefined;
+    const helperStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    await startChat({
+      other: claude.adapter,
+      scenario: {
+        callsByText: {
+          "Start helper": [
+            {
+              tool: "start_agent",
+              arguments: { title: "Helper", task: "helper: check" },
+            },
+          ],
+          "helper:": [{ tool: "get_overview", arguments: {} }],
+        },
+      },
+      waitFor: (tool) => {
+        if (tool !== "get_overview") return undefined;
+        markStarted();
+        return helperGate;
+      },
+    });
+    await say(await chatRow(), "Start helper");
+    await ended(1);
+    await helperStarted;
+
+    store.db.exec(`
+      CREATE TEMP TRIGGER fail_claude_switch BEFORE UPDATE OF model ON chats
+      WHEN NEW.model = 'claude-opus-5-5'
+      BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;
+    `);
+    await expect(
+      chat?.selectModel(await chatRow(), "claude-opus-5-5"),
+    ).rejects.toThrow(/simulated write failure/);
+    releaseHelper();
+    await ended(2);
+
+    expect(claude.opened).toHaveLength(0);
+    expect((await chatRow()).modelProvider).toBe("codex");
+    const codexTurns = (await readFile(join(home, "fake.jsonl"), "utf8"))
+      .split("\n")
+      .filter((line) => line.includes('"method":"turn/start"'));
+    expect(codexTurns).toHaveLength(3);
+    expect((await transcript()).turns.at(-1)?.model).toBe("gpt-6-astra");
   });
 });
