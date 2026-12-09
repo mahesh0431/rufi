@@ -106,6 +106,36 @@ struct DoorTests {
             try await door("signin-unpaired.test").signInState()
         }
     }
+
+    @Test func briefAndSettingsUseBearerAuthAndDecode() async throws {
+        let host = "brief-settings-\(UUID().uuidString.lowercased()).test"
+        let lock = NSLock()
+        nonisolated(unsafe) var sawPaths: [(String, String?)] = []
+        let fixture = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/brief.json")
+        let briefJSON = try String(contentsOf: fixture, encoding: .utf8)
+        StandInDoor.register(host: host) { request in
+            let path = request.url?.path() ?? ""
+            lock.withLock { sawPaths.append((path, request.value(forHTTPHeaderField: "Authorization"))) }
+            if path == "/api/settings" {
+                return (200, #"{"colour":"plum","activity":"working","whileReplying":"steer","replyFlow":"paragraphs"}"#)
+            }
+            if path == "/api/people/asha/briefs/brief-a1" {
+                return (200, briefJSON)
+            }
+            return (404, #"{"error":"Not found."}"#)
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let door = Door(origin: URL(string: "https://\(host)")!, key: "secret-key")
+        let settings = try await door.settings()
+        #expect(settings == Door.Settings(colour: "plum", activity: "working", whileReplying: "steer", replyFlow: "paragraphs"))
+        let brief = try await door.brief(person: "asha", id: "brief-a1")
+        #expect(brief.id == "brief-a1")
+        #expect(brief.changedSince)
+        let seen = lock.withLock { sawPaths }
+        #expect(seen.count == 2)
+        #expect(seen.allSatisfy { $0.1 == "Bearer secret-key" })
+    }
 }
 
 /// Answers each call as the door would refuse it; unpair succeeds with a body

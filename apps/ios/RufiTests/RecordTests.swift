@@ -55,6 +55,19 @@ struct RecordTests {
         #expect(!chat.entries.isEmpty)
         _ = try read("chat-draft", as: Draft.self)
         _ = try read("chat-queue", as: Queue.self)
+
+        let brief = try read("brief", as: BriefPage.self).brief
+        #expect(brief.changedSince)
+        #expect(brief.plainText.contains(brief.origin))
+        #expect(brief.plainText.contains("Sources"))
+        for source in brief.sources {
+            if source.record?.kind == "profile" {
+                #expect(source.address(for: "asha") == nil)
+            } else if source.record != nil {
+                let path = try #require(source.address(for: "asha"), "missing route for \(source.kind)")
+                #expect(NativePage.of(path, person: "asha") != nil, "unhandled route \(path)")
+            }
+        }
     }
 
     @Test func aRowThatCantBeReadDoesntStopTheOthers() throws {

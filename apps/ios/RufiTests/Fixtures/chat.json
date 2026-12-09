@@ -1,5 +1,5 @@
 {
-  "revision": 6,
+  "revision": 7,
   "chat": { "model": null, "effort": "medium", "context": null },
   "entries": [
     {
@@ -88,6 +88,18 @@
           "detail": "Rufi AI's question"
         }
       ]
+    },
+    {
+      "id": "brief-a1",
+      "seq": 7,
+      "turnId": "turn-a1",
+      "kind": "brief",
+      "text": "Visit brief · Made 2 Oct 2026 · 7 records cited",
+      "activity": null,
+      "detail": null,
+      "status": null,
+      "createdAt": "2026-10-02T12:00:00Z",
+      "updatedAt": "2026-10-02T12:00:00Z"
     }
   ],
   "turns": [

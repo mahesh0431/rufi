@@ -1,8 +1,8 @@
 import Foundation
 
-/// The pages the iPhone draws itself, by their address on the Mac; any
-/// other address opens in Rufi's screens, until it is drawn here too. The
-/// addresses are the Mac's, so a link in a reply opens the same page.
+/// The pages the iPhone draws itself, by their address on the Mac. The
+/// addresses are the Mac's, so a link in a reply opens the same page; any
+/// unknown or Mac-only address resolves to `.missing` instead of a web view.
 nonisolated enum NativePage: Equatable, Sendable {
     /// The chat with Rufi.
     case chat
@@ -21,34 +21,45 @@ nonisolated enum NativePage: Equatable, Sendable {
     case documents
     /// A document's page: its pages, what was read from them.
     case document(String)
+    /// A visit brief's page: provenance, Markdown body, Copy, View PDF and Sources.
+    case brief(String)
+    /// An unknown, removed, or Mac-only address.
+    case missing
 
     /// The record pages drawn here.
     static let kinds: Set<String> = [
         "lab_result", "measurement", "medicine_use", "visit", "condition", "allergy", "symptom", "care_event",
     ]
 
-    /// The page at `path` when the iPhone draws it.
+    /// The native page at `path` for `person`, or `nil` when `path` is not a
+    /// supported page for `person` (another person's, Mac-only, or unknown).
     static func of(_ path: String, person: String) -> NativePage? {
         guard let components = URLComponents(string: path) else { return nil }
         let query = { (name: String) in components.queryItems?.first { $0.name == name }?.value }
-        let opened = query("open")
+        let opened = query("open").flatMap { $0.isEmpty ? nil : $0 }
         if components.path == "/" { return .overview }
-        let at = "/people/\(person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person)/"
+        let at = "/people/\(person)/"
         guard components.path.hasPrefix(at) else { return nil }
         let rest = components.path.dropFirst(at.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         switch (rest.first, rest.count) {
         case ("chat", 1):
             return .chat
+        case ("conversations", 2) where !rest[1].isEmpty:
+            return .chat
+        case ("briefs", 2) where !rest[1].isEmpty:
+            return .brief(rest[1])
         case ("follow-ups", 1):
             return opened.map { .row(kind: "follow_up", id: $0) } ?? .followUps
         case ("documents", 1):
             return .documents
-        case ("documents", 2):
+        case ("documents", 2) where !rest[1].isEmpty:
             return .document(rest[1])
-        case ("tests", 2):
+        case ("tests", 2) where !rest[1].isEmpty:
             return opened.map { .row(kind: "result", id: $0) } ?? .test(rest[1])
-        case ("visits", 2):
+        case ("visits", 2) where !rest[1].isEmpty:
             return .visit(rest[1])
+        case ("record", 2) where rest[1] == "result":
+            return opened.map { .row(kind: "result", id: $0) } ?? .labResults
         case ("record", 2) where kinds.contains(rest[1]):
             let page = rest[1]
             guard let opened else { return page == "lab_result" ? .labResults : .list(page) }

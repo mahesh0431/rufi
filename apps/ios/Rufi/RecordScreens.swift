@@ -24,6 +24,11 @@ struct NativePageView: View {
             case .followUps: FollowUpsView(shell: shell)
             case .documents: DocumentsView(shell: shell)
             case let .document(id): DocumentView(shell: shell, screen: screen, id: id)
+            case let .brief(id): BriefView(shell: shell, screen: screen, id: id)
+            case .missing:
+                List {}.overlay {
+                    ContentUnavailableView("There is no page here.", systemImage: "questionmark.circle")
+                }
             }
         }
         // Inset grouped, as This iPhone's sheets: the sidebar's colour

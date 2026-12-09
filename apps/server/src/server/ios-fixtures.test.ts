@@ -60,6 +60,7 @@ const ROUTES: readonly (readonly [string, string])[] = [
   ["chat", "/api/people/asha/chat"],
   ["chat-draft", "/api/people/asha/chat/draft"],
   ["chat-queue", "/api/people/asha/chat/queue"],
+  ["brief", "/api/people/asha/briefs/brief-a1"],
 ];
 
 let home: string;

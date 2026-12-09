@@ -279,8 +279,6 @@ struct SidebarView: View {
                 Spacer().frame(height: 20)
                 row(.followUps)
                 row(.documents)
-                Spacer().frame(height: 20)
-                row(.help)
             }
             .padding(.horizontal, 24)
         }

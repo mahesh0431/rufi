@@ -15,16 +15,31 @@ struct ChatTests {
         let link = { (address: String) throws in ReplyLink.of(try #require(URL(string: address)), person: "asha") }
         #expect(try link("rufi:/tests/tst-hba1c") == .page("/people/asha/tests/tst-hba1c"))
         #expect(try link("rufi:/record/condition?open=cond-a1") == .page("/people/asha/record/condition?open=cond-a1"))
+        #expect(try link("rufi:/briefs/brief-a1") == .page("/people/asha/briefs/brief-a1"))
+        #expect(try link("rufi:/record/result?open=res-a1") == .page("/people/asha/record/result?open=res-a1"))
+        #expect(try link("rufi:/record/result") == .page("/people/asha/record/result"))
+        #expect(try link("rufi:/conversations/c-1") == .page("/people/asha/conversations/c-1"))
         #expect(try link("https://example.com/hba1c") == .web)
-        // Settings are on the Mac; a path that leaves the person's pages, and a file, open nothing.
+        // Mac-only pages (Settings, Help), unknown pages, traversal, and files open nothing.
         #expect(try link("rufi:/settings/chat") == .nothing)
+        #expect(try link("rufi:/help") == .nothing)
+        #expect(try link("rufi:/help/iphone") == .nothing)
+        #expect(try link("rufi:/unknown/page") == .nothing)
         #expect(try link("rufi:/../ravi/chat") == .nothing)
         #expect(try link("rufi:/%2e%2e/ravi/chat") == .nothing)
         #expect(try link("rufi://ravi/chat") == .nothing)
         #expect(try link("file:///Users/asha/scan.png") == .nothing)
         #expect(try link("mailto:clinic@example.com") == .nothing)
+        // Native routing for briefs, legacy aliases, and rejections.
+        #expect(NativePage.of("/people/asha/briefs/brief-a1", person: "asha") == .brief("brief-a1"))
+        #expect(NativePage.of("/people/asha/record/result?open=res-a1", person: "asha") == .row(kind: "result", id: "res-a1"))
+        #expect(NativePage.of("/people/asha/record/result", person: "asha") == .labResults)
+        #expect(NativePage.of("/people/asha/conversations/c-1", person: "asha") == .chat)
+        #expect(NativePage.of("/help", person: "asha") == nil)
+        #expect(NativePage.of("/people/asha/unknown", person: "asha") == nil)
         // Someone else's page is never Asha's.
         #expect(NativePage.of("/people/ravi/record/condition", person: "asha") == nil)
+        #expect(NativePage.of("/people/ravi/briefs/brief-r1", person: "asha") == nil)
     }
 
     /// Mac-only settings links, mailto/email autolinks and other unsupported
@@ -33,10 +48,10 @@ struct ChatTests {
     @Test func unsupportedLinksRenderAsPlainTextWhileSupportedLinksStayClickable() {
         let visualBody = "<p>Chart</p>\n~~~\n<p>After</p>"
         let input = """
-        Open [Settings › Chat](rufi:/settings/chat) or [**Settings › Sign-in**](rufi:/settings/sign-in).
+        Open [Settings › Chat](rufi:/settings/chat) or [**Settings › Sign-in**](rufi:/settings/sign-in) or [Help](rufi:/help/iphone) or [Missing](rufi:/nowhere).
         Not clickable: [hello@example.com](mailto:hello@example.com), clinic@example.com, [Scan](file:///Users/asha/scan.png), and [Escape](rufi:/../ravi/chat).
         Adjacent italics: _one_*two*.
-        Clickable: [Report](rufi:/documents/doc-1), [Condition](rufi:/record/condition?open=cond-1), [Query](https://example.com/a?x=1&amp;amp;y=2), [Plain HTTP](http://example.com/info).
+        Clickable: [Report](rufi:/documents/doc-1), [Brief](rufi:/briefs/brief-a1), [Condition](rufi:/record/condition?open=cond-1), [Query](https://example.com/a?x=1&amp;amp;y=2), [Plain HTTP](http://example.com/info).
         Code stays: `[Settings](rufi:/settings/chat)`
         Breaks: first<br class="line">  second<br>  third
 
@@ -48,12 +63,16 @@ struct ChatTests {
         let html = ReplyLink.markdownContent(for: input).renderHTML()
         #expect(!html.contains(#"href="rufi:/settings/chat""#))
         #expect(!html.contains(#"href="rufi:/settings/sign-in""#))
+        #expect(!html.contains(#"href="rufi:/help/iphone""#))
+        #expect(!html.contains(#"href="rufi:/nowhere""#))
         #expect(!html.contains(#"href="mailto:hello@example.com""#))
         #expect(!html.contains(#"href="mailto:clinic@example.com""#))
         #expect(!html.contains(#"href="file:///Users/asha/scan.png""#))
         #expect(!html.contains(#"href="rufi:/../ravi/chat""#))
         #expect(html.contains("Settings › Chat"))
         #expect(html.contains("<strong>Settings › Sign-in</strong>"))
+        #expect(html.contains("Help"))
+        #expect(html.contains("Missing"))
         #expect(html.contains("hello@example.com"))
         #expect(html.contains("clinic@example.com"))
         #expect(html.contains("Scan"))
@@ -61,7 +80,17 @@ struct ChatTests {
         #expect(original.contains("<em>one</em><em>two</em>"))
         #expect(html.contains("<em>one</em><em>two</em>"))
         #expect(html.contains(#"<a href="rufi:/documents/doc-1">Report</a>"#))
+        #expect(html.contains(#"<a href="rufi:/briefs/brief-a1">Brief</a>"#))
         #expect(html.contains(#"<a href="rufi:/record/condition?open=cond-1">Condition</a>"#))
+
+        // Brief body parity (`links: false`): every link unwraps to plain text.
+        let briefHtml = ReplyLink.markdownContent(
+            for: "See [**Report**](rufi:/documents/doc-1) and [Example](https://example.com).",
+            links: false
+        ).renderHTML()
+        #expect(!briefHtml.contains("<a "))
+        #expect(briefHtml.contains("<strong>Report</strong>"))
+        #expect(briefHtml.contains("Example"))
         #expect(html.contains(#"<a href="https://example.com/a?x=1&amp;amp;y=2">Query</a>"#))
         #expect(original.contains(#"<a href="https://example.com/a?x=1&amp;amp;y=2">Query</a>"#))
         #expect(html.contains(#"<a href="http://example.com/info">Plain HTTP</a>"#))

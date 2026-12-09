@@ -159,3 +159,22 @@ UPDATE document_pages SET entry_job_id = 'job-sep', entry_attempt = 1, entry_at 
 INSERT INTO chat_queue (id, person_id, chat_id, origin, kind, text, refs, position, state, held, held_text, hold_id, created_at, updated_at) VALUES
   ('q-a1', 'asha', 'c-asha', 'person', 'queue', 'Also compare my TSH with last year.', '[]', 1, 'waiting', 'stopped', 'You stopped the reply before it went.', NULL, '2026-10-05T08:01:00Z', '2026-10-05T08:01:00Z'),
   ('q-a2', 'asha', 'c-asha', 'person', 'queue', 'And is my vitamin D still low?', '[]', 2, 'waiting', 'open_failed', 'The AI''s chat didn''t open.', 'hold-a2', '2026-10-05T08:02:00Z', '2026-10-05T08:02:00Z');
+
+-- A visit brief made at record version 1 (before op-a2 changed cond-a1),
+-- citing a spread of kinds including profile so the iPhone's BriefView
+-- fixture exercises changedSince and every source link type.
+INSERT INTO transcript_entries (id, person_id, chat_id, seq, turn_id, kind, text, revision, created_at, updated_at) VALUES
+  ('brief-a1', 'asha', 'c-asha', 7, 'turn-a1', 'brief', 'Visit brief · Made 2 Oct 2026 · 7 records cited', 7, '2026-10-02T12:00:00Z', '2026-10-02T12:00:00Z');
+UPDATE chats SET revision = 7 WHERE id = 'c-asha';
+INSERT INTO briefs (id, person_id, chat_id, turn_id, call_id, markdown, record_version, cited, created_at) VALUES
+  ('brief-a1', 'asha', 'c-asha', 'turn-a1', 'call-brief-a1', '## Summary
+
+- **Type 2 diabetes** (recognised Mar 2024)
+- **Current medicines:** Metformin 500 mg, 1 tablet twice a day
+- **Recent labs:** HbA1c 6.8 % (High, ref 4.0 - 5.6, 12 Aug 2026)
+
+## Questions to ask
+
+- Should we repeat HbA1c at this visit?', 1,
+   '[{"kind":"condition","id":"cond-a1","version":"op-a1"},{"kind":"medicine_use","id":"med-a1","version":null},{"kind":"result","id":"res-a1","version":null},{"kind":"follow_up","id":"fu-a1","version":null},{"kind":"visit","id":"vis-a1","version":null},{"kind":"none_known","id":"nk-a1","version":null},{"kind":"profile","id":"asha","version":null}]',
+   '2026-10-02T12:00:00Z');

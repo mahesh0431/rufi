@@ -98,6 +98,28 @@ nonisolated struct Door: Sendable {
         return answer.overview
     }
 
+    /// `GET /api/settings`: the Mac's appearance and chat settings the iPhone follows.
+    struct Settings: Decodable, Equatable, Sendable {
+        let colour: String
+        let activity: String
+        let whileReplying: String
+        let replyFlow: String
+    }
+
+    /// Reads the Mac's settings (`GET /api/settings`) with the paired app's key.
+    func settings() async throws(Problem) -> Settings {
+        try await Self.call(origin: origin, key: key, method: "GET", path: "/api/settings", body: nil)
+    }
+
+    /// A visit brief of `person`'s, with its Sources (`GET /api/people/:personId/briefs/:briefId`).
+    func brief(person: String, id: String) async throws(Problem) -> VisitBrief {
+        let parts = [person, id]
+            .map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_."))) ?? "" }
+        let page: BriefPage = try await Self.call(origin: origin, key: key, method: "GET",
+                                                  path: "\(Self.people)/\(parts[0])/briefs/\(parts[1])", body: nil)
+        return page.brief
+    }
+
     /// Reads `path` under the person's routes, as the Mac's pages read it:
     /// "overview", "record/condition", "follow-ups".
     func read<Answer: Decodable>(_ path: String, for person: String, query: [String: String] = [:])
