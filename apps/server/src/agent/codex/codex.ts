@@ -957,6 +957,8 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     return app;
   }
 
+  const aborted = (signal: AbortSignal): boolean => signal.aborted;
+
   /** Starts a Codex login and cancels any late login created after abort. */
   async function startLogin(
     params: Extract<
@@ -965,7 +967,9 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     >,
     signal: AbortSignal,
   ): Promise<{ app: AppServer; started: LoginAccountResponse }> {
+    if (aborted(signal)) throw new Stopped();
     const app = await up(signal);
+    if (aborted(signal)) throw new Stopped();
     const pending = request<LoginAccountResponse>(
       app,
       "account/login/start",
@@ -975,7 +979,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     try {
       started = await abortable(pending, signal);
     } catch (error) {
-      if (signal.aborted) {
+      if (aborted(signal)) {
         void pending.then(
           (late) => {
             if ("loginId" in late) {
@@ -988,6 +992,14 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
         );
       }
       throw error;
+    }
+    if (aborted(signal)) {
+      if ("loginId" in started) {
+        void request(app, "account/login/cancel", {
+          loginId: started.loginId,
+        } satisfies CancelLoginAccountParams).catch(() => undefined);
+      }
+      throw new Stopped();
     }
     return { app, started };
   }
@@ -1002,13 +1014,13 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       void request(app, "account/login/cancel", {
         loginId,
       } satisfies CancelLoginAccountParams).catch(() => undefined);
-      return Promise.reject(new Error("The sign-in didn't finish."));
+      return Promise.reject(new Stopped());
     }
     const login = Promise.withResolvers<undefined>();
     logins.set(loginId, login);
     const onAbort = () => {
       if (!logins.delete(loginId)) return;
-      login.reject(new Error("The sign-in didn't finish."));
+      login.reject(new Stopped());
       void request(app, "account/login/cancel", {
         loginId,
       } satisfies CancelLoginAccountParams).catch(() => undefined);
@@ -1054,12 +1066,19 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
         signal,
       ).catch(deviceCodeStartFailed);
       if (started.type !== "chatgptDeviceCode") {
+        if ("loginId" in started) {
+          void request(app, "account/login/cancel", {
+            loginId: started.loginId,
+          } satisfies CancelLoginAccountParams).catch(() => undefined);
+        }
         throw new Error("Codex didn't start its device-code sign-in.");
       }
       return {
         link: started.verificationUrl,
         code: started.userCode,
-        done: trackLogin(app, started.loginId, signal),
+        done: trackLogin(app, started.loginId, signal).catch(
+          deviceCodeCompletionFailed,
+        ),
       };
     },
 
@@ -1346,6 +1365,25 @@ function deviceCodeStartFailed(error: unknown): never {
     });
   }
   throw error;
+}
+
+/**
+ * Turns a Codex device-code completion failure into a short remote-safe
+ * user line (never exposing raw protocol diagnostics), keeping `cause`.
+ */
+function deviceCodeCompletionFailed(error: unknown): never {
+  if (error instanceof Stopped) throw error;
+  const lower = error instanceof Error ? error.message.toLowerCase() : "";
+  if (
+    lower.includes("expired") ||
+    lower.includes("timed out") ||
+    lower.includes("timeout")
+  ) {
+    throw new Error("That code expired. Try again.", { cause: error });
+  }
+  throw new Error("ChatGPT sign-in didn't finish. Try again.", {
+    cause: error,
+  });
 }
 
 /**
