@@ -746,4 +746,35 @@ describe("chat security, auditability, and provider isolation", () => {
     await ended(3);
     expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
   });
+
+  it("wakes signed-out held messages when switching to a signed-in provider", async () => {
+    const claude = await scriptedClaude();
+    await startChat({ other: claude.adapter });
+    await transcripts.setModel(await chatRow(), "gpt-6-astra", "codex");
+    signIns["codex"] = { state: "signed_out", account: null, text: null };
+    signIns["antigravity"] = { state: "signed_out", account: null, text: null };
+
+    await chat?.event("asha", {
+      kind: "test",
+      line: "Deleted report.pdf",
+      facts: { line: "Deleted report.pdf" },
+      ask: "Tell Asha.",
+    });
+    await until(async () =>
+      (await waiting()).some(([, , held]) => held === "signed_out"),
+    );
+
+    // Switching to another signed-out provider leaves the held message asleep.
+    await chat?.selectModel(await chatRow(), "gemini-4-neon");
+    expect(await waiting()).toEqual([
+      ["Deleted report.pdf", "waiting", "signed_out"],
+    ]);
+
+    // Switching to a signed-in provider configures the agent and wakes it.
+    await chat?.selectModel(await chatRow(), "claude-opus-5-5");
+    await ended(1);
+    expect(claude.opened).toHaveLength(1);
+    expect(await waiting()).toEqual([]);
+    expect((await transcript()).entries.at(-1)).toEqual(["reply", ANSWER]);
+  });
 });

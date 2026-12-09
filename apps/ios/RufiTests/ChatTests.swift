@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownUI
 import Testing
 @testable import Rufi
 
@@ -20,6 +21,31 @@ struct ChatTests {
         #expect(try link("mailto:clinic@example.com") == .nothing)
         // Someone else's page is never Asha's.
         #expect(NativePage.of("/people/ravi/record/condition", person: "asha") == nil)
+    }
+
+    /// Mac-only settings links and other unsupported links render as plain
+    /// text while document, record and web links remain clickable.
+    @Test func unsupportedLinksRenderAsPlainTextWhileSupportedLinksStayClickable() {
+        let input = """
+        Open [Settings › Chat](rufi:/settings/chat) or [**Settings › Sign-in**](rufi:/settings/sign-in).
+        Not clickable: [Scan](file:///Users/asha/scan.png) and [Escape](rufi:/../ravi/chat).
+        Clickable: [Report](rufi:/documents/doc-1), [Condition](rufi:/record/condition?open=cond-1), [Web](https://example.com/hba1c), [Plain HTTP](http://example.com/info).
+        Code stays: `[Settings](rufi:/settings/chat)`
+        """
+        let html = MarkdownContent(ReplyLink.plainUnsupported(in: input)).renderHTML()
+        #expect(!html.contains(#"href="rufi:/settings/chat""#))
+        #expect(!html.contains(#"href="rufi:/settings/sign-in""#))
+        #expect(!html.contains(#"href="file:///Users/asha/scan.png""#))
+        #expect(!html.contains(#"href="rufi:/../ravi/chat""#))
+        #expect(html.contains("Settings › Chat"))
+        #expect(html.contains("<strong>Settings › Sign-in</strong>"))
+        #expect(html.contains("Scan"))
+        #expect(html.contains("Escape"))
+        #expect(html.contains(#"<a href="rufi:/documents/doc-1">Report</a>"#))
+        #expect(html.contains(#"<a href="rufi:/record/condition?open=cond-1">Condition</a>"#))
+        #expect(html.contains(#"<a href="https://example.com/hba1c">Web</a>"#))
+        #expect(html.contains(#"<a href="http://example.com/info">Plain HTTP</a>"#))
+        #expect(html.contains("<code>[Settings](rufi:/settings/chat)</code>"))
     }
 
     /// A card of a kind the iPhone doesn't draw reads as its words: the

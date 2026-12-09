@@ -354,6 +354,11 @@ export function subAgents(deps: {
           model: on.id,
           effort: effort ?? found.effort,
         });
+        const held = agents
+          .waiting(agent)
+          .filter((input) => input.held === "signed_out")
+          .map((input) => input.id);
+        if (held.length > 0) agents.release(held);
         return {
           agent,
           title: found.title,

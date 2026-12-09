@@ -1,3 +1,5 @@
+import cmark_gfm
+import cmark_gfm_extensions
 import MarkdownUI
 import SwiftUI
 
@@ -88,7 +90,7 @@ struct RufiMarkdown<Code: View>: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
 
     var body: some View {
-        Markdown(text)
+        Markdown(ReplyLink.plainUnsupported(in: text))
             .markdownTheme(MarkdownUI.Theme.rufi(size: muted ? size * 0.88 : size, theme: theme).codeBlock(body: code))
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
@@ -273,5 +275,47 @@ enum ReplyLink: Equatable {
         if decoded.contains(where: { $0 == "." || $0 == ".." || $0.contains("\\") || $0.contains("/") }) { return .nothing }
         let at = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
         return .page("/people/\(at)\(written)")
+    }
+
+    /// Rewrites any Markdown link that `ReplyLink.of` rejects (such as Mac-only
+    /// `rufi:/settings/...` links) to its plain inner text, keeping clickable
+    /// links intact.
+    static func plainUnsupported(in markdown: String) -> String {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return markdown }
+        defer { cmark_parser_free(parser) }
+        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
+            if let syntax = cmark_find_syntax_extension(name) {
+                cmark_parser_attach_syntax_extension(parser, syntax)
+            }
+        }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let document = cmark_parser_finish(parser) else { return markdown }
+        defer { cmark_node_free(document) }
+        var unsupported: [UnsafeMutablePointer<cmark_node>] = []
+        if let iter = cmark_iter_new(document) {
+            defer { cmark_iter_free(iter) }
+            while true {
+                let event = cmark_iter_next(iter)
+                if event == CMARK_EVENT_DONE { break }
+                guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
+                      cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
+                let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
+                let opens = URL(string: destination).map { of($0, person: "_") != .nothing } ?? false
+                if !opens { unsupported.append(node) }
+            }
+        }
+        guard !unsupported.isEmpty else { return markdown }
+        for link in unsupported {
+            while let child = cmark_node_first_child(link) {
+                cmark_node_insert_before(link, child)
+            }
+            cmark_node_unlink(link)
+            cmark_node_free(link)
+        }
+        guard let rendered = cmark_render_commonmark(document, CMARK_OPT_DEFAULT, 0) else { return markdown }
+        defer { free(rendered) }
+        let result = String(cString: rendered)
+        return result.hasSuffix("\n") ? String(result.dropLast()) : result
     }
 }

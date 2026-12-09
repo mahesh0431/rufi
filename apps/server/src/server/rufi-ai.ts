@@ -153,6 +153,8 @@ export interface RufiAi {
   steer: (input: string) => void;
   /** These rows' holds lift: they go again. */
   release: (inputs: readonly string[]) => void;
+  /** Inputs of the chat's own agent held as signed out, by id. */
+  signedOut: (chat: ChatRow) => Promise<string[]>;
   /** The person's Stop: the chat's reply stops, and what waits goes on. */
   stop: (chat: ChatRow) => Promise<void>;
   /** Rufi stops the reply `turnId` in the thread, if it runs; `end` says why. */
@@ -822,6 +824,14 @@ export async function startRufiAi(
 
       release: (inputs) => {
         agents.release(inputs);
+      },
+
+      signedOut: async (row) => {
+        const agent = await system.root(row.id);
+        return agents
+          .waiting(agent)
+          .filter((input) => input.held === "signed_out")
+          .map((input) => input.id);
       },
 
       stop: async (row) => {
