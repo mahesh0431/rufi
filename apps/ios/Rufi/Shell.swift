@@ -611,7 +611,7 @@ struct ShellView: View {
         }
         .sheet(isPresented: $signingIn) {
             SignInSheet(shell: shell) {
-                Task { await shell.chat.readStatus() }
+                Task { await shell.chat.readStatus(confirmed: ["codex"]) }
             }
         }
         .sheet(isPresented: $reminding) {

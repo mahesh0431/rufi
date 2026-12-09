@@ -342,8 +342,10 @@ struct ChatTests {
                 lock.withLock { releaseFirst = reply }
             } else if n == 2 {
                 reply(200, signedInBody)
-            } else {
+            } else if n == 3 {
                 lock.withLock { releaseThird = reply }
+            } else {
+                reply(200, signedInBody)
             }
         }
         defer { StandInDoor.unregister(host: host) }
@@ -381,6 +383,73 @@ struct ChatTests {
         finishThird?(200, signedInBody)
         await thirdTask.value
         #expect(chat.signedIn == ["claude"])
+
+        // Confirm recovery first, then simulate a Codex turn ending with endReason == "sign_in":
+        // an unconfirmed cached signed_in status read started AFTER the turn must keep Codex
+        // signed out until recovery is confirmed.
+        await chat.readStatus(confirmed: ["codex"])
+        #expect(chat.signedIn == ["codex", "claude"])
+        let expiredTurn = Turn(
+            id: "t-expired", model: "gpt-6-astra", effort: "medium", before: nil,
+            status: "failed", endReason: "sign_in",
+            endText: "You're signed out. Sign in with ChatGPT to chat.",
+            resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
+            endedAt: "2026-10-10T09:00:05Z", stepsGone: nil
+        )
+        chat.take(.update(
+            revision: 2, entries: [], turns: [expiredTurn],
+            chat: ChatInfo(model: "gpt-6-astra", effort: "medium", context: nil)
+        ))
+        #expect(chat.signedIn == ["claude"])
+        await chat.readStatus()
+        #expect(chat.signedIn == ["claude"])
+        await chat.readStatus(confirmed: ["codex"])
+        #expect(chat.signedIn == ["codex", "claude"])
+    }
+
+    /// A signed-in status refresh arriving before the draft and transcript load
+    /// must hide an obsolete Codex notice without removing the durable refused
+    /// answer, so a closed question's words and quote still restore to the box.
+    @Test func signedInStatusPreservesDurableRefusedQuestionAnswerUntilRestored() async throws {
+        let host = "question-preserve-\(UUID().uuidString.lowercased()).test"
+        let signedInBody = #"{"codex":{"state":"signed_in","account":"asha@example.com","text":null},"claude":{"state":"signed_in","account":null,"text":null},"antigravity":{"state":"signed_out","account":null,"text":null}}"#
+        StandInDoor.register(host: host) { request in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/api/status"):
+                return (200, signedInBody)
+            case ("GET", "/api/people/asha/chat/draft"), ("PUT", "/api/people/asha/chat/draft"):
+                return (200, #"{"text":"","refs":[]}"#)
+            case ("GET", "/api/people/asha/chat/queue"), ("GET", "/api/people/asha/chat/agents"):
+                return (200, #"{"items":[]}"#)
+            default:
+                return (200, #"{}"#)
+            }
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let pending = Pending(file: PendingTests.file())
+        let quote = Chip(ref: Pointer(type: "question", id: "q-visit", answer: nil), label: "Next visit", detail: "Rufi AI's question")
+        try pending.add("Book Tuesday morning", refs: [quote], kind: nil)
+        _ = try await pending.send(for: pending.generation) { (_: PendingMessage) async throws(Door.Problem) in
+            throw Door.Problem.refused("You're signed out. Sign in with ChatGPT to chat.")
+        }
+        #expect(pending.messages.first?.refused == "You're signed out. Sign in with ChatGPT to chat.")
+
+        let chat = ChatModel(
+            door: Door(origin: URL(string: "https://\(host)")!, key: "a-key"),
+            person: "asha",
+            pending: pending
+        )
+        // Status arrives signed_in before draft and transcript load: notice hides, record stays durable.
+        await chat.readStatus(confirmed: ["codex"])
+        #expect(chat.answerLine(for: "q-visit") == nil)
+        #expect(pending.messages.count == 1)
+
+        // Draft + snapshot arrive with q-visit already closed (answered on the Mac): words & quote restore.
+        await chat.load()
+        chat.take(.snapshot(Self.page(entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "Done on Mac")], turns: [], before: nil)))
+        #expect(chat.text.contains("Book Tuesday morning"))
+        #expect(chat.chips.contains { $0.ref == quote.ref })
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#

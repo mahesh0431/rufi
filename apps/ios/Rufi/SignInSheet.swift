@@ -20,6 +20,10 @@ final class ProviderStatusStore {
     private let door: Door
     @ObservationIgnored private var unpaired: () -> Void
     @ObservationIgnored private let reads = NewestRead()
+    /// Providers locally known to have signed out (e.g. a failed turn or held
+    /// queue item) whose cached Mac `/api/status` may still read `signed_in`
+    /// while the Mac's background probe catches up.
+    @ObservationIgnored private var locallySignedOut: Set<String> = []
     @ObservationIgnored private var ended = false
 
     init(door: Door, unpaired: @escaping () -> Void = {}) {
@@ -29,8 +33,11 @@ final class ProviderStatusStore {
 
     /// Reads `/api/status`, dropping any response older than a newer read or
     /// a local signed-out reconciliation. Routes `.unpaired` to pairing teardown.
-    func refresh() async {
+    /// Pass `confirmed` when a recovery event (e.g. SignInSheet completion or
+    /// cleared hold) confirms those providers may transition back to `signed_in`.
+    func refresh(confirmed: Set<String> = []) async {
         guard !ended else { return }
+        if !confirmed.isEmpty { locallySignedOut.subtract(confirmed) }
         let outcome: Result<[String: Door.ProviderStatus], Door.Problem>? = await reads.read {
             do throws(Door.Problem) {
                 return .success(try await self.door.status())
@@ -41,8 +48,16 @@ final class ProviderStatusStore {
         guard !ended, let outcome else { return }
         switch outcome {
         case let .success(map):
-            state = .loaded(map)
-            signedIn = Set(map.filter { $0.value.state == "signed_in" }.keys)
+            var adjusted = map
+            for provider in locallySignedOut {
+                if adjusted[provider]?.state == "signed_in" {
+                    adjusted[provider] = Door.ProviderStatus(state: "signed_out", account: nil, text: nil)
+                } else {
+                    locallySignedOut.remove(provider)
+                }
+            }
+            state = .loaded(adjusted)
+            signedIn = Set(adjusted.filter { $0.value.state == "signed_in" }.keys)
         case .failure(.unpaired):
             end()
             unpaired()
@@ -56,6 +71,7 @@ final class ProviderStatusStore {
     func markSignedOut(_ provider: String) {
         guard !ended else { return }
         reads.invalidate()
+        locallySignedOut.insert(provider)
         signedIn.remove(provider)
         if case var .loaded(map) = state {
             map[provider] = Door.ProviderStatus(state: "signed_out", account: nil, text: nil)
@@ -63,9 +79,16 @@ final class ProviderStatusStore {
         }
     }
 
+    /// Clears a local signed-out guard once the provider is observed working again.
+    func confirmWorking(_ provider: String) {
+        guard !ended else { return }
+        locallySignedOut.remove(provider)
+    }
+
     /// Its pairing ended: stops accepting any in-flight responses.
     func end() {
         ended = true
+        locallySignedOut.removeAll()
         reads.invalidate()
     }
 }

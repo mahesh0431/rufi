@@ -121,7 +121,7 @@ struct ThisIPhoneView: View {
             }
             .sheet(isPresented: $signingIn) {
                 SignInSheet(shell: shell) {
-                    Task { await shell.chat.readStatus() }
+                    Task { await shell.chat.readStatus(confirmed: ["codex"]) }
                 }
             }
             .navigationTitle("This iPhone")

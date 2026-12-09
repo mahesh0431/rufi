@@ -110,7 +110,7 @@ struct ChatView: View {
         }
         .sheet(isPresented: $signingIn) {
             SignInSheet(shell: shell) {
-                Task { await chat.readStatus() }
+                Task { await chat.readStatus(confirmed: ["codex"]) }
             }
         }
         .environment(chat)

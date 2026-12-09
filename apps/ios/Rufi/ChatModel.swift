@@ -296,7 +296,9 @@ final class ChatModel {
                 for turn in signedOutTurns {
                     reconcileSignedOut(turn.endText, fallbackModel: turn.model)
                 }
-                Task { await readStatus() }
+            }
+            for turn in turns where turn.endReason != "sign_in" {
+                providers.confirmWorking(Words.provider(of: turn.model))
             }
         case .queue:
             Task { await readQueue() }
@@ -441,9 +443,9 @@ final class ChatModel {
         await readStatus()
     }
 
-    func readStatus() async {
+    func readStatus(confirmed: Set<String> = []) async {
         guard !ended else { return }
-        await providers.refresh()
+        await providers.refresh(confirmed: confirmed)
         guard !ended else { return }
         if providers.signedIn.contains("codex") {
             clearCodexSignedOutNotices()
@@ -461,26 +463,17 @@ final class ChatModel {
             for item in signedOutItems {
                 reconcileSignedOut(item.heldText, fallbackModel: transcript.chat?.model)
             }
-            Task { await readStatus() }
         } else if hadSignedOut {
             // The last signed_out hold cleared (e.g. signed in from the Mac).
-            Task { await readStatus() }
+            Task { await readStatus(confirmed: ["codex", "claude", "antigravity"]) }
         }
     }
 
-    /// Clears obsolete Codex signed-out notices once Codex is confirmed signed in,
-    /// keeping the user's draft text and any open-question answer ready to resend.
+    /// Clears obsolete transient Codex signed-out notices once Codex is
+    /// confirmed signed in. Never deletes durable refused answers from `pending`
+    /// so closed-question answers still restore safely via `placeRefusedAnswers()`.
     private func clearCodexSignedOutNotices() {
         if Words.isCodexSignedOut(said) { said = nil }
-        var clearedIds: Set<String> = []
-        for message in pending.messages where Words.isCodexSignedOut(message.refused) {
-            guard let card = Self.quoted(message) else { continue }
-            let words = ownAnswers[card] ?? message.text
-            ownAnswers[card] = words
-            try? pending.keep(own: words, for: card)
-            clearedIds.insert(message.id)
-        }
-        if !clearedIds.isEmpty { pending.remove(clearedIds) }
         for (card, problem) in answerProblem where Words.isCodexSignedOut(problem) {
             answerProblem[card] = nil
         }
@@ -547,7 +540,7 @@ final class ChatModel {
     // MARK: - The box
 
     /// Reads the draft until it comes: a second, then longer, between tries.
-    private func load() async {
+    func load() async {
         var wait = 1.0
         while !loaded, !Task.isCancelled {
             do {
@@ -727,8 +720,13 @@ final class ChatModel {
     }
 
     /// The panel's line: why its answer came back, or couldn't be kept.
+    /// Hides an obsolete Codex signed-out notice once Codex is confirmed signed in
+    /// while leaving the durable refused answer intact in `pending`.
     func answerLine(for card: String) -> String? {
-        answerProblem[card] ?? refusedAnswer(to: card)?.refused
+        if let problem = answerProblem[card] { return problem }
+        guard let refused = refusedAnswer(to: card)?.refused else { return nil }
+        if Words.isCodexSignedOut(refused), providers.signedIn.contains("codex") { return nil }
+        return refused
     }
 
     /// Refused answers whose question isn't open any more go to the box,
@@ -808,7 +806,6 @@ final class ChatModel {
     private func giveBack(_ message: PendingMessage, refused: String) {
         if let provider = Words.signedOutProvider(of: refused) {
             providers.markSignedOut(provider)
-            Task { await readStatus() }
         }
         // An answer to a question card stays kept on the iPhone, its words
         // the panel's own answer while its question is open; else the box's.
