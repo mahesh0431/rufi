@@ -132,6 +132,7 @@ struct AskBar: View {
     let chat: ChatModel
     /// Rufi can't be reached: the page says so, as the box does.
     let away: Bool
+    var signIn: (() -> Void)?
     let ask: () -> Void
     @State private var lit = false
 
@@ -147,7 +148,7 @@ struct AskBar: View {
     private var bar: some View {
         VStack(spacing: 4) {
             // The box's line, as the box shows it.
-            if !away { BoxLine(chat: chat) }
+            if !away { BoxLine(chat: chat, signIn: signIn) }
             Button(action: ask) {
                 VStack(alignment: .leading, spacing: 4) {
                     // What Ask Rufi put in the box, collected while reading.

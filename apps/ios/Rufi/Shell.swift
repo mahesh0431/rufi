@@ -543,6 +543,7 @@ struct ShellView: View {
     @Bindable var shell: Shell
     @State private var settings = false
     @State private var reminding = false
+    @State private var signingIn = false
     let app: AppModel
 
     var body: some View {
@@ -560,7 +561,8 @@ struct ShellView: View {
                 if shell.native(shell.navigator.top) == nil, shell.webBox, shell.state == .open {
                     VStack(spacing: 8) {
                         ReachPill(shell: shell)
-                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat, away: shell.away) {
+                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat, away: shell.away,
+                               signIn: { signingIn = true }) {
                             shell.chatShown = true
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
@@ -601,7 +603,12 @@ struct ShellView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $settings) {
-            ThisIPhoneView(app: app, pairing: shell.pairing)
+            ThisIPhoneView(app: app, shell: shell)
+        }
+        .sheet(isPresented: $signingIn) {
+            SignInSheet(shell: shell) {
+                Task { await shell.chat.readStatus() }
+            }
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
@@ -671,7 +678,7 @@ struct ShellView: View {
                         VStack(spacing: 8) {
                             ReachPill(shell: shell)
                             AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat,
-                                   away: shell.away) {
+                                   away: shell.away, signIn: { signingIn = true }) {
                                 shell.chatShown = true
                             }
                         }

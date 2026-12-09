@@ -206,9 +206,12 @@ final class ChatModel {
 
     /// Connects again now, unless the stream is open: Rufi is back.
     func reconnect() {
-        guard !connected else { return }
-        close()
-        open()
+        guard !ended else { return }
+        if !connected {
+            close()
+            open()
+        }
+        Task { await readStatus() }
     }
 
     /// Reads the stream until it ends, then connects again after a wait
@@ -275,6 +278,7 @@ final class ChatModel {
             saveCache(now: true)
             Task { await readQueue() }
             Task { await readAgents() }
+            Task { await readStatus() }
             changed(.saved)
             // Rufi is there again: what it couldn't keep, it keeps now.
             if failed { save() }
@@ -328,6 +332,9 @@ final class ChatModel {
             queue = answer.items
             queueProblem = nil
             settle()
+            if answer.items.contains(where: { $0.held == "signed_out" }) {
+                Task { await readStatus() }
+            }
         } catch {
             if !ended, read == queueReads, error != .unreachable { queueProblem = error.shown }
         }
@@ -372,6 +379,9 @@ final class ChatModel {
             queueReads += 1
             queue = answer.items
             settle()
+            if answer.items.contains(where: { $0.held == "signed_out" }) {
+                Task { await readStatus() }
+            }
             return true
         } catch .unpaired {
             unpaired()
@@ -422,10 +432,13 @@ final class ChatModel {
         await readStatus()
     }
 
-    private func readStatus() async {
-        struct Provider: Decodable { let state: String }
-        guard let status: [String: Provider] = try? await door.read(api: "/api/status") else { return }
+    func readStatus() async {
+        guard !ended else { return }
+        guard let status = try? await door.status(), !ended else { return }
         signedIn = Set(status.filter { $0.value.state == "signed_in" }.keys)
+        if signedIn.contains("codex"), Words.isCodexSignedOut(said) {
+            said = nil
+        }
     }
 
     /// The page before the oldest read, when there is one and none is being read.
@@ -763,6 +776,7 @@ final class ChatModel {
         text = text.isEmpty ? message.text : text + "\n\n" + message.text
         merge(message.refs ?? [])
         said = refused
+        if Words.isSignedOut(refused) { Task { await readStatus() } }
         save(keepingNotice: true)
     }
 
@@ -861,4 +875,7 @@ final class ChatModel {
 
     /// The line is "Not saved": Retry keeps the box again.
     var retry: Bool { line == "Not saved" }
+
+    /// The line is Codex's signed-out refusal: Sign in opens the device-code sheet.
+    var canSignInCodex: Bool { Words.isCodexSignedOut(line) }
 }

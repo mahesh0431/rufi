@@ -10,6 +10,8 @@ struct WaitingList: View {
     let chat: ChatModel
     /// Opens a waiting message's words to edit.
     let edit: (QueueItem) -> Void
+    /// Opens ChatGPT device-code sign-in for a Codex signed-out hold.
+    var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @State private var height: CGFloat = 0
 
@@ -29,7 +31,7 @@ struct WaitingList: View {
                 }
                 List {
                     ForEach(items) { item in
-                        WaitingRow(item: item, running: running, chat: chat) { edit(item) }
+                        WaitingRow(item: item, running: running, chat: chat, edit: { edit(item) }, signIn: signIn)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 6))
                             .moveDisabled(!movable || item.state != "waiting" || item.held != nil)
@@ -65,6 +67,8 @@ struct WaitingRow: View {
         case send
         /// A message whose AI thread didn't open goes in a new thread.
         case newThread
+        /// A Codex signed-out hold: sign back in to ChatGPT on this iPhone.
+        case signIn
         /// A waiting message goes into the running reply.
         case steer
         case edit
@@ -75,8 +79,11 @@ struct WaitingRow: View {
     let running: Bool
     let chat: ChatModel
     let edit: () -> Void
+    var signIn: (() -> Void)?
 
     var body: some View {
+        let canSignInCodex = signIn != nil
+            && Self.isCodexSignedOutHold(item, chatModel: chat.transcript.chat?.model)
         HStack(spacing: 6) {
             if item.origin != "person" {
                 // Rufi's note for the AI: never the person's words.
@@ -93,20 +100,36 @@ struct WaitingRow: View {
                 if let why = Words.held(item) { Text(why).font(.caption).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(Self.actions(item, running: running), id: \.self) { button($0) }
+            ForEach(Self.actions(item, running: running, canSignInCodex: canSignInCodex), id: \.self) { button($0) }
         }
     }
 
+    /// Whether a `signed_out` hold is waiting on ChatGPT (Codex), not Claude or Antigravity.
+    static func isCodexSignedOutHold(_ item: QueueItem, chatModel: String?) -> Bool {
+        guard item.held == "signed_out" else { return false }
+        if let text = item.heldText {
+            if text.localizedCaseInsensitiveContains("claude")
+                || text.localizedCaseInsensitiveContains("antigravity") {
+                return false
+            }
+            if Words.isCodexSignedOut(text) { return true }
+        }
+        return Words.provider(of: chatModel) == "codex"
+    }
+
     /// What a row offers, as the Mac's: a held one, Send (and New thread
-    /// when its AI thread didn't open, unless a reply runs); one free to go,
-    /// Steer while a reply runs; a waiting message of the person's, Edit;
-    /// any waiting row, Remove. One being given to the AI, nothing.
-    static func actions(_ item: QueueItem, running: Bool) -> [Action] {
+    /// when its AI thread didn't open, unless a reply runs), except signed-out
+    /// holds hide Send and offer Sign in for Codex; one free to go, Steer
+    /// while a reply runs; a waiting message of the person's, Edit; any
+    /// waiting row, Remove. One being given to the AI, nothing.
+    static func actions(_ item: QueueItem, running: Bool, canSignInCodex: Bool = false) -> [Action] {
         let waiting = item.state == "waiting"
         var actions: [Action] = []
         if item.held == "open_failed", item.holdId != nil {
             actions.append(.send)
             if !running { actions.append(.newThread) }
+        } else if waiting, item.held == "signed_out" {
+            if canSignInCodex { actions.append(.signIn) }
         } else if waiting, item.held != nil {
             actions.append(.send)
         } else if waiting, running {
@@ -140,6 +163,14 @@ struct WaitingRow: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .fixedSize()
+        case .signIn:
+            if let signIn {
+                Button("Sign in", systemImage: "key", action: signIn)
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+            }
         case .steer:
             icon("Steer", "arrow.triangle.merge") { await chat.change("POST", "\(one)/steer", sends: true) }
         case .edit:

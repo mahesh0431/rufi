@@ -317,6 +317,42 @@ nonisolated struct Door: Sendable {
         _ = try Self.taken(data, response)
     }
 
+    /// A provider's sign-in status, as `GET /api/status` reports it.
+    struct ProviderStatus: Codable, Equatable, Sendable {
+        let state: String
+        let account: String?
+        let text: String?
+    }
+
+    /// How a provider sign-in is going (`GET`/`POST /api/signin`, `POST /api/signin/cancel`).
+    struct SignInState: Codable, Equatable, Sendable {
+        let provider: String?
+        let state: String
+        let link: String?
+        let code: String?
+        let error: String?
+    }
+
+    /// Each provider's sign-in status from `GET /api/status`.
+    func status() async throws(Problem) -> [String: ProviderStatus] {
+        try await Self.call(origin: origin, key: key, method: "GET", path: "/api/status", body: nil)
+    }
+
+    /// Current provider sign-in state from `GET /api/signin`.
+    func signInState() async throws(Problem) -> SignInState {
+        try await signInCall(method: "GET", path: "/api/signin", body: nil)
+    }
+
+    /// Starts device-code sign-in for `provider` on the Mac (`POST /api/signin`).
+    func startSignIn(provider: String) async throws(Problem) -> SignInState {
+        try await signInCall(method: "POST", path: "/api/signin", body: ["provider": provider])
+    }
+
+    /// Cancels a waiting sign-in on the Mac (`POST /api/signin/cancel`).
+    func cancelSignIn() async throws(Problem) -> SignInState {
+        try await signInCall(method: "POST", path: "/api/signin/cancel", body: [String: String]())
+    }
+
     /// Reads `path` outside the person's routes: "/api/settings", "/api/status".
     func read<Answer: Decodable>(api path: String) async throws(Problem) -> Answer {
         try await Self.call(origin: origin, key: key, method: "GET", path: path, body: nil)
@@ -452,6 +488,30 @@ nonisolated struct Door: Sendable {
     static let openSeconds: TimeInterval = 10
     /// How long unpairing waits for the Mac to hear it.
     private static let unpairSeconds: TimeInterval = 5
+
+    private func signInCall(method: String, path: String, body: (any Encodable & Sendable)?)
+        async throws(Problem) -> SignInState {
+        var request = URLRequest(url: origin.appending(path: path))
+        request.httpMethod = method
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONEncoder().encode(body)
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch {
+            throw .unreachable
+        }
+        if (response as? HTTPURLResponse)?.statusCode == 404 {
+            throw .refused("Update Rufi on your Mac.")
+        }
+        let accepted = try Self.taken(data, response)
+        guard let answer = try? JSONDecoder().decode(SignInState.self, from: accepted) else { throw .mismatch }
+        return answer
+    }
 
     private static func call<Answer: Decodable>(
         origin: URL, key: String?, method: String, path: String, query: [String: String] = [:],

@@ -21,6 +21,8 @@ struct ChatView: View {
     @State private var editing: QueueItem?
     /// A message's quote opened: its card.
     @State private var quoted: Chip?
+    /// ChatGPT device-code sign-in sheet.
+    @State private var signingIn = false
 
     var body: some View {
         let transcript = chat.transcript
@@ -72,13 +74,13 @@ struct ChatView: View {
             // scrolls under the glass.
             VStack(spacing: 6) {
                 AgentsAtWork(chat: chat)
-                WaitingList(chat: chat) { editing = $0 }
+                WaitingList(chat: chat, edit: { editing = $0 }, signIn: { signingIn = true })
                 ReachPill(shell: shell)
                 // Rufi AI's open question takes the box's place.
                 if let entry = chat.openQuestion, let card = entry.question {
                     QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card).id(entry.id)
                 } else {
-                    ChatBoxView(shell: shell, chat: chat)
+                    ChatBoxView(shell: shell, chat: chat, signIn: { signingIn = true })
                 }
             }
             .padding(.top, 4)
@@ -104,6 +106,11 @@ struct ChatView: View {
         .sheet(item: $editing) { EditWaiting(item: $0, chat: chat) }
         .sheet(item: Binding { chat.openAgent } set: { chat.openAgent = $0 }) {
             AgentSheet(open: $0, chat: chat, shell: shell)
+        }
+        .sheet(isPresented: $signingIn) {
+            SignInSheet(shell: shell) {
+                Task { await chat.readStatus() }
+            }
         }
         .environment(chat)
         .background(shell.theme.page)

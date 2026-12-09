@@ -5,6 +5,7 @@ import SwiftUI
 struct ChatBoxView: View {
     let shell: Shell
     let chat: ChatModel
+    var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @FocusState private var focused: Bool
     @State private var lit = false
@@ -18,7 +19,7 @@ struct ChatBoxView: View {
         let editable = chat.loaded && !chat.readOnly
         VStack(spacing: 4) {
             // While Rufi can't be reached, the pill over the box says so.
-            if !away { BoxLine(chat: chat) }
+            if !away { BoxLine(chat: chat, signIn: signIn) }
             VStack(alignment: .leading, spacing: 2) {
                 if !chat.chips.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -136,8 +137,7 @@ struct ChatBoxView: View {
         let available = Words.models.filter { chat.signedIn.contains($0.2) }
         let model = info?.model ?? available.first?.0 ?? Words.models[0].0
         let effort = info?.effort ?? "medium"
-        let signIn = [
-            ("codex", "Sign in with ChatGPT on your Mac"),
+        let macOnlySignIn = [
             ("claude", "Sign in to Claude on your Mac"),
             ("antigravity", "Sign in to Antigravity on your Mac"),
         ]
@@ -149,7 +149,10 @@ struct ChatBoxView: View {
                 }
             }
             .pickerStyle(.inline)
-            ForEach(signIn, id: \.self) { Text($0) }
+            if !chat.signedIn.contains("codex"), let signIn {
+                Button("Sign in with ChatGPT", systemImage: "key", action: signIn)
+            }
+            ForEach(macOnlySignIn, id: \.self) { Text($0) }
             Picker("Effort", selection: Binding { effort } set: { id in Task { await chat.choose("effort", id) } }) {
                 ForEach(Words.efforts, id: \.0) { Text($0.1).tag($0.0) }
             }
@@ -255,6 +258,7 @@ struct Disclaimer: View {
 /// with Retry.
 struct BoxLine: View {
     let chat: ChatModel
+    var signIn: (() -> Void)?
 
     var body: some View {
         if let line = chat.line {
@@ -262,6 +266,8 @@ struct BoxLine: View {
                 Text(line)
                 if chat.retry {
                     Button("Retry", systemImage: "arrow.clockwise") { chat.save() }
+                } else if chat.canSignInCodex, let signIn {
+                    Button("Sign in", systemImage: "key", action: signIn)
                 }
             }
             .font(.footnote)
