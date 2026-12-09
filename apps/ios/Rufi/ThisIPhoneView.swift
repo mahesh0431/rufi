@@ -171,6 +171,8 @@ struct ThisIPhoneView: View {
             default:
                 LabeledContent(name, value: "Unavailable")
             }
+        } else if shell.providers.state == .loading {
+            LabeledContent(name) { ProgressView().controlSize(.small) }
         } else {
             LabeledContent(name, value: "")
         }

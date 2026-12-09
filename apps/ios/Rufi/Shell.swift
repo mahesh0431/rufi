@@ -752,14 +752,29 @@ struct ScreenView: View {
     }
 }
 
-/// A pill over the box while Rufi can't be reached: it asks again by
-/// itself, and a tap asks at once. When it can, "Connected" for a moment.
+/// A pill over the box while Rufi can't be reached (it asks again by itself,
+/// and a tap asks at once), while a cached chat is connecting, or "Connected"
+/// for a moment when Rufi can be reached again.
 struct ReachPill: View {
     let shell: Shell
+    /// A cached chat is shown while waiting for the live stream to open.
+    var syncing = false
+
+    private enum Shown: Equatable {
+        case away, back, syncing, none
+    }
+
+    private var shown: Shown {
+        switch shell.reach {
+        case .away: .away
+        case .back: .back
+        case .reachable: syncing ? .syncing : .none
+        }
+    }
 
     var body: some View {
         Group {
-            switch shell.reach {
+            switch shown {
             case .away:
                 Button {
                     Task { await shell.check() }
@@ -783,7 +798,16 @@ struct ReachPill: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .glassEffect(in: .capsule)
-            case .reachable:
+            case .syncing:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Connecting…")
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .glassEffect(in: .capsule)
+            case .none:
                 EmptyView()
             }
         }
@@ -793,7 +817,7 @@ struct ReachPill: View {
         // size; at the accessibility sizes, touch and hold shows it large.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityShowsLargeContentViewer()
-        .animation(.snappy, value: shell.reach)
+        .animation(.snappy, value: shown)
     }
 }
 
