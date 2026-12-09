@@ -137,7 +137,10 @@ private struct BriefBody: View {
             }
             .listRowBackground(surface)
         }
-        .onDisappear { resetCopy?.cancel() }
+        .onDisappear {
+            resetCopy?.cancel()
+            copied = false
+        }
     }
 }
 

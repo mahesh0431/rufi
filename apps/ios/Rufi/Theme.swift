@@ -72,37 +72,58 @@ final class Theme {
         ),
     ]
 
+    private(set) var owner: String?
     private(set) var colour: String?
     private(set) var light: Colours?
     private(set) var dark: Colours?
     private let defaults: UserDefaults
 
-    private static let stored = "theme"
-    private static let storedColour = "theme.colour"
+    private static let legacyStored = "theme"
+    private static let legacyColour = "theme.colour"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let name = defaults.string(forKey: Self.storedColour), let palette = Self.palettes[name] {
+    }
+
+    private func colourKey(for app: String) -> String { "theme.\(app).colour" }
+
+    /// Scopes the active theme to `app`, loading that pairing's saved palette
+    /// or resetting to iOS defaults when none was saved for it yet.
+    func bind(app: String) {
+        owner = app
+        if let name = defaults.string(forKey: colourKey(for: app)), let palette = Self.palettes[name] {
             colour = name
             light = palette.light
             dark = palette.dark
         } else {
-            let saved = defaults.data(forKey: Self.stored)
-                .flatMap { try? JSONDecoder().decode([String: Colours].self, from: $0) }
-            light = saved?["light"]
-            dark = saved?["dark"]
+            colour = nil
+            light = nil
+            dark = nil
         }
     }
 
-    /// Applies the Mac's named colour theme (`white`, `blue`, …) from `/api/settings`.
-    func apply(colour name: String) {
-        guard let palette = Self.palettes[name] else { return }
+    /// Clears the active pairing's theme on unpair (along with any legacy global keys).
+    func forget() {
+        if let owner {
+            defaults.removeObject(forKey: colourKey(for: owner))
+        }
+        defaults.removeObject(forKey: Self.legacyStored)
+        defaults.removeObject(forKey: Self.legacyColour)
+        owner = nil
+        colour = nil
+        light = nil
+        dark = nil
+    }
+
+    /// Applies the Mac's named colour theme (`white`, `blue`, …) from `/api/settings`
+    /// only if `app` still owns the theme.
+    func apply(colour name: String, for app: String) {
+        guard owner == app, let palette = Self.palettes[name] else { return }
         guard colour != name || light != palette.light || dark != palette.dark else { return }
         colour = name
         light = palette.light
         dark = palette.dark
-        defaults.set(name, forKey: Self.storedColour)
-        saveColours()
+        defaults.set(name, forKey: colourKey(for: app))
     }
 
     /// A page drew in these colours, in dark or light.
@@ -114,14 +135,6 @@ final class Theme {
             guard colours != light else { return }
             light = colours
         }
-        saveColours()
-    }
-
-    private func saveColours() {
-        var kept: [String: Colours] = [:]
-        kept["light"] = light
-        kept["dark"] = dark
-        defaults.set(try? JSONEncoder().encode(kept), forKey: Self.stored)
     }
 
     var page: Color { colour(\.page, or: .systemBackground) }

@@ -159,7 +159,8 @@ final class Shell {
     }
 
     private func applyColour(_ colour: String) {
-        theme.apply(colour: colour)
+        guard theme.owner == pairing.app else { return }
+        theme.apply(colour: colour, for: pairing.app)
         screens.view.backgroundColor = theme.pageColour
     }
 

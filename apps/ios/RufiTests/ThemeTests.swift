@@ -30,26 +30,46 @@ struct ThemeTests {
         }
     }
 
-    @Test func applyColourPersistsAndIgnoresUnknown() throws {
+    @Test func applyColourPersistsPerPairingAndIsolatesUnpair() throws {
         let suite = "rufi.theme.test.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let theme = Theme(defaults: defaults)
-        theme.apply(colour: "ocean")
-        #expect(theme.colour == "ocean")
-        #expect(theme.light == Theme.palettes["ocean"]?.light)
-        #expect(theme.dark == Theme.palettes["ocean"]?.dark)
+        theme.bind(app: "app-a")
+        theme.apply(colour: "plum", for: "app-a")
+        #expect(theme.colour == "plum")
+        #expect(theme.light == Theme.palettes["plum"]?.light)
+        #expect(theme.dark == Theme.palettes["plum"]?.dark)
 
         // Unknown names keep the current palette untouched.
-        theme.apply(colour: "ultraviolet")
-        #expect(theme.colour == "ocean")
+        theme.apply(colour: "ultraviolet", for: "app-a")
+        #expect(theme.colour == "plum")
 
-        // Reloading from defaults restores the persisted palette immediately.
+        // Reloading for the same pairing restores its persisted palette.
         let reloaded = Theme(defaults: defaults)
-        #expect(reloaded.colour == "ocean")
-        #expect(reloaded.light == Theme.palettes["ocean"]?.light)
-        #expect(reloaded.dark == Theme.palettes["ocean"]?.dark)
+        reloaded.bind(app: "app-a")
+        #expect(reloaded.colour == "plum")
+
+        // Unpairing clears the active palette and defaults; a second pairing
+        // does not inherit the first pairing's theme or accept late responses.
+        theme.forget()
+        #expect(theme.owner == nil)
+        #expect(theme.colour == nil)
+        #expect(theme.light == nil)
+        #expect(theme.dark == nil)
+
+        theme.bind(app: "app-b")
+        #expect(theme.colour == nil)
+        theme.apply(colour: "plum", for: "app-a")
+        #expect(theme.colour == nil)
+        #expect(theme.light == nil)
+
+        theme.apply(colour: "white", for: "app-b")
+        #expect(theme.colour == "white")
+        let reloadedB = Theme(defaults: defaults)
+        reloadedB.bind(app: "app-b")
+        #expect(reloadedB.colour == "white")
     }
 
     private static func block(in css: String, matching pattern: String) -> String? {
