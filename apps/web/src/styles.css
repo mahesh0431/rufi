@@ -3,9 +3,6 @@
 /* The dog's motion (src/dog.tsx); it stops under reduced motion. */
 @import "@rufi/brand/mark/motion.css";
 
-/* `phone:`, only in Rufi's iPhone app (src/phone.ts). */
-@custom-variant phone (&:where([data-place="phone"] *));
-
 /* The UI font role, from the brand tokens (packages/brand/tokens.css). */
 @theme {
   --font-sans: var(--font-ui);
@@ -32,25 +29,6 @@ html {
 }
 :root[data-text-size="larger"] {
   font-size: calc(16px * 17 / 13);
-}
-/* In Rufi's iPhone app (src/phone.ts), the iPhone's Text Size instead:
-   body text is its body size (17 px by default), sent by the app as
-   --ios-body; the Mac's Text size doesn't count there. */
-:root[data-place="phone"] {
-  font-size: calc(var(--ios-body, 17px) * 16 / 13);
-  /* As the app's own screens behave: no grey flash on a tap, no zoom on a
-     double tap, and a long press shows no callout and selects nothing,
-     except where there is text to copy or type. */
-  -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
-  touch-action: manipulation;
-  -webkit-user-select: none;
-  user-select: none;
-}
-:root[data-place="phone"]
-  :is(input, textarea, [contenteditable], [role="log"]) {
-  -webkit-user-select: text;
-  user-select: text;
 }
 
 /* The chat page's sides: 2.5rem in a page 640 px wide or more (the Mac's

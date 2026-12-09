@@ -99,11 +99,10 @@ function saveState(state: BoxState): string | null {
 }
 
 /**
- * The box's state and what it does, the same for the web box and the
- * iPhone app's own (phone-box.tsx): its text and chips, what Send does now,
+ * The box's state and what it does: its text and chips, what Send does now,
  * why it can't keep or send, and its acts.
  */
-export function useBoxLogic(person: Person, live: StoreApi<Live>) {
+function useBoxLogic(person: Person, live: StoreApi<Live>) {
   const box = boxFor(person.id);
   const text = useStore(box.store, (state) => state.text);
   const loaded = useStore(box.store, (state) => state.loaded);

@@ -99,8 +99,6 @@ import {
   workingOf,
 } from "./transcript-state.ts";
 import { Dog, LiveDog } from "./dog.tsx";
-import { usePanel } from "./panel.ts";
-import { onPhone, tell } from "./phone.ts";
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
 import { Button, buttonLook, ICON, Problem } from "./ui.tsx";
@@ -160,19 +158,11 @@ function ownPage(personId: string, path: string): string | undefined {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-/**
- * Opens a page of Rufi a reply links, in place. On a phone the app opens it
- * on top, even a row of the page under the chat, which the chat covers; Back
- * opens the chat again.
- */
+/** Opens a page of Rufi a reply links, in place. */
 function useOpenPage() {
   const navigate = useNavigate();
   return (href: string) => {
-    if (onPhone) {
-      tell({ type: "go", path: href, chat: usePanel.getState().open });
-    } else {
-      void navigate({ href });
-    }
+    void navigate({ href });
   };
 }
 

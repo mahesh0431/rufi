@@ -179,7 +179,7 @@ final class ChatModel {
         if !loaded, loading == nil {
             loading = Task {
                 await load()
-                loading = nil
+                if !Task.isCancelled { loading = nil }
             }
         }
         Task { await readSettings() }
@@ -203,11 +203,13 @@ final class ChatModel {
         changed = { _ in }
     }
 
-    /// Closes the stream: Rufi went to the background, or unpaired.
+    /// Closes the stream: Rufi went to the background, hit a door problem, or unpaired.
     func close() {
         if !ended, status == .open { saveCache(now: true) }
         stream?.cancel()
         stream = nil
+        loading?.cancel()
+        loading = nil
         connected = false
     }
 

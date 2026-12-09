@@ -176,7 +176,6 @@ final class AppModel {
         stopping = Task {
             await healthDone.value
             await oldReminders?.stop()
-            await Screens.forget()
         }
         if let oldPairing, let oldKey {
             let revoke = Task {
@@ -233,7 +232,6 @@ final class AppModel {
             await before?.value
             await oldReminders?.stop()
             await oldHealth?.end()
-            await Screens.forget()
         }
         forget()
         stage = .unpaired

@@ -565,10 +565,10 @@ export function settingsReads(
 export type SettingsReads = ReturnType<typeof settingsReads>;
 
 /**
- * The screens: every page path that isn't the API, on either listener.
+ * The screens: every page path that isn't the API, on the Mac listener.
  * They hold no health data.
  */
-export function screensRoute(
+function screensRoute(
   app: App,
   screens: string | undefined,
   read: SettingsReads,
@@ -580,8 +580,8 @@ export function screensRoute(
     const found = await screen(screens, c.req.path);
     if (!found) throw new HttpError(404, "Not found.");
     c.header("Content-Type", found.type);
-    // The page itself is never kept, so the iPhone app's cache holds only
-    // the built, hashed files (apps/ios: Screens).
+    // The HTML page itself is never kept, so the browser cache holds only
+    // the built, hashed files.
     c.header(
       "Cache-Control",
       found.immutable

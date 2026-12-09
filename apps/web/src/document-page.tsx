@@ -43,7 +43,6 @@ import type { BoxChip } from "./draft.ts";
 import { messageOf, retain } from "./live.ts";
 import { askRufi } from "./panel.ts";
 import { PageImage } from "./page-image.tsx";
-import { onPhone, tell, useAppTitle } from "./phone.ts";
 import { documentPath, pagePath } from "./pages.ts";
 import { queries, useDocumentItems, useDocuments } from "./reads.ts";
 import {
@@ -155,7 +154,6 @@ function Checking({
   const [shown, setShown] = useState(items.items[0]?.page ?? 1);
   const [original, setOriginal] = useState(false);
   const { name } = describe(document);
-  useAppTitle(name);
   // A draft whose page was read again since can't be saved: it isn't counted.
   const pending = items.items.filter(
     (i) => i.status === "pending" && !i.outOfDate,
@@ -227,14 +225,7 @@ function Checking({
         <Button
           icon={FileText}
           onClick={() => {
-            // On a phone, the app shows it in Quick Look.
-            if (onPhone) {
-              tell({
-                type: "original",
-                documentId: document.id,
-                files: document.files.map(({ id, name }) => ({ id, name })),
-              });
-            } else setOriginal(true);
+            setOriginal(true);
           }}
         >
           View original

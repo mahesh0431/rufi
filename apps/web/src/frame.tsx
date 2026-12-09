@@ -2,8 +2,7 @@
 // kind), the toolbar, the chat bar at the bottom right of the pages where
 // you read your health, and what the connection to Rufi is doing. It holds
 // the person's live stream on every page, so a save shows wherever you are.
-// It stays when a page fails. In Rufi's iPhone app it is the page and the
-// chat bar, under the app's own bars and sidebar (phone.ts). Until first run is known to be done, it shows
+// It stays when a page fails. Until first run is known to be done, it shows
 // first run only, over the whole window, whatever the address.
 import {
   Link,
@@ -30,18 +29,16 @@ import {
 import type { Person } from "@rufi/contracts";
 import { RemindersMenu } from "./reminders.tsx";
 import { type ReactNode, useEffect } from "react";
-import { type Connection, useConnection } from "./api.ts";
+import { useConnection } from "./api.ts";
 import { Dog } from "./dog.tsx";
 import { useAppearance } from "./appearance.tsx";
-import { CHAT_TITLE, ChatDock, PhoneChat } from "./chat.tsx";
+import { CHAT_TITLE, ChatDock } from "./chat.tsx";
 import { ReadingSheet } from "./reading.tsx";
 import { AgentSheet } from "./agents.tsx";
 import { QuestionSheet } from "./question.tsx";
 import { FirstRun } from "./first-run.tsx";
 import { retain } from "./live.ts";
 import { resetPanel } from "./panel.ts";
-import { onAdded, onPhone, tell, tellTheme, useNamed } from "./phone.ts";
-import { addedByApp } from "./attach.tsx";
 import { SidebarDog } from "./sidebar-dog.tsx";
 import { isPageKind, KIND_TITLES } from "./record.tsx";
 import { SettingsDialog } from "./settings.tsx";
@@ -142,9 +139,9 @@ export function Frame() {
     [streaming],
   );
   // Another page, or another person's: the panel closes, and forgets where
-  // focus was. On a phone the app says, as it opens the page (phone.ts).
+  // focus was.
   useEffect(() => {
-    if (!onPhone) resetPanel();
+    resetPanel();
   }, [pathname]);
   // During first run, another page's address leads home, where Rufi opens
   // once first run is done.
@@ -154,9 +151,6 @@ export function Frame() {
     if (elsewhere) void navigate({ to: "/", replace: true });
   }, [elsewhere, navigate]);
 
-  if (onPhone) {
-    return <PhoneFrame connection={connection} person={person} bar={bar} />;
-  }
   if (!welcomed) {
     return (
       <div className="flex h-full flex-col bg-page">
@@ -331,92 +325,6 @@ function RecordNav({ person }: { person: Person }) {
         },
       )}
       <div className="h-3" />
-    </>
-  );
-}
-
-/**
- * The frame in the iPhone app (phone.ts): the page under the app's bars,
- * padded by how much they cover, and the chat bar at the bottom of the
- * pages that have it on the Mac (`bar`: whose chat it is). The app's title
- * bar takes each page's own name, or its kind. The chat scrolls inside its
- * own page, with its box at the bottom.
- */
-function PhoneFrame({
-  connection,
-  person,
-  bar,
-}: {
-  connection: Connection;
-  /** Whose chat the box is: the page's person, else the first. */
-  person: Person | undefined;
-  /** The page has the chat bar. */
-  bar: boolean;
-}) {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-  const path = useRouterState({
-    select: (state) => state.location.pathname + state.location.searchStr,
-  });
-  const named = useNamed((state) => state.named);
-  const title = named?.path === pathname ? named.title : titleOf(pathname);
-  const ended = connection === "ended";
-  // The chat's box the app shows: the chat page's, the bar, or none.
-  const box =
-    person === undefined || ended
-      ? null
-      : isChatPage(pathname)
-        ? "page"
-        : bar
-          ? "bar"
-          : null;
-  useEffect(() => {
-    tell({ type: "page", path, title, box });
-  }, [path, title, box]);
-  useEffect(() => {
-    if (ended) tell({ type: "ended" });
-  }, [ended]);
-  // The app shows that Rufi can't be reached, and asks again.
-  const reachable = connection !== "offline";
-  useEffect(() => {
-    tell({ type: "connection", reachable });
-  }, [reachable]);
-  // The app's own parts match the page's theme.
-  useEffect(tellTheme, []);
-  // What the app adds from its box: the chips go in the box. Here, not in
-  // the box, so an add that finishes on a page with no box (Help) is kept.
-  const personId = person?.id;
-  useEffect(
-    () =>
-      personId === undefined
-        ? undefined
-        : onAdded((answer) => {
-            addedByApp(personId, answer);
-          }),
-    [personId],
-  );
-  return (
-    <>
-      {/* With the app's box, the page ends above it (`--bar-bottom` is the
-          room it takes), so it never covers a row or a button. */}
-      <main
-        className={
-          isChatPage(pathname)
-            ? "h-full"
-            : `min-h-full pt-(--bar-top) ${box === null ? "pb-(--bar-bottom)" : "pb-[calc(var(--bar-bottom,0px)+16px)]"}`
-        }
-      >
-        {/* Ended: the app opens Rufi again, or says this iPhone is unpaired. */}
-        {!ended && <Outlet />}
-      </main>
-      {box !== null && person !== undefined && (
-        // The app draws the box; the page keeps its rules and the panel.
-        <PhoneChat person={person} panel={box === "bar"} />
-      )}
-      <ReadingSheet />
-      <AgentSheet />
-      <QuestionSheet />
     </>
   );
 }

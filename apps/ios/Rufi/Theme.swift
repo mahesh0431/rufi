@@ -126,17 +126,6 @@ final class Theme {
         defaults.set(name, forKey: colourKey(for: app))
     }
 
-    /// A page drew in these colours, in dark or light.
-    func took(_ colours: Colours, dark: Bool) {
-        if dark {
-            guard colours != self.dark else { return }
-            self.dark = colours
-        } else {
-            guard colours != light else { return }
-            light = colours
-        }
-    }
-
     var page: Color { colour(\.page, or: .systemBackground) }
     var side: Color { colour(\.side, or: .systemGroupedBackground) }
     /// The iPhone's sidebar: in light, halfway from the theme's sidebar grey
@@ -162,9 +151,6 @@ final class Theme {
     var accentSoft: Color { colour(\.accentSoft, or: .tertiarySystemFill) }
     var accentInk: Color { colour(\.accentInk, or: .label) }
     var onAccent: Color { colour(\.onAccent, or: .white) }
-
-    /// Behind the page, in UIKit's terms.
-    var pageColour: UIColor { uiColour(\.page, or: .systemBackground) }
 
     private func colour(_ key: (Colours) -> String?, or fallback: UIColor) -> Color {
         Color(uiColor: uiColour(key, or: fallback))

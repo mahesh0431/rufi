@@ -1,7 +1,7 @@
 // The remote door (ADR 0032): single-use pairing + expiry, immediate revocation
 // on unpair, Apple Health person scope + 4 MB limit, door Host/Origin/CSP/404,
-// cross-person 404 table, dose replay across re-pairing, app-bound sessions,
-// cookie-jar isolation, and immediate SSE stream termination on unpair.
+// cross-person 404 table, dose replay across re-pairing, Bearer-key-only auth,
+// public visual pages, and immediate stream termination on unpair.
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -280,34 +280,6 @@ async function paired(
   };
 }
 
-async function launchOf(port: number, key: string, path = "/") {
-  const opened = await door(port, "POST", "/api/open", { key }, { path });
-  expect(opened.status).toBe(200);
-  const url = new URL(String(opened.body["url"]));
-  return new URLSearchParams(url.hash.slice(1)).get("launch") ?? "";
-}
-
-async function webView(port: number, launch: string, cookie?: string) {
-  const origin = `https://${NAME}:${String(port)}`;
-  const swapped = await door(
-    port,
-    "POST",
-    "/api/session",
-    { origin, ...(cookie !== undefined && { cookie }) },
-    { launch },
-  );
-  const set = swapped.headers["set-cookie"]?.[0] ?? "";
-  return {
-    status: swapped.status,
-    set,
-    headers: {
-      origin,
-      cookie: set.split(";")[0] ?? "",
-      [PROOF_HEADER]: String(swapped.body["proof"]),
-    },
-  };
-}
-
 function stream(
   port: number,
   path: string,
@@ -539,6 +511,7 @@ describe("remote door", () => {
     ).toBe(403);
 
     const me = await door(port, "GET", "/api/me", { key });
+    expect(me.body["api"]).toBe(2);
     expect(me.headers["content-security-policy"]).toContain(
       "default-src 'self'",
     );
@@ -547,7 +520,7 @@ describe("remote door", () => {
       ["/visual-card.html", "default-src 'none'"],
       ["/visual-frame.html", "sandbox allow-scripts; default-src 'none'"],
     ] as const) {
-      const visual = await door(port, "GET", path, { key });
+      const visual = await door(port, "GET", path, {});
       expect(visual.status).toBe(200);
       expect(visual.headers["content-security-policy"]).toContain(csp);
       if (path === "/visual-frame.html") {
@@ -570,13 +543,17 @@ describe("remote door", () => {
       ["GET", "/api/export"],
       ["GET", "/api/files?path=a.png"],
       ["POST", "/api/launch"],
+      ["POST", "/api/open"],
+      ["POST", "/api/session"],
+      ["GET", "/"],
+      ["GET", "/help"],
     ] as const) {
       expect((await door(port, method, path, { key })).status).toBe(404);
     }
   });
 
   // Never delete: a paired app reaches only its own person.
-  it("refuses another person's routes, briefs, and streams with 404 by key or session, writing nothing", async () => {
+  it("refuses another person's routes, briefs, and streams with 404 by key, writing nothing", async () => {
     const store = openWritable(databasePath(home));
     store.db.exec(`
       INSERT INTO medicine_uses (id, person_id, name, status, times, remind)
@@ -593,7 +570,6 @@ describe("remote door", () => {
     store.close();
     const core = await start();
     const { port, key } = await paired(await settings(core));
-    const page = await webView(port, await launchOf(port, key));
 
     expect(
       (
@@ -602,37 +578,35 @@ describe("remote door", () => {
         })
       ).status,
     ).toBe(200);
-    for (const by of [{ key }, page.headers]) {
-      for (const [method, path, body] of [
-        ["GET", "/api/people/ravi/overview", undefined],
-        ["GET", "/api/people/ravi/chat", undefined],
-        [
-          "POST",
-          "/api/people/ravi/chat/messages",
-          { id: randomUUID(), text: "What does my report say?" },
-        ],
-        ["POST", "/api/people/ravi/documents", {}],
-        [
-          "POST",
-          "/api/people/ravi/doses",
-          {
-            id: randomUUID(),
-            medicineUseId: "med-r1",
-            doseAt: "2026-11-02T21:00",
-            state: "taken",
-            loggedAt: "2026-11-02T15:32:00.000Z",
-          },
-        ],
-        ["PUT", "/api/people/ravi/reminders", { show: "names", ring: "mac" }],
-        ["GET", "/api/people/ravi/briefs/brief-ravi/pdf", undefined],
-        ["GET", "/api/people/asha/briefs/brief-ravi/pdf", undefined],
-      ] as const) {
-        expect((await door(port, method, path, by, body)).status).toBe(404);
-      }
-      const watched = stream(port, "/api/people/ravi/chat/stream", by);
-      await watched.ended;
-      expect(watched.status()).toBe(404);
+    for (const [method, path, body] of [
+      ["GET", "/api/people/ravi/overview", undefined],
+      ["GET", "/api/people/ravi/chat", undefined],
+      [
+        "POST",
+        "/api/people/ravi/chat/messages",
+        { id: randomUUID(), text: "What does my report say?" },
+      ],
+      ["POST", "/api/people/ravi/documents", {}],
+      [
+        "POST",
+        "/api/people/ravi/doses",
+        {
+          id: randomUUID(),
+          medicineUseId: "med-r1",
+          doseAt: "2026-11-02T21:00",
+          state: "taken",
+          loggedAt: "2026-11-02T15:32:00.000Z",
+        },
+      ],
+      ["PUT", "/api/people/ravi/reminders", { show: "names", ring: "mac" }],
+      ["GET", "/api/people/ravi/briefs/brief-ravi/pdf", undefined],
+      ["GET", "/api/people/asha/briefs/brief-ravi/pdf", undefined],
+    ] as const) {
+      expect((await door(port, method, path, { key }, body)).status).toBe(404);
     }
+    const watched = stream(port, "/api/people/ravi/chat/stream", { key });
+    await watched.ended;
+    expect(watched.status()).toBe(404);
     await stop();
     const db = new DatabaseSync(databasePath(home), { readOnly: true });
     try {
@@ -651,7 +625,7 @@ describe("remote door", () => {
   });
 
   // Never delete: dose log replay across re-pairing.
-  it("stores dose logs idempotently by key or session, even when replayed after unpair and re-pair", async () => {
+  it("stores dose logs idempotently by key, even when replayed after unpair and re-pair", async () => {
     const store = openWritable(databasePath(home));
     store.db.exec(
       `INSERT INTO medicine_uses (id, person_id, name, status, times, remind) VALUES ('med-a1', 'asha', 'Metformin', 'current', '["08:00","21:00"]', 1)`,
@@ -660,7 +634,6 @@ describe("remote door", () => {
     const core = await start();
     const api = await settings(core);
     const { port, key, id } = await paired(api);
-    const page = await webView(port, await launchOf(port, key));
     const dose = (doseId: string, doseAt: string) => ({
       id: doseId,
       medicineUseId: "med-a1",
@@ -669,14 +642,17 @@ describe("remote door", () => {
       loggedAt: "2026-11-02T15:32:00.000Z",
     });
 
-    for (const [by, log] of [
-      [{ key }, dose("d-key", "2026-11-02T08:00")],
-      [page.headers, dose("d-page", "2026-11-02T21:00")],
-    ] as const) {
-      expect(
-        (await door(port, "POST", "/api/people/asha/doses", by, log)).status,
-      ).toBe(201);
-    }
+    expect(
+      (
+        await door(
+          port,
+          "POST",
+          "/api/people/asha/doses",
+          { key },
+          dose("d-key", "2026-11-02T08:00"),
+        )
+      ).status,
+    ).toBe(201);
     await api("POST", `/api/paired-apps/${id}/unpair`);
     const again = await paired(api);
     expect(
@@ -696,17 +672,13 @@ describe("remote door", () => {
     try {
       expect(
         db.prepare("SELECT id, logged_by FROM dose_log ORDER BY id").all(),
-      ).toEqual([
-        { id: "d-key", logged_by: `app:${id}` },
-        { id: "d-page", logged_by: `app:${id}` },
-      ]);
+      ).toEqual([{ id: "d-key", logged_by: `app:${id}` }]);
     } finally {
       db.close();
     }
   });
 
-  // Never delete: a launch and a session belong to one app.
-  it("mints Secure/HttpOnly/SameSite=Strict app sessions, enforces Origin CSRF, blocks key-only /api/open and open redirects", async () => {
+  it("retires SPA screens and launch/session routes while keeping public visual pages available", async () => {
     const screens = join(home, "..", `${String(Date.now())}-dist`);
     await mkdir(join(screens, "frame"), { recursive: true });
     await writeFile(join(screens, "index.html"), "<!doctype html><p>Rufi");
@@ -714,142 +686,47 @@ describe("remote door", () => {
     const core = await start(screens);
     const { port, key } = await paired(await settings(core));
 
-    const launch = await launchOf(port, key, "/chat");
-    const page = await webView(port, launch);
-    expect(page.status).toBe(200);
-    expect(page.set).toContain("Secure");
-    expect(page.set).toContain("HttpOnly");
-    expect(page.set).toContain("SameSite=Strict");
-    expect(
-      (await door(port, "GET", "/api/people/asha/overview", page.headers))
-        .status,
-    ).toBe(200);
-
-    const { origin: _origin, ...noOrigin } = page.headers;
-    expect(
-      (
-        await door(port, "PUT", "/api/people/asha/chat/draft", noOrigin, {
-          text: "Hello",
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (await door(port, "POST", "/api/open", page.headers, { path: "/" }))
-        .status,
-    ).toBe(404);
-    expect(
-      (
-        await door(
-          port,
-          "POST",
-          "/api/open",
-          { key },
-          { path: "//elsewhere.example/" },
-        )
-      ).status,
-    ).toBe(400);
-  });
-
-  it("launch tokens are single-use, expire after 60 s, and are revoked immediately on unpair", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const core = await start();
-    const api = await settings(core);
-    const { port, key, id } = await paired(api);
-
-    const launch = await launchOf(port, key);
-    expect((await webView(port, launch)).status).toBe(200);
-    expect((await webView(port, launch)).status).toBe(401);
-
-    const late = await launchOf(port, key);
-    vi.setSystemTime(Date.now() + 61_000);
-    expect((await webView(port, late)).status).toBe(401);
-
-    const before = await launchOf(port, key);
-    await paired(api, "ravi");
-    await api("POST", `/api/paired-apps/${id}/unpair`);
-    expect((await webView(port, before)).status).toBe(401);
-  });
-
-  it("isolates two apps in one cookie jar and ends an app's old session and stream when it opens a new one", async () => {
-    const core = await start();
-    const api = await settings(core);
-    const asha = await paired(api, "asha");
-    const ravi = await paired(api, "ravi");
-    const { port } = asha;
-
-    const first = await webView(port, await launchOf(port, asha.key));
-    const second = await webView(
-      port,
-      await launchOf(port, ravi.key),
-      first.headers.cookie,
+    for (const [method, path, headers] of [
+      ["GET", "/", {}],
+      ["GET", "/help", {}],
+      ["POST", "/api/open", { key }],
+      ["POST", "/api/session", { key }],
+    ] as const) {
+      expect((await door(port, method, path, headers)).status).toBe(404);
+    }
+    expect((await door(port, "POST", "/api/session", {})).status).toBe(401);
+    expect((await door(port, "GET", "/visual-card.html", {})).status).toBe(200);
+    expect((await door(port, "GET", "/visual-frame.html", {})).status).toBe(
+      200,
     );
-    expect(second.headers.cookie).not.toBe(first.headers.cookie);
-    expect(
-      (await door(port, "GET", "/api/people/ravi/overview", second.headers))
-        .status,
-    ).toBe(200);
-    expect(
-      (await door(port, "GET", "/api/people/asha/overview", second.headers))
-        .status,
-    ).toBe(404);
-    expect(
-      (
-        await door(port, "GET", "/api/people/asha/overview", {
-          ...first.headers,
-          cookie: second.headers.cookie,
-        })
-      ).status,
-    ).toBe(401);
-
-    // Opening a new session for the same app terminates its old session & stream.
-    const watched = stream(port, "/api/people/asha/chat/stream", first.headers);
-    await until(() => watched.lines.length > 0);
-    const fresh = await webView(port, await launchOf(port, asha.key));
-    expect(await within(watched.ended, 2_000)).toBe(true);
-    expect(
-      (await door(port, "GET", "/api/people/asha/overview", first.headers))
-        .status,
-    ).toBe(401);
-    expect(
-      (await door(port, "GET", "/api/people/asha/overview", fresh.headers))
-        .status,
-    ).toBe(200);
   });
 
-  // Never delete: unpair ends the app's sessions and streams at once.
+  // Never delete: unpair ends the app's open streams at once.
   it("unpairing terminates that app's open streams immediately and rejects reconnects (401) while other apps continue", async () => {
     const core = await start();
     const api = await settings(core);
     const asha = await paired(api, "asha");
     const ravi = await paired(api, "ravi");
     const { port } = asha;
-    const ashaPage = await webView(port, await launchOf(port, asha.key));
-    const raviPage = await webView(port, await launchOf(port, ravi.key));
-    const ashas = stream(
-      port,
-      "/api/people/asha/chat/stream",
-      ashaPage.headers,
-    );
-    const ravis = stream(
-      port,
-      "/api/people/ravi/chat/stream",
-      raviPage.headers,
-    );
+    const ashas = stream(port, "/api/people/asha/chat/stream", {
+      key: asha.key,
+    });
+    const ravis = stream(port, "/api/people/ravi/chat/stream", {
+      key: ravi.key,
+    });
     await until(() => ashas.lines.length > 0 && ravis.lines.length > 0);
 
     await api("POST", `/api/paired-apps/${asha.id}/unpair`);
 
     expect(await within(ashas.ended, 2_000)).toBe(true);
-    const again = stream(
-      port,
-      "/api/people/asha/chat/stream",
-      ashaPage.headers,
-    );
+    const again = stream(port, "/api/people/asha/chat/stream", {
+      key: asha.key,
+    });
     await again.ended;
     expect(again.status()).toBe(401);
     expect(await within(ravis.ended, 300)).toBe(false);
     expect(
-      (await door(port, "GET", "/api/people/ravi/overview", raviPage.headers))
+      (await door(port, "GET", "/api/people/ravi/overview", { key: ravi.key }))
         .status,
     ).toBe(200);
     ravis.hangUp();
@@ -1013,20 +890,16 @@ describe("remote door", () => {
   });
 
   it("gates door /api/signin behind app key only, refuses signed-in Codex and non-Codex providers, and redacts Mac browser logins", async () => {
-    // Signed-in Codex: webview sessions are rejected, already-signed-in and non-Codex are 409.
+    // Signed-in Codex: unauthenticated requests are 401, already-signed-in and non-Codex are 409.
     const core = await start(undefined, { scenario: {} });
     const api = await settings(core);
     const { port, key } = await paired(api);
-    const page = await webView(port, await launchOf(port, key));
 
     for (const [method, path, body] of [
       ["GET", "/api/signin", undefined],
       ["POST", "/api/signin", { provider: "codex" }],
       ["POST", "/api/signin/cancel", undefined],
     ] as const) {
-      expect((await door(port, method, path, page.headers, body)).status).toBe(
-        404,
-      );
       expect((await door(port, method, path, {}, body)).status).toBe(401);
     }
 

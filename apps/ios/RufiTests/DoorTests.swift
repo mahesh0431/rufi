@@ -21,10 +21,18 @@ struct DoorTests {
             try await door.me()
         }
         await #expect(throws: Door.Problem.refused("That page isn't Asha Fictional's.")) {
-            try await door.open("/people/ravi/chat")
+            _ = try await door.brief(person: "ravi", id: "brief-r1")
         }
         await #expect(throws: Door.Problem.mismatch) {
             try await door.unpair()
+        }
+        let oldHost = "me-old-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: oldHost) { _ in
+            (200, #"{"person":{"id":"asha","name":"Asha Fictional"},"mac":"Mac","api":1}"#)
+        }
+        defer { StandInDoor.unregister(host: oldHost) }
+        await #expect(throws: Door.Problem.mismatch) {
+            _ = try await Door(origin: URL(string: "https://\(oldHost)")!, key: "a-key").me()
         }
     }
 
@@ -221,7 +229,7 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
         case (_, "/api/batches", _): (404, #"{"error":"Not found."}"#)
         case (_, "/api/pair", _): (410, #"{"error":"That code was used or is too old.","problem":"code_expired"}"#)
         case (_, "/api/me", _): (401, #"{"error":"This iPhone isn't paired.","problem":"unpaired"}"#)
-        case (_, "/api/open", _): (403, #"{"error":"That page isn't Asha Fictional's."}"#)
+        case (_, "/api/people/ravi/briefs/brief-r1", _): (403, #"{"error":"That page isn't Asha Fictional's."}"#)
         case (_, "/api/unpair", "unpair.test"):
             request.timeoutInterval == 5
                 ? (200, "{}")

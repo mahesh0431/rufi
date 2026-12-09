@@ -12,7 +12,6 @@ import { Link } from "@tanstack/react-router";
 import { Copy, FileText, Info } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilePopup, FileShown } from "./documents.tsx";
-import { onPhone, tell } from "./phone.ts";
 import { useBrief } from "./reads.ts";
 import { isPageKind } from "./record.tsx";
 import { SettingsLink } from "./settings-link.tsx";
@@ -55,9 +54,7 @@ function Shown({ brief, person }: { brief: Brief; person: Person }) {
           <Button
             icon={FileText}
             onClick={() => {
-              // On a phone, the app shows it in Quick Look.
-              if (onPhone) tell({ type: "brief_pdf", briefId: brief.id });
-              else setPdf(true);
+              setPdf(true);
             }}
           >
             View PDF

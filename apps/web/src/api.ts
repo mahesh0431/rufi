@@ -24,13 +24,10 @@ let retrying: ReturnType<typeof setTimeout> | undefined;
 /** Aborts every request when the session ends. */
 const ending = new AbortController();
 
-/** In the iPhone app, which retries itself and asks the page (`checkNow`). */
-const inApp = document.documentElement.dataset["place"] === "phone";
-
 function setConnection(next: Connection): void {
   if (connection === "ended") return;
-  // Each failure while offline schedules the next check, except in the app.
-  if (next === "offline" && !inApp) retry();
+  // Each failure while offline schedules the next check.
+  if (next === "offline") retry();
   else clearTimeout(retrying);
   if (connection === next) return;
   connection = next;
@@ -167,11 +164,6 @@ const refusal = (json: unknown) =>
 const notRufi = (status: number, json: unknown) =>
   ((status >= 502 && status <= 504) || (status >= 520 && status <= 530)) &&
   !(typeof json === "object" && json !== null && "error" in json);
-
-/** Asks the core now whether it can be reached: the iPhone app saw it come back. */
-export function checkNow(): void {
-  void request("GET", "/api/status").catch(() => undefined);
-}
 
 const headersFor = (body: unknown): Record<string, string> => ({
   [PROOF_HEADER]: sessionStorage.getItem(PROOF_KEY) ?? "",

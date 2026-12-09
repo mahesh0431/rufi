@@ -118,7 +118,7 @@ In **This iPhone** › **Apple Health**, connect Apple Health, see your latest r
 - Doses you logged that aren't on your Mac yet: each medicine's name and strength, the dose's time, taken or skipped, and which Mac and person it is for. They aren't in the iPhone's backups.
 - Messages you sent, until your Mac has them (a moment, or until Rufi can be reached again): their words and what you added to them. They aren't in the iPhone's backups, and unpairing removes them.
 - For Apple Health: where each kind of heart data was sent up to (Apple's bookmark, not the values), and when the last sync was and how many readings it sent.
-- Rufi's own files (the scripts and styles its pages are drawn with, none of your record), so it opens without fetching them from your Mac again, and the colour theme's colours.
+- The Mac's chosen colour theme, so Rufi opens in it.
 
 Rufi also keeps the last synced chat page (and the pages its visuals draw in), out of the iPhone's backups, so you can read it while your Mac can't be reached; unpairing removes it. Apart from that and the messages waiting to go, nothing of your record, documents or heart data is kept by Rufi on the iPhone (your heart data stays in Apple Health, where it was): other pages are shown while Rufi is open and gone when it closes, and an original you view is a temporary copy, deleted when you close it (or the next time Rufi starts, if it was closed while showing one); photos, files and scans you add go straight to your Mac without being saved on the iPhone. Deleting the app deletes all of this; to use Rufi on that iPhone again, pair it again.
 

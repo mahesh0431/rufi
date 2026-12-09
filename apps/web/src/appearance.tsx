@@ -6,7 +6,6 @@
 // are chosen, and every open page shows a new choice at once.
 import type { Colour } from "@rufi/contracts";
 import { useEffect } from "react";
-import { onPhone } from "./phone.ts";
 import { SettingChoice, useChoice } from "./choice.tsx";
 import { useSettings } from "./reads.ts";
 
@@ -24,9 +23,6 @@ export function useAppearance(): void {
     const root = document.documentElement.dataset;
     if (colour !== undefined) root["colour"] = colour;
     if (shape !== undefined) root["replyShape"] = shape;
-    // On a phone, the iPhone's appearance and Text Size (public/theme.js,
-    // styles.css).
-    if (onPhone) return;
     if (chosen !== undefined) root["appearance"] = chosen;
     if (size !== undefined) root["textSize"] = size;
   }, [chosen, colour, shape, size]);
