@@ -689,7 +689,7 @@ function turnEnded(
  * already; a move MOVES doesn't have is refused. Inside a change. Answers
  * whether it moved.
  */
-export function moveAgent(
+function moveAgent(
   { db, event }: Change,
   id: string,
   from: AgentStatus,

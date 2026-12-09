@@ -128,8 +128,6 @@ export async function testSignIn(home: string, codex: CodexCommand) {
   };
 }
 
-export type TestSignIn = Awaited<ReturnType<typeof testSignIn>>;
-
 /**
  * The run's own folder (`--out`), new or empty, so one run never mixes with
  * another: its report and transcripts, and its cases' data folders.
@@ -193,7 +191,7 @@ const INFRA_ENDS = new Set<Turn["endReason"]>([
 ]);
 
 /** How long the event loop may stall before a failure counts as the run's. */
-export const STALL_MS = 2_000;
+const STALL_MS = 2_000;
 
 export type Status = "passed" | "FAILED" | "needs a person's verdict" | "INFRA";
 

@@ -199,38 +199,6 @@ export function describe(document: DocumentSummary): {
   return { name: first?.name ?? "Document", more };
 }
 
-const results = (count: number) =>
-  count === 1 ? "1 result" : `${String(count)} results`;
-
-/**
- * A document's status on the list, from its reading's state and its items'
- * counts: while any item waits (an earlier value too) it is Not saved;
- * once none waits, Saved when any was saved, else Set aside, else nothing
- * was found.
- */
-function statusOf(document: DocumentSummary): string {
-  const reading = document.reading;
-  // Its reader at work: it saves its pages at once, so no count yet.
-  if (document.status === "reading" && document.reader !== null) {
-    return "Reading";
-  }
-  if (document.status === "not_read" || reading === null) return "Not read yet";
-  const read = `read ${String(reading.saved)} of ${String(reading.of)}`;
-  if (document.status === "reading") return `Reading · ${read}`;
-  if (document.notSorted) return "Not sorted yet";
-  if (reading.hasPending) {
-    return reading.results > 0
-      ? `Not saved · ${results(reading.results)}`
-      : "Not saved";
-  }
-  if (reading.canRetry) return "To check";
-  if (reading.itemsSaved > 0) return `Saved · ${results(reading.itemsSaved)}`;
-  if (reading.itemsSetAside > 0) {
-    return `Set aside · ${results(reading.itemsSetAside)}`;
-  }
-  return "Nothing to save";
-}
-
 /** A document's reading, in words, with what can be done about it. */
 function Status({
   personId,
@@ -239,17 +207,15 @@ function Status({
   personId: string;
   document: DocumentSummary;
 }) {
-  const reading = document.reading;
   return (
     <>
       <span className="rounded-full bg-side px-2 py-px text-xs text-muted">
-        {statusOf(document)}
+        {document.statusLabel}
       </span>
-      {document.status !== "reading" &&
-        (document.status === "not_read" || reading?.canRetry === true) && (
-          <RetryButton personId={personId} documentId={document.id} />
-        )}
-      {reading !== null && (
+      {document.canRetry && (
+        <RetryButton personId={personId} documentId={document.id} />
+      )}
+      {document.reading !== null && (
         <Button
           look="quiet"
           icon={ScanText}

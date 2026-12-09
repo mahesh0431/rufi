@@ -46,12 +46,49 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     let lab: String?
     let place: Place?
     let notSorted: Bool
-    /// not_read, reading, done or failed.
+    /// not_read, reading or done.
     let status: String
+    /// The document's status in words for the list: "Not saved · 2 results".
+    let statusLabel: String
+    /// Retry would read something: not read yet, or a reading that can.
+    let canRetry: Bool
     /// The agent Rufi AI set to read it; none when none.
     let reader: String?
     let reading: Reading?
     let files: [File]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, addedAt, kind, date, lab, place, notSorted, status, statusLabel, canRetry, reader, reading, files
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        addedAt = try c.decode(String.self, forKey: .addedAt)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        date = try c.decodeIfPresent(String.self, forKey: .date)
+        lab = try c.decodeIfPresent(String.self, forKey: .lab)
+        place = try c.decodeIfPresent(Place.self, forKey: .place)
+        notSorted = try c.decode(Bool.self, forKey: .notSorted)
+        status = try c.decode(String.self, forKey: .status)
+        reader = try c.decodeIfPresent(String.self, forKey: .reader)
+        reading = try c.decodeIfPresent(Reading.self, forKey: .reading)
+        files = try c.decode([File].self, forKey: .files)
+        // Older Macs before server-side status consolidation omit these two fields.
+        if let label = try c.decodeIfPresent(String.self, forKey: .statusLabel) {
+            statusLabel = label
+        } else if status == "reading" {
+            statusLabel = "Reading…"
+        } else if status == "not_read" {
+            statusLabel = "Not read yet"
+        } else if let reading, reading.results > 0, reading.hasPending {
+            statusLabel = "Not saved · \(reading.results) \(reading.results == 1 ? "result" : "results")"
+        } else {
+            statusLabel = "Read"
+        }
+        canRetry = try c.decodeIfPresent(Bool.self, forKey: .canRetry)
+            ?? (status != "reading" && (status == "not_read" || reading?.canRetry == true))
+    }
 }
 
 /// What an add did: the new documents, and the files already there.

@@ -56,6 +56,10 @@ export const DocumentSummary = Schema.Struct({
    * it didn't weren't looked at).
    */
   status: Schema.Literals(["not_read", "reading", "done"]),
+  /** The document's status in words for the list, e.g. "Not saved · 2 results". */
+  statusLabel: Schema.String,
+  /** Retry, through the chat, would read something: not read yet, or a reading that can. */
+  canRetry: Schema.Boolean,
   /** The agent reading it, by its id, while one is; null otherwise. */
   reader: Schema.NullOr(Schema.String),
   /** The latest reading: pages saved of those it reads, and its drafts. */

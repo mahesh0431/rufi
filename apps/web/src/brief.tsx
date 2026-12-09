@@ -11,7 +11,6 @@ import type { Brief, BriefSource } from "@rufi/contracts/briefs";
 import { Link } from "@tanstack/react-router";
 import { Copy, FileText, Info } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Dog } from "./dog.tsx";
 import { FilePopup, FileShown } from "./documents.tsx";
 import { useBrief } from "./reads.ts";
 import { isPageKind } from "./record.tsx";
@@ -46,14 +45,11 @@ function Shown({ brief, person }: { brief: Brief; person: Person }) {
     <>
       {/* On a phone, the buttons go under the title. */}
       <div className="mb-3.5 flex flex-wrap items-start gap-3">
-        <span className="hidden pt-1 print:block">
-          <Dog size={24} />
-        </span>
         <div className="min-w-56 flex-1">
           <h2 className="text-[1.375rem] font-bold">Visit brief</h2>
           <p className="text-muted">{brief.origin}</p>
         </div>
-        <div className="flex items-start gap-3 print:hidden">
+        <div className="flex items-start gap-3">
           <CopyButton text={() => asText(brief)} />
           <Button
             icon={FileText}

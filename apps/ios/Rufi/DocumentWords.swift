@@ -47,27 +47,6 @@ extension Words {
         return (first?.name ?? "Document", more)
     }
 
-    /// A document's status on the list: "Not saved · 2 results".
-    static func status(of document: DocumentSummary) -> String {
-        let results = { (count: Int) in plural(count, "result", "results") }
-        if document.status == "reading", document.reader != nil { return "Reading" }
-        guard document.status != "not_read", let reading = document.reading else { return "Not read yet" }
-        let read = "read \(reading.saved) of \(reading.of)"
-        if document.status == "reading" { return "Reading · \(read)" }
-        if document.status == "failed" { return "Failed · \(read)" }
-        if document.notSorted { return "Not sorted yet" }
-        if reading.hasPending { return reading.results > 0 ? "Not saved · \(results(reading.results))" : "Not saved" }
-        if reading.canRetry { return "To check" }
-        if reading.itemsSaved > 0 { return "Saved · \(results(reading.itemsSaved))" }
-        if reading.itemsSetAside > 0 { return "Set aside · \(results(reading.itemsSetAside))" }
-        return "Nothing to save"
-    }
-
-    /// Retry would read something: not read yet, or a reading that can.
-    static func canRetry(_ document: DocumentSummary) -> Bool {
-        document.status != "reading" && (document.status == "not_read" || document.reading?.canRetry == true)
-    }
-
     /// Under a document's name: "Lab report · 2 pages · Sunrise Labs · 12 Aug 2026 · added 13 Aug 2026".
     static func about(_ document: DocumentSummary, pages: Int, calendar: Calendar = .current) -> String {
         ([document.kind.flatMap { kinds[$0] }, document.place.map(place) ?? plural(pages, "page", "pages"),
