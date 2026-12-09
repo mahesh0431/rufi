@@ -29,12 +29,14 @@ Each one's two models can be chosen in the chat's model menu once it is signed i
 
 ## Sign in from the terminal
 
-These commands can't run while Rufi runs, because they use the same data folder. Stop Rufi first (Ctrl-C in the terminal where `pnpm start` runs), and run `pnpm start` again when you're done.
+The `pnpm rufi` commands below use your data folder, so they can't run while Rufi runs. Stop Rufi first (Ctrl-C in the terminal where `pnpm start` runs), and run `pnpm start` again when you're done.
 
-1. Run `pnpm rufi signin` to sign Codex in, `pnpm rufi signin claude` for Claude, or `pnpm rufi signin antigravity` (or `agy acp --login` directly in Terminal) for Antigravity. Each runs the provider's own sign-in (`codex login`, `claude auth login`, `agy acp --login`). Your browser opens on its sign-in page; if it doesn't, use the link it shows.
+1. Run `pnpm rufi signin` to sign Codex in, `pnpm rufi signin claude` for Claude, or `pnpm rufi signin antigravity` for Antigravity. Each runs the provider's own sign-in (`codex login`, `claude auth login`, `agy acp --login`). Your browser opens on its sign-in page; if it doesn't, use the link it shows.
 2. Sign in there.
 
-To check, run `pnpm rufi status`. It shows whether Codex, Claude and Antigravity are signed in, each in its own words.
+For Antigravity, you can also run `agy acp --login` directly in Terminal without stopping Rufi, then click **Check again** in Rufi.
+
+To check, stop Rufi and run `pnpm rufi status`. It shows whether Codex, Claude and Antigravity are signed in, each in its own words.
 
 ## Staying signed in
 
@@ -52,6 +54,9 @@ The AI's commands can't read Codex's `auth.json`, Claude's folder, Antigravity's
 
 ## Sign out
 
-Signing out is in the terminal only. Stop Rufi, then run `pnpm rufi signout` for Codex, or `pnpm rufi signout claude` for Claude. Each signs itself out. Antigravity shares your `agy` sign-in on your Mac, so signing out of Antigravity is done through `agy` in Terminal (there is no `pnpm rufi signout` for Antigravity).
+Signing out is in the terminal only.
+
+- For Codex or Claude, stop Rufi, then run `pnpm rufi signout` for Codex or `pnpm rufi signout claude` for Claude. Each signs itself out.
+- For Antigravity, there is no `pnpm rufi signout`: run `/logout` inside `agy` in Terminal (you don't need to stop Rufi). Because Antigravity shares your `agy` sign-in on your Mac, signing out there signs `agy` out across your Mac too.
 
 Signing out doesn't remove your records or your data folder.

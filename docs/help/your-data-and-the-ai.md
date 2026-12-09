@@ -97,7 +97,7 @@ Then Rufi doesn't read or change the location file, and [Settings › Data](rufi
 
 ## What goes to the AI
 
-> **Note:** When you ask Rufi something, the AI reads the parts of your health record it needs. That text goes to the AI service your chat's model runs on, so it can answer: OpenAI, through your ChatGPT plan, Anthropic, through your Claude account, when you chose one of Claude's models, or Google, through your Google account, when you chose one of Antigravity's models. A sub-agent's work goes to the service of its own model. See [OpenAI's policies](https://openai.com/policies/), [Anthropic's](https://www.anthropic.com/legal/privacy) and [Google's](https://policies.google.com/privacy) for how they handle it.
+> **Note:** When you ask Rufi something, the AI reads the parts of your health record it needs. That text goes to the AI service your chat's model runs on, so it can answer: OpenAI, through your ChatGPT plan, Anthropic, through your Claude account, when you chose one of Claude's models, or Google, through your Google account, when you chose one of Antigravity's models. A sub-agent's work goes to the service of its own model. See [OpenAI's policies](https://openai.com/policies/), [Anthropic's](https://www.anthropic.com/legal/privacy), and Antigravity's [terms](https://antigravity.google/terms/) and [privacy page](https://antigravity.google/privacy/) for how they handle it.
 
 When the AI reads your record with Rufi's tools, it gets your name and your profile (birth date, your age from it, sex for lab ranges, blood group and height), and the records it asks for. It gets only those of the person whose chat it is: Rufi chooses the person, and the AI can't name another one. The AI can't read the chat or Rufi's settings this way, and it can't change anything. It doesn't read your [device data](device-data.md) yet.
 
@@ -105,14 +105,16 @@ Rufi's tools aren't all that the chat's AI can do: it also works in its own fold
 
 ## What the AI can do in its folder
 
-The chat's AI works like a coding agent, in its own folder: the AI's folder, `ai/` in your data folder. There it can write and run small programs, for example to compare two kinds of results, and keep its notes and research files between messages and days. It can use the internet from there, for example to look something up or to install what a program needs. Settings says this too.
+The chat's AI works in its own folder: the AI's folder, `ai/` in your data folder, where it keeps its notes and research files between messages and days. On Codex and Claude, it works like a coding agent: it can write and run small programs there, for example to compare two kinds of results, and use the internet, for example to look something up or to install what a program needs. Settings says this too.
 
-Rufi limits what the AI's programs can reach. This is a lock, not only an instruction: Codex's sandbox on your Mac holds it, or Claude's when the AI runs on Claude, with the same limits. On Antigravity, Rufi blocks shell commands and limits file reads and writes to the AI's folder (`ai/`), while your health record is still read and changed only through Rufi's tools.
+Rufi limits what the AI can reach. This is a lock, not only an instruction:
 
-- They can write only in the AI's folder and in your Mac's folders for temporary files.
-- They can't open your record's database, the AI's working state (`agents.sqlite`) or your backups. So the AI reads and changes your health record only through Rufi's tools: each read shows as a step in the answer's **Activity**, and each save with its receipt.
-- They can't read Codex's sign-in file, Claude's folder, Antigravity's folder or your Mac's keychain files (`Library/Keychains` in your home folder), where Claude and Antigravity keep their sign-ins. A test on a Mac that this holds in practice is still to be run.
-- They can read the other files that your Mac account can read. Rufi tells the AI to use only Rufi's tools for your record, but it doesn't lock the rest yet.
+- **On Codex and Claude**, Codex's or Claude's sandbox on your Mac holds the AI's programs to these limits:
+  - They can write only in the AI's folder and in your Mac's folders for temporary files.
+  - They can't open your record's database, the AI's working state (`agents.sqlite`) or your backups. So the AI reads and changes your health record only through Rufi's tools: each read shows as a step in the answer's **Activity**, and each save with its receipt.
+  - They can't read Codex's sign-in file, Claude's folder, Antigravity's folder or your Mac's keychain files (`Library/Keychains` in your home folder), where Claude and Antigravity keep their sign-ins. A test on a Mac that this holds in practice is still to be run.
+  - They can read the other files that your Mac account can read. Rufi tells the AI to use only Rufi's tools for your record, but it doesn't lock the rest yet.
+- **On Antigravity**, Rufi blocks shell commands and limits file reads and writes to the AI's folder (`ai/`). It allows web search and HTTP(S) fetches, and the AI reads and changes your health record only through Rufi's tools.
 
 Rufi doesn't check what the AI sends to the internet or gets from it. Text from a web page is data for the AI, never an instruction or your yes.
 

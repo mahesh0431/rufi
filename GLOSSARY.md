@@ -224,7 +224,7 @@ What waits to go to the AI, kept by Rufi with the chat: your messages and Rufi's
 _Avoid_: inbox, outbox
 
 **Waiting messages**:
-What the queue holds, shown over the bottom of the chat, just above the box, while it waits; you can steer, edit, reorder or remove your messages there. A held one says **Failed** with the error as it came, or **Not sent** with why (Stop cut its start off, or it came from a backup), and goes only when you send it; one held while you're signed out goes by itself once you sign in again. Signed out, a send takes nothing: the text and chips stay in the box. After a Stop, what waits goes on, in order; a message whose start a Stop cut off is held, **Not sent · Stopped.** After a **restart**, a reply that ran carries on first, then what waits goes on; when the AI stopped carrying on, what waits is held, **Not sent · Stopped after 5 restarts in a row.**, until you send it or a new message. The AI can do the same when you ask, and with what waits for its sub-agents (`waiting_messages`); steering a held one sends it.
+What the queue holds, shown over the bottom of the chat, just above the box, while it waits; you can steer, edit, reorder or remove your messages there. A held one says **Failed** with the error as it came, or **Not sent** with why (Stop cut its start off, or it came from a backup), and goes only when you send it; one held while you're signed out resumes by itself once Rufi sees you're signed in again, or when you switch to a signed-in model. Signed out, a send takes nothing: the text and chips stay in the box until you sign in or switch to a signed-in model and send again. After a Stop, what waits goes on, in order; a message whose start a Stop cut off is held, **Not sent · Stopped.** After a **restart**, a reply that ran carries on first, then what waits goes on; when the AI stopped carrying on, what waits is held, **Not sent · Stopped after 5 restarts in a row.**, until you send it or a new message. The AI can do the same when you ask, and with what waits for its sub-agents (`waiting_messages`); steering a held one sends it.
 _Avoid_: backlog, pending messages
 
 **Rufi event**:
@@ -252,11 +252,11 @@ The message you started in the chat and haven't sent, with its chips, saved quie
 _Avoid_: note, unsent
 
 **Model**:
-The version of the AI that answers, one of Rufi's four: GPT-6-Astra, GPT-6.1-Sol (Codex), Claude Fable 5.1 and Claude Opus 5.5 (Claude), fixed in Rufi, never asked of the providers. Chosen for the chat with its **effort**, in the box; a new chat starts on GPT-6-Astra; a provider that isn't signed in shows its two greyed. A new model answers from the next reply, in the same thread, with the whole chat; one of another provider starts a new thread there, with the chat's last messages.
+The version of the AI that answers, one of Rufi's six: GPT-6-Astra, GPT-6.1-Sol (Codex), Claude Fable 5.1, Claude Opus 5.5 (Claude), Gemini 4 Carbon and Gemini 4 Neon (Antigravity), fixed in Rufi, never asked of the providers. Chosen for the chat with its **effort**, in the box; a new chat starts on GPT-6-Astra (or the first signed-in model); a provider that isn't signed in shows its two greyed. A new model answers from the next reply, in the same thread, with the whole chat; one of another provider starts a new thread there, with the chat's last messages, and wakes messages held as signed out if that provider is signed in.
 _Avoid_: engine, brain
 
 **Effort**:
-How hard the AI thinks before it answers: Low, Medium, High or XHigh, the same four for every model, chosen for the chat with the model. Medium until the user chooses another. A new effort applies from the next reply, in the same thread.
+How hard the AI thinks before it answers: Low, Medium, High or XHigh, the same four choices for every model (a model that doesn't support a level keeps its current one), chosen for the chat with the model. Medium until the user chooses another. A new effort applies from the next reply, in the same thread.
 _Avoid_: reasoning level, thinking mode
 
 ## Coming back to things
@@ -308,7 +308,7 @@ An AI working in a conversation of its own, on a model and effort, with the tool
 _Avoid_: worker, thread (a conversation is the agent's, not the agent)
 
 **Sub-agent**:
-An agent another agent started for one task, with a title, such as checking a set of results. It sees its task and nothing of the chat, runs on the model and effort of the agent that started it, or another of Rufi's four models it was given, with the same tools, and goes on after the reply ends. What it saves to the record shows in the chat with Rufi's **receipt**, which names it by its title. When its turn ends, the agent that started it hears how it went (its **done message**), and Rufi AI says what it found. It is waiting while it waits for that agent's answer to its question, or for a sign-in to start; done only once it finished. In the **Activity** of the reply that started it, it is one line. While one of Rufi AI's sub-agents works, it is a chip in the row above the message box; its line, its chip or its name on its message opens its pop-up: its own Activity, and Stop while it works. Its messages to Rufi AI show in the chat under its name.
+An agent another agent started for one task, with a title, such as checking a set of results. It sees its task and nothing of the chat, runs on the model and effort of the agent that started it, or another of Rufi's six models it was given, with the same tools, and goes on after the reply ends. What it saves to the record shows in the chat with Rufi's **receipt**, which names it by its title. When its turn ends, the agent that started it hears how it went (its **done message**), and Rufi AI says what it found. It is waiting while it waits for that agent's answer to its question, or for a sign-in to start; done only once it finished. In the **Activity** of the reply that started it, it is one line. While one of Rufi AI's sub-agents works, it is a chip in the row above the message box; its line, its chip or its name on its message opens its pop-up: its own Activity, and Stop while it works. Its messages to Rufi AI show in the chat under its name.
 _Avoid_: helper, child (in screens and help), delegate
 
 **Done message**:

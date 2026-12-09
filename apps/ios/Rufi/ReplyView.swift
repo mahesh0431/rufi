@@ -90,7 +90,7 @@ struct RufiMarkdown<Code: View>: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
 
     var body: some View {
-        Markdown(ReplyLink.plainUnsupported(in: text))
+        Markdown(ReplyLink.markdownContent(for: text))
             .markdownTheme(MarkdownUI.Theme.rufi(size: muted ? size * 0.88 : size, theme: theme).codeBlock(body: code))
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
@@ -277,12 +277,13 @@ enum ReplyLink: Equatable {
         return .page("/people/\(at)\(written)")
     }
 
-    /// Rewrites any Markdown link that `ReplyLink.of` rejects (such as Mac-only
-    /// `rufi:/settings/...` links) to its plain inner text, keeping clickable
-    /// links intact.
-    static func plainUnsupported(in markdown: String) -> String {
+    /// Builds `MarkdownContent` directly from `cmark_gfm`'s parsed AST without
+    /// re-serializing to CommonMark: any link that `ReplyLink.of` rejects
+    /// passes its children through as plain non-link content, while clickable
+    /// links, formatting, tables, and visual code blocks stay untouched.
+    static func markdownContent(for markdown: String) -> MarkdownContent {
         cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return markdown }
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }
         for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
             if let syntax = cmark_find_syntax_extension(name) {
@@ -290,32 +291,190 @@ enum ReplyLink: Equatable {
             }
         }
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
-        guard let document = cmark_parser_finish(parser) else { return markdown }
+        guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
-        var unsupported: [UnsafeMutablePointer<cmark_node>] = []
-        if let iter = cmark_iter_new(document) {
-            defer { cmark_iter_free(iter) }
-            while true {
-                let event = cmark_iter_next(iter)
-                if event == CMARK_EVENT_DONE { break }
-                guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
-                      cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
-                let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
-                let opens = URL(string: destination).map { of($0, person: "_") != .nothing } ?? false
-                if !opens { unsupported.append(node) }
+        guard hasUnsupportedLink(in: document) else { return MarkdownContent(markdown) }
+        return blocks(of: document)
+    }
+
+    private typealias Node = UnsafeMutablePointer<cmark_node>
+
+    private static func hasUnsupportedLink(in document: Node) -> Bool {
+        guard let iter = cmark_iter_new(document) else { return false }
+        defer { cmark_iter_free(iter) }
+        while true {
+            let event = cmark_iter_next(iter)
+            if event == CMARK_EVENT_DONE { return false }
+            guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
+                  cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
+            let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
+            guard let url = URL(string: destination), of(url, person: "_") != .nothing else { return true }
+        }
+    }
+
+    private static func children(of node: Node) -> [Node] {
+        var result: [Node] = []
+        var current = cmark_node_first_child(node)
+        while let child = current {
+            result.append(child)
+            current = cmark_node_next(child)
+        }
+        return result
+    }
+
+    private static func typeName(of node: Node) -> String {
+        String(cString: cmark_node_get_type_string(node))
+    }
+
+    private static func literal(of node: Node) -> String {
+        cmark_node_get_literal(node).map(String.init(cString:)) ?? ""
+    }
+
+    @MarkdownContentBuilder
+    private static func blocks(of node: Node) -> MarkdownContent {
+        for child in children(of: node) {
+            block(child)
+        }
+    }
+
+    @MarkdownContentBuilder
+    private static func block(_ node: Node) -> MarkdownContent {
+        switch typeName(of: node) {
+        case "block_quote":
+            Blockquote { blocks(of: node) }
+        case "list":
+            list(node)
+        case "code_block":
+            MarkdownUI.CodeBlock(
+                language: cmark_node_get_fence_info(node).map(String.init(cString:)),
+                content: literal(of: node)
+            )
+        case "html_block":
+            Paragraph { literal(of: node) }
+        case "paragraph":
+            Paragraph { inlines(of: node) }
+        case "heading":
+            Heading(Heading.Level(rawValue: Int(cmark_node_get_heading_level(node))) ?? .level1) {
+                inlines(of: node)
+            }
+        case "table":
+            table(node)
+        case "thematic_break":
+            ThematicBreak()
+        default:
+            MarkdownContent {}
+        }
+    }
+
+    @MarkdownContentBuilder
+    private static func list(_ node: Node) -> MarkdownContent {
+        let items = children(of: node)
+        let tight = cmark_node_get_list_tight(node) != 0
+        if items.contains(where: { typeName(of: $0) == "tasklist" }) {
+            TaskList(of: items, tight: tight) { item in
+                TaskListItem(isCompleted: cmark_gfm_extensions_get_tasklist_item_checked(item)) {
+                    blocks(of: item)
+                }
+            }
+        } else if cmark_node_get_list_type(node) == CMARK_BULLET_LIST {
+            BulletedList(of: items, tight: tight) { item in
+                ListItem { blocks(of: item) }
+            }
+        } else {
+            NumberedList(of: items, tight: tight, start: Int(cmark_node_get_list_start(node))) { item in
+                ListItem { blocks(of: item) }
             }
         }
-        guard !unsupported.isEmpty else { return markdown }
-        for link in unsupported {
-            while let child = cmark_node_first_child(link) {
-                cmark_node_insert_before(link, child)
+    }
+
+    private static func table(_ node: Node) -> MarkdownContent {
+        let cols = Int(cmark_gfm_extensions_get_table_columns(node))
+        let rows = children(of: node)
+        guard cols > 0, let header = rows.first else { return MarkdownContent {} }
+        let headerCells = children(of: header)
+        let bodyRows = Array(rows.dropFirst()).map { children(of: $0) }
+        let rawAlignments = cmark_gfm_extensions_get_table_alignments(node)
+        return MarkdownContent {
+            TextTable(bodyRows) {
+                for col in 0..<cols {
+                    TextTableColumn(
+                        alignment: tableAlignment(rawAlignments?[col] ?? 0),
+                        title: {
+                            if col < headerCells.count {
+                                inlines(of: headerCells[col])
+                            }
+                        },
+                        content: { row in
+                            if col < row.count {
+                                inlines(of: row[col])
+                            }
+                        }
+                    )
+                }
             }
-            cmark_node_unlink(link)
-            cmark_node_free(link)
         }
-        guard let rendered = cmark_render_commonmark(document, CMARK_OPT_DEFAULT, 0) else { return markdown }
-        defer { free(rendered) }
-        let result = String(cString: rendered)
-        return result.hasSuffix("\n") ? String(result.dropLast()) : result
+    }
+
+    private static func tableAlignment(_ ascii: UInt8) -> TextTableColumnAlignment? {
+        switch Character(UnicodeScalar(ascii)) {
+        case "l": .leading
+        case "c": .center
+        case "r": .trailing
+        default: nil
+        }
+    }
+
+    @InlineContentBuilder
+    private static func inlines(of node: Node) -> InlineContent {
+        for child in children(of: node) {
+            inline(child)
+        }
+    }
+
+    @InlineContentBuilder
+    private static func inline(_ node: Node) -> InlineContent {
+        switch typeName(of: node) {
+        case "text":
+            literal(of: node)
+        case "softbreak":
+            SoftBreak()
+        case "linebreak":
+            LineBreak()
+        case "code":
+            Code(literal(of: node))
+        case "html_inline":
+            let raw = literal(of: node)
+            if isBreakTag(raw) {
+                LineBreak()
+            } else {
+                raw
+            }
+        case "emph":
+            Emphasis { inlines(of: node) }
+        case "strong":
+            Strong { inlines(of: node) }
+        case "strikethrough":
+            Strikethrough { inlines(of: node) }
+        case "link":
+            let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
+            if let url = URL(string: destination), of(url, person: "_") != .nothing {
+                InlineLink(destination: url) { inlines(of: node) }
+            } else {
+                inlines(of: node)
+            }
+        case "image":
+            if let source = cmark_node_get_url(node).map(String.init(cString:)), let url = URL(string: source) {
+                InlineImage(source: url)
+            }
+        default:
+            ""
+        }
+    }
+
+    private static func isBreakTag(_ html: String) -> Bool {
+        let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix("<br"), trimmed.hasSuffix(">") else { return false }
+        let rest = trimmed.dropFirst(3).dropLast().trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty || rest == "/"
     }
 }

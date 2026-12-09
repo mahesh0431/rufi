@@ -461,11 +461,13 @@ export function chat(deps: ChatDeps) {
     }
     const order: string[] = [];
     const added: { id: string; sender: string; kind: "queue" | "steer" }[] = [];
+    const released: string[] = [];
     for (const row of rows) {
       const there = agent.input(row.id);
-      // Rufi's row goes: a hold the package kept on it lifts too.
+      // Rufi's row goes: a hold the package kept on it lifts in the same
+      // queue update as the new rows and their order.
       if (there?.state === "waiting") {
-        if (there.held !== null) agent.release([row.id]);
+        if (there.held !== null) released.push(row.id);
         order.push(row.id);
         continue;
       }
@@ -475,7 +477,7 @@ export function chat(deps: ChatDeps) {
       added.push({ id: row.id, sender: row.origin, kind: row.kind });
       order.push(row.id);
     }
-    await agent.queue(fresh, added, order);
+    await agent.queue(fresh, added, order, released);
   }
 
   /**
@@ -724,17 +726,23 @@ export function chat(deps: ChatDeps) {
 
     /**
      * Chooses the chat's model. Only when no reply runs or is starting:
-     * the next reply runs on it, in the same thread. When the new model's
-     * provider is signed in, any messages held as signed out wake and go on it.
+     * the next reply runs on it, in the same thread. Always updates the
+     * root agent's configuration before any async sign-in check so a
+     * returning sub-agent cannot dispatch on the previous provider; when
+     * the new provider is signed in, wakes any `signed_out`-held inputs.
      */
     selectModel: (chat: ChatRow, model: ModelId) =>
       inLane(chat, async (chat) => {
         const chosen = modelOf(model);
         if (!chosen) throw new ChatRefusal(NOT_A_MODEL);
         await idle(chat, "the model");
+        const updated = { ...chat, model, modelProvider: chosen.provider };
+        await agent.configure(updated, {
+          onlyWhenIdle: () =>
+            new ChatRefusal("Stop the reply before changing the model."),
+        });
         await transcripts.setModel(chat, model, chosen.provider);
         if (closed) return;
-        const updated = { ...chat, model, modelProvider: chosen.provider };
         const status = await deps.signIn(chosen.provider);
         if (status.state !== "signed_in") return;
         const heldChat = (await queue.waiting(updated)).some(
@@ -744,10 +752,7 @@ export function chat(deps: ChatDeps) {
         if (!heldChat && heldAgent.length === 0) return;
         if (heldChat) await carryFresh(updated, status);
         const remaining = await agent.signedOut(updated);
-        if (remaining.length > 0) {
-          await agent.configure(updated);
-          agent.release(remaining);
-        }
+        if (remaining.length > 0) agent.release(remaining);
       }),
 
     /**
@@ -757,6 +762,11 @@ export function chat(deps: ChatDeps) {
     selectEffort: (chat: ChatRow, effort: Effort) =>
       inLane(chat, async (chat) => {
         await idle(chat, "the effort");
+        const updated = { ...chat, effort };
+        await agent.configure(updated, {
+          onlyWhenIdle: () =>
+            new ChatRefusal("Stop the reply before changing the effort."),
+        });
         await transcripts.setEffort(chat, effort);
       }),
 

@@ -390,6 +390,19 @@ export interface Agents {
    */
   send: (agent: string, input: Sent) => void;
   /**
+   * Reconciles an agent's waiting inputs in one transaction: adds new inputs,
+   * lifts holds on `release`, applies `order` to waiting inputs among `order`,
+   * and pumps once.
+   */
+  sync: (
+    agent: string,
+    update: {
+      add?: readonly Sent[];
+      release?: readonly string[];
+      order?: readonly string[];
+    },
+  ) => void;
+  /**
    * Starts handing inputs over, once the host has finished starting: first
    * what a crash left handed over counts as sent, a start's turn stopped by
    * the restart; a turn that ran carries on, up to `continues` restarts in
@@ -1847,6 +1860,108 @@ export function createAgents(options: {
     }
   }
 
+  /** Inserts one waiting input for `kept` inside a change; returns false if already known. */
+  function addInput(
+    event: Change["event"],
+    kept: AgentRow,
+    input: Sent,
+  ): boolean {
+    if (stateOf(input.id) !== undefined) return false;
+    const id = kept.id;
+    const dropped = together(id, input.sender);
+    // The person, or its parent, writing to it lifts a hold at the cap.
+    const lifts = input.person === true || input.sender === kept.parent_id;
+    const at = now();
+    if (input.person) {
+      db.prepare(
+        "UPDATE agents SET continues = 0, updated_at = ? WHERE id = ?",
+      ).run(at, id);
+    }
+    if (lifts) {
+      const held = db
+        .prepare(
+          "SELECT id FROM queue WHERE agent_id = ? AND state = 'waiting' AND held = 'restarts'",
+        )
+        .all(id) as { id: string }[];
+      for (const { id: lifted } of held) {
+        db.prepare(
+          "UPDATE queue SET held = NULL, held_text = NULL, updated_at = ? WHERE id = ?",
+        ).run(at, lifted);
+        event("input.released", id, { input: lifted });
+      }
+    }
+    db.prepare(
+      `INSERT INTO queue (id, agent_id, sender, kind, parts, about, said, held, held_text, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM queue WHERE agent_id = ?), ?, ?)`,
+    ).run(
+      input.id,
+      id,
+      input.sender,
+      input.kind,
+      input.parts === undefined ? null : JSON.stringify(input.parts),
+      input.about ?? null,
+      input.said ?? null,
+      dropped ? STOPPED.held : null,
+      dropped ? STOPPED.text : null,
+      id,
+      at,
+      at,
+    );
+    event("input.added", id, {
+      input: input.id,
+      kind: input.kind,
+      ...(input.about && { about: input.about }),
+    });
+    if (dropped) {
+      event("input.held", id, {
+        input: input.id,
+        held: STOPPED.held,
+        text: STOPPED.text,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Computes new `(id, position)` assignments when `inputs` changes the
+   * relative order of waiting inputs for `agent`; returns `undefined` when
+   * nothing moves.
+   */
+  function planReorder(
+    agent: string,
+    inputs: readonly string[],
+  ): { order: string[]; positions: number[] } | undefined {
+    const waiting = db
+      .prepare(
+        "SELECT id, position FROM queue WHERE agent_id = ? AND state = 'waiting' AND id IN (SELECT value FROM json_each(?)) ORDER BY position",
+      )
+      .all(agent, JSON.stringify(inputs)) as {
+      id: string;
+      position: number;
+    }[];
+    const known = new Set(waiting.map((input) => input.id));
+    const order = [...new Set(inputs)].filter((id) => known.has(id));
+    if (order.every((id, index) => waiting[index]?.id === id)) return undefined;
+    return { order, positions: waiting.map((item) => item.position) };
+  }
+
+  /** Reorders an agent's waiting inputs among `inputs` inside a change; returns whether positions changed. */
+  function reorderInputs(
+    event: Change["event"],
+    agent: string,
+    inputs: readonly string[],
+  ): boolean {
+    const plan = planReorder(agent, inputs);
+    if (!plan) return false;
+    for (const [index, id] of plan.order.entries()) {
+      db.prepare(
+        "UPDATE queue SET position = ?, updated_at = ? WHERE id = ?",
+      ).run(plan.positions[index] ?? index, now(), id);
+    }
+    event("input.reordered", agent, { inputs: plan.order });
+    return true;
+  }
+
   /** Lifts these inputs' holds, and their agents look again. */
   function lift(inputs: readonly { id: string; agent: string }[]): void {
     if (inputs.length === 0) return;
@@ -2202,58 +2317,42 @@ export function createAgents(options: {
       const kept = row(id);
       if (!kept) throw new Error(`No agent ${id}.`);
       if (stateOf(input.id) !== undefined) return;
-      const dropped = together(id, input.sender);
-      // The person, or its parent, writing to it lifts a hold at the cap.
-      const lifts = input.person === true || input.sender === kept.parent_id;
       store.change(({ event }) => {
-        const at = now();
-        if (input.person) {
+        addInput(event, kept, input);
+      });
+      pump(id);
+    },
+
+    sync: (id, { add = [], release = [], order = [] }) => {
+      const kept = row(id);
+      if (!kept) throw new Error(`No agent ${id}.`);
+      const toAdd = add.filter((input) => stateOf(input.id) === undefined);
+      const toRelease =
+        release.length === 0
+          ? []
+          : (
+              db
+                .prepare(
+                  "SELECT id FROM queue WHERE agent_id = ? AND state = 'waiting' AND held IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+                )
+                .all(id, JSON.stringify(release)) as { id: string }[]
+            ).map((item) => item.id);
+      if (
+        toAdd.length === 0 &&
+        toRelease.length === 0 &&
+        (order.length === 0 || planReorder(id, order) === undefined)
+      ) {
+        return;
+      }
+      store.change(({ event }) => {
+        for (const input of toAdd) addInput(event, kept, input);
+        for (const lifted of toRelease) {
           db.prepare(
-            "UPDATE agents SET continues = 0, updated_at = ? WHERE id = ?",
-          ).run(at, id);
+            "UPDATE queue SET held = NULL, held_text = NULL, updated_at = ? WHERE id = ?",
+          ).run(now(), lifted);
+          event("input.released", id, { input: lifted });
         }
-        if (lifts) {
-          const held = db
-            .prepare(
-              "SELECT id FROM queue WHERE agent_id = ? AND state = 'waiting' AND held = 'restarts'",
-            )
-            .all(id) as { id: string }[];
-          for (const { id: lifted } of held) {
-            db.prepare(
-              "UPDATE queue SET held = NULL, held_text = NULL, updated_at = ? WHERE id = ?",
-            ).run(at, lifted);
-            event("input.released", id, { input: lifted });
-          }
-        }
-        db.prepare(
-          `INSERT INTO queue (id, agent_id, sender, kind, parts, about, said, held, held_text, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM queue WHERE agent_id = ?), ?, ?)`,
-        ).run(
-          input.id,
-          id,
-          input.sender,
-          input.kind,
-          input.parts === undefined ? null : JSON.stringify(input.parts),
-          input.about ?? null,
-          input.said ?? null,
-          dropped ? STOPPED.held : null,
-          dropped ? STOPPED.text : null,
-          id,
-          at,
-          at,
-        );
-        event("input.added", id, {
-          input: input.id,
-          kind: input.kind,
-          ...(input.about && { about: input.about }),
-        });
-        if (dropped) {
-          event("input.held", id, {
-            input: input.id,
-            held: STOPPED.held,
-            text: STOPPED.text,
-          });
-        }
+        if (order.length > 0) reorderInputs(event, id, order);
       });
       pump(id);
     },
@@ -2377,24 +2476,9 @@ export function createAgents(options: {
     },
 
     reorder: (agent, inputs) => {
-      const waiting = db
-        .prepare(
-          "SELECT id, position FROM queue WHERE agent_id = ? AND state = 'waiting' AND id IN (SELECT value FROM json_each(?)) ORDER BY position",
-        )
-        .all(agent, JSON.stringify(inputs)) as {
-        id: string;
-        position: number;
-      }[];
-      const known = new Set(waiting.map((input) => input.id));
-      const order = [...new Set(inputs)].filter((id) => known.has(id));
-      if (order.every((id, index) => waiting[index]?.id === id)) return;
+      if (planReorder(agent, inputs) === undefined) return;
       store.change(({ event }) => {
-        for (const [index, id] of order.entries()) {
-          db.prepare(
-            "UPDATE queue SET position = ?, updated_at = ? WHERE id = ?",
-          ).run(waiting[index]?.position ?? index, now(), id);
-        }
-        event("input.reordered", agent, { inputs: order });
+        reorderInputs(event, agent, inputs);
       });
       pump(agent);
     },

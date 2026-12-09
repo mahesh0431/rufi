@@ -111,8 +111,14 @@ export interface ProviderUsage {
 /** Rufi AI for today's chat: each chat's own agent, its thread its conversation. */
 export interface RufiAi {
   provider: string;
-  /** The chat's next turns run on its model and effort. */
-  configure: (chat: ChatRow) => Promise<void>;
+  /**
+   * The chat's next turns run on its model and effort. When `onlyWhenIdle` is
+   * given, refuses synchronously if a turn is already starting or running.
+   */
+  configure: (
+    chat: ChatRow,
+    options?: { onlyWhenIdle?: () => Error },
+  ) => Promise<void>;
   /**
    * The chat's conversation opens again at its next turn, with what the chat
    * gives then: its own, or a new one (`fresh`). Refused while it is in use.
@@ -131,10 +137,9 @@ export interface RufiAi {
    */
   place: (agent: string, meta: unknown) => Promise<Placed | undefined>;
   /**
-   * Puts the chat's rows in its agent's queue by their ids, each once, then
-   * the agent's waiting ones among `order` in that order. The package claims
-   * their words from the chat as they go. A steer goes into the running
-   * turn; when there is none, it starts the next.
+   * Reconciles the chat's waiting rows into its agent's queue in one
+   * transaction: adds `rows`, lifts holds on `release`, applies `order` to
+   * waiting rows among `order`, and pumps once.
    */
   queue: (
     chat: ChatRow,
@@ -144,6 +149,7 @@ export interface RufiAi {
       kind: "queue" | "steer";
     }[],
     order: readonly string[],
+    release?: readonly string[],
   ) => Promise<void>;
   /** Where a row is in its agent's queue; nothing when it isn't there. */
   input: (input: string) => { state: string; held: string | null } | undefined;
@@ -738,8 +744,11 @@ export async function startRufiAi(
     return {
       provider,
 
-      configure: async (row) => {
+      configure: async (row, options) => {
         const agent = await system.root(row.id);
+        if (options?.onlyWhenIdle && agents.current(agent) !== undefined) {
+          throw options.onlyWhenIdle();
+        }
         const now = agents.get(agent);
         if (!now) return;
         // Rufi AI runs on its model's provider, kept with the choice, also
@@ -799,17 +808,18 @@ export async function startRufiAi(
         };
       },
 
-      queue: async (row, rows, order) => {
+      queue: async (row, rows, order, release = []) => {
         const agent = await system.root(row.id);
-        for (const { id, sender, kind } of rows) {
-          agents.send(agent, {
+        agents.sync(agent, {
+          add: rows.map(({ id, sender, kind }) => ({
             id,
             sender,
             kind,
             ...(sender === "person" && { person: true as const }),
-          });
-        }
-        agents.reorder(agent, order);
+          })),
+          release,
+          order,
+        });
       },
 
       input: (input) => agents.input(input),
