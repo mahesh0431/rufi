@@ -64,6 +64,7 @@ const IDLE: SignInState = {
 interface Attempt {
   readonly provider: Provider;
   readonly mode: SignInMode;
+  readonly ownerAppId: string | null;
   readonly cancel: AbortController;
   readonly ready: PromiseWithResolvers<void>;
   cancelled: boolean;
@@ -73,27 +74,53 @@ export function signInFlow(
   providers: Partial<Record<Provider, ProviderSignIn>>,
   log: Log,
   /** Done once Rufi has heard the provider is signed in. */
-  signedIn: (provider: Provider) => Promise<void> = () => Promise.resolve(),
+  signedIn: (provider: Provider) => Promise<unknown> = () => Promise.resolve(),
 ) {
   let state: SignInState = IDLE;
+  let stateMode: SignInMode | null = null;
+  let stateOwnerAppId: string | null = null;
   let current: Attempt | undefined;
+  let seq = 0;
   /** Rufi stops: every sign-in under way ends with it. */
   const stopping = new AbortController();
   /** Every attempt whose promise hasn't settled yet, including cancelled ones. */
   const inFlight = new Set<Promise<void>>();
+  const cancelActive = (active: Attempt): SignInState => {
+    seq += 1;
+    active.cancelled = true;
+    current = undefined;
+    state = IDLE;
+    stateMode = null;
+    stateOwnerAppId = null;
+    log("signin.cancelled", { provider: active.provider, mode: active.mode });
+    active.cancel.abort();
+    active.ready.resolve();
+    return state;
+  };
   return {
     state: (): SignInState => state,
-    /** The mode of the currently waiting sign-in, or null when none waits. */
-    waitingMode: (): SignInMode | null =>
-      state.state === "waiting" ? (current?.mode ?? null) : null,
+    /** The mode of the current or last sign-in state, or null when idle. */
+    mode: (): SignInMode | null => stateMode,
+    /** The paired app that started the current or last device sign-in, if any. */
+    ownerAppId: (): string | null => stateOwnerAppId,
+    /** Changes whenever a sign-in starts, finishes, fails, or is cancelled. */
+    sequence: (): number => seq,
     /** Starts a provider's sign-in, or gives the one already waiting. */
     start: (
       provider: Provider,
-      { mode = "browser" }: { mode?: SignInMode } = {},
+      {
+        mode = "browser",
+        ownerAppId = null,
+      }: { mode?: SignInMode; ownerAppId?: string | null } = {},
     ): SignInState => {
+      if (stopping.signal.aborted) return state;
       if (state.state === "waiting") return state;
+      const owner = mode === "device" ? ownerAppId : null;
       const signIn = providers[provider];
       if (!signIn) {
+        seq += 1;
+        stateMode = mode;
+        stateOwnerAppId = owner;
         state = {
           provider,
           state: "failed",
@@ -104,6 +131,9 @@ export function signInFlow(
         return state;
       }
       if (mode === "device" && !signIn.startDevice) {
+        seq += 1;
+        stateMode = mode;
+        stateOwnerAppId = owner;
         state = {
           provider,
           state: "failed",
@@ -117,11 +147,15 @@ export function signInFlow(
       const attempt: Attempt = {
         provider,
         mode,
+        ownerAppId: owner,
         cancel: new AbortController(),
         ready: Promise.withResolvers(),
         cancelled: false,
       };
+      seq += 1;
       current = attempt;
+      stateMode = mode;
+      stateOwnerAppId = owner;
       state = {
         provider,
         state: "waiting",
@@ -130,12 +164,15 @@ export function signInFlow(
         error: null,
       };
       log("signin.started", { provider, mode });
+      const timedOut = AbortSignal.timeout(WAIT_MS);
       const signal = AbortSignal.any([
-        AbortSignal.timeout(WAIT_MS),
+        timedOut,
         stopping.signal,
         attempt.cancel.signal,
       ]);
       const startDevice = signIn.startDevice;
+      const ended = () =>
+        attempt.cancelled || stopping.signal.aborted || current !== attempt;
       const done = Promise.resolve()
         .then(() =>
           mode === "device" && startDevice
@@ -169,9 +206,21 @@ export function signInFlow(
               }),
         )
         .then(async () => {
-          if (current !== attempt) return;
+          if (ended()) {
+            attempt.ready.resolve();
+            return;
+          }
+          if (timedOut.aborted) {
+            throw new Error(
+              "The sign-in didn't finish in 5 minutes. Try again.",
+            );
+          }
           await signedIn(provider);
-          if (current !== attempt) return;
+          if (ended()) {
+            attempt.ready.resolve();
+            return;
+          }
+          seq += 1;
           current = undefined;
           state = {
             provider,
@@ -183,10 +232,11 @@ export function signInFlow(
           attempt.ready.resolve();
         })
         .catch((error: unknown) => {
-          if (attempt.cancelled || current !== attempt) {
+          if (ended()) {
             attempt.ready.resolve();
             return;
           }
+          seq += 1;
           current = undefined;
           log("signin.failed", { provider, mode, error: errorCode(error) });
           state = {
@@ -194,7 +244,7 @@ export function signInFlow(
             state: "failed",
             link: null,
             code: null,
-            error: signal.aborted
+            error: timedOut.aborted
               ? "The sign-in didn't finish in 5 minutes. Try again."
               : error instanceof Error
                 ? error.message
@@ -237,16 +287,34 @@ export function signInFlow(
     cancel: (): SignInState => {
       const active = current;
       if (!active) return state;
-      active.cancelled = true;
-      current = undefined;
-      state = IDLE;
-      log("signin.cancelled", { provider: active.provider, mode: active.mode });
-      active.cancel.abort();
-      active.ready.resolve();
-      return state;
+      return cancelActive(active);
+    },
+    /** Cancels the waiting device sign-in only when `ownerAppId` started it. */
+    cancelForOwner: (ownerAppId: string): boolean => {
+      const active = current;
+      if (
+        !active ||
+        active.mode !== "device" ||
+        active.ownerAppId !== ownerAppId
+      ) {
+        return false;
+      }
+      cancelActive(active);
+      return true;
     },
     /** Ends the sign-in under way, its provider's process too, and waits for it. */
     close: async () => {
+      const active = current;
+      if (active) {
+        seq += 1;
+        active.cancelled = true;
+        current = undefined;
+        state = IDLE;
+        stateMode = null;
+        stateOwnerAppId = null;
+        active.cancel.abort();
+        active.ready.resolve();
+      }
       stopping.abort();
       await Promise.allSettled(inFlight);
     },
@@ -317,12 +385,16 @@ export function keptSignIns(
       if (one.status.state !== "signed_in") void ask(provider, one);
       return one.status;
     },
-    /** Asks it again once any ask under way has ended; resolves once it said. */
-    refresh: async (provider: Provider): Promise<void> => {
+    /** Asks it again once any ask under way has ended; resolves with the fresh status. */
+    refresh: async (provider: Provider): Promise<ProviderStatus> => {
       const one = kept.get(provider);
-      if (!one) return;
+      if (!one) return SIGNED_OUT;
       await one.asking;
+      if (stopping.signal.aborted) {
+        return unavailable(new Error("Rufi is stopping."));
+      }
       await ask(provider, one);
+      return one.status;
     },
     /** Ends the asks under way, and waits for them. */
     close: async () => {
@@ -368,12 +440,20 @@ export const codexSignIn = (
       ),
   start: async ({ showLink, signal }) => {
     const { link, done } = await codex.signIn(signal);
+    if (signal.aborted) {
+      void done.catch(() => undefined);
+      return;
+    }
     showLink(link);
     openBrowser(link);
     await done;
   },
   startDevice: async ({ showCode, signal }) => {
     const { link, code, done } = await codex.signInDeviceCode(signal);
+    if (signal.aborted) {
+      void done.catch(() => undefined);
+      return;
+    }
     showCode(link, code);
     await done;
   },

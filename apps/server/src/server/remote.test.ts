@@ -24,7 +24,8 @@ import { databasePath, openWritable } from "../core/store/database.ts";
 import { PROOF_HEADER } from "./api.ts";
 import { agentSetup, startCore, type Core } from "./core.ts";
 import type { Reach } from "./remote.ts";
-import { codexSignIn } from "./signin.ts";
+import type { Provider } from "@rufi/contracts";
+import { codexSignIn, type ProviderSignIn } from "./signin.ts";
 import type { ServeConfig, Tailscale } from "./tailscale.ts";
 
 const FAKE = join(import.meta.dirname, "../../tests/fake-codex.ts");
@@ -153,7 +154,12 @@ const throughServe: Reach = async (url, init) => {
 
 async function start(
   screens?: string,
-  options?: { scenario?: Scenario; openBrowser?: (link: string) => void },
+  options?: {
+    scenario?: Scenario;
+    openBrowser?: (link: string) => void;
+    codexLog?: string;
+    signIns?: Partial<Record<Provider, ProviderSignIn>>;
+  },
 ): Promise<Core> {
   const opened = await Effect.runPromise(Scope.make());
   const codex = codexAdapter({
@@ -163,18 +169,24 @@ async function start(
     env: {
       PATH: process.env["PATH"] ?? "",
       FAKE_CODEX: JSON.stringify(options?.scenario ?? {}),
+      ...(options?.codexLog !== undefined && {
+        FAKE_CODEX_LOG: options.codexLog,
+      }),
     },
     version: "0.0.0",
   });
+  const signIns: Partial<Record<Provider, ProviderSignIn>> | undefined =
+    options?.signIns ??
+    (options?.scenario !== undefined
+      ? {
+          codex: codexSignIn(codex, options.openBrowser ?? (() => undefined)),
+        }
+      : undefined);
   const core = await Effect.runPromise(
     startCore({
       home,
       adapters: [codex],
-      ...(options?.scenario !== undefined && {
-        signIns: {
-          codex: codexSignIn(codex, options.openBrowser ?? (() => undefined)),
-        },
-      }),
+      ...(signIns !== undefined && { signIns }),
       log: (event) => logged.push(event),
       tailscale: standIn(),
       reach: throughServe,
@@ -1050,7 +1062,7 @@ describe("remote door", () => {
       "Sign in to Antigravity on your Mac.",
     );
 
-    // Signed-out Codex with a Mac browser login waiting: door never leaks its link and refuses 409 until cancelled.
+    // Signed-out Codex with a Mac browser login waiting: door sees idle, refuses 409, and cannot cancel the Mac login.
     await stop();
     const openBrowser = vi.fn();
     const macCore = await start(undefined, {
@@ -1065,8 +1077,8 @@ describe("remote door", () => {
     const peek = await door(app2.port, "GET", "/api/signin", { key: app2.key });
     expect(peek.status).toBe(200);
     expect(peek.body).toEqual({
-      provider: "codex",
-      state: "waiting",
+      provider: null,
+      state: "idle",
       link: null,
       code: null,
       error: null,
@@ -1079,18 +1091,310 @@ describe("remote door", () => {
       { provider: "codex" },
     );
     expect(conflict.status).toBe(409);
+    expect(conflict.body["error"]).toBe(
+      "A sign-in is already waiting on your Mac.",
+    );
 
-    const cancelled = await door(app2.port, "POST", "/api/signin/cancel", {
+    const cancelAttempt = await door(app2.port, "POST", "/api/signin/cancel", {
       key: app2.key,
     });
-    expect(cancelled.status).toBe(200);
-    expect(cancelled.body).toEqual({
+    expect(cancelAttempt.status).toBe(200);
+    expect(cancelAttempt.body).toEqual({
       provider: null,
       state: "idle",
       link: null,
       code: null,
       error: null,
     });
+    // Mac browser sign-in must still be waiting untouched.
+    const macStillWaiting = await macApi("GET", "/api/signin");
+    expect(macStillWaiting.body["state"]).toBe("waiting");
+    expect(macStillWaiting.body["link"]).toContain("auth.openai.com");
+
+    // Mac-started failed login (e.g. Claude raw CLI output) must never leak over the door.
+    await stop();
+    const rawMacError =
+      "Visit http://127.0.0.1:41234/callback?code=RAW_MAC_SECRET_LINE";
+    const failedMacCore = await start(undefined, {
+      signIns: {
+        codex: {
+          status: () =>
+            Promise.resolve({ state: "signed_out", account: null, text: null }),
+          start: () => Promise.resolve(),
+        },
+        claude: {
+          status: () =>
+            Promise.resolve({ state: "signed_out", account: null, text: null }),
+          start: () => Promise.reject(new Error(rawMacError)),
+        },
+      },
+    });
+    const failedMacApi = await settings(failedMacCore);
+    const app3 = await paired(failedMacApi);
+    await failedMacApi("POST", "/api/signin", { provider: "claude" });
+    await until(
+      async () =>
+        (await failedMacApi("GET", "/api/signin")).body["state"] === "failed",
+    );
+    const doorAfterMacFail = await door(app3.port, "GET", "/api/signin", {
+      key: app3.key,
+    });
+    expect(doorAfterMacFail.status).toBe(200);
+    expect(doorAfterMacFail.body).toEqual({
+      provider: null,
+      state: "idle",
+      link: null,
+      code: null,
+      error: null,
+    });
+    expect(JSON.stringify(doorAfterMacFail.body)).not.toContain(
+      "RAW_MAC_SECRET_LINE",
+    );
+  });
+
+  it("requires a fresh affirmative signed_out probe on POST /api/signin (409 on stale signed_out, 503 on unavailable)", async () => {
+    // Stale cached signed_out snapshot, but fresh probe returns signed_in -> 409.
+    let freshSignedIn = false;
+    let statusCalls = 0;
+    const startDevice = vi.fn(() => Promise.resolve());
+    const staleCore = await start(undefined, {
+      signIns: {
+        codex: {
+          status: () => {
+            statusCalls += 1;
+            return Promise.resolve(
+              freshSignedIn
+                ? {
+                    state: "signed_in",
+                    account: "asha@example.com",
+                    text: null,
+                  }
+                : { state: "signed_out", account: null, text: null },
+            );
+          },
+          start: () => Promise.resolve(),
+          startDevice,
+        },
+      },
+    });
+    const staleApi = await settings(staleCore);
+    const app1 = await paired(staleApi);
+    // Confirm cached status is signed_out, and let its background refresh settle while still signed_out.
+    const cached = await door(app1.port, "GET", "/api/status", {
+      key: app1.key,
+    });
+    expect(cached.body["codex"]).toMatchObject({ state: "signed_out" });
+    await sleep(20);
+
+    // Codex signs in externally; cache still holds signed_out until refreshed.
+    freshSignedIn = true;
+    const callsBefore = statusCalls;
+    const refused = await door(
+      app1.port,
+      "POST",
+      "/api/signin",
+      { key: app1.key },
+      { provider: "codex" },
+    );
+    expect(statusCalls).toBeGreaterThan(callsBefore);
+    expect(refused.status).toBe(409);
+    expect(refused.body["error"]).toBe("Already signed in.");
+    expect(startDevice).not.toHaveBeenCalled();
+
+    // Unavailable probe -> 503.
+    await stop();
+    const unavailStart = vi.fn(() => Promise.resolve());
+    const unavailCore = await start(undefined, {
+      signIns: {
+        codex: {
+          status: () =>
+            Promise.resolve({
+              state: "unavailable",
+              account: null,
+              text: "Codex not ready",
+            }),
+          start: () => Promise.resolve(),
+          startDevice: unavailStart,
+        },
+      },
+    });
+    const unavailApi = await settings(unavailCore);
+    const app2 = await paired(unavailApi);
+    const unavailableAnswer = await door(
+      app2.port,
+      "POST",
+      "/api/signin",
+      { key: app2.key },
+      { provider: "codex" },
+    );
+    expect(unavailableAnswer.status).toBe(503);
+    expect(unavailableAnswer.body["error"]).toBe(
+      "Can't check ChatGPT sign-in right now. Try again.",
+    );
+    expect(unavailStart).not.toHaveBeenCalled();
+  });
+
+  it("isolates device sign-in per paired app and cancels pending sign-in on Mac or phone unpair", async () => {
+    const codexLog = join(home, "fake-codex-remote.jsonl");
+    const receivedMethods = async (): Promise<string[]> => {
+      const text = await readFile(codexLog, "utf8").catch(() => "");
+      return text
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) =>
+            (JSON.parse(line) as { received?: { method?: string } }).received
+              ?.method,
+        )
+        .filter((method): method is string => method !== undefined);
+    };
+
+    const core = await start(undefined, {
+      scenario: { signedIn: false, login: { hold: true } },
+      codexLog,
+    });
+    const api = await settings(core);
+    const first = await paired(api, "asha");
+    const second = await paired(api, "ravi");
+
+    // First paired app starts Codex device-code sign-in.
+    const started = await door(
+      first.port,
+      "POST",
+      "/api/signin",
+      { key: first.key },
+      { provider: "codex" },
+    );
+    expect(started.status).toBe(200);
+    expect(started.body).toEqual({
+      provider: "codex",
+      state: "waiting",
+      link: "https://auth.openai.com/codex/device",
+      code: "FICT-1234",
+      error: null,
+    });
+
+    // Idempotent retry by the same app returns its own waiting state.
+    const retry = await door(
+      first.port,
+      "POST",
+      "/api/signin",
+      { key: first.key },
+      { provider: "codex" },
+    );
+    expect(retry.status).toBe(200);
+    expect(retry.body["code"]).toBe("FICT-1234");
+
+    // Second paired app cannot read first app's code, cannot start another, and cannot cancel first app's sign-in.
+    const otherPeek = await door(second.port, "GET", "/api/signin", {
+      key: second.key,
+    });
+    expect(otherPeek.status).toBe(200);
+    expect(otherPeek.body).toEqual({
+      provider: null,
+      state: "idle",
+      link: null,
+      code: null,
+      error: null,
+    });
+    const otherStart = await door(
+      second.port,
+      "POST",
+      "/api/signin",
+      { key: second.key },
+      { provider: "codex" },
+    );
+    expect(otherStart.status).toBe(409);
+    expect(otherStart.body["error"]).toBe(
+      "Another device is already signing in.",
+    );
+    const otherCancel = await door(second.port, "POST", "/api/signin/cancel", {
+      key: second.key,
+    });
+    expect(otherCancel.status).toBe(200);
+    expect(otherCancel.body["state"]).toBe("idle");
+
+    // First app's sign-in is still waiting with its code intact.
+    const stillFirst = await door(first.port, "GET", "/api/signin", {
+      key: first.key,
+    });
+    expect(stillFirst.body["state"]).toBe("waiting");
+    expect(stillFirst.body["code"]).toBe("FICT-1234");
+
+    // Mac-side unpair of the first app immediately cancels its pending Codex sign-in.
+    const macUnpair = await api("POST", `/api/paired-apps/${first.id}/unpair`);
+    expect(macUnpair.status).toBe(200);
+    await until(async () =>
+      (await receivedMethods()).includes("account/login/cancel"),
+    );
+    expect((await api("GET", "/api/signin")).body["state"]).toBe("idle");
+
+    // Phone-side POST /api/unpair also cancels that phone's pending Codex sign-in.
+    const secondStarted = await door(
+      second.port,
+      "POST",
+      "/api/signin",
+      { key: second.key },
+      { provider: "codex" },
+    );
+    expect(secondStarted.status).toBe(200);
+    expect(secondStarted.body["code"]).toBe("FICT-1234");
+    const cancelsBefore = (await receivedMethods()).filter(
+      (m) => m === "account/login/cancel",
+    ).length;
+
+    const phoneUnpair = await door(
+      second.port,
+      "POST",
+      "/api/unpair",
+      { key: second.key },
+      {},
+    );
+    expect(phoneUnpair.status).toBe(200);
+    await until(
+      async () =>
+        (await receivedMethods()).filter((m) => m === "account/login/cancel")
+          .length > cancelsBefore,
+    );
+    expect((await api("GET", "/api/signin")).body["state"]).toBe("idle");
+  });
+
+  it("redacts Codex device-code completion errors on the door", async () => {
+    const core = await start(undefined, {
+      scenario: {
+        signedIn: false,
+        login: {
+          completeFail: "raw protocol diagnostic: HTTP 500 internal_auth_fault",
+          delayMs: 60,
+        },
+      },
+    });
+    const api = await settings(core);
+    const { port, key } = await paired(api);
+
+    const started = await door(
+      port,
+      "POST",
+      "/api/signin",
+      { key },
+      { provider: "codex" },
+    );
+    expect(started.status).toBe(200);
+
+    let latest: Record<string, unknown> = {};
+    await until(async () => {
+      latest = (await door(port, "GET", "/api/signin", { key })).body;
+      return latest["state"] === "failed";
+    });
+    expect(latest).toEqual({
+      provider: "codex",
+      state: "failed",
+      link: null,
+      code: null,
+      error: "ChatGPT sign-in didn't finish. Try again.",
+    });
+    expect(String(latest["error"])).not.toContain("internal_auth_fault");
   });
 
   it("runs signed-out Codex device-code sign-in over the door without opening a Mac browser", async () => {

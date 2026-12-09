@@ -34,7 +34,12 @@ export interface Scenario {
   /** Signed out until a sign-in finishes (signed in when not said). */
   signedIn?: false;
   /** How account/login/start behaves: hang until cancelled, fail, or delay. */
-  login?: { hold?: boolean; fail?: string; delayMs?: number };
+  login?: {
+    hold?: boolean;
+    fail?: string;
+    completeFail?: string;
+    delayMs?: number;
+  };
   /** Words that choose what every turn does, as if its message had them. */
   words?: string;
   /** Feature flags as Codex reports them, over what config.toml asked for. */
@@ -676,6 +681,18 @@ async function handle(
       if (!scenario.login?.hold) {
         const timer = setTimeout(() => {
           pendingLogins.delete(loginId);
+          if (scenario.login?.completeFail !== undefined) {
+            send({
+              method: "account/login/completed",
+              params: {
+                loginId,
+                success: false,
+                error: scenario.login.completeFail,
+                onboardingEntrypoint: null,
+              },
+            });
+            return;
+          }
           writeFileSync(authFile(), '{"fictional": true}');
           send({
             method: "account/login/completed",

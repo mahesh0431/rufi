@@ -232,4 +232,148 @@ describe("signInFlow device-code & cancel", () => {
       await raced.close();
     }
   });
+
+  it("redacts Codex device-code completion errors to a short remote-safe line and preserves cause", async () => {
+    const codex = scripted({
+      signedIn: false,
+      login: {
+        completeFail: "raw protocol diagnostic: HTTP 502 upstream_token_error",
+        delayMs: 60,
+      },
+    });
+    const controller = new AbortController();
+    const { done } = await codex.signInDeviceCode(controller.signal);
+    const caught = await done.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(caught).toBeInstanceOf(Error);
+    const err = caught as Error;
+    expect(err.message).toBe("ChatGPT sign-in didn't finish. Try again.");
+    expect(err.message).not.toContain("HTTP 502");
+    expect(err.cause).toBeInstanceOf(Error);
+    expect((err.cause as Error).message).toContain("upstream_token_error");
+
+    const expiredCodex = scripted({
+      signedIn: false,
+      login: {
+        completeFail: "device code expired on auth server",
+        delayMs: 60,
+      },
+    });
+    const flow = signInFlow(
+      { codex: codexSignIn(expiredCodex, () => undefined) },
+      () => undefined,
+    );
+    try {
+      flow.start("codex", { mode: "device", ownerAppId: "app-1" });
+      await until(() => flow.state().state === "failed");
+      expect(flow.state()).toEqual({
+        provider: "codex",
+        state: "failed",
+        link: null,
+        code: null,
+        error: "That code expired. Try again.",
+      });
+      expect(flow.mode()).toBe("device");
+      expect(flow.ownerAppId()).toBe("app-1");
+    } finally {
+      await flow.close();
+    }
+  });
+
+  it("handles pre-aborted signals without sending login RPC or opening a browser, and ignores start() after close()", async () => {
+    const codex = scripted({ signedIn: false, login: { hold: true } });
+    // Bring app-server up first so we can verify no account/login/start is sent.
+    expect((await codex.account()).signedIn).toBe(false);
+
+    const openBrowser = vi.fn();
+    const provider = codexSignIn(codex, openBrowser);
+    const aborted = new AbortController();
+    aborted.abort();
+
+    await expect(codex.signIn(aborted.signal)).rejects.toThrow();
+    await expect(
+      provider.start({ showLink: () => undefined, signal: aborted.signal }),
+    ).rejects.toThrow();
+    expect(openBrowser).not.toHaveBeenCalled();
+
+    const methods = await receivedMethods();
+    expect(methods.some((m) => m.method === "account/login/start")).toBe(false);
+
+    // If signal aborts right as codex.signIn resolves, openBrowser is still skipped.
+    const lateAbort = new AbortController();
+    const fakeCodex = {
+      account: () => Promise.resolve({ signedIn: false, email: null }),
+      signIn: () => {
+        lateAbort.abort();
+        return Promise.resolve({
+          link: "https://auth.openai.com/oauth/authorize?fictional=1",
+          done: Promise.reject(new Error("aborted")),
+        });
+      },
+      signInDeviceCode: () => Promise.reject(new Error("unused")),
+    };
+    const showLink = vi.fn();
+    const lateBrowser = vi.fn();
+    await codexSignIn(fakeCodex, lateBrowser).start({
+      showLink,
+      signal: lateAbort.signal,
+    });
+    expect(showLink).not.toHaveBeenCalled();
+    expect(lateBrowser).not.toHaveBeenCalled();
+
+    // start() after close() returns cleanly without starting a new attempt.
+    const startSpy = vi.fn(() => Promise.resolve());
+    const closedFlow = signInFlow(
+      {
+        codex: {
+          status: () =>
+            Promise.resolve({ state: "signed_out", account: null, text: null }),
+          start: startSpy,
+        },
+      },
+      () => undefined,
+    );
+    await closedFlow.close();
+    const afterClose = closedFlow.start("codex");
+    expect(afterClose.state).toBe("idle");
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it("scopes cancelForOwner strictly to the owning paired app's device attempt", async () => {
+    const hold = Promise.withResolvers<undefined>();
+    const fakeProvider: ProviderSignIn = {
+      status: () =>
+        Promise.resolve({ state: "signed_out", account: null, text: null }),
+      start: ({ showLink }) => {
+        showLink("https://auth.openai.com/oauth/authorize?fictional=1");
+        return hold.promise;
+      },
+      startDevice: ({ showCode }) => {
+        showCode("https://auth.openai.com/codex/device", "FICT-9999");
+        return hold.promise;
+      },
+    };
+    const flow = signInFlow({ codex: fakeProvider }, () => undefined);
+    try {
+      flow.start("codex", { mode: "browser" });
+      await flow.untilReady();
+      expect(flow.cancelForOwner("app-1")).toBe(false);
+      expect(flow.state().state).toBe("waiting");
+      flow.cancel();
+
+      flow.start("codex", { mode: "device", ownerAppId: "app-1" });
+      await flow.untilReady();
+      expect(flow.cancelForOwner("app-2")).toBe(false);
+      expect(flow.state().state).toBe("waiting");
+      expect(flow.cancelForOwner("app-1")).toBe(true);
+      expect(flow.state().state).toBe("idle");
+      expect(flow.mode()).toBeNull();
+      expect(flow.ownerAppId()).toBeNull();
+    } finally {
+      hold.resolve(undefined);
+      await flow.close();
+    }
+  });
 });
