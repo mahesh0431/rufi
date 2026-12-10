@@ -1,9 +1,11 @@
 name: check
 
-# Every pull request, drafts too, and main after each merge. The jobs run side
-# by side; `check` passes only when all required jobs do, so it is the one gate.
+# Every pull request (drafts run the fast Ubuntu checks; macOS/iOS jobs run
+# once a PR is ready for review, and on every push to main). `check` passes
+# only when all required jobs do, so it is the one gate.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -34,25 +36,26 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           mac=false
           ios=false
           if [ "$EVENT_NAME" = "push" ]; then
             mac=true
             ios=true
-          else
+          elif [ "$IS_DRAFT" != "true" ]; then
             files=$(mktemp)
             trap 'rm -f "$files"' EXIT
             git -c core.quotepath=false diff --no-renames --name-only -z "$BASE_SHA...HEAD" > "$files"
             while IFS= read -r -d '' file; do
               [ -z "$file" ] && continue
               case "$file" in
-                apps/server/*|packages/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|vitest.config.*|mise.toml|mise.lock|.github/workflows/check.yml|.github/actions/*)
+                apps/server/src/agent/*|apps/server/src/platform/*|apps/server/src/server/capture.test.ts|apps/server/src/server/door.ts|apps/server/src/server/mcp.ts|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|vitest.config.*|mise.toml|mise.lock|.github/workflows/check.yml|.github/actions/*)
                   mac=true
                   ;;
               esac
               case "$file" in
-                apps/ios/*|apps/server/src/server/ios-fixtures.test.ts|apps/server/src/server/visual-frame.ts|apps/server/tests/fixtures/device/phone-batch.json|.github/workflows/check.yml)
+                apps/ios/*|apps/server/src/server/ios-fixtures.test.ts|apps/server/src/server/visual-frame.ts|.github/workflows/check.yml)
                   ios=true
                   ;;
               esac
