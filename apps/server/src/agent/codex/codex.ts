@@ -202,6 +202,8 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
   const threads = new Map<string, ThreadSettings>();
   /** Threads Rufi let go of, until Codex says they are closed. */
   const closing = new Map<string, PromiseWithResolvers<undefined>>();
+  /** In-flight `unload()` promises by thread id so overlapping unloads share one waiter. */
+  const unloading = new Map<string, Promise<void>>();
   const turns = new Map<string, Running>(); // the running turn of each thread
   /** Each thread's tokens so far, as Codex last counted them. */
   const totals = new Map<string, TokenUsageBreakdown>();
@@ -330,6 +332,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     threadAccess.clear();
     for (const waiting of closing.values()) waiting.resolve(undefined);
     closing.clear();
+    unloading.clear();
   }
 
   /** Ends every running turn the same way; their app-server is gone. */
@@ -927,23 +930,30 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     threadId: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    const inFlight = unloading.get(threadId);
+    if (inFlight) return abortable(inFlight, signal);
     if (!loaded.has(threadId)) return;
-    const closed = Promise.withResolvers<undefined>();
-    closing.set(threadId, closed);
-    try {
-      const { status } = await request<ThreadUnsubscribeResponse>(
-        app,
-        "thread/unsubscribe",
-        { threadId },
-      );
-      if (status === "unsubscribed") {
-        await within(closed.promise, deadlines.requestMs, signal);
+    const runUnload = (async () => {
+      const closed = Promise.withResolvers<undefined>();
+      closing.set(threadId, closed);
+      try {
+        const { status } = await request<ThreadUnsubscribeResponse>(
+          app,
+          "thread/unsubscribe",
+          { threadId },
+        );
+        if (status === "unsubscribed") {
+          await within(closed.promise, deadlines.requestMs);
+        }
+      } finally {
+        closing.delete(threadId);
+        unloading.delete(threadId);
       }
-    } finally {
-      closing.delete(threadId);
-    }
-    loaded.delete(threadId);
-    threadAccess.delete(threadId);
+      loaded.delete(threadId);
+      threadAccess.delete(threadId);
+    })();
+    unloading.set(threadId, runUnload);
+    return abortable(runUnload, signal);
   }
 
   /** The models, every page, with their efforts. */

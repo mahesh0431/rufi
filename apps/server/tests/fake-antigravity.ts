@@ -100,7 +100,7 @@ function runFakeCli() {
   const record = (entry: object) => {
     if (logFile !== "") appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
   };
-  record({ started: process.argv.slice(2) });
+  record({ started: process.argv.slice(2), pid: process.pid });
 
   const { command, geminiDir, appDataDir } = parseArgs(process.argv.slice(2));
 

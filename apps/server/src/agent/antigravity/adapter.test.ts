@@ -647,8 +647,25 @@ describe("Antigravity adapter helpers", () => {
 
       // Switch back to sandboxed: refreshAccess immediately retires the idle full-access process
       // before any next turn starts, and turn 3 spawns fresh with --sandbox.
+      const beforeRefresh = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { started?: string[]; pid?: number })
+        .filter((e) => e.started !== undefined);
+      const fullPid = beforeRefresh[1]?.pid;
+      expect(typeof fullPid).toBe("number");
+      // Confirm the full-access subprocess is still alive while idle before refreshAccess.
+      expect(() => {
+        if (fullPid !== undefined) process.kill(fullPid, 0);
+      }).not.toThrow();
+
       currentAccess = "sandboxed";
       await adapter.refreshAccess();
+      // Confirm the idle full-access subprocess exited BEFORE starting turn 3.
+      expect(() => {
+        if (fullPid !== undefined) process.kill(fullPid, 0);
+      }).toThrow();
+
       await conversation.startTurn({
         input: { id: "m-3", parts: ["turn 3"] },
         model: "gemini-4-neon",
