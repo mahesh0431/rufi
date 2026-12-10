@@ -659,6 +659,36 @@ struct HealthSyncTests {
         #expect(ranges.first?.0 == expectedStartMs)
         #expect(memory.lastOkDay(.heartRate) == HealthDates.localDate(of: fixedNow, in: utc))
     }
+
+    @Test("compact status distinguishes offline from sync errors and connect clears stale error state")
+    @MainActor
+    func compactStatusAndConnectReset() async {
+        let memory = freshMemory()
+        defer { memory.forget() }
+
+        let reader = StubHealthReader()
+        reader.onReadingPage = { metric, anchor, _ in
+            guard metric == .weight else { return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0) }
+            return ReadingPage(upsert: [Self.sampleReading("w-err")], deleted: [], anchor: Data("a1".utf8), fetchedCount: 1)
+        }
+        let door = StubSyncDoor { _ throws(Door.Problem) in throw .refused("Bad payload") }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        await sync.sync(trigger: .manual).value
+        #expect(sync.compactStatusText == "Sync issue")
+
+        sync.connect()
+        #expect(sync.state == .idle)
+        #expect(sync.connected == true)
+    }
 }
 
 // MARK: - Test Doubles

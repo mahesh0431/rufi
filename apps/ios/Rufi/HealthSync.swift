@@ -363,6 +363,7 @@ final class HealthSync {
         guard !ended else { return }
         memory.connected = true
         connected = true
+        if !running { state = .idle }
         startObservers()
     }
 
@@ -558,8 +559,10 @@ final class HealthSync {
             return "Syncing…"
         case .locked:
             return "Unlock to sync"
-        case .unreachable, .error:
+        case .unreachable:
             return "Can't reach Rufi"
+        case .error:
+            return "Sync issue"
         case .idle:
             guard let last = lastSyncAt else { return "" }
             return Self.compactSyncedLabel(last, now: now(), zone: displayZone())
