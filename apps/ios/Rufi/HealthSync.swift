@@ -261,6 +261,126 @@ nonisolated private final class CompletionOnce: Sendable {
     }
 }
 
+/// Live in-memory progress of an active Apple Health sync run (never persisted to disk).
+nonisolated struct SyncProgress: Equatable, Sendable {
+    enum Mode: Equatable, Sendable {
+        case normal
+        case history
+
+        var title: String {
+            switch self {
+            case .normal: "Normal sync"
+            case .history: "Reading history"
+            }
+        }
+    }
+
+    enum PhaseKind: String, CaseIterable, Identifiable, Equatable, Sendable {
+        case readings
+        case workouts
+        case recentSummaries
+        case history
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .readings: "Readings"
+            case .workouts: "Workouts"
+            case .recentSummaries: "Recent summaries"
+            case .history: "History"
+            }
+        }
+    }
+
+    enum PhaseStatus: Equatable, Sendable {
+        case pending
+        case active
+        case done
+    }
+
+    struct Phase: Identifiable, Equatable, Sendable {
+        let kind: PhaseKind
+        var status: PhaseStatus
+
+        var id: PhaseKind { kind }
+        var title: String { kind.title }
+    }
+
+    var mode: Mode
+    var phases: [Phase]
+    var currentLabel: String
+    var fraction: Double
+    var readingsSynced: Int
+    var workoutsSynced: Int
+    var summariesSynced: Int
+
+    var totalSynced: Int {
+        readingsSynced + workoutsSynced + summariesSynced
+    }
+
+    static func initial(mode: Mode) -> SyncProgress {
+        let phases = PhaseKind.allCases.map { kind in
+            Phase(
+                kind: kind,
+                status: (kind == .history && mode == .normal) ? .done : .pending
+            )
+        }
+        return SyncProgress(
+            mode: mode,
+            phases: phases,
+            currentLabel: "",
+            fraction: 0,
+            readingsSynced: 0,
+            workoutsSynced: 0,
+            summariesSynced: 0
+        )
+    }
+
+    mutating func setPhase(_ kind: PhaseKind, status: PhaseStatus) {
+        if let idx = phases.firstIndex(where: { $0.kind == kind }) {
+            phases[idx].status = status
+        }
+    }
+
+    func status(of kind: PhaseKind) -> PhaseStatus {
+        phases.first(where: { $0.kind == kind })?.status ?? .pending
+    }
+}
+
+/// Summary of the most recently completed sync run kept in memory for the current session.
+nonisolated struct LastRunSummary: Equatable, Sendable {
+    let completedAt: Date
+    let mode: SyncProgress.Mode
+    let summariesSynced: Int
+    let readingsSynced: Int
+    let workoutsSynced: Int
+
+    var totalSynced: Int {
+        summariesSynced + readingsSynced + workoutsSynced
+    }
+
+    var countsDescription: String {
+        var parts: [String] = []
+        if summariesSynced > 0 {
+            parts.append("\(summariesSynced.formatted()) \(summariesSynced == 1 ? "summary" : "summaries")")
+        }
+        if readingsSynced > 0 {
+            parts.append("\(readingsSynced.formatted()) \(readingsSynced == 1 ? "reading" : "readings")")
+        }
+        if workoutsSynced > 0 {
+            parts.append("\(workoutsSynced.formatted()) \(workoutsSynced == 1 ? "workout" : "workouts")")
+        }
+        return parts.isEmpty ? "Up to date" : parts.joined(separator: ", ")
+    }
+
+    func summaryLine(now: Date = .now, zone: TimeZone = .current) -> String {
+        let synced = HealthSync.syncedLabel(completedAt, now: now, zone: zone)
+        guard totalSynced > 0 else { return "\(synced) · Up to date" }
+        return "\(synced) · \(countsDescription)"
+    }
+}
+
 /// Serialized Apple Health v2 sync coordinator.
 /// Handles observer wakes (with strict independent 15s deadline and guaranteed completionHandler),
 /// unlock retries, BGAppRefresh, silent foreground cooldown, manual Sync now,
@@ -300,7 +420,7 @@ final class HealthSync {
     }
 
     /// Page size for anchored readings and workouts (well under MAX_SYNC_ENTRIES = 5,000).
-    nonisolated static let anchoredPageSize = 500
+    nonisolated static let anchoredPageSize = 2_000
     /// Foreground silent sync cooldown (5 minutes).
     nonisolated static let foregroundCooldown: TimeInterval = 5 * 60
     /// Background refresh cadence when nothing is dirty (4 hours).
@@ -315,6 +435,10 @@ final class HealthSync {
     private(set) var state = State.idle
     private(set) var lastSyncAt: Date?
     private(set) var earliestAllowed: [String: Date] = [:]
+    /// Live in-memory progress while a sync is running (never persisted to disk).
+    private(set) var progress: SyncProgress?
+    /// In-memory summary of the most recently completed sync run in this session.
+    private(set) var lastRunSummary: LastRunSummary?
     /// True ONLY after the user explicitly tapped Connect Apple Health on this pairing.
     private(set) var connected: Bool
     var running: Bool { run != nil }
@@ -484,6 +608,7 @@ final class HealthSync {
             defer {
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.endBackgroundTask()
+                self.progress = nil
                 self.run = nil
                 self.activeTrigger = nil
             }
@@ -520,6 +645,8 @@ final class HealthSync {
         memory.forget()
         lastSyncAt = nil
         earliestAllowed = [:]
+        progress = nil
+        lastRunSummary = nil
         state = .idle
     }
 
@@ -527,8 +654,14 @@ final class HealthSync {
 
     var activeStatusText: String {
         switch state {
-        case let .fillingHistory(month): "Filling history · \(month)"
-        default: "Syncing…"
+        case let .fillingHistory(month):
+            return "Reading history · \(month)"
+        default:
+            if let label = progress?.currentLabel, !label.isEmpty {
+                let primary = label.split(separator: " · ", maxSplits: 1).first.map(String.init) ?? label
+                return "Syncing · \(primary)"
+            }
+            return "Syncing…"
         }
     }
 
@@ -538,7 +671,7 @@ final class HealthSync {
         case .syncing:
             return "Syncing…"
         case let .fillingHistory(month):
-            return "Filling history · \(month)"
+            return "Reading history · \(month)"
         case .locked:
             return "Unlock to sync"
         case .unreachable:
@@ -569,7 +702,7 @@ final class HealthSync {
         }
     }
 
-    static func syncedLabel(_ date: Date, now: Date = .now, zone: TimeZone = .current) -> String {
+    nonisolated static func syncedLabel(_ date: Date, now: Date = .now, zone: TimeZone = .current) -> String {
         let cal = HealthDates.gregorian(in: zone)
         if cal.isDate(date, inSameDayAs: now) {
             var style = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
@@ -581,7 +714,7 @@ final class HealthSync {
         return "Synced \(date.formatted(style))"
     }
 
-    static func compactSyncedLabel(_ date: Date, now: Date = .now, zone: TimeZone = .current) -> String {
+    nonisolated static func compactSyncedLabel(_ date: Date, now: Date = .now, zone: TimeZone = .current) -> String {
         let cal = HealthDates.gregorian(in: zone)
         if cal.isDate(date, inSameDayAs: now) {
             var style = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
@@ -652,6 +785,10 @@ final class HealthSync {
         }
 
         state = .syncing
+        let initialMode: SyncProgress.Mode =
+            (trigger == .readAgain || SummaryMetric.allCases.contains { !memory.backfillDone($0) })
+            ? .history : .normal
+        progress = SyncProgress.initial(mode: initialMode)
         let zone = resolveReportingZone()
 
         do {
@@ -660,24 +797,82 @@ final class HealthSync {
             let effectiveAllowed = await resolveAllowedFrom()
             guard !ended else { return }
 
-            // Phase 2: Anchored readings & workouts (page <= 500, anchor saved only after 200 OK).
-            for metric in ReadingMetric.allCases {
-                if budgetExhausted(deadline) { return finishPaused() }
-                try await syncReadingMetric(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
+            let resolvedMode: SyncProgress.Mode =
+                (trigger == .readAgain || SummaryMetric.allCases.contains { !memory.backfillDone($0) })
+                ? .history : .normal
+            if progress?.mode != resolvedMode {
+                var updated = SyncProgress.initial(mode: resolvedMode)
+                if let existing = progress {
+                    updated.readingsSynced = existing.readingsSynced
+                    updated.workoutsSynced = existing.workoutsSynced
+                    updated.summariesSynced = existing.summariesSynced
+                }
+                progress = updated
             }
+
+            // Phase 2: Anchored readings & workouts (page <= 2,000, anchor saved only after 200 OK).
+            let readingMetrics = ReadingMetric.allCases
+            updateProgress(phase: .readings, status: .active, phaseFraction: 0)
+            for (idx, metric) in readingMetrics.enumerated() {
+                if budgetExhausted(deadline) { return finishPaused() }
+                updateProgress(
+                    phase: .readings,
+                    label: metric.displayName,
+                    phaseFraction: Double(idx) / Double(readingMetrics.count)
+                )
+                try await syncReadingMetric(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
+                updateProgress(
+                    phase: .readings,
+                    phaseFraction: Double(idx + 1) / Double(readingMetrics.count)
+                )
+            }
+            updateProgress(phase: .readings, status: .done, phaseFraction: 1)
+
             if budgetExhausted(deadline) { return finishPaused() }
+            updateProgress(phase: .workouts, status: .active, label: "Workouts", phaseFraction: 0)
             try await syncWorkouts(effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
+            updateProgress(phase: .workouts, status: .done, phaseFraction: 1)
 
             // Phase 3: Rolling summaries window min(lastOkDay, today - 7d)..now in bounded chunks (day + 15m).
-            for metric in SummaryMetric.allCases {
+            let summaryMetrics = SummaryMetric.allCases
+            updateProgress(phase: .recentSummaries, status: .active, phaseFraction: 0)
+            for (idx, metric) in summaryMetrics.enumerated() {
                 if budgetExhausted(deadline) { return finishPaused() }
+                updateProgress(
+                    phase: .recentSummaries,
+                    label: "\(metric.displayName) · recent",
+                    phaseFraction: Double(idx) / Double(summaryMetrics.count)
+                )
                 try await syncRollingSummary(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
+                updateProgress(
+                    phase: .recentSummaries,
+                    phaseFraction: Double(idx + 1) / Double(summaryMetrics.count)
+                )
             }
+            updateProgress(phase: .recentSummaries, status: .done, phaseFraction: 1)
 
             // Phase 4: Backfill newest month first toward historyFrom -> allowedFrom / earliestSampleDate.
-            for metric in SummaryMetric.allCases where !memory.backfillDone(metric) {
-                if budgetExhausted(deadline) { return finishPaused() }
-                try await backfillSummary(metric, effectiveAllowed: effectiveAllowed, zone: zone, deadline: deadline)
+            let pendingBackfill = summaryMetrics.filter { !memory.backfillDone($0) }
+            if pendingBackfill.isEmpty {
+                updateProgress(phase: .history, status: .done, phaseFraction: 1)
+            } else {
+                updateProgress(phase: .history, status: .active, phaseFraction: 0)
+                for (idx, metric) in pendingBackfill.enumerated() {
+                    if budgetExhausted(deadline) { return finishPaused() }
+                    try await backfillSummary(
+                        metric,
+                        effectiveAllowed: effectiveAllowed,
+                        zone: zone,
+                        deadline: deadline,
+                        metricIndex: idx,
+                        metricCount: pendingBackfill.count
+                    )
+                    updateProgress(
+                        phase: .history,
+                        phaseFraction: Double(idx + 1) / Double(pendingBackfill.count)
+                    )
+                }
+                updateProgress(phase: .history, status: .done, phaseFraction: 1)
             }
 
             // Phase 5: Monthly full-history daily reconcile (>30 days since last full daily pass).
@@ -694,6 +889,16 @@ final class HealthSync {
             let completedAt = now()
             memory.lastSyncAt = completedAt
             lastSyncAt = completedAt
+            if let finished = progress {
+                lastRunSummary = LastRunSummary(
+                    completedAt: completedAt,
+                    mode: finished.mode,
+                    summariesSynced: finished.summariesSynced,
+                    readingsSynced: finished.readingsSynced,
+                    workoutsSynced: finished.workoutsSynced
+                )
+            }
+            progress = nil
             state = .idle
         } catch let error as HealthProblem {
             handleHealthError(error)
@@ -717,7 +922,43 @@ final class HealthSync {
         if lastSyncAt == nil, let stored = memory.lastSyncAt {
             lastSyncAt = stored
         }
+        progress = nil
         state = .idle
+    }
+
+    private func phaseRange(for kind: SyncProgress.PhaseKind, mode: SyncProgress.Mode) -> ClosedRange<Double> {
+        switch (mode, kind) {
+        case (.normal, .readings): 0.00...0.35
+        case (.normal, .workouts): 0.35...0.45
+        case (.normal, .recentSummaries): 0.45...1.00
+        case (.normal, .history): 1.00...1.00
+        case (.history, .readings): 0.00...0.15
+        case (.history, .workouts): 0.15...0.20
+        case (.history, .recentSummaries): 0.20...0.40
+        case (.history, .history): 0.40...1.00
+        }
+    }
+
+    private func updateProgress(
+        phase: SyncProgress.PhaseKind,
+        status: SyncProgress.PhaseStatus? = nil,
+        label: String? = nil,
+        phaseFraction: Double? = nil
+    ) {
+        guard var current = progress else { return }
+        if let status {
+            current.setPhase(phase, status: status)
+        }
+        if let label {
+            current.currentLabel = label
+        }
+        if let phaseFraction {
+            let range = phaseRange(for: phase, mode: current.mode)
+            let clamped = min(1.0, max(0.0, phaseFraction))
+            let candidate = range.lowerBound + (range.upperBound - range.lowerBound) * clamped
+            current.fraction = min(1.0, max(current.fraction, candidate))
+        }
+        progress = current
     }
 
     private func handleHealthError(_ problem: HealthProblem) {
@@ -1043,7 +1284,9 @@ final class HealthSync {
         _ metric: SummaryMetric,
         effectiveAllowed: [String: Date],
         zone: TimeZone,
-        deadline: Date?
+        deadline: Date?,
+        metricIndex: Int,
+        metricCount: Int
     ) async throws {
         guard let earliestSample = try await reader.earliestSampleDate(for: metric) else {
             guard !ended else { throw CancellationError() }
@@ -1057,6 +1300,10 @@ final class HealthSync {
         let targetDay = HealthDates.localDate(of: targetDate, in: zone)
         let today = HealthDates.localDate(of: now(), in: zone)
         let defaultCursor = HealthDates.addDays(-7, to: today, in: zone)
+        let initialCursorDay = memory.historyFrom(metric) ?? defaultCursor
+        let initialCursorDate = HealthDates.startOfLocalDate(initialCursorDay, in: zone)
+        let targetDayDate = HealthDates.startOfLocalDate(targetDay, in: zone) ?? targetDate
+        let totalSpan = max(1.0, (initialCursorDate?.timeIntervalSince(targetDayDate) ?? 1.0))
 
         while !budgetExhausted(deadline) {
             let cursorDay = memory.historyFrom(metric) ?? defaultCursor
@@ -1071,7 +1318,9 @@ final class HealthSync {
             let chunkStartDay = max(targetDay, stepped)
             let isFinal = chunkStartDay <= targetDay
 
-            state = .fillingHistory(HealthDates.monthLabel(for: chunkStartDay, in: zone))
+            let month = HealthDates.monthLabel(for: chunkStartDay, in: zone)
+            state = .fillingHistory(month)
+            updateProgress(phase: .history, label: "\(metric.displayName) · \(month)")
 
             guard let chunkStart = HealthDates.startOfLocalDate(chunkStartDay, in: zone),
                   let chunkEnd = HealthDates.startOfLocalDate(cursorDay, in: zone),
@@ -1148,6 +1397,12 @@ final class HealthSync {
             if wantDayReset { memory.clearPendingReset(dayResetKey) }
             if want15mReset { memory.clearPendingReset(m15ResetKey) }
             if allowedField == .null { memory.clearPendingAllowedFrom(metric.rawValue) }
+            if let initialCursorDate {
+                let doneSpan = max(0.0, initialCursorDate.timeIntervalSince(chunkStart))
+                let subFraction = min(1.0, max(0.0, doneSpan / totalSpan))
+                let historyFraction = (Double(metricIndex) + subFraction) / Double(max(1, metricCount))
+                updateProgress(phase: .history, phaseFraction: historyFraction)
+            }
             if isFinal {
                 memory.saveBackfillDone(true, for: metric)
                 break
@@ -1233,6 +1488,18 @@ final class HealthSync {
         // Pin reporting zone on the first committed sync so travel doesn't shift daily buckets.
         if memory.reportingZoneId == nil {
             memory.reportingZoneId = zone.identifier
+        }
+        if var current = progress {
+            if let summaries = payload.summaries {
+                current.summariesSynced += summaries.reduce(0) { $0 + $1.rows.count }
+            }
+            if let readings = payload.readings {
+                current.readingsSynced += readings.reduce(0) { $0 + $1.upsert.count }
+            }
+            if let workouts = payload.workouts {
+                current.workoutsSynced += workouts.upsert.count
+            }
+            progress = current
         }
     }
 

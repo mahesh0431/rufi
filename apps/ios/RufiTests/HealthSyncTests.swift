@@ -619,7 +619,7 @@ struct HealthSyncTests {
             }
             let pageNum = weightPages.withLock { $0 += 1; return $0 }
             if pageNum == 1 {
-                // Full page of 500 raw samples that all filtered out -> fetchedCount = 500 must keep paging!
+                // Full page of 2,000 raw samples that all filtered out -> fetchedCount = 2,000 must keep paging!
                 return ReadingPage(upsert: [], deleted: [], anchor: Data("w-p1".utf8), fetchedCount: HealthSync.anchoredPageSize)
             }
             if pageNum == 2 {
@@ -688,6 +688,255 @@ struct HealthSyncTests {
         sync.connect()
         #expect(sync.state == .idle)
         #expect(sync.connected == true)
+    }
+
+    @Test func syncProgressTracksNormalSyncCountsAndLastRunSummary() async throws {
+        let memory = freshMemory()
+        defer { memory.forget() }
+
+        let today = HealthDates.localDate(of: fixedNow, in: utc)
+        for m in SummaryMetric.allCases {
+            memory.saveBackfillDone(true, for: m)
+            memory.saveLastOkDay(today, for: m)
+        }
+
+        let reader = StubHealthReader()
+        let sleepRow1 = Self.sampleReading("sleep-1", metric: .sleep)
+        let sleepRow2 = Self.sampleReading("sleep-2", metric: .sleep)
+        reader.onReadingPage = { metric, anchor, _ in
+            if metric == .sleep, anchor == nil {
+                return ReadingPage(upsert: [sleepRow1, sleepRow2], deleted: [], anchor: Data("s-a1".utf8))
+            }
+            return ReadingPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+        }
+
+        let workoutRow = WorkoutRow(
+            externalId: "wo-1",
+            activity: .running,
+            startMs: 1_796_774_400_000,
+            endMs: 1_796_776_200_000,
+            durationS: 1800,
+            utcOffset: 0,
+            timeZone: "UTC",
+            distanceM: 5000,
+            activeEnergyKcal: 320,
+            avgHr: 145,
+            maxHr: 168,
+            indoor: false,
+            producerId: "com.apple.health",
+            producerName: "Apple Health",
+            device: "Apple Watch",
+            details: nil
+        )
+        reader.onWorkoutPage = { anchor, _ in
+            if anchor == nil {
+                return WorkoutPage(upsert: [workoutRow], deleted: [], anchor: Data("wo-a1".utf8))
+            }
+            return WorkoutPage(upsert: [], deleted: [], anchor: anchor ?? Data(), fetchedCount: 0)
+        }
+
+        let stepRows = [
+            SummaryRow(startMs: 1_796_688_000_000, endMs: 1_796_774_400_000, localDate: "2026-12-08", utcOffset: 0, sum: 7200, avg: nil, min: nil, max: nil, sampleCount: nil),
+            SummaryRow(startMs: 1_796_774_400_000, endMs: 1_796_860_800_000, localDate: "2026-12-09", utcOffset: 0, sum: 8400, avg: nil, min: nil, max: nil, sampleCount: nil),
+            SummaryRow(startMs: 1_796_860_800_000, endMs: 1_796_947_200_000, localDate: "2026-12-10", utcOffset: 0, sum: 4100, avg: nil, min: nil, max: nil, sampleCount: nil),
+        ]
+        reader.onSummaryRows = { metric, grain, _, _, _ in
+            if metric == .steps && grain == .day { return stepRows }
+            return []
+        }
+
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        let capturedDuringSleep = Mutex<SyncProgress?>(nil)
+        let capturedDuringWorkout = Mutex<SyncProgress?>(nil)
+        let capturedDuringSteps = Mutex<SyncProgress?>(nil)
+
+        door.onPayload = { payload throws(Door.Problem) in
+            let snap = await MainActor.run { sync.progress }
+            if payload.readings?.first?.metric == .sleep {
+                capturedDuringSleep.withLock { $0 = snap }
+            }
+            if payload.workouts != nil {
+                capturedDuringWorkout.withLock { $0 = snap }
+            }
+            if payload.summaries?.first?.metric == .steps {
+                capturedDuringSteps.withLock { $0 = snap }
+            }
+            return Self.okAnswer()
+        }
+
+        await sync.sync(trigger: .manual).value
+
+        let sleepSnap = try #require(capturedDuringSleep.withLock { $0 })
+        #expect(sleepSnap.mode == .normal)
+        #expect(sleepSnap.status(of: .readings) == .active)
+        #expect(sleepSnap.status(of: .workouts) == .pending)
+        #expect(sleepSnap.status(of: .recentSummaries) == .pending)
+        #expect(sleepSnap.status(of: .history) == .done)
+        #expect(sleepSnap.currentLabel == "Sleep")
+
+        let workoutSnap = try #require(capturedDuringWorkout.withLock { $0 })
+        #expect(workoutSnap.status(of: .readings) == .done)
+        #expect(workoutSnap.status(of: .workouts) == .active)
+        #expect(workoutSnap.currentLabel == "Workouts")
+        #expect(workoutSnap.readingsSynced == 2)
+        #expect(workoutSnap.fraction >= sleepSnap.fraction)
+
+        let stepsSnap = try #require(capturedDuringSteps.withLock { $0 })
+        #expect(stepsSnap.status(of: .workouts) == .done)
+        #expect(stepsSnap.status(of: .recentSummaries) == .active)
+        #expect(stepsSnap.currentLabel == "Steps · recent")
+        #expect(stepsSnap.workoutsSynced == 1)
+        #expect(stepsSnap.fraction > workoutSnap.fraction)
+
+        // Completed: active progress clears and lastRunSummary holds exact session counts.
+        #expect(sync.progress == nil)
+        let summary = try #require(sync.lastRunSummary)
+        #expect(summary.completedAt == fixedNow)
+        #expect(summary.mode == .normal)
+        #expect(summary.readingsSynced == 2)
+        #expect(summary.workoutsSynced == 1)
+        #expect(summary.summariesSynced == 3)
+        #expect(summary.countsDescription == "3 summaries, 2 readings, 1 workout")
+
+        // Second sync with 0 new rows reports "Up to date".
+        reader.onSummaryRows = { _, _, _, _, _ in [] }
+        await sync.sync(trigger: .manual).value
+        let secondSummary = try #require(sync.lastRunSummary)
+        #expect(secondSummary.totalSynced == 0)
+        #expect(secondSummary.countsDescription == "Up to date")
+    }
+
+    @Test func syncProgressTracksHistoryBackfillAndResetsOnStopAndUnpair() async throws {
+        let memory = freshMemory()
+        defer { memory.forget() }
+
+        for m in SummaryMetric.allCases where m != .restingHeartRate {
+            memory.saveBackfillDone(true, for: m)
+        }
+        let earliestRhr = HealthDates.startOfLocalDate("2026-10-01", in: utc)!
+        let reader = StubHealthReader()
+        reader.onEarliestSample = { metric in
+            metric == .restingHeartRate ? earliestRhr : nil
+        }
+        reader.onSummaryRows = { metric, grain, start, end, zone in
+            guard metric == .restingHeartRate && grain == .day else { return [] }
+            return [
+                SummaryRow(
+                    startMs: HealthDates.epochMs(start),
+                    endMs: HealthDates.epochMs(end),
+                    localDate: HealthDates.localDate(of: start, in: zone),
+                    utcOffset: 0,
+                    sum: nil,
+                    avg: 58,
+                    min: 54,
+                    max: 62,
+                    sampleCount: nil
+                ),
+            ]
+        }
+
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { fixedNow },
+            reportingZone: { utc }
+        )
+
+        let historySnaps = Mutex<[(progress: SyncProgress, status: String)]>([])
+        door.onPayload = { payload throws(Door.Problem) in
+            if let slice = payload.summaries?.first(where: { $0.metric == .restingHeartRate && $0.grain == .day }),
+               let historyFrom = slice.historyFrom,
+               historyFrom < "2026-12-03" {
+                let snap = await MainActor.run { (sync.progress, sync.activeStatusText) }
+                if let progress = snap.0 {
+                    historySnaps.withLock { $0.append((progress, snap.1)) }
+                }
+            }
+            return Self.okAnswer()
+        }
+
+        await sync.sync(trigger: .manual).value
+
+        let snaps = historySnaps.withLock { $0 }
+        #expect(snaps.count >= 2)
+        for entry in snaps {
+            #expect(entry.progress.mode == .history)
+            #expect(entry.progress.status(of: .readings) == .done)
+            #expect(entry.progress.status(of: .workouts) == .done)
+            #expect(entry.progress.status(of: .recentSummaries) == .done)
+            #expect(entry.progress.status(of: .history) == .active)
+            #expect(entry.progress.currentLabel.hasPrefix("Resting heart rate · "))
+            #expect(entry.status.hasPrefix("Reading history · "))
+        }
+        // Fraction moves monotonically upward across backfill chunks.
+        if let first = snaps.first?.progress.fraction, let last = snaps.last?.progress.fraction {
+            #expect(last > first)
+            #expect(last <= 1.0)
+        }
+        #expect(sync.progress == nil)
+        let summary = try #require(sync.lastRunSummary)
+        #expect(summary.mode == .history)
+        #expect(summary.summariesSynced >= 3)
+
+        // Stop mid-sync clears active progress cleanly.
+        let gate = AsyncGate()
+        door.onPayload = { _ throws(Door.Problem) in
+            await gate.wait()
+            return Self.okAnswer()
+        }
+        let rerun = await sync.readAgain()
+        await gate.waitUntilArrived()
+        #expect(sync.running)
+        #expect(sync.progress?.mode == .history)
+
+        let stopTask = Task { await sync.stop() }
+        gate.open()
+        await stopTask.value
+        await rerun.value
+        #expect(!sync.running)
+        #expect(sync.progress == nil)
+        #expect(sync.state == .idle)
+
+        // Unpair clears both progress and lastRunSummary.
+        await sync.end()
+        #expect(sync.progress == nil)
+        #expect(sync.lastRunSummary == nil)
+    }
+
+    @Test func displayNameCoversEveryObservableMetricKeyAndPageLimitIs2000() {
+        #expect(HealthSync.anchoredPageSize == 2_000)
+
+        for (key, _) in HealthMetricKey.observableTypes {
+            let name = HealthMetricKey.displayName(for: key)
+            #expect(!name.isEmpty)
+            #expect(!name.contains("_"))
+        }
+        for metric in SummaryMetric.allCases {
+            #expect(HealthMetricKey.displayName(for: metric.rawValue) == metric.displayName)
+        }
+        for metric in ReadingMetric.allCases {
+            #expect(HealthMetricKey.displayName(for: metric.rawValue) == metric.displayName)
+        }
+        #expect(HealthMetricKey.displayName(for: HealthMetricKey.workout) == "Workouts")
+        #expect(HealthMetricKey.displayName(for: "heart_rate") == "Heart rate")
+        #expect(HealthMetricKey.displayName(for: "sleep") == "Sleep")
+        #expect(HealthMetricKey.displayName(for: "steps") == "Steps")
+        #expect(HealthMetricKey.displayName(for: "afib_burden") == "AFib burden")
+        #expect(HealthMetricKey.displayName(for: "ecg") == "ECG")
     }
 }
 

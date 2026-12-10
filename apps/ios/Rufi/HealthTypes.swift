@@ -63,6 +63,24 @@ nonisolated enum SummaryMetric: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    var displayName: String {
+        switch self {
+        case .heartRate: "Heart rate"
+        case .steps: "Steps"
+        case .activeEnergy: "Active energy"
+        case .restingHeartRate: "Resting heart rate"
+        case .walkingHeartRateAverage: "Walking heart rate"
+        case .hrvSdnn: "Heart rate variability"
+        case .spo2: "Blood oxygen"
+        case .respiratoryRate: "Respiratory rate"
+        case .vo2Max: "Cardio fitness"
+        case .wristTemperature: "Wrist temperature"
+        case .distanceWalkingRunning: "Walking and running distance"
+        case .exerciseMinutes: "Exercise minutes"
+        case .flightsClimbed: "Flights climbed"
+        }
+    }
+
     var quantityTypeIdentifier: HKQuantityTypeIdentifier {
         switch self {
         case .heartRate: .heartRate
@@ -147,6 +165,22 @@ nonisolated enum ReadingMetric: String, CaseIterable, Codable, Sendable {
         case .lowHeartRateAlert: "low heart rate alerts"
         case .irregularRhythmAlert: "irregular rhythm alerts"
         case .hypertensionAlert: "hypertension alerts"
+        case .ecg: "ECG"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .sleep: "Sleep"
+        case .bloodPressure: "Blood pressure"
+        case .weight: "Body weight"
+        case .bodyFat: "Body fat"
+        case .bloodGlucose: "Blood glucose"
+        case .afibBurden: "AFib burden"
+        case .highHeartRateAlert: "High heart rate alerts"
+        case .lowHeartRateAlert: "Low heart rate alerts"
+        case .irregularRhythmAlert: "Irregular rhythm alerts"
+        case .hypertensionAlert: "Hypertension alerts"
         case .ecg: "ECG"
         }
     }
@@ -801,6 +835,20 @@ nonisolated enum HealthDates {
 
 nonisolated enum HealthMetricKey {
     static let workout = "workout"
+
+    /// Human-readable display name for any v1 metric key (summaries, readings, workouts).
+    static func displayName(for metricKey: String) -> String {
+        if let summary = SummaryMetric(rawValue: metricKey) {
+            return summary.displayName
+        }
+        if let reading = ReadingMetric(rawValue: metricKey) {
+            return reading.displayName
+        }
+        if metricKey == workout {
+            return "Workouts"
+        }
+        return metricKey.replacingOccurrences(of: "_", with: " ").capitalized
+    }
 
     static var allAuthorizedTypes: Set<HKObjectType> {
         var types = Set<HKObjectType>()
