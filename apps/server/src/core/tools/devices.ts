@@ -450,6 +450,7 @@ interface WindowCursorPayload {
   ms: number;
   o: number;
   i: string;
+  so?: number;
 }
 
 function signReadingsCursor(payload: Omit<ReadingsCursorPayload, "v">): string {
@@ -523,7 +524,9 @@ function verifyWindowCursor(
     obj.t !== expected.t ||
     typeof obj.ms !== "number" ||
     typeof obj.o !== "number" ||
-    typeof obj.i !== "string"
+    typeof obj.i !== "string" ||
+    (obj.so !== undefined &&
+      (typeof obj.so !== "number" || !Number.isInteger(obj.so) || obj.so < 0))
   ) {
     return undefined;
   }
@@ -894,12 +897,44 @@ async function runTrendsOverview(store: Store, personId: string) {
     };
   }
 
-  return {
-    mode: "overview" as const,
-    reporting_zone: reportingZone,
-    sources,
-    metrics,
+  const buildOverview = (
+    includedSources: typeof sources,
+    totalSources: number,
+  ) => {
+    const omitted = totalSources - includedSources.length;
+    return {
+      mode: "overview" as const,
+      reporting_zone: reportingZone,
+      sources: includedSources,
+      ...(omitted > 0 && {
+        sources_total: totalSources,
+        sources_omitted: omitted,
+      }),
+      metrics,
+    };
   };
+
+  const fullOverview = buildOverview(sources, sources.length);
+  if (toolAnswerBytes(fullOverview) <= MAX_TOOL_RESPONSE_BYTES) {
+    return fullOverview;
+  }
+
+  const boundedSources: typeof sources = [];
+  for (const src of sources) {
+    const compact =
+      src.name.length > 120
+        ? { ...src, name: `${src.name.slice(0, 117)}...` }
+        : src;
+    boundedSources.push(compact);
+    if (
+      toolAnswerBytes(buildOverview(boundedSources, sources.length)) >
+      MAX_TOOL_RESPONSE_BYTES
+    ) {
+      boundedSources.pop();
+      break;
+    }
+  }
+  return buildOverview(boundedSources, sources.length);
 }
 
 const TrendsInput = Schema.Struct({
@@ -1603,7 +1638,7 @@ const WindowInput = Schema.Struct({
 
 export const getDeviceWindow = defineTool({
   name: "get_device_window",
-  description: `High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass \`from\` and \`to\` as local 'YYYY-MM-DDTHH:MM' (in \`reporting_zone\`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in \`reporting_zone\` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Responses stay within ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes total (including wrapper and cursor); when a dense window exceeds that, \`complete\` is false and \`next\` gives an opaque cursor to pass as \`after\`. Read only. Rufi chooses the person, not you.`,
+  description: `High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass \`from\` and \`to\` as local 'YYYY-MM-DDTHH:MM' (in \`reporting_zone\`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in \`reporting_zone\` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Responses stay within ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes total (including wrapper and cursor); when a dense window or long sleep hypnogram exceeds that, \`complete\` is false and \`next\` gives an opaque cursor to pass as \`after\` (if a single reading or workout exceeds the cap on its own, its optional \`details\` field is omitted with \`details_omitted: true\`). Read only. Rufi chooses the person, not you.`,
   input: WindowInput,
   callers: "model",
   readOnly: true,
@@ -1840,7 +1875,11 @@ export const getDeviceWindow = defineTool({
         steps: Record<string, unknown>[];
         active_energy: Record<string, unknown>[];
       };
-      sleep: (SleepHypnogramEpisode & { stages_omitted?: true })[];
+      sleep: (SleepHypnogramEpisode & {
+        stages_offset?: number;
+        stages_total?: number;
+        stages_complete?: boolean;
+      })[];
       readings: Record<string, unknown>[];
       workouts: Record<string, unknown>[];
     };
@@ -1964,18 +2003,63 @@ export const getDeviceWindow = defineTool({
 
     const remainingEntries =
       cursor !== undefined
-        ? entries.filter(
-            (e) =>
+        ? entries.filter((e) => {
+            if (
+              cursor.so !== undefined &&
+              e.kind === "sleep" &&
+              e.ms === cursor.ms &&
+              e.order === cursor.o &&
+              e.tie === cursor.i
+            ) {
+              return cursor.so < e.item.stages.length;
+            }
+            return (
               e.ms > cursor.ms ||
               (e.ms === cursor.ms &&
                 (e.order > cursor.o ||
-                  (e.order === cursor.o && e.tie > cursor.i))),
-          )
+                  (e.order === cursor.o && e.tie > cursor.i)))
+            );
+          })
         : entries;
 
-    const pushEntry = (sections: WindowSections, entry: WindowEntry) => {
-      if (entry.kind === "sleep") sections.sleep.push(entry.item);
-      else if (entry.kind === "readings") sections.readings.push(entry.item);
+    const initialStageOffsetOf = (entry: WindowEntry): number =>
+      cursor?.so !== undefined &&
+      entry.kind === "sleep" &&
+      entry.ms === cursor.ms &&
+      entry.order === cursor.o &&
+      entry.tie === cursor.i
+        ? cursor.so
+        : 0;
+
+    const formatSleepSlice = (
+      ep: Extract<WindowEntry, { kind: "sleep" }>["item"],
+      offset: number,
+      count: number,
+    ): WindowSections["sleep"][number] => {
+      if (offset === 0 && count === ep.stages.length) return ep;
+      return {
+        ...ep,
+        stages: ep.stages.slice(offset, offset + count),
+        stages_offset: offset,
+        stages_total: ep.stages.length,
+        stages_complete: offset + count >= ep.stages.length,
+      };
+    };
+
+    const pushEntry = (
+      sections: WindowSections,
+      entry: WindowEntry,
+      stageOffset = 0,
+    ) => {
+      if (entry.kind === "sleep") {
+        sections.sleep.push(
+          formatSleepSlice(
+            entry.item,
+            stageOffset,
+            entry.item.stages.length - stageOffset,
+          ),
+        );
+      } else if (entry.kind === "readings") sections.readings.push(entry.item);
       else if (entry.kind === "workouts") sections.workouts.push(entry.item);
       else sections.intraday[entry.kind].push(entry.item);
     };
@@ -1989,7 +2073,9 @@ export const getDeviceWindow = defineTool({
 
     // Fast path: if all remaining entries fit in one response, return immediately.
     const fullSections = emptySections();
-    for (const entry of remainingEntries) pushEntry(fullSections, entry);
+    for (const entry of remainingEntries) {
+      pushEntry(fullSections, entry, initialStageOffsetOf(entry));
+    }
     const fullWindow = buildWindowEnvelope(
       fullSections,
       true,
@@ -2011,7 +2097,8 @@ export const getDeviceWindow = defineTool({
     for (let idx = 0; idx < remainingEntries.length; idx++) {
       const entry = remainingEntries[idx];
       if (entry === undefined) break;
-      pushEntry(pageSections, entry);
+      const stageOffset = initialStageOffsetOf(entry);
+      pushEntry(pageSections, entry, stageOffset);
       const moreAfterThis = idx < remainingEntries.length - 1;
       const candidateNext = moreAfterThis
         ? signWindowCursor({
@@ -2037,8 +2124,74 @@ export const getDeviceWindow = defineTool({
         capped = true;
         break;
       }
-      // Single entry alone exceeds the byte budget: strip optional bulky fields so it fits.
+      // Single entry alone exceeds the byte budget.
       popEntry(pageSections, entry);
+      if (entry.kind === "sleep" && entry.item.stages.length > stageOffset) {
+        // Page the sleep hypnogram across calls so zero stages are ever lost.
+        const remainingStages = entry.item.stages.length - stageOffset;
+        let lo = 1;
+        let hi = remainingStages;
+        let best = 1;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          const nextSo = stageOffset + mid;
+          const moreStages = nextSo < entry.item.stages.length;
+          const sliceNext =
+            moreStages || moreAfterThis
+              ? signWindowCursor({
+                  ...windowScope,
+                  ms: entry.ms,
+                  o: entry.order,
+                  i: entry.tie,
+                  ...(moreStages && { so: nextSo }),
+                })
+              : undefined;
+          pageSections.sleep.push(
+            formatSleepSlice(entry.item, stageOffset, mid),
+          );
+          const sliceTrial = buildWindowEnvelope(
+            pageSections,
+            sliceNext === undefined,
+            sliceNext,
+            sliceNext !== undefined ? windowCappedHint : undefined,
+          );
+          const sliceBytes = toolAnswerBytes(sliceTrial);
+          pageSections.sleep.pop();
+          if (sliceBytes <= MAX_TOOL_RESPONSE_BYTES) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        const nextSo = stageOffset + best;
+        const moreStages = nextSo < entry.item.stages.length;
+        pageSections.sleep.push(
+          formatSleepSlice(entry.item, stageOffset, best),
+        );
+        if (moreStages) {
+          const stageNext = signWindowCursor({
+            ...windowScope,
+            ms: entry.ms,
+            o: entry.order,
+            i: entry.tie,
+            so: nextSo,
+          });
+          return buildWindowEnvelope(
+            pageSections,
+            false,
+            stageNext,
+            windowCappedHint,
+          );
+        }
+        includedCount = 1;
+        lastIncluded = entry;
+        if (moreAfterThis) {
+          capped = true;
+          break;
+        }
+        continue;
+      }
       if (entry.kind === "readings" || entry.kind === "workouts") {
         const { details: _dropped, ...slimBase } = entry.item;
         const slim: Record<string, unknown> =
@@ -2047,14 +2200,8 @@ export const getDeviceWindow = defineTool({
             : entry.item;
         if (entry.kind === "readings") pageSections.readings.push(slim);
         else pageSections.workouts.push(slim);
-      } else if (entry.kind === "sleep" && entry.item.stages.length > 0) {
-        pageSections.sleep.push({
-          ...entry.item,
-          stages: [],
-          stages_omitted: true,
-        });
       } else {
-        pushEntry(pageSections, entry);
+        pushEntry(pageSections, entry, stageOffset);
       }
       includedCount = 1;
       lastIncluded = entry;
@@ -2132,7 +2279,7 @@ const ReadingsInput = Schema.Struct({
 
 export const getDeviceReadings = defineTool({
   name: "get_device_readings",
-  description: `Bounded reverse-chronological list of the active person's discrete device events: clinical/alert \`readings\` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), \`workouts\`, or summarized \`sleep_nights\` (main sleep and naps). Returns at most ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes of JSON total per call (including wrapper, envelope, and cursor); when more exist, \`complete\` is false and \`next\` gives an opaque cursor bound to the same filters to pass as \`after\`. Read only. Rufi chooses the person, not you.`,
+  description: `Bounded reverse-chronological list of the active person's discrete device events: clinical/alert \`readings\` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), \`workouts\`, or summarized \`sleep_nights\` (main sleep and naps). Returns at most ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes of JSON total per call (including wrapper, envelope, and cursor); when more exist, \`complete\` is false and \`next\` gives an opaque cursor bound to the same filters to pass as \`after\` (if a single item exceeds the cap on its own, its optional \`details\` field is omitted with \`details_omitted: true\`). Read only. Rufi chooses the person, not you.`,
   input: ReadingsInput,
   callers: "model",
   readOnly: true,

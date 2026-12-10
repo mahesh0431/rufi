@@ -1176,4 +1176,117 @@ describe("device data AI read tools", () => {
     });
     expect(n2.complete).toBe(true);
   });
+
+  it("get_device_trends overview stays <= 28,672 bytes even with 200 sources", async () => {
+    reader.close();
+    const writer = openWritable(dbPath);
+    try {
+      const now = "2026-10-10T10:00:00.000Z";
+      for (let i = 0; i < 200; i++) {
+        await writer.query
+          .insertInto("device_sources")
+          .values({
+            id: `src-extra-${String(i).padStart(3, "0")}`,
+            person_id: "asha",
+            system: "apple_health",
+            name: `Asha Phone ${String(i).padStart(3, "0")} Long Device Name Example`,
+            reporting_zone: IST,
+            created_at: now,
+            last_sync_at: now,
+          })
+          .execute();
+      }
+    } finally {
+      writer.close();
+    }
+    const reopened = openReadOnly(dbPath);
+    if (!reopened) throw new Error("failed to reopen");
+    reader = reopened;
+
+    const res = await callTool("asha", "get_device_trends", {});
+    expect(res.ok).toBe(true);
+    expect(res.bytes).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+    const out = res.body.result as {
+      mode: string;
+      sources: unknown[];
+      sources_total?: number;
+      sources_omitted?: number;
+    };
+    expect(out.mode).toBe("overview");
+    expect(out.sources_total).toBeGreaterThanOrEqual(200);
+    expect(out.sources_omitted).toBeGreaterThan(0);
+    expect(out.sources.length + (out.sources_omitted ?? 0)).toBe(
+      out.sources_total,
+    );
+  });
+
+  it("get_device_window pages a 200-stage sleep episode across pages with zero lost stages", async () => {
+    reader.close();
+    const writer = openWritable(dbPath);
+    try {
+      const data = devices(writer, () => SYNCED_NEW);
+      const episodeStart = localToUtcMs("2026-10-12T22:00", IST);
+      const stageCycle = ["core", "deep", "rem", "awake"] as const;
+      await data.syncApp(
+        { id: "app-asha", personId: "asha" },
+        {
+          syncId: "asha-long-hypnogram",
+          policyVersion: 1,
+          readings: [
+            {
+              metric: "sleep",
+              upsert: Array.from({ length: 200 }, (_, i) => ({
+                externalId: `hyp-stage-${String(i).padStart(3, "0")}`,
+                startMs: episodeStart + i * 2 * 60_000,
+                endMs: episodeStart + (i + 1) * 2 * 60_000,
+                label: i === 199 ? "core" : stageCycle[i % stageCycle.length],
+                producerId: "com.apple.watch",
+                producerName: "Apple Watch",
+              })),
+              delete: [],
+            },
+          ],
+        },
+      );
+    } finally {
+      writer.close();
+    }
+    const reopened = openReadOnly(dbPath);
+    if (!reopened) throw new Error("failed to reopen");
+    reader = reopened;
+
+    const query = { from: "2026-10-12T21:00", to: "2026-10-13T08:00" };
+    const collectedStages: { start: string; stage: string }[] = [];
+    let after: string | undefined;
+    let pages = 0;
+    for (;;) {
+      const res = await callTool("asha", "get_device_window", {
+        ...query,
+        ...(after !== undefined && { after }),
+      });
+      expect(res.ok).toBe(true);
+      expect(res.bytes).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+      const page = res.body.result as {
+        sleep: {
+          stages: { start: string; stage: string }[];
+          stages_total?: number;
+          stages_complete?: boolean;
+        }[];
+        complete: boolean;
+        next?: string;
+      };
+      pages++;
+      for (const ep of page.sleep) {
+        collectedStages.push(...ep.stages);
+      }
+      if (page.complete) break;
+      expect(page.next).toBeTruthy();
+      after = page.next;
+      expect(pages).toBeLessThan(15);
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(collectedStages).toHaveLength(200);
+    // Exact chronological order preserved without duplicates.
+    expect(new Set(collectedStages.map((s) => s.start)).size).toBe(200);
+  });
 });
