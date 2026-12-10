@@ -8,24 +8,38 @@ struct HealthView: View {
     let person: String
     private let reader = HealthReader()
     @Environment(Theme.self) private var theme
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var snapshot = HealthReader.Snapshot(
         heartRate: nil, restingHeartRate: nil, todaySteps: nil, lastNightSleepMinutes: nil)
     @State private var earliest: [String: Date] = [:]
+    @State private var asked: Bool?
+    @State private var asking = false
     @State private var readingAgain = false
+
+    private var needsConnect: Bool {
+        !health.connected || asked == false
+    }
 
     var body: some View {
         Form {
             Group {
-                if !health.connected {
+                if needsConnect {
                     Section {
                         Button("Connect Apple Health", systemImage: "heart") {
                             Task {
+                                guard !asking else { return }
+                                asking = true
+                                defer { asking = false }
                                 await reader.ask()
+                                let granted = await reader.asked()
+                                asked = granted
+                                guard granted else { return }
                                 health.connect()
                                 await read()
                             }
                         }
+                        .disabled(asking)
                     } footer: {
                         Text("Rufi reads your health data from Apple Health and keeps it on your Mac.")
                     }
@@ -81,11 +95,21 @@ struct HealthView: View {
         .themed(theme)
         .navigationTitle("Apple Health")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await read() }
+        .task { await refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await refresh() }
+            }
+        }
+    }
+
+    private func refresh() async {
+        asked = await reader.asked()
+        await read()
     }
 
     private func read() async {
-        guard health.connected else { return }
+        guard !needsConnect else { return }
         snapshot = await reader.snapshot()
         if let fetched = await reader.earliestAuthorizedDates() {
             earliest = fetched
