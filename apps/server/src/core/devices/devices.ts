@@ -1115,7 +1115,7 @@ export function devices(store: Store, now: () => string) {
 
     /** Each source with what Settings › Data › Device data shows of it. */
     sources: async (): Promise<DeviceSource[]> => {
-      const [sources, summaries, readings, workouts, guarded] =
+      const [sources, summaries, readings, workouts, syncRows] =
         await Promise.all([
           db
             .selectFrom("device_sources as s")
@@ -1149,8 +1149,7 @@ export function devices(store: Store, now: () => string) {
             .execute(),
           db
             .selectFrom("device_sync")
-            .select(["source_id", "metric"])
-            .where("last_status", "=", "empty_guarded")
+            .select(["source_id", "metric", "last_status", "allowed_from"])
             .orderBy("metric")
             .execute(),
         ]);
@@ -1159,10 +1158,25 @@ export function devices(store: Store, now: () => string) {
       const readMap = new Map(readings.map((r) => [r.source_id, r.count]));
       const workMap = new Map(workouts.map((r) => [r.source_id, r.count]));
       const guardMap = new Map<string, string[]>();
-      for (const row of guarded) {
-        const list = guardMap.get(row.source_id) ?? [];
-        list.push(row.metric);
-        guardMap.set(row.source_id, list);
+      const allowedMap = new Map<string, { value: string; ms: number }>();
+      for (const row of syncRows) {
+        if (row.last_status === "empty_guarded") {
+          const list = guardMap.get(row.source_id) ?? [];
+          list.push(row.metric);
+          guardMap.set(row.source_id, list);
+        }
+        if (row.allowed_from !== null) {
+          const ms = Date.parse(row.allowed_from);
+          const prev = allowedMap.get(row.source_id);
+          if (
+            prev === undefined ||
+            (!Number.isNaN(ms) && !Number.isNaN(prev.ms)
+              ? ms > prev.ms
+              : row.allowed_from > prev.value)
+          ) {
+            allowedMap.set(row.source_id, { value: row.allowed_from, ms });
+          }
+        }
       }
 
       return sources.map((source) => ({
@@ -1176,6 +1190,7 @@ export function devices(store: Store, now: () => string) {
         lastSyncAt: source.last_sync_at,
         reportingZone: source.reporting_zone,
         guardedMetrics: guardMap.get(source.id) ?? [],
+        allowedFrom: allowedMap.get(source.id)?.value ?? null,
       }));
     },
   };

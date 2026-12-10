@@ -8,7 +8,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Trash2, X } from "lucide-react";
 import { read, request } from "./api.ts";
-import { printedDay, printedTime } from "./dates.ts";
+import { printedDate, printedDay, printedTime } from "./dates.ts";
 import { queries, saveSettings, useDevices, useSettings } from "./reads.ts";
 import { Button, Section } from "./ui.tsx";
 
@@ -23,6 +23,9 @@ const LENGTH: Record<KeepValues, number> = { "30d": 0, "12m": 1, forever: 2 };
 
 const counted = (n: number, one: string, many: string) =>
   `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+const printedAllowedFrom = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) ? printedDate(value) : printedDay(value);
 
 function SourceLine({
   source,
@@ -63,6 +66,12 @@ function SourceLine({
       {source.guardedMetrics.length > 0 && (
         <p className="text-muted">
           {system} returned no data for some metrics; kept what Rufi has.
+        </p>
+      )}
+      {source.allowedFrom !== null && (
+        <p className="text-muted">
+          {system} limits some history to{" "}
+          {printedAllowedFrom(source.allowedFrom)} onward.
         </p>
       )}
       {confirming && (
