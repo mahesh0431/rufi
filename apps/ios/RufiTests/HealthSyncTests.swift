@@ -938,6 +938,88 @@ struct HealthSyncTests {
         #expect(HealthMetricKey.displayName(for: "afib_burden") == "AFib burden")
         #expect(HealthMetricKey.displayName(for: "ecg") == "ECG")
     }
+
+    @Test func oversizedAnchoredWorkoutPageHalvesBeforeUploadAndCompletes() async throws {
+        let memory = freshMemory()
+        defer { memory.forget() }
+        for m in SummaryMetric.allCases {
+            memory.saveBackfillDone(true, for: m)
+        }
+        let reader = StubHealthReader()
+        let totalWorkouts = 2_100
+        func highEntropy(_ bytes: Int) -> String {
+            var raw = [UInt8](repeating: 0, count: bytes)
+            for idx in raw.indices { raw[idx] = UInt8.random(in: 0...255) }
+            return Data(raw).base64EncodedString()
+        }
+        let allRows: [WorkoutRow] = (0..<totalWorkouts).map { i in
+            // Unique uncompressible strings so 2,000 rows exceed 1 MiB even after gzip.
+            return WorkoutRow(
+                externalId: UUID().uuidString,
+                activity: .running,
+                startMs: 1_760_000_000_000 + Int64(i) * 60_000,
+                endMs: 1_760_000_000_000 + Int64(i) * 60_000 + 1_800_000,
+                durationS: 1_800,
+                utcOffset: 0,
+                timeZone: "UTC",
+                distanceM: 5_000,
+                activeEnergyKcal: 350,
+                avgHr: 150,
+                maxHr: 175,
+                indoor: false,
+                producerId: highEntropy(120),
+                producerName: highEntropy(120),
+                device: highEntropy(90),
+                details: [
+                    "raw_activity": .string(highEntropy(180)),
+                    "note": .string(highEntropy(240)),
+                ]
+            )
+        }
+
+        let requestedLimits = Mutex<[Int]>([])
+        reader.onWorkoutPage = { anchor, limit in
+            requestedLimits.withLock { $0.append(limit) }
+            let offset = anchor.flatMap { String(data: $0, encoding: .utf8).flatMap(Int.init) } ?? 0
+            let end = min(totalWorkouts, offset + limit)
+            let slice = offset < end ? Array(allRows[offset..<end]) : []
+            let nextAnchor = Data(String(end).utf8)
+            return WorkoutPage(upsert: slice, deleted: [], anchor: nextAnchor, fetchedCount: slice.count)
+        }
+
+        let door = StubSyncDoor { _ throws(Door.Problem) in Self.okAnswer() }
+        let maxGzipSeen = Mutex(0)
+        let uploadedWorkoutCount = Mutex(0)
+        door.onRawBody = { body in
+            let zipped = (try? Gzip.compress(body).count) ?? Int.max
+            maxGzipSeen.withLock { $0 = max($0, zipped) }
+        }
+        door.onPayload = { payload throws(Door.Problem) in
+            if let wk = payload.workouts {
+                uploadedWorkoutCount.withLock { $0 += wk.upsert.count }
+            }
+            return Self.okAnswer()
+        }
+
+        let sync = HealthSync(
+            reader: reader,
+            door: door,
+            memory: memory,
+            unpaired: {},
+            isProtectedDataAvailable: { true },
+            now: { Date(timeIntervalSince1970: 1_760_200_000) },
+            reportingZone: { TimeZone(identifier: "UTC")! }
+        )
+        sync.connect()
+        await sync.sync(trigger: .manual).value
+
+        #expect(sync.state == .idle)
+        #expect(uploadedWorkoutCount.withLock { $0 } == totalWorkouts)
+        #expect(maxGzipSeen.withLock { $0 } <= HealthSync.maxCompressedSyncBytes)
+        let limits = requestedLimits.withLock { $0 }
+        #expect(limits.contains(HealthSync.anchoredPageSize))
+        #expect(limits.contains { $0 < HealthSync.anchoredPageSize })
+    }
 }
 
 // MARK: - Test Doubles

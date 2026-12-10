@@ -645,20 +645,20 @@ nonisolated final class HealthReader: HealthReading, Sendable {
         var distanceM: Double?
         for id in Self.workoutDistanceTypes {
             if let sum = workout.statistics(for: HKQuantityType(id))?.sumQuantity()?.doubleValue(for: .meter()),
-               sum.isFinite {
+               sum.isFinite, sum >= 0 {
                 distanceM = sum
                 break
             }
         }
         if distanceM == nil,
            let fallback = Self.legacyTotalDistance(of: workout)?.doubleValue(for: .meter()),
-           fallback.isFinite {
+           fallback.isFinite, fallback >= 0 {
             distanceM = fallback
         }
         let statEnergy = (workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
-            .sumQuantity()?.doubleValue(for: .kilocalorie())).flatMap { $0.isFinite ? $0 : nil }
+            .sumQuantity()?.doubleValue(for: .kilocalorie())).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
         let activeEnergyKcal = statEnergy ?? (Self.legacyTotalEnergyBurned(of: workout)?
-            .doubleValue(for: .kilocalorie())).flatMap { $0.isFinite ? $0 : nil }
+            .doubleValue(for: .kilocalorie())).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
         let hrStat = workout.statistics(for: HKQuantityType(.heartRate))
         let avgHr = (hrStat?.averageQuantity()?.doubleValue(for: Self.perMinute)).flatMap { $0.isFinite ? $0 : nil }
         let maxHr = (hrStat?.maximumQuantity()?.doubleValue(for: Self.perMinute)).flatMap { $0.isFinite ? $0 : nil }

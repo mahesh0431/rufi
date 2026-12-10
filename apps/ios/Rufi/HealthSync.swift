@@ -421,6 +421,18 @@ final class HealthSync {
 
     /// Page size for anchored readings and workouts (well under MAX_SYNC_ENTRIES = 5,000).
     nonisolated static let anchoredPageSize = 2_000
+    /// Lower bound when halving oversized anchored pages to stay below the Mac's 1 MiB wire cap.
+    nonisolated static let minAnchoredPageSize = 50
+    /// Safe payload thresholds below the Mac's 8 MiB gunzip / 1 MiB gzipped upload caps.
+    nonisolated static let maxUncompressedSyncBytes = 7 * 1024 * 1024
+    nonisolated static let maxCompressedSyncBytes = 900 * 1024
+
+    nonisolated static func fitsWireLimits(_ body: Data) -> Bool {
+        if body.count <= maxCompressedSyncBytes { return true }
+        guard body.count <= maxUncompressedSyncBytes else { return false }
+        guard let zipped = try? Gzip.compress(body) else { return false }
+        return zipped.count <= maxCompressedSyncBytes
+    }
     /// Foreground silent sync cooldown (5 minutes).
     nonisolated static let foregroundCooldown: TimeInterval = 5 * 60
     /// Background refresh cadence when nothing is dirty (4 hours).
@@ -1064,36 +1076,54 @@ final class HealthSync {
     ) async throws {
         while !budgetExhausted(deadline) {
             let existingAnchor = memory.readingAnchor(metric)
-            let page = try await reader.readingPage(for: metric, from: existingAnchor, limit: Self.anchoredPageSize)
-            guard !ended else { throw CancellationError() }
+            var pageLimit = Self.anchoredPageSize
 
-            let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
-            if page.fetchedCount == 0 && allowedField != .null {
-                memory.clearDirty(metric.rawValue)
-                break
+            var page: ReadingPage
+            var hasMore: Bool
+            var wantReset: Bool
+            var payload: DeviceSyncPayload
+            var encodedBody: Data
+
+            while true {
+                page = try await reader.readingPage(for: metric, from: existingAnchor, limit: pageLimit)
+                guard !ended else { throw CancellationError() }
+
+                let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
+                if page.fetchedCount == 0 && allowedField != .null {
+                    memory.clearDirty(metric.rawValue)
+                    return
+                }
+
+                hasMore = page.fetchedCount >= pageLimit
+                wantReset = memory.isPendingReset(metric.rawValue) && !page.upsert.isEmpty
+                let slice = ReadingSlice(
+                    metric: metric,
+                    upsert: page.upsert,
+                    delete: page.deleted,
+                    allowedFrom: allowedField,
+                    historyFrom: nil,
+                    backfillDone: !hasMore ? true : nil,
+                    reset: wantReset ? true : nil
+                )
+                payload = DeviceSyncPayload(
+                    syncId: UUID().uuidString,
+                    reportingZone: zone.identifier,
+                    policyVersion: DeviceSyncPayload.currentPolicyVersion,
+                    generation: memory.generation,
+                    summaries: nil,
+                    readings: [slice],
+                    workouts: nil
+                )
+                encodedBody = try payload.encodeJSON()
+                if Self.fitsWireLimits(encodedBody) || pageLimit <= Self.minAnchoredPageSize {
+                    break
+                }
+                pageLimit = max(Self.minAnchoredPageSize, pageLimit / 2)
+                if budgetExhausted(deadline) { return }
             }
 
-            let hasMore = page.fetchedCount >= Self.anchoredPageSize
-            let wantReset = memory.isPendingReset(metric.rawValue) && !page.upsert.isEmpty
-            let slice = ReadingSlice(
-                metric: metric,
-                upsert: page.upsert,
-                delete: page.deleted,
-                allowedFrom: allowedField,
-                historyFrom: nil,
-                backfillDone: !hasMore ? true : nil,
-                reset: wantReset ? true : nil
-            )
-            let payload = DeviceSyncPayload(
-                syncId: UUID().uuidString,
-                reportingZone: zone.identifier,
-                policyVersion: DeviceSyncPayload.currentPolicyVersion,
-                generation: memory.generation,
-                summaries: nil,
-                readings: [slice],
-                workouts: nil
-            )
-            try await sendPayload(payload, zone: zone)
+            let allowedField = allowedFromField(for: metric.rawValue, effectiveAllowed: effectiveAllowed)
+            try await sendPayload(payload, encodedBody: encodedBody, zone: zone)
 
             // Persist anchor ONLY after 200 OK from the Mac.
             if page.fetchedCount > 0 {
@@ -1118,35 +1148,53 @@ final class HealthSync {
     ) async throws {
         while !budgetExhausted(deadline) {
             let existingAnchor = memory.workoutAnchor
-            let page = try await reader.workoutPage(from: existingAnchor, limit: Self.anchoredPageSize)
-            guard !ended else { throw CancellationError() }
+            var pageLimit = Self.anchoredPageSize
 
-            let allowedField = allowedFromField(for: HealthMetricKey.workout, effectiveAllowed: effectiveAllowed)
-            if page.fetchedCount == 0 && allowedField != .null {
-                memory.clearDirty(HealthMetricKey.workout)
-                break
+            var page: WorkoutPage
+            var hasMore: Bool
+            var wantReset: Bool
+            var payload: DeviceSyncPayload
+            var encodedBody: Data
+
+            while true {
+                page = try await reader.workoutPage(from: existingAnchor, limit: pageLimit)
+                guard !ended else { throw CancellationError() }
+
+                let allowedField = allowedFromField(for: HealthMetricKey.workout, effectiveAllowed: effectiveAllowed)
+                if page.fetchedCount == 0 && allowedField != .null {
+                    memory.clearDirty(HealthMetricKey.workout)
+                    return
+                }
+
+                hasMore = page.fetchedCount >= pageLimit
+                wantReset = memory.isPendingReset(HealthMetricKey.workout) && !page.upsert.isEmpty
+                let slice = WorkoutSlice(
+                    upsert: page.upsert,
+                    delete: page.deleted,
+                    allowedFrom: allowedField,
+                    historyFrom: nil,
+                    backfillDone: !hasMore ? true : nil,
+                    reset: wantReset ? true : nil
+                )
+                payload = DeviceSyncPayload(
+                    syncId: UUID().uuidString,
+                    reportingZone: zone.identifier,
+                    policyVersion: DeviceSyncPayload.currentPolicyVersion,
+                    generation: memory.generation,
+                    summaries: nil,
+                    readings: nil,
+                    workouts: slice
+                )
+                encodedBody = try payload.encodeJSON()
+                if Self.fitsWireLimits(encodedBody) || pageLimit <= Self.minAnchoredPageSize {
+                    break
+                }
+                pageLimit = max(Self.minAnchoredPageSize, pageLimit / 2)
+                if budgetExhausted(deadline) { return }
             }
 
-            let hasMore = page.fetchedCount >= Self.anchoredPageSize
-            let wantReset = memory.isPendingReset(HealthMetricKey.workout) && !page.upsert.isEmpty
-            let slice = WorkoutSlice(
-                upsert: page.upsert,
-                delete: page.deleted,
-                allowedFrom: allowedField,
-                historyFrom: nil,
-                backfillDone: !hasMore ? true : nil,
-                reset: wantReset ? true : nil
-            )
-            let payload = DeviceSyncPayload(
-                syncId: UUID().uuidString,
-                reportingZone: zone.identifier,
-                policyVersion: DeviceSyncPayload.currentPolicyVersion,
-                generation: memory.generation,
-                summaries: nil,
-                readings: nil,
-                workouts: slice
-            )
-            try await sendPayload(payload, zone: zone)
+            let allowedField = allowedFromField(for: HealthMetricKey.workout, effectiveAllowed: effectiveAllowed)
+            try await sendPayload(payload, encodedBody: encodedBody, zone: zone)
 
             // Persist anchor ONLY after 200 OK from the Mac.
             if page.fetchedCount > 0 {
@@ -1481,8 +1529,12 @@ final class HealthSync {
         try await sendPayload(payload, zone: zone)
     }
 
-    private func sendPayload(_ payload: DeviceSyncPayload, zone: TimeZone) async throws {
-        let body = try payload.encodeJSON()
+    private func sendPayload(
+        _ payload: DeviceSyncPayload,
+        encodedBody: Data? = nil,
+        zone: TimeZone
+    ) async throws {
+        let body = try encodedBody ?? payload.encodeJSON()
         _ = try await door.sync(body)
         guard !ended else { throw CancellationError() }
         // Pin reporting zone on the first committed sync so travel doesn't shift daily buckets.
