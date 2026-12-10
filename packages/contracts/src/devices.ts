@@ -237,6 +237,8 @@ export const DeviceSource = Schema.Struct({
   reportingZone: Schema.NullOr(Schema.String),
   /** Metrics whose last empty read was guarded so existing history stayed. */
   guardedMetrics: Schema.Array(Schema.String),
+  /** Newest history cutoff reported by the source when it limits older history, else null. */
+  allowedFrom: Schema.NullOr(Schema.String),
 });
 export type DeviceSource = typeof DeviceSource.Type;
 

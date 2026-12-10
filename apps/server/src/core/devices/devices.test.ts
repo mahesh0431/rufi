@@ -835,4 +835,76 @@ describe("device data v2", () => {
       { start_ms: oct3Noon, avg: 76 },
     ]);
   });
+
+  it("reports the newest non-null allowedFrom cutoff per source and clears it when lifted", async () => {
+    const data = open();
+
+    // Initially no allowedFrom restriction.
+    await data.syncApp({ id: "app-asha", personId: "asha" }, sampleSync());
+    expect((await data.sources())[0]?.allowedFrom).toBeNull();
+
+    // Sync two metrics with different allowedFrom cutoffs: newest cutoff wins.
+    await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-allowed-1",
+        policyVersion: 1,
+        readings: [
+          {
+            metric: "weight",
+            upsert: [],
+            delete: [],
+            allowedFrom: "2026-09-01T00:00:00.000Z",
+          },
+          {
+            metric: "blood_pressure",
+            upsert: [],
+            delete: [],
+            allowedFrom: "2026-10-08T00:00:00.000Z",
+          },
+        ],
+      },
+    );
+    expect((await data.sources())[0]?.allowedFrom).toBe(
+      "2026-10-08T00:00:00.000Z",
+    );
+
+    // Lifting the newer restriction falls back to the remaining older cutoff.
+    await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-allowed-lift-bp",
+        policyVersion: 1,
+        readings: [
+          {
+            metric: "blood_pressure",
+            upsert: [],
+            delete: [],
+            allowedFrom: null,
+          },
+        ],
+      },
+    );
+    expect((await data.sources())[0]?.allowedFrom).toBe(
+      "2026-09-01T00:00:00.000Z",
+    );
+
+    // Lifting the last restriction clears allowedFrom back to null.
+    await data.syncApp(
+      { id: "app-asha", personId: "asha" },
+      {
+        syncId: "sync-allowed-lift-wt",
+        policyVersion: 1,
+        readings: [
+          {
+            metric: "weight",
+            upsert: [],
+            delete: [],
+            allowedFrom: null,
+          },
+        ],
+      },
+    );
+    expect((await data.sources())[0]?.allowedFrom).toBeNull();
+  });
 });

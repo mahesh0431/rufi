@@ -2859,7 +2859,7 @@
     },
     {
       "name": "rufi.get_device_trends",
-      "description": "The active person's device data trends across 1 to 10 metrics (heart_rate, steps, active_energy, resting_heart_rate, walking_heart_rate_average, hrv_sdnn, spo2, respiratory_rate, vo2_max, wrist_temperature, distance_walking_running, exercise_minutes, flights_climbed, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden) from local day `from` to `to`, grouped by `day` (default), `week`, or `month`. Caps at 400 periods per call (ask with a coarser `by` or shorter range beyond that). Missing days are omitted and never filled with zero: check `coverage` for `days_observed`, `days_missing`, `last_synced_at`, `allowed_from`, `history_from`, and `status` (`ok`, `empty_guarded`, or `no_data`). Sleep nights are grouped by wake date in `reporting_zone` (longest episode = main sleep, rest = naps; unstaged nights have null core/deep/rem), with weekly/monthly stage averages computed across staged nights only and bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.",
+      "description": "The active person's device data overview or trends. Call with `{}` (no arguments) for a compact overview of synced device sources, date ranges, latest values, and coverage. Or pass 1 to 10 `metrics` (heart_rate, steps, active_energy, resting_heart_rate, walking_heart_rate_average, hrv_sdnn, spo2, respiratory_rate, vo2_max, wrist_temperature, distance_walking_running, exercise_minutes, flights_climbed, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden) with local days `from` and `to`, grouped by `day` (default), `week`, or `month` (at most 400 periods per query). Responses stay within 28672 UTF-8 bytes total (including wrapper and cursor); when more periods remain, `complete` is false and `next` gives an opaque cursor bound to the same query to pass as `after`. Missing days are omitted and never filled with zero: check `coverage` for `days_observed`, `days_missing`, `last_synced_at`, `allowed_from`, `history_from`, and `status` (`ok`, `empty_guarded`, or `no_data`). Sleep nights are grouped by wake date in `reporting_zone` (longest episode = main sleep, rest = naps; unstaged nights have null core/deep/rem), with weekly/monthly stage averages computed across staged nights only and bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -2895,7 +2895,7 @@
             },
             "minItems": 1,
             "maxItems": 10,
-            "description": "1 to 10 device metrics to read (daily summaries, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden)."
+            "description": "1 to 10 device metrics to read (daily summaries, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden). Omit along with `from` and `to` for a compact overview of all synced data."
           },
           "from": {
             "type": "string",
@@ -2913,13 +2913,12 @@
               "month"
             ],
             "description": "Period grouping: day (default), week (ISO Monday-start), or month."
+          },
+          "after": {
+            "type": "string",
+            "description": "The `next` cursor from the previous answer, to continue reading with the exact same `metrics`, `from`, `to`, and `by`."
           }
         },
-        "required": [
-          "metrics",
-          "from",
-          "to"
-        ],
         "additionalProperties": false
       },
       "examples": [
@@ -2942,12 +2941,13 @@
           "from": "2026-01-01",
           "to": "2026-12-31",
           "by": "month"
-        }
+        },
+        {}
       ]
     },
     {
       "name": "rufi.get_device_window",
-      "description": "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (in `reporting_zone`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in `reporting_zone` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Read only. Rufi chooses the person, not you.",
+      "description": "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (in `reporting_zone`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in `reporting_zone` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Responses stay within 28672 UTF-8 bytes total (including wrapper and cursor); when a dense window exceeds that, `complete` is false and `next` gives an opaque cursor to pass as `after`. Read only. Rufi chooses the person, not you.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -2965,6 +2965,10 @@
             "minLength": 8,
             "maxLength": 40,
             "description": "A local time 'YYYY-MM-DDTHH:MM' (in reporting_zone; nonexistent or repeated DST times require an explicit offset) or ISO 8601 instant with offset/Z."
+          },
+          "after": {
+            "type": "string",
+            "description": "The `next` cursor from the previous answer, to continue reading with the exact same `from` and `to`."
           }
         },
         "required": [
@@ -2986,7 +2990,7 @@
     },
     {
       "name": "rufi.get_device_readings",
-      "description": "Bounded reverse-chronological list of the active person's discrete device events: clinical/alert `readings` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), `workouts`, or summarized `sleep_nights` (main sleep and naps). Returns at most 300 items (default 100) and 32768 UTF-8 bytes of JSON total per call (including envelope and cursor); when more exist, `complete` is false and `next` gives an opaque cursor bound to the same filters to pass as `after`. Read only. Rufi chooses the person, not you.",
+      "description": "Bounded reverse-chronological list of the active person's discrete device events: clinical/alert `readings` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), `workouts`, or summarized `sleep_nights` (main sleep and naps). Returns at most 300 items (default 100) and 28672 UTF-8 bytes of JSON total per call (including wrapper, envelope, and cursor); when more exist, `complete` is false and `next` gives an opaque cursor bound to the same filters to pass as `after`. Read only. Rufi chooses the person, not you.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,

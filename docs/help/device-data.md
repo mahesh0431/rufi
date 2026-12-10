@@ -54,7 +54,7 @@ A day with no value means nothing was measured or sent that day, not zero. If Ap
 
 ## Settings › Data › Device data
 
-The section shows once a device source exists: an iPhone's first sync makes one. Each source has one line: the system and device, the person, how many items Rufi has from it, and when it last synced. If Apple Health returned no data for some metrics while Rufi already had history, a short note says Rufi kept what it has.
+The section shows once a device source exists: an iPhone's first sync makes one. Each source has one line: the system and device, the person, how many items Rufi has from it, and when it last synced. If Apple Health returned no data for some metrics while Rufi already had history, a short note says Rufi kept what it has; if Apple Health limits older history to a recent cutoff date, a note shows that date.
 
 Click **Clear** next to a source to erase all synced device data from that source after confirming. Your iPhone can sync again later.
 
