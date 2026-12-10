@@ -339,6 +339,10 @@ _Avoid_: manual, documentation
 Rufi's choices, in a pop-up over the page you are on, in six groups: Sign-in, Profile, Appearance, Chat, Data and Advanced. A change takes effect at once. A link to a group (rufi:/settings/<group>, in a help page or a reply) opens it there; closing it leaves the page as it was.
 _Avoid_: preferences, options page
 
+**AI access**:
+The choice in Settings › Advanced between **Sandboxed** (the default: the AI runs scripts in its own folder inside each provider's sandbox) and **Full access** (turns off the provider sandbox so scripts can read and change files anywhere on this Mac, including Rufi's files). Changing it retires idle AI sessions immediately and reopens them under the new mode on the next turn.
+_Avoid_: permission preset, yolo mode, seatbelt
+
 **Sign in with ChatGPT**:
 How you sign Codex in to your ChatGPT account, in your browser, so the AI runs on your ChatGPT plan. Codex keeps and renews its sign-in itself, in the data folder's `codex/`; Claude signs in the same way with your Claude account, in `claude/`. If Codex signs out while you are away from your Mac, a paired iPhone can also sign it back in using ChatGPT's device code sign-in in Safari. Rufi keeps no sign-in of its own.
 _Avoid_: login, API key

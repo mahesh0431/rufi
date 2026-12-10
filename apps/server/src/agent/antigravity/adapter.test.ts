@@ -500,6 +500,42 @@ describe("Antigravity adapter helpers", () => {
         ),
       ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
 
+      // In sandboxed mode, execute denies explicit sandbox-bypass flags or out-of-workspace cwd/locations.
+      for (const req of [
+        {
+          toolCallId: "exec-bypass-1",
+          name: "run_command",
+          kind: "execute",
+          rawInput: { CommandLine: "python3 x.py", bypassSandbox: true },
+        },
+        {
+          toolCallId: "exec-bypass-2",
+          name: "run_command",
+          kind: "execute",
+          rawInput: { CommandLine: "python3 x.py", sandbox: false },
+        },
+        {
+          toolCallId: "exec-outside-cwd",
+          name: "run_command",
+          kind: "execute",
+          rawInput: { CommandLine: "ls", Cwd: secretDir },
+        },
+        {
+          toolCallId: "exec-outside-loc",
+          name: "run_command",
+          kind: "execute",
+          locations: [{ path: secretFile }],
+        },
+      ]) {
+        expect(
+          evaluatePermissionRequest(
+            { toolCall: req, options: opts },
+            guard,
+            "sandboxed",
+          ),
+        ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+      }
+
       // In full access mode, execute, read, edit, delete, move, search, and fetch are allowed freely.
       for (const req of [
         {
@@ -609,6 +645,19 @@ describe("Antigravity adapter helpers", () => {
         .poll(() => events.filter((e) => e.type === "turnEnded").length)
         .toBe(2);
 
+      // Switch back to sandboxed: refreshAccess immediately retires the idle full-access process
+      // before any next turn starts, and turn 3 spawns fresh with --sandbox.
+      currentAccess = "sandboxed";
+      await adapter.refreshAccess();
+      await conversation.startTurn({
+        input: { id: "m-3", parts: ["turn 3"] },
+        model: "gemini-4-neon",
+        effort: "medium",
+      });
+      await expect
+        .poll(() => events.filter((e) => e.type === "turnEnded").length)
+        .toBe(3);
+
       await adapter.close();
 
       const entries = (await readFile(logFile, "utf8"))
@@ -622,17 +671,19 @@ describe("Antigravity adapter helpers", () => {
             },
         );
       const starts = entries.flatMap((e) => (e.started ? [e.started] : []));
-      expect(starts).toHaveLength(2);
+      expect(starts).toHaveLength(3);
       expect(starts[0]).toContain("--sandbox");
       expect(starts[1]).not.toContain("--sandbox");
+      expect(starts[2]).toContain("--sandbox");
 
       const reads = entries.flatMap((e) => (e.readReply ? [e.readReply] : []));
-      expect(reads).toHaveLength(2);
+      expect(reads).toHaveLength(3);
       expect(reads[0]?.ok).toBe(false);
       expect(reads[1]).toMatchObject({
         ok: true,
         result: { content: "outside content" },
       });
+      expect(reads[2]?.ok).toBe(false);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

@@ -746,8 +746,38 @@ export function evaluatePermissionRequest(
     }
   }
 
-  // In sandboxed mode, commands run inside `agy --sandbox`.
+  // In sandboxed mode, commands run inside `agy --sandbox`. Reject any request
+  // asking to bypass/leave the sandbox or run with an explicit cwd/location
+  // outside the agent's workspace.
   if (kind === "execute") {
+    const raw = isRecord(toolCall["rawInput"])
+      ? toolCall["rawInput"]
+      : undefined;
+    if (raw !== undefined) {
+      const asksToLeaveSandbox =
+        raw["bypassSandbox"] === true ||
+        raw["BypassSandbox"] === true ||
+        raw["unsandboxed"] === true ||
+        raw["outsideSandbox"] === true ||
+        raw["allowUnsandboxed"] === true ||
+        raw["runOutsideSandbox"] === true ||
+        raw["sandbox"] === false ||
+        raw["Sandbox"] === false;
+      if (asksToLeaveSandbox) return pickDeny();
+      for (const key of ["Cwd", "cwd", "directory", "dir"] as const) {
+        const value = raw[key];
+        if (typeof value === "string" && value.trim() !== "") {
+          if (!guard.isAllowedInWorkspace(value)) return pickDeny();
+        }
+      }
+    }
+    const locations = pathsOfToolCall(toolCall);
+    if (
+      locations.length > 0 &&
+      !locations.every((p) => guard.isAllowedInWorkspace(p))
+    ) {
+      return pickDeny();
+    }
     return pickAllow();
   }
 

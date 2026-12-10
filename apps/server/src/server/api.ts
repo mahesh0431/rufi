@@ -105,7 +105,7 @@ export interface ApiDeps extends PersonDeps {
   /** The built screens' folder; none in tests that only use the API. */
   screens?: string;
   /** Called once `agent_access` is saved, so providers take the new mode. */
-  onAgentAccess?: (access: AgentAccess) => void;
+  onAgentAccess?: (access: AgentAccess) => void | Promise<void>;
 }
 
 /** The header the page sends its tab proof in. */
@@ -301,7 +301,7 @@ export function api(deps: ApiDeps): App {
     }
     if (changed.agentAccess !== undefined) {
       await transcripts.saveSetting(AGENT_ACCESS_SETTING, changed.agentAccess);
-      deps.onAgentAccess?.(changed.agentAccess);
+      await deps.onAgentAccess?.(changed.agentAccess);
     }
     return c.json(await read.settings(c));
   });

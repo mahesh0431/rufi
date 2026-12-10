@@ -591,8 +591,13 @@ const startCommand = (open: boolean) =>
       home,
       folder: { source, show: showInFinder },
       adapters: [codex, claude, antigravity],
-      onAgentAccess: (next) => {
+      onAgentAccess: async (next) => {
         currentAccess = next;
+        await Promise.all([
+          codex.refreshAccess(),
+          claude.refreshAccess(),
+          antigravity.refreshAccess(),
+        ]);
       },
       signIns: {
         codex: codexSignIn(codex, openBrowser),

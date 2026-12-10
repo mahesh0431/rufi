@@ -171,6 +171,8 @@ export interface CodexRuntime extends AgentRuntime {
   catalog: (signal?: AbortSignal) => Promise<CodexModel[]>;
   /** Codex's usage limits as it last reported them. */
   limits: () => RateLimitSnapshot | undefined;
+  /** Unloads idle threads whose access mode no longer matches the current setting. */
+  refreshAccess: () => Promise<void>;
   /**
    * Lets go of a thread Codex has open, once no reply runs in it, so the
    * next resume gives it new settings.
@@ -364,6 +366,14 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       turnId: running.turnId,
       end: running.end ?? end,
     });
+    const app = server;
+    if (
+      app?.running() &&
+      loaded.has(running.threadId) &&
+      threadAccess.get(running.threadId) !== accessNow()
+    ) {
+      void unload(app, running.threadId).catch(() => undefined);
+    }
   }
 
   /** The settings a thread starts or resumes with; checked against Codex's answer. */
@@ -1143,6 +1153,18 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       threads.delete(threadId);
       const app = server;
       if (app?.running()) await unload(app, threadId);
+    },
+
+    refreshAccess: async () => {
+      const app = server;
+      if (!app?.running()) return;
+      const wanted = accessNow();
+      const stale = [...loaded].filter(
+        (id) => !turns.has(id) && threadAccess.get(id) !== wanted,
+      );
+      await Promise.all(
+        stale.map((id) => unload(app, id).catch(() => undefined)),
+      );
     },
 
     startThread: async (settings, signal) => {

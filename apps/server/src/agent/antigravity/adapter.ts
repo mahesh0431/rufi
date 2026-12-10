@@ -83,10 +83,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+export type AntigravityAdapter = ProviderAdapter & {
+  /** Retires idle sessions whose access mode no longer matches the current setting. */
+  refreshAccess: () => Promise<void>;
+};
+
+interface ManagedAntigravityConversation {
+  conversation: Conversation;
+  retireIfAccessChanged: () => Promise<void>;
+}
+
 export function antigravityAdapter(
   options: AntigravityAdapterOptions,
-): ProviderAdapter {
-  const conversations = new Set<Conversation>();
+): AntigravityAdapter {
+  const conversations = new Set<ManagedAntigravityConversation>();
   const usageCacheMs = options.usageCacheMs ?? USAGE_CACHE_MS;
   let cachedUsage: { at: number; windows: UsageWindow[] } | undefined;
   let inFlightUsage: Promise<UsageWindow[]> | undefined;
@@ -105,13 +115,13 @@ export function antigravityAdapter(
       } catch (error) {
         throw new NotOpened("Antigravity isn't available.", { cause: error });
       }
-      const conversation = await openConversation(binary, options, open);
-      conversations.add(conversation);
-      const close = conversation.close;
+      const managed = await openConversation(binary, options, open);
+      conversations.add(managed);
+      const close = managed.conversation.close;
       return {
-        ...conversation,
+        ...managed.conversation,
         close: async () => {
-          conversations.delete(conversation);
+          conversations.delete(managed);
           await close();
         },
       };
@@ -144,8 +154,15 @@ export function antigravityAdapter(
       const token = meta["progressToken"];
       return typeof token === "string" && token !== "" ? token : undefined;
     },
+    refreshAccess: async () => {
+      await Promise.all(
+        [...conversations].map((each) => each.retireIfAccessChanged()),
+      );
+    },
     close: async () => {
-      await Promise.all([...conversations].map((each) => each.close()));
+      await Promise.all(
+        [...conversations].map((each) => each.conversation.close()),
+      );
     },
   };
 }
@@ -248,7 +265,7 @@ async function openConversation(
   binary: InstalledAntigravity,
   options: AntigravityAdapterOptions,
   open: OpenOptions,
-): Promise<Conversation> {
+): Promise<ManagedAntigravityConversation> {
   const stopMs = options.stopMs ?? STOP_MS;
   const idleMs = options.idleMs ?? IDLE_MS;
   const conversationSandbox: AgentSandbox = {
@@ -276,6 +293,14 @@ async function openConversation(
   const rest = () => {
     clearTimeout(resting);
     if (conversationClosed) return;
+    if (
+      running === undefined &&
+      session !== undefined &&
+      sessionAccess !== (options.access?.() ?? "sandboxed")
+    ) {
+      void closeProcess();
+      return;
+    }
     resting = setTimeout(() => {
       if (running === undefined) void closeProcess();
     }, idleMs);
@@ -889,5 +914,16 @@ async function openConversation(
     },
   };
 
-  return conversation;
+  return {
+    conversation,
+    retireIfAccessChanged: async () => {
+      if (
+        running === undefined &&
+        session !== undefined &&
+        sessionAccess !== (options.access?.() ?? "sandboxed")
+      ) {
+        await closeProcess();
+      }
+    },
+  };
 }

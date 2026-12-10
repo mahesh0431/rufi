@@ -139,7 +139,7 @@ export interface CoreOptions {
   /** This Mac's name, as paired apps show it; macOS's own when not given. */
   macName?: () => Promise<string>;
   /** Called at start and when Settings changes the AI access mode. */
-  onAgentAccess?: (access: AgentAccess) => void;
+  onAgentAccess?: (access: AgentAccess) => void | Promise<void>;
 }
 
 /** What `pnpm start` reads to reach the running Rufi; there while it runs. */
@@ -310,7 +310,9 @@ export const startCore = (options: CoreOptions) =>
     const initialAccess = yield* attempt(() =>
       agentAccessOf(transcripts.setting),
     );
-    options.onAgentAccess?.(initialAccess);
+    yield* Effect.promise(() =>
+      Promise.resolve(options.onAgentAccess?.(initialAccess)),
+    );
     const drafts = openDrafts(writer, options.now);
     const queue = chatQueue(writer, options.now);
     const readings = openReadings(writer);

@@ -92,9 +92,19 @@ export interface ClaudeAdapterOptions {
   idleMs?: number;
 }
 
-export function claudeAdapter(options: ClaudeAdapterOptions): ProviderAdapter {
+export type ClaudeAdapter = ProviderAdapter & {
+  /** Retires idle sessions whose access mode no longer matches the current setting. */
+  refreshAccess: () => Promise<void>;
+};
+
+interface ManagedClaudeConversation {
+  conversation: Conversation;
+  retireIfAccessChanged: () => Promise<void>;
+}
+
+export function claudeAdapter(options: ClaudeAdapterOptions): ClaudeAdapter {
   const sessions = options.sessions ?? SDK_SESSIONS;
-  const conversations = new Set<Conversation>();
+  const conversations = new Set<ManagedClaudeConversation>();
   const shared: Shared = {};
   const ask = {
     cwd: options.sandbox.folder,
@@ -132,18 +142,18 @@ export function claudeAdapter(options: ClaudeAdapterOptions): ProviderAdapter {
           throw new Missing("Claude doesn't keep this conversation.");
         }
       }
-      const conversation = await openConversation(
+      const managed = await openConversation(
         { ...options, claude: await options.claude() },
         sessions,
         shared,
         open,
       );
-      conversations.add(conversation);
-      const close = conversation.close;
+      conversations.add(managed);
+      const close = managed.conversation.close;
       return {
-        ...conversation,
+        ...managed.conversation,
         close: async () => {
-          conversations.delete(conversation);
+          conversations.delete(managed);
           await close();
         },
       };
@@ -164,8 +174,15 @@ export function claudeAdapter(options: ClaudeAdapterOptions): ProviderAdapter {
           : undefined;
       return typeof call === "string" ? call : undefined;
     },
+    refreshAccess: async () => {
+      await Promise.all(
+        [...conversations].map((each) => each.retireIfAccessChanged()),
+      );
+    },
     close: async () => {
-      await Promise.all([...conversations].map((each) => each.close()));
+      await Promise.all(
+        [...conversations].map((each) => each.conversation.close()),
+      );
     },
   };
 }
@@ -268,7 +285,7 @@ async function openConversation(
   sessions: ClaudeSessions,
   shared: Shared,
   open: OpenOptions,
-): Promise<Conversation> {
+): Promise<ManagedClaudeConversation> {
   const ref = open.resume ?? randomUUID();
   const stopMs = options.stopMs ?? STOP_MS;
   const idleMs = options.idleMs ?? IDLE_MS;
@@ -279,6 +296,15 @@ async function openConversation(
   let resting: NodeJS.Timeout | undefined;
   const rest = () => {
     clearTimeout(resting);
+    if (
+      running === undefined &&
+      out.size === 0 &&
+      session !== undefined &&
+      sessionAccess !== (options.access?.() ?? "sandboxed")
+    ) {
+      void closeProcess();
+      return;
+    }
     resting = setTimeout(() => {
       if (running === undefined && out.size === 0) void closeProcess();
     }, idleMs);
@@ -749,7 +775,19 @@ async function openConversation(
       await closeProcess();
     },
   };
-  return conversation;
+  return {
+    conversation,
+    retireIfAccessChanged: async () => {
+      if (
+        running === undefined &&
+        out.size === 0 &&
+        session !== undefined &&
+        sessionAccess !== (options.access?.() ?? "sandboxed")
+      ) {
+        await closeProcess();
+      }
+    },
+  };
 }
 
 /** How a turn ended, from its result and what Claude reported in it. */
