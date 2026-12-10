@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Missing, type McpRegistration } from "@rufi/agents/provider";
+import type { AgentAccess } from "@rufi/contracts";
 import { killTree, spawnWatched } from "../codex/processes.ts";
 import { withKeychains, type AgentSandbox } from "../runtime.ts";
 import {
@@ -84,8 +85,10 @@ export interface AntigravitySessionOptions {
   model?: string;
   /** Initial thinking effort to select after opening. */
   effort?: string;
-  /** Whether to pass `--sandbox` to `agy acp` (defaults to true). */
+  /** Whether to pass `--sandbox` to `agy acp` (defaults to true in sandboxed mode). */
   terminalSandbox?: boolean;
+  /** Whether scripts run inside `agy --sandbox` ("sandboxed", default) or without restrictions ("full"). */
+  access?: AgentAccess;
   /** Receives every `session/update` notification for this session. */
   onUpdate?: (update: AcpSessionUpdate) => void;
   /** Called once when the RPC transport closes. */
@@ -196,10 +199,16 @@ export function createPathGuard(
 ) {
   const full = withKeychains(sandbox, userHome);
   const workspace = canonicalPath(full.folder);
+  const resolvedProfile = canonicalPath(profileDir) ?? resolve(profileDir);
   const protectedEntries = [...full.unreadable, profileDir].map(protectedEntry);
   const mcpRufiSchemaDir =
     canonicalPath(join(profileDir, APP_DATA_DIR, "mcp", "rufi")) ??
     resolve(profileDir, APP_DATA_DIR, "mcp", "rufi");
+  let activeSessionId: string | undefined;
+
+  const setSessionId = (id: string | undefined): void => {
+    activeSessionId = id !== undefined && isSafeSessionId(id) ? id : undefined;
+  };
 
   const resolveInput = (target: string): string | undefined => {
     if (workspace === undefined) return undefined;
@@ -223,6 +232,41 @@ export function createPathGuard(
   const isRufiMcpSchemaFile = (resolved: string): boolean =>
     dirname(resolved) === mcpRufiSchemaDir && resolved.endsWith(".json");
 
+  /**
+   * True when `resolved` sits inside this active session's own spilled step
+   * outputs (`<profileDir>/antigravity-acp/brain/<sessionId>/.system_generated/steps/`),
+   * never following symlinks out of that folder and never matching other sessions.
+   */
+  const isOwnSessionStepOutput = (resolved: string): boolean => {
+    if (activeSessionId === undefined) return false;
+    const expectedDir = join(
+      resolvedProfile,
+      APP_DATA_DIR,
+      "brain",
+      activeSessionId,
+      ".system_generated",
+      "steps",
+    );
+    const rawDir = join(
+      profileDir,
+      APP_DATA_DIR,
+      "brain",
+      activeSessionId,
+      ".system_generated",
+      "steps",
+    );
+    if (canonicalPath(rawDir) !== expectedDir) return false;
+    if (resolved === expectedDir || !isWithin(resolved, expectedDir)) {
+      return false;
+    }
+    try {
+      if (lstatSync(resolved).isSymbolicLink()) return false;
+    } catch (error) {
+      if (!isEnoent(error)) return false;
+    }
+    return true;
+  };
+
   const isAllowedInWorkspace = (target: string): boolean => {
     if (workspace === undefined) return false;
     const resolved = resolveInput(target);
@@ -234,7 +278,9 @@ export function createPathGuard(
     if (workspace === undefined) return false;
     const resolved = resolveInput(target);
     if (resolved === undefined) return false;
-    if (isRufiMcpSchemaFile(resolved)) return true;
+    if (isRufiMcpSchemaFile(resolved) || isOwnSessionStepOutput(resolved)) {
+      return true;
+    }
     return isWithin(resolved, workspace) && !isProtected(resolved);
   };
 
@@ -247,6 +293,7 @@ export function createPathGuard(
 
   return {
     workspace,
+    setSessionId,
     resolveInput,
     isProtected: (target: string) => {
       const resolved = resolveInput(target);
@@ -616,16 +663,17 @@ function isHttpUrl(raw: unknown): boolean {
 }
 
 /**
- * Evaluates an ACP `session/request_permission` request against Rufi's
- * filesystem boundary. Checks `kind` BEFORE MCP unwrapping so execute/read/
- * edit/search/fetch tools can never masquerade as MCP tools. Fails closed on
- * unknown tools, interaction choice prompts, shell commands, non-HTTP fetches,
- * non-Rufi MCP servers, empty read paths, and any path outside `cwd` or
- * overlapping `sandbox.unreadable` / `profileDir`.
+ * Evaluates an ACP `session/request_permission` request against Rufi's access
+ * mode. Always cancels `interaction_*` prompts and denies non-Rufi MCP servers.
+ * In `sandboxed` mode (default), allows `execute` (inside `agy --sandbox`),
+ * web/workspace search, HTTP(S) fetch, workspace writes, and reads of workspace
+ * files, Rufi MCP schemas, and this session's own spilled step outputs.
+ * In `full` mode, allows native execute/read/edit/delete/move/search/fetch freely.
  */
 export function evaluatePermissionRequest(
   params: unknown,
   guard: ReturnType<typeof createPathGuard>,
+  access: AgentAccess = "sandboxed",
 ): unknown {
   if (!isRecord(params) || !Array.isArray(params["options"])) {
     return { outcome: { outcome: "cancelled" } };
@@ -667,8 +715,8 @@ export function evaluatePermissionRequest(
 
   // `agy` sends `call_mcp_tool` with `kind: "execute"`, `name: "call_mcp_tool"`,
   // and `rawInput: { ServerName, ToolName, Arguments }` (never `CommandLine`).
-  // Check that exact shape so Rufi MCP calls are allowed while shell commands
-  // (`run_command`, or any execute with CommandLine/command/cmd) always fail closed.
+  // Check this BEFORE `kind === "execute"` so non-Rufi MCP servers are denied
+  // in both sandboxed and full access modes.
   if (toolName === "call_mcp_tool" && isRecord(toolCall["rawInput"])) {
     const raw = toolCall["rawInput"];
     const hasShellKeys =
@@ -683,10 +731,24 @@ export function evaluatePermissionRequest(
     return pickDeny();
   }
 
-  // Check explicit `kind` BEFORE title-based MCP unwrapping so native tools
-  // cannot bypass filesystem/command guards by crafting an MCP-like title.
+  if (access === "full") {
+    if (
+      kind === "execute" ||
+      kind === "read" ||
+      kind === "edit" ||
+      kind === "delete" ||
+      kind === "move" ||
+      kind === "search" ||
+      kind === "fetch" ||
+      kind === "think"
+    ) {
+      return pickAllow();
+    }
+  }
+
+  // In sandboxed mode, commands run inside `agy --sandbox`.
   if (kind === "execute") {
-    return pickDeny();
+    return pickAllow();
   }
 
   if (kind === "edit" || kind === "delete" || kind === "move") {
@@ -751,16 +813,17 @@ export function evaluatePermissionRequest(
   return pickDeny();
 }
 
-/** Handles ACP `fs/read_text_file`, strictly enforcing workspace boundary + bounded regular-file reads. */
+/** Handles ACP `fs/read_text_file`, enforcing workspace boundary in sandboxed mode and bounded regular-file reads. */
 async function handleReadTextFile(
   params: unknown,
   guard: ReturnType<typeof createPathGuard>,
+  access: AgentAccess = "sandboxed",
 ): Promise<{ content: string }> {
   if (!isRecord(params) || typeof params["path"] !== "string") {
     throw new AcpRpcError(-32602, "Missing path for fs/read_text_file.");
   }
   const rawPath = params["path"];
-  if (!guard.isAllowedForRead(rawPath)) {
+  if (access !== "full" && !guard.isAllowedForRead(rawPath)) {
     throw new AcpRpcError(
       -32603,
       "Reading outside the allowed workspace is not permitted.",
@@ -824,6 +887,10 @@ export async function openAntigravitySession(
   const promptMs = options.promptMs ?? DEFAULT_PROMPT_MS;
   const closeMs = options.closeMs ?? DEFAULT_CLOSE_MS;
 
+  const access = options.access ?? "sandboxed";
+  const useSandbox =
+    access === "full" ? false : options.terminalSandbox !== false;
+
   const args: string[] = [
     ...(options.binary.args ?? []),
     "acp",
@@ -833,7 +900,7 @@ export async function openAntigravitySession(
     APP_DATA_DIR,
     "--disable-telemetry",
     "--include-default-customizations=false",
-    ...(options.terminalSandbox !== false ? ["--sandbox"] : []),
+    ...(useSandbox ? ["--sandbox"] : []),
   ];
 
   const child = spawnWatched("rufi-antigravity", options.binary.path, args, {
@@ -856,10 +923,12 @@ export async function openAntigravitySession(
   const rpc: AcpRpc = connectAcp(child.stdout, child.stdin, {
     request: (method, params) => {
       if (method === "session/request_permission") {
-        return Promise.resolve(evaluatePermissionRequest(params, guard));
+        return Promise.resolve(
+          evaluatePermissionRequest(params, guard, access),
+        );
       }
       if (method === "fs/read_text_file") {
-        return handleReadTextFile(params, guard);
+        return handleReadTextFile(params, guard, access);
       }
       return Promise.reject(
         new AcpRpcError(-32601, `Unsupported client method: ${method}`),
@@ -1077,6 +1146,7 @@ export async function openAntigravitySession(
         configOptions = created["configOptions"] as AcpConfigOption[];
       }
     }
+    guard.setSessionId(sessionId);
 
     const applyConfig = async (
       configId: string,

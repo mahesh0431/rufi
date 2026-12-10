@@ -16,7 +16,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Entry } from "@rufi/contracts";
+import type { AgentAccess, Entry } from "@rufi/contracts";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codexAdapter, type CodexAdapter } from "../agent/codex/adapter.ts";
@@ -1152,5 +1152,109 @@ describe("backups and export over the API", () => {
         (await readdir(home)).filter((n) => n.startsWith(".export-")).length ===
         0,
     );
+  });
+});
+
+describe("AI access setting over the API", () => {
+  it("defaults to sandboxed, persists changes across restarts, and notifies providers live", async () => {
+    const seenAccess: AgentAccess[] = [];
+    let currentAccess: AgentAccess = "sandboxed";
+    const logPath = join(home, "codex-access.jsonl");
+    const makeAdapters = () => [
+      codexAdapter({
+        home,
+        ...agentSetup(home),
+        access: () => currentAccess,
+        command: { file: process.execPath, args: [FAKE] },
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          FAKE_CODEX: JSON.stringify({}),
+          FAKE_CODEX_LOG: logPath,
+        },
+        version: "0.0.0",
+      }),
+    ];
+
+    const first = await start({
+      adapters: makeAdapters(),
+      onAgentAccess: (next) => {
+        currentAccess = next;
+        seenAccess.push(next);
+      },
+    });
+    const page = await session(first);
+    expect((await page.api("GET", "/api/settings")).body["agentAccess"]).toBe(
+      "sandboxed",
+    );
+    expect(seenAccess).toEqual(["sandboxed"]);
+
+    // Run one turn in sandboxed mode, then switch to full and run another turn in the same chat.
+    const { path } = await chat(page);
+    await page.say(path, "First message");
+    await until(
+      async () =>
+        ((await page.api("GET", path)).body["turns"] as { status: string }[])
+          .length === 1 &&
+        ((await page.api("GET", path)).body["turns"] as { status: string }[])[0]
+          ?.status === "completed",
+    );
+
+    const updated = await page.api("PUT", "/api/settings", {
+      agentAccess: "full",
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body["agentAccess"]).toBe("full");
+    expect(seenAccess).toEqual(["sandboxed", "full"]);
+
+    await page.say(path, "Second message");
+    await until(async () => {
+      const turns = (await page.api("GET", path)).body["turns"] as {
+        status: string;
+      }[];
+      return turns.length === 2 && turns[1]?.status === "completed";
+    });
+
+    const codexLog = (await readFile(logPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            received?: { method?: string; params?: Record<string, unknown> };
+          },
+      );
+    const threadStarts = codexLog
+      .filter((entry) => entry.received?.method === "thread/start")
+      .map((entry) => entry.received?.params);
+    const threadResumes = codexLog
+      .filter((entry) => entry.received?.method === "thread/resume")
+      .map((entry) => entry.received?.params);
+    expect(threadStarts[0]).toMatchObject({ permissions: "rufi-ai" });
+    expect(threadResumes.at(-1)).toMatchObject({
+      sandbox: "danger-full-access",
+    });
+
+    // Restarting core loads the persisted "full" setting and notifies providers.
+    await stop();
+    const restarted = await start({
+      adapters: makeAdapters(),
+      onAgentAccess: (next) => {
+        currentAccess = next;
+        seenAccess.push(next);
+      },
+    });
+    const page2 = await session(restarted);
+    expect((await page2.api("GET", "/api/settings")).body["agentAccess"]).toBe(
+      "full",
+    );
+    expect(seenAccess).toEqual(["sandboxed", "full", "full"]);
+
+    // Toggling back to sandboxed works cleanly.
+    const back = await page2.api("PUT", "/api/settings", {
+      agentAccess: "sandboxed",
+    });
+    expect(back.status).toBe(200);
+    expect(back.body["agentAccess"]).toBe("sandboxed");
+    expect(seenAccess).toEqual(["sandboxed", "full", "full", "sandboxed"]);
   });
 });

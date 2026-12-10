@@ -31,6 +31,7 @@ import {
   type ProviderModel,
   type TurnEnd,
 } from "@rufi/agents/provider";
+import type { AgentAccess } from "@rufi/contracts";
 import type { AgentSandbox } from "../runtime.ts";
 import { within } from "./deadline.ts";
 import { askClaude, signInOf, type InstalledClaude } from "./executable.ts";
@@ -83,6 +84,8 @@ export interface ClaudeAdapterOptions {
   /** Claude's environment, without Rufi's secrets (platform/config.ts). */
   env: Record<string, string>;
   plugin: ClaudePlugin;
+  /** Current AI access mode ("sandboxed" by default). */
+  access?: () => AgentAccess;
   query?: typeof sdkQuery;
   sessions?: ClaudeSessions;
   stopMs?: number;
@@ -286,6 +289,7 @@ async function openConversation(
   /** Whether Claude keeps a message of it, so a new process resumes it. */
   let kept = open.resume !== undefined;
   let session: ClaudeSession | undefined;
+  let sessionAccess: AgentAccess | undefined;
   /** The process Rufi is ending: what it had shows stopped. */
   let ending: ClaudeSession | undefined;
   let pumped: Promise<void> = Promise.resolve();
@@ -560,6 +564,7 @@ async function openConversation(
     // One closed while idle may end after the next turn opened another.
     if (session !== undefined && session !== current) return;
     session = undefined;
+    sessionAccess = undefined;
     const end: TurnEnd =
       current === ending
         ? { status: "stopped" }
@@ -591,7 +596,9 @@ async function openConversation(
 
   /** The open process, after opening one and checking its sign-in. */
   const opened = async (): Promise<ClaudeSession> => {
-    if (session) return session;
+    const wantedAccess = options.access?.() ?? "sandboxed";
+    if (session && sessionAccess === wantedAccess) return session;
+    if (session) await closeProcess();
     const current = openClaudeSession({
       claude: options.claude,
       sandbox: { folder: open.cwd, unreadable: options.sandbox.unreadable },
@@ -601,9 +608,11 @@ async function openConversation(
       effort: effort as EffortLevel,
       conversation: kept ? { resume: ref } : { start: ref },
       plugin: options.plugin,
+      access: wantedAccess,
       ...(options.query && { query: options.query }),
     });
     session = current;
+    sessionAccess = wantedAccess;
     pumped = pump(current);
     try {
       const account = await within(
@@ -626,6 +635,7 @@ async function openConversation(
     clearTimeout(resting);
     const current = session;
     session = undefined;
+    sessionAccess = undefined;
     ending = current;
     await current?.close();
     await pumped;

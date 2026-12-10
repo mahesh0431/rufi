@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { NodeRuntime } from "@effect/platform-node";
-import { PROVIDERS, type Provider } from "@rufi/contracts";
+import { PROVIDERS, type AgentAccess, type Provider } from "@rufi/contracts";
 import { Cause, Console, Effect, Layer } from "effect";
 import { antigravityAdapter } from "../agent/antigravity/adapter.ts";
 import {
@@ -564,25 +564,36 @@ const startCommand = (open: boolean) =>
     // Claude's session functions run in this process and find its folder
     // here; Claude's own processes get it in their environment.
     process.env["CLAUDE_CONFIG_DIR"] = claudeFolder(home);
+    let currentAccess: AgentAccess = "sandboxed";
+    const agentAccess = () => currentAccess;
     const codex = codexAdapter({
       home,
       ...agentSetup(home),
+      access: agentAccess,
       command: { file, args: [] },
       env: childEnvironment(),
       version,
       log,
     });
     const claudeSet = yield* run(() => claudeSetup(home, childEnvironment()));
-    const claude = claudeAdapter({ claude: installedClaude(), ...claudeSet });
+    const claude = claudeAdapter({
+      claude: installedClaude(),
+      access: agentAccess,
+      ...claudeSet,
+    });
     const antigravitySet = antigravitySetup(home, childEnvironment());
     const antigravity = antigravityAdapter({
       antigravity: installedAntigravity(),
+      access: agentAccess,
       ...antigravitySet,
     });
     const core = yield* startCore({
       home,
       folder: { source, show: showInFinder },
       adapters: [codex, claude, antigravity],
+      onAgentAccess: (next) => {
+        currentAccess = next;
+      },
       signIns: {
         codex: codexSignIn(codex, openBrowser),
         claude: claudeSignIn(claudeSet.env),

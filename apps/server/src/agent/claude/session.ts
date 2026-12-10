@@ -27,6 +27,7 @@ import {
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { McpRegistration } from "@rufi/agents/provider";
+import type { AgentAccess } from "@rufi/contracts";
 import { DEADLINES } from "../codex/appserver.ts";
 import { killTree, spawnWatched } from "../codex/processes.ts";
 import type { AgentSandbox, AgentSkill } from "../runtime.ts";
@@ -155,6 +156,8 @@ export interface ClaudeSessionOptions {
   /** A new conversation, under the id Rufi gives it, or a kept one. */
   conversation: { start: string } | { resume: string };
   plugin: ClaudePlugin;
+  /** Whether Claude runs sandboxed ("sandboxed", default) or with full access ("full"). */
+  access?: AgentAccess;
   query?: typeof sdkQuery;
   closeMs?: number;
 }
@@ -203,6 +206,7 @@ export function openClaudeSession(
     options.sandbox,
     options.plugin.path,
     options.env["HOME"],
+    options.access,
   );
   const input = inputQueue();
   let child: ChildProcess | undefined;
@@ -219,6 +223,9 @@ export function openClaudeSession(
       skills: options.plugin.skills,
       settings: { ...SETTINGS, ...lockDown.settings },
       permissionMode: lockDown.permissionMode,
+      ...(lockDown.allowDangerouslySkipPermissions && {
+        allowDangerouslySkipPermissions: true,
+      }),
       systemPrompt: {
         type: "preset",
         preset: "claude_code",

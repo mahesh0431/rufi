@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { AgentAccess } from "@rufi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Scenario } from "../../../tests/fake-codex.ts";
 import { childEnvironment } from "../../platform/config.ts";
@@ -72,11 +73,13 @@ async function mcpServer(status = 200) {
 function start(
   scenario: Scenario = {},
   deadlines?: Partial<Deadlines>,
+  access?: () => AgentAccess,
 ): CodexRuntime {
   runtime = codexRuntime({
     home,
     sandbox: { folder: join(home, "ai"), unreadable: [] },
     skills: [],
+    ...(access && { access }),
     command: { file: process.execPath, args: [FAKE] },
     env: {
       PATH: process.env["PATH"] ?? "",
@@ -312,6 +315,56 @@ describe("Codex security and protocol guards", () => {
     expect(all.filter((pid) => pid !== undefined && isRunning(pid))).toEqual(
       [],
     );
+  });
+
+  it("uses rufi-ai in sandboxed mode, danger-full-access in full mode, and reloads a thread when access changes", async () => {
+    let mode: AgentAccess = "sandboxed";
+    const agent = start({}, undefined, () => mode);
+
+    const { threadId } = await agent.startThread(SETTINGS);
+    await agent.send(threadId, { id: "m-1", input: ["Hello"] });
+    await ended(threadId);
+
+    mode = "full";
+    await agent.send(threadId, { id: "m-2", input: ["Now full"] });
+    await until(() =>
+      Promise.resolve(
+        events.filter((e) => e.threadId === threadId && e.type === "turnEnded")
+          .length === 2,
+      ),
+    );
+
+    mode = "sandboxed";
+    await agent.send(threadId, { id: "m-3", input: ["Back to sandboxed"] });
+    await until(() =>
+      Promise.resolve(
+        events.filter((e) => e.threadId === threadId && e.type === "turnEnded")
+          .length === 3,
+      ),
+    );
+
+    const starts = await sent("thread/start");
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({
+      approvalPolicy: "never",
+      permissions: "rufi-ai",
+    });
+    expect(starts[0]?.["sandbox"]).toBeUndefined();
+
+    const resumes = await sent("thread/resume");
+    expect(resumes).toHaveLength(2);
+    expect(resumes[0]).toMatchObject({
+      threadId,
+      approvalPolicy: "never",
+      sandbox: "danger-full-access",
+    });
+    expect(resumes[0]?.["permissions"]).toBeUndefined();
+    expect(resumes[1]).toMatchObject({
+      threadId,
+      approvalPolicy: "never",
+      permissions: "rufi-ai",
+    });
+    expect(resumes[1]?.["sandbox"]).toBeUndefined();
   });
 });
 

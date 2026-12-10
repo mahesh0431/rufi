@@ -15,6 +15,7 @@ import {
   StartSignIn,
   ReplyFlow,
   WhileReplying,
+  type AgentAccess,
   type Backups,
   type DataFolder,
   type FirstRun,
@@ -39,6 +40,7 @@ import { Readable } from "node:stream";
 import { Option, Schema } from "effect";
 import { Hono, type Context, type Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import { AGENT_ACCESS_SETTING, agentAccessOf } from "../core/chat/access.ts";
 import {
   CONTINUES_SETTING,
   continuesAfterRestart,
@@ -102,6 +104,8 @@ export interface ApiDeps extends PersonDeps {
   launchUrl: () => string;
   /** The built screens' folder; none in tests that only use the API. */
   screens?: string;
+  /** Called once `agent_access` is saved, so providers take the new mode. */
+  onAgentAccess?: (access: AgentAccess) => void;
 }
 
 /** The header the page sends its tab proof in. */
@@ -294,6 +298,10 @@ export function api(deps: ApiDeps): App {
       // the background (years of values take a while), as Settings shows.
       await deps.devices.setKeep(changed.deviceKeepValues);
       deps.devices.cleanSoon();
+    }
+    if (changed.agentAccess !== undefined) {
+      await transcripts.saveSetting(AGENT_ACCESS_SETTING, changed.agentAccess);
+      deps.onAgentAccess?.(changed.agentAccess);
     }
     return c.json(await read.settings(c));
   });
@@ -563,6 +571,7 @@ export function settingsReads(
       emergency: known ? { name: known.name, number: known.number } : null,
       regions: emergencyRegions(),
       deviceKeepValues: await deps.devices.keep(),
+      agentAccess: await agentAccessOf(transcripts.setting),
     };
   };
   return { appearance, colour, replyShape, textSize, settings };

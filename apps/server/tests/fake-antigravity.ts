@@ -4,7 +4,7 @@
 // `session/cancel`) and `usage --json`, persisting sessions under `--gemini-dir`
 // so resume and delete behave like the real CLI across processes.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -96,6 +96,11 @@ function runFakeCli() {
   const script: Script = process.env["FAKE_AGY_SCRIPT"]
     ? (JSON.parse(process.env["FAKE_AGY_SCRIPT"]) as Script)
     : {};
+  const logFile = process.env["FAKE_AGY_LOG"] ?? "";
+  const record = (entry: object) => {
+    if (logFile !== "") appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
+  };
+  record({ started: process.argv.slice(2) });
 
   const { command, geminiDir, appDataDir } = parseArgs(process.argv.slice(2));
 
@@ -145,6 +150,11 @@ function runFakeCli() {
   let currentModel = "gemini-4-neon";
   let currentEffort: string | undefined = "medium";
   let activeSessionId = "";
+  let nextClientReqId = 5000;
+  const clientRequests = new Map<
+    number,
+    (msg: Record<string, unknown>) => void
+  >();
   const openPrompts: { id: unknown; sessionId: string }[] = [];
 
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -155,8 +165,18 @@ function runFakeCli() {
       id?: unknown;
       method?: string;
       params?: Record<string, unknown>;
+      result?: unknown;
+      error?: unknown;
     };
     const { id, method, params = {} } = msg;
+    if (method === undefined && typeof id === "number") {
+      const handler = clientRequests.get(id);
+      if (handler) {
+        clientRequests.delete(id);
+        handler(msg);
+      }
+      return;
+    }
 
     if (method === "initialize") {
       send({
@@ -280,6 +300,32 @@ function runFakeCli() {
 
     if (method === "session/prompt") {
       const sessionId = str(params["sessionId"], activeSessionId);
+      const readPath = process.env["FAKE_AGY_READ_PATH"];
+      if (readPath !== undefined && readPath !== "") {
+        const reqId = nextClientReqId++;
+        clientRequests.set(reqId, (reply) => {
+          record({
+            readReply: {
+              path: readPath,
+              ok: "result" in reply,
+              result: reply["result"],
+              error: reply["error"],
+            },
+          });
+          send({
+            jsonrpc: "2.0",
+            id,
+            result: { stopReason: "end_turn" },
+          });
+        });
+        send({
+          jsonrpc: "2.0",
+          id: reqId,
+          method: "fs/read_text_file",
+          params: { path: readPath },
+        });
+        return;
+      }
       const mode = script.turn ?? "answers";
 
       if (mode === "dies") {

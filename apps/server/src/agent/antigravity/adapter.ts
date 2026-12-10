@@ -18,6 +18,7 @@ import {
   type TurnEnd,
   type UsageWindow,
 } from "@rufi/agents/provider";
+import type { AgentAccess } from "@rufi/contracts";
 import type { AgentSandbox } from "../runtime.ts";
 import { antigravityUsage, type InstalledAntigravity } from "./executable.ts";
 import {
@@ -60,8 +61,10 @@ export interface AntigravityAdapterOptions {
   sandbox: AgentSandbox;
   /** Scrubbed environment from `antigravityEnvironment()`. */
   env: Readonly<Record<string, string>>;
-  /** Whether to pass `--sandbox` to `agy acp` (defaults to true). */
+  /** Whether to pass `--sandbox` to `agy acp` (defaults to true in sandboxed mode). */
   terminalSandbox?: boolean;
+  /** Current AI access mode ("sandboxed" by default). */
+  access?: () => AgentAccess;
   /** Startup timeout in ms (defaults to 90 s). */
   startMs?: number;
   /** Per-prompt deadline in ms (defaults to 30 min). */
@@ -256,6 +259,7 @@ async function openConversation(
   let model = open.model;
   let effort = open.effort;
   let session: AntigravitySession | undefined;
+  let sessionAccess: AgentAccess | undefined;
   let sessionId = open.resume ?? "";
   let sentFirstTurn = open.resume !== undefined;
   let poisoned = false;
@@ -462,6 +466,7 @@ async function openConversation(
   const retireSession = (owner: AntigravitySession | undefined) => {
     if (owner !== undefined && session === owner) {
       session = undefined;
+      sessionAccess = undefined;
     }
   };
 
@@ -506,8 +511,15 @@ async function openConversation(
   const ensureSession = async (
     resumeId?: string,
   ): Promise<AntigravitySession> => {
-    if (session && !session.isClosed) return session;
+    const wantedAccess = options.access?.() ?? "sandboxed";
+    if (session && !session.isClosed && sessionAccess === wantedAccess) {
+      return session;
+    }
+    if (session && !session.isClosed) {
+      await closeProcess();
+    }
     session = undefined;
+    sessionAccess = undefined;
     const holder: { current?: AntigravitySession } = {};
     const opened = await openAntigravitySession({
       binary,
@@ -519,6 +531,7 @@ async function openConversation(
       ...(resumeId !== undefined && { resume: resumeId }),
       model,
       effort,
+      access: wantedAccess,
       ...(options.terminalSandbox !== undefined && {
         terminalSandbox: options.terminalSandbox,
       }),
@@ -534,6 +547,7 @@ async function openConversation(
         const current = holder.current;
         if (current && session === current && !closingSessions.has(current)) {
           session = undefined;
+          sessionAccess = undefined;
           void current.close();
         }
       },
@@ -548,6 +562,7 @@ async function openConversation(
       throw new Error("Conversation closed while opening.");
     }
     session = opened;
+    sessionAccess = wantedAccess;
     sessionId = opened.sessionId;
     return opened;
   };
@@ -557,6 +572,7 @@ async function openConversation(
     const current = session;
     if (!current) return;
     session = undefined;
+    sessionAccess = undefined;
     closingSessions.add(current);
     await current.close();
   };
