@@ -205,7 +205,7 @@ nonisolated final class HealthReader: HealthReading, Sendable {
 
         let predicate = HKSamplePredicate.quantitySample(
             type: metric.quantityType,
-            predicate: HKQuery.predicateForSamples(withStart: rangeStart, end: rangeEnd, options: .strictStartDate)
+            predicate: HKQuery.predicateForSamples(withStart: rangeStart, end: rangeEnd, options: [])
         )
         let descriptor = HKStatisticsCollectionQueryDescriptor(
             predicate: predicate,
@@ -645,13 +645,20 @@ nonisolated final class HealthReader: HealthReading, Sendable {
         var distanceM: Double?
         for id in Self.workoutDistanceTypes {
             if let sum = workout.statistics(for: HKQuantityType(id))?.sumQuantity()?.doubleValue(for: .meter()),
-               sum.isFinite {
+               sum.isFinite, sum >= 0 {
                 distanceM = sum
                 break
             }
         }
-        let activeEnergyKcal = (workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
-            .sumQuantity()?.doubleValue(for: .kilocalorie())).flatMap { $0.isFinite ? $0 : nil }
+        if distanceM == nil,
+           let fallback = Self.legacyTotalDistance(of: workout)?.doubleValue(for: .meter()),
+           fallback.isFinite, fallback >= 0 {
+            distanceM = fallback
+        }
+        let statEnergy = (workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
+            .sumQuantity()?.doubleValue(for: .kilocalorie())).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
+        let activeEnergyKcal = statEnergy ?? (Self.legacyTotalEnergyBurned(of: workout)?
+            .doubleValue(for: .kilocalorie())).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
         let hrStat = workout.statistics(for: HKQuantityType(.heartRate))
         let avgHr = (hrStat?.averageQuantity()?.doubleValue(for: Self.perMinute)).flatMap { $0.isFinite ? $0 : nil }
         let maxHr = (hrStat?.maximumQuantity()?.doubleValue(for: Self.perMinute)).flatMap { $0.isFinite ? $0 : nil }
@@ -724,6 +731,14 @@ nonisolated final class HealthReader: HealthReading, Sendable {
         return out.isEmpty ? nil : out
     }
 
+    private static func legacyTotalDistance(of workout: HKWorkout) -> HKQuantity? {
+        (workout as any LegacyWorkoutTotals).totalDistance
+    }
+
+    private static func legacyTotalEnergyBurned(of workout: HKWorkout) -> HKQuantity? {
+        (workout as any LegacyWorkoutTotals).totalEnergyBurned
+    }
+
     private static func unarchiveAnchor(_ data: Data?) throws(HealthProblem) -> HKQueryAnchor? {
         guard let data else { return nil }
         guard let anchor = try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data) else {
@@ -751,3 +766,13 @@ nonisolated private final class UncheckedCompletion: @unchecked Sendable {
     let call: () -> Void
     init(_ call: @escaping () -> Void) { self.call = call }
 }
+
+/// Accesses legacy `HKWorkout.totalDistance` and `HKWorkout.totalEnergyBurned` properties
+/// (still populated by Strava, Nike, and older watchOS workouts when `statistics(for:)` is nil)
+/// without triggering iOS 18+ deprecation warnings.
+nonisolated private protocol LegacyWorkoutTotals {
+    var totalDistance: HKQuantity? { get }
+    var totalEnergyBurned: HKQuantity? { get }
+}
+
+extension HKWorkout: LegacyWorkoutTotals {}
