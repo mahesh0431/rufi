@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
   PROVIDERS,
+  type AgentAccess,
   type Provider,
   type ProviderStatus,
   type Status,
@@ -19,6 +20,7 @@ import { Effect } from "effect";
 import type { AgentSandbox } from "../agent/runtime.ts";
 import { readBrief } from "../core/briefs/briefs.ts";
 import { briefPdf } from "../core/briefs/pdf.ts";
+import { agentAccessOf } from "../core/chat/access.ts";
 import { continuesAfterRestart } from "../core/chat/continues.ts";
 import { DEFAULT_MODEL } from "../core/chat/models.ts";
 import { drafts as openDrafts } from "../core/chat/drafts.ts";
@@ -136,6 +138,8 @@ export interface CoreOptions {
   cloudflare?: Pick<CloudflareOptions, "api" | "places">;
   /** This Mac's name, as paired apps show it; macOS's own when not given. */
   macName?: () => Promise<string>;
+  /** Called at start and when Settings changes the AI access mode. */
+  onAgentAccess?: (access: AgentAccess) => void | Promise<void>;
 }
 
 /** What `pnpm start` reads to reach the running Rufi; there while it runs. */
@@ -303,6 +307,12 @@ export const startCore = (options: CoreOptions) =>
       return answer;
     };
     const transcripts = openTranscripts(writer, options.now);
+    const initialAccess = yield* attempt(() =>
+      agentAccessOf(transcripts.setting),
+    );
+    yield* Effect.promise(() =>
+      Promise.resolve(options.onAgentAccess?.(initialAccess)),
+    );
     const drafts = openDrafts(writer, options.now);
     const queue = chatQueue(writer, options.now);
     const readings = openReadings(writer);
@@ -641,6 +651,7 @@ export const startCore = (options: CoreOptions) =>
       remote: door,
       launcher,
       launchUrl,
+      ...(options.onAgentAccess && { onAgentAccess: options.onAgentAccess }),
       ...(options.screens !== undefined && { screens: options.screens }),
     });
     // Outside the screens' checks: the agent sends no Origin, and each

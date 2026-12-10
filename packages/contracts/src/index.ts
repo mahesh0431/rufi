@@ -588,6 +588,13 @@ export type ReplyFlow = typeof ReplyFlow.Type;
 export const WhileReplying = Schema.Literals(["steer", "queue"]);
 export type WhileReplying = typeof WhileReplying.Type;
 
+/**
+ * How much of this Mac the AI's scripts can reach: inside each provider's
+ * sandbox (sandboxed, the default), or without the sandbox (full).
+ */
+export const AgentAccess = Schema.Literals(["sandboxed", "full"]);
+export type AgentAccess = typeof AgentAccess.Type;
+
 export const Settings = Schema.Struct({
   appearance: Appearance,
   colour: Colour,
@@ -611,6 +618,8 @@ export const Settings = Schema.Struct({
   continuesAfterRestart: Schema.Int,
   /** How long device values are kept (docs/adr/0023). */
   deviceKeepValues: KeepValues,
+  /** Whether the AI runs scripts inside each provider's sandbox or with full access. */
+  agentAccess: AgentAccess,
 });
 export type Settings = typeof Settings.Type;
 
@@ -822,6 +831,8 @@ export const SaveSettings = Schema.Struct({
   ),
   /** A shorter time deletes at once: the screen confirms it first. */
   deviceKeepValues: Schema.optionalKey(KeepValues),
+  /** Whether the AI runs scripts inside each provider's sandbox or with full access. */
+  agentAccess: Schema.optionalKey(AgentAccess),
 });
 
 const Message = Schema.String.check(

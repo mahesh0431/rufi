@@ -760,7 +760,7 @@ async function handle(
         model: scenario.model ?? String(params["model"]),
         effort: configEffort(params),
         ephemeral: params["ephemeral"] === true,
-        sandbox: String(params["sandbox"]),
+        ...optional("sandbox", params["sandbox"]),
         ...optional("permissions", params["permissions"]),
         ...optional("given", params["developerInstructions"]),
         ...optional("told", params["developerInstructions"]),
@@ -781,11 +781,14 @@ async function handle(
       if (loaded.has(thread.id)) return threadResponse(thread);
       await checkMcp(configMcp(params), "resuming");
       loaded.add(thread.id);
-      Object.assign(
-        thread,
-        optional("permissions", params["permissions"]),
-        optional("given", params["developerInstructions"]),
-      );
+      if (typeof params["permissions"] === "string") {
+        thread.permissions = params["permissions"];
+        delete thread.sandbox;
+      } else if (typeof params["sandbox"] === "string") {
+        thread.sandbox = params["sandbox"];
+        delete thread.permissions;
+      }
+      Object.assign(thread, optional("given", params["developerInstructions"]));
       persist();
       thread.mcp = configMcp(params);
       thread.model = scenario.model ?? String(params["model"]);

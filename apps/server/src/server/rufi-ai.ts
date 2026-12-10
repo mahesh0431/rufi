@@ -13,8 +13,9 @@ import {
   type TurnEnd as Ended,
   type UsageWindow,
 } from "@rufi/agents/provider";
-import { signedOutMessage } from "@rufi/contracts";
+import { signedOutMessage, type AgentAccess } from "@rufi/contracts";
 import { type AgentEvent, type TurnEnd } from "../agent/runtime.ts";
+import { agentAccessOf } from "../core/chat/access.ts";
 import { chatAgents, sentAs } from "../core/chat/agents.ts";
 import { UNKNOWN_PROVIDER } from "../core/chat/models.ts";
 import type {
@@ -354,6 +355,8 @@ export async function startRufiAi(
   let chat: RufiAiHost | undefined;
   /** The rules' version each agent's conversation last opened with. */
   const given = new Map<string, string>();
+  /** The AI access mode each agent's conversation last opened with. */
+  const givenAccess = new Map<string, AgentAccess>();
   /** Each open conversation's agent, by its thread. */
   const threads = new Map<string, string>();
   /** The agent's events come from this thread from now on. */
@@ -415,6 +418,7 @@ export async function startRufiAi(
     if (!row || !chat) throw new Error("Rufi AI's chat isn't open.");
     const now = await chat.opening(row, openingAgent(agent));
     given.set(agent.id, now.version);
+    givenAccess.set(agent.id, await agentAccessOf(transcripts.setting));
     // A new conversation hears what came before: Rufi AI the chat, a
     // sub-agent its own turns, never the chat.
     const seed =
@@ -662,11 +666,18 @@ export async function startRufiAi(
     ...options,
     host: {
       opening,
-      // Rufi's rules changed since it opened (a setting, an update): each
-      // new turn has them.
+      // Rufi's rules or AI access mode changed since it opened: each new
+      // turn opens again with what Settings says now.
       outdated: async (agent) => {
         const was = given.get(agent.id);
         if (was === undefined || !chat) return false;
+        const wasAccess = givenAccess.get(agent.id);
+        if (
+          wasAccess !== undefined &&
+          (await agentAccessOf(transcripts.setting)) !== wasAccess
+        ) {
+          return true;
+        }
         return (await chat.version(openingAgent(agent))) !== was;
       },
       claim: async ({ agent, conversation, input }) => {
@@ -762,6 +773,7 @@ export async function startRufiAi(
         const agent = await system.root(row.id);
         await agents.reopen(agent, fresh);
         given.delete(agent);
+        givenAccess.delete(agent);
       },
 
       busy: async (row) =>

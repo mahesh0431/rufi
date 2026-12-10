@@ -13,7 +13,8 @@ type Chosen =
   | "replyStyle"
   | "activity"
   | "replyFlow"
-  | "whileReplying";
+  | "whileReplying"
+  | "agentAccess";
 
 /**
  * A setting's chosen value, shown at once when a new one is picked, and the

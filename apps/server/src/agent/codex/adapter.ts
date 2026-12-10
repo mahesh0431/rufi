@@ -75,7 +75,10 @@ interface Open {
 
 /** Codex's adapter, and its home and sign-in, which the reader and the screens use. */
 export type CodexAdapter = ProviderAdapter &
-  Pick<CodexRuntime, "codexHome" | "account" | "signIn" | "signInDeviceCode">;
+  Pick<
+    CodexRuntime,
+    "codexHome" | "account" | "signIn" | "signInDeviceCode" | "refreshAccess"
+  >;
 
 export function codexAdapter(
   deps: Omit<CodexDeps, "host"> & { log?: Log },
@@ -339,6 +342,7 @@ export function codexAdapter(
     account: runtime.account,
     signIn: runtime.signIn,
     signInDeviceCode: runtime.signInDeviceCode,
+    refreshAccess: runtime.refreshAccess,
 
     models: async (signal) =>
       (await runtime.catalog(signal)).map((model) => ({

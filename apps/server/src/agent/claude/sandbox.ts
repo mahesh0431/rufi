@@ -10,6 +10,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentAccess } from "@rufi/contracts";
 import { withKeychains, type AgentSandbox } from "../runtime.ts";
 
 /**
@@ -40,6 +41,7 @@ const ALLOWED = [
 
 export interface ClaudeLockDown {
   permissionMode: NonNullable<Options["permissionMode"]>;
+  allowDangerouslySkipPermissions?: true;
   settings: Pick<Settings, "sandbox" | "permissions">;
   /**
    * For the AI's commands: their caches in its folder (on macOS, pip's and
@@ -57,9 +59,25 @@ export function claudeLockDown(
   skills: string,
   /** The HOME Claude's commands get. */
   userHome: string | undefined,
+  access: AgentAccess = "sandboxed",
 ): ClaudeLockDown {
+  const cache = join(given.folder, ".cache");
+  const env = {
+    XDG_CACHE_HOME: cache,
+    PIP_CACHE_DIR: join(cache, "pip"),
+    MPLCONFIGDIR: join(cache, "matplotlib"),
+  };
+  if (access === "full") {
+    return {
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      settings: {
+        sandbox: { enabled: false },
+      },
+      env,
+    };
+  }
   const sandbox = withKeychains(given, userHome);
-  const cache = join(sandbox.folder, ".cache");
   return {
     permissionMode: "dontAsk",
     settings: {
@@ -88,10 +106,6 @@ export function claudeLockDown(
         ]),
       },
     },
-    env: {
-      XDG_CACHE_HOME: cache,
-      PIP_CACHE_DIR: join(cache, "pip"),
-      MPLCONFIGDIR: join(cache, "matplotlib"),
-    },
+    env,
   };
 }

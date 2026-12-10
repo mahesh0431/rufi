@@ -18,6 +18,7 @@ import {
   type TurnEnd,
   type UsageWindow,
 } from "@rufi/agents/provider";
+import type { AgentAccess } from "@rufi/contracts";
 import type { AgentSandbox } from "../runtime.ts";
 import { antigravityUsage, type InstalledAntigravity } from "./executable.ts";
 import {
@@ -60,8 +61,10 @@ export interface AntigravityAdapterOptions {
   sandbox: AgentSandbox;
   /** Scrubbed environment from `antigravityEnvironment()`. */
   env: Readonly<Record<string, string>>;
-  /** Whether to pass `--sandbox` to `agy acp` (defaults to true). */
+  /** Whether to pass `--sandbox` to `agy acp` (defaults to true in sandboxed mode). */
   terminalSandbox?: boolean;
+  /** Current AI access mode ("sandboxed" by default). */
+  access?: () => AgentAccess;
   /** Startup timeout in ms (defaults to 90 s). */
   startMs?: number;
   /** Per-prompt deadline in ms (defaults to 30 min). */
@@ -80,10 +83,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+export type AntigravityAdapter = ProviderAdapter & {
+  /** Retires idle sessions whose access mode no longer matches the current setting. */
+  refreshAccess: () => Promise<void>;
+};
+
+interface ManagedAntigravityConversation {
+  conversation: Conversation;
+  retireIfAccessChanged: () => Promise<void>;
+}
+
 export function antigravityAdapter(
   options: AntigravityAdapterOptions,
-): ProviderAdapter {
-  const conversations = new Set<Conversation>();
+): AntigravityAdapter {
+  const conversations = new Set<ManagedAntigravityConversation>();
   const usageCacheMs = options.usageCacheMs ?? USAGE_CACHE_MS;
   let cachedUsage: { at: number; windows: UsageWindow[] } | undefined;
   let inFlightUsage: Promise<UsageWindow[]> | undefined;
@@ -102,13 +115,13 @@ export function antigravityAdapter(
       } catch (error) {
         throw new NotOpened("Antigravity isn't available.", { cause: error });
       }
-      const conversation = await openConversation(binary, options, open);
-      conversations.add(conversation);
-      const close = conversation.close;
+      const managed = await openConversation(binary, options, open);
+      conversations.add(managed);
+      const close = managed.conversation.close;
       return {
-        ...conversation,
+        ...managed.conversation,
         close: async () => {
-          conversations.delete(conversation);
+          conversations.delete(managed);
           await close();
         },
       };
@@ -141,8 +154,15 @@ export function antigravityAdapter(
       const token = meta["progressToken"];
       return typeof token === "string" && token !== "" ? token : undefined;
     },
+    refreshAccess: async () => {
+      await Promise.all(
+        [...conversations].map((each) => each.retireIfAccessChanged()),
+      );
+    },
     close: async () => {
-      await Promise.all([...conversations].map((each) => each.close()));
+      await Promise.all(
+        [...conversations].map((each) => each.conversation.close()),
+      );
     },
   };
 }
@@ -245,7 +265,7 @@ async function openConversation(
   binary: InstalledAntigravity,
   options: AntigravityAdapterOptions,
   open: OpenOptions,
-): Promise<Conversation> {
+): Promise<ManagedAntigravityConversation> {
   const stopMs = options.stopMs ?? STOP_MS;
   const idleMs = options.idleMs ?? IDLE_MS;
   const conversationSandbox: AgentSandbox = {
@@ -256,6 +276,7 @@ async function openConversation(
   let model = open.model;
   let effort = open.effort;
   let session: AntigravitySession | undefined;
+  let sessionAccess: AgentAccess | undefined;
   let sessionId = open.resume ?? "";
   let sentFirstTurn = open.resume !== undefined;
   let poisoned = false;
@@ -272,6 +293,14 @@ async function openConversation(
   const rest = () => {
     clearTimeout(resting);
     if (conversationClosed) return;
+    if (
+      running === undefined &&
+      session !== undefined &&
+      sessionAccess !== (options.access?.() ?? "sandboxed")
+    ) {
+      void closeProcess();
+      return;
+    }
     resting = setTimeout(() => {
       if (running === undefined) void closeProcess();
     }, idleMs);
@@ -462,6 +491,7 @@ async function openConversation(
   const retireSession = (owner: AntigravitySession | undefined) => {
     if (owner !== undefined && session === owner) {
       session = undefined;
+      sessionAccess = undefined;
     }
   };
 
@@ -506,8 +536,15 @@ async function openConversation(
   const ensureSession = async (
     resumeId?: string,
   ): Promise<AntigravitySession> => {
-    if (session && !session.isClosed) return session;
+    const wantedAccess = options.access?.() ?? "sandboxed";
+    if (session && !session.isClosed && sessionAccess === wantedAccess) {
+      return session;
+    }
+    if (session && !session.isClosed) {
+      await closeProcess();
+    }
     session = undefined;
+    sessionAccess = undefined;
     const holder: { current?: AntigravitySession } = {};
     const opened = await openAntigravitySession({
       binary,
@@ -519,6 +556,7 @@ async function openConversation(
       ...(resumeId !== undefined && { resume: resumeId }),
       model,
       effort,
+      access: wantedAccess,
       ...(options.terminalSandbox !== undefined && {
         terminalSandbox: options.terminalSandbox,
       }),
@@ -534,6 +572,7 @@ async function openConversation(
         const current = holder.current;
         if (current && session === current && !closingSessions.has(current)) {
           session = undefined;
+          sessionAccess = undefined;
           void current.close();
         }
       },
@@ -548,6 +587,7 @@ async function openConversation(
       throw new Error("Conversation closed while opening.");
     }
     session = opened;
+    sessionAccess = wantedAccess;
     sessionId = opened.sessionId;
     return opened;
   };
@@ -557,6 +597,7 @@ async function openConversation(
     const current = session;
     if (!current) return;
     session = undefined;
+    sessionAccess = undefined;
     closingSessions.add(current);
     await current.close();
   };
@@ -873,5 +914,16 @@ async function openConversation(
     },
   };
 
-  return conversation;
+  return {
+    conversation,
+    retireIfAccessChanged: async () => {
+      if (
+        running === undefined &&
+        session !== undefined &&
+        sessionAccess !== (options.access?.() ?? "sandboxed")
+      ) {
+        await closeProcess();
+      }
+    },
+  };
 }

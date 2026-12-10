@@ -9,6 +9,7 @@
 // key (settings.ts); Codex calls the server itself, and Rufi binds each call
 // to the reply it was made in (activeTurn).
 import { setTimeout as sleep } from "node:timers/promises";
+import type { AgentAccess } from "@rufi/contracts";
 import {
   NotOpened,
   NotReloaded,
@@ -85,6 +86,8 @@ export interface CodexDeps {
   deadlines?: Partial<Deadlines>;
   /** Where events go. */
   host: AgentHost;
+  /** Current AI access mode ("sandboxed" by default). */
+  access?: () => AgentAccess;
   /** Diagnostics: what Rufi ignored or refused, as event names and codes. */
   log?: Log;
 }
@@ -168,6 +171,8 @@ export interface CodexRuntime extends AgentRuntime {
   catalog: (signal?: AbortSignal) => Promise<CodexModel[]>;
   /** Codex's usage limits as it last reported them. */
   limits: () => RateLimitSnapshot | undefined;
+  /** Unloads idle threads whose access mode no longer matches the current setting. */
+  refreshAccess: () => Promise<void>;
   /**
    * Lets go of a thread Codex has open, once no reply runs in it, so the
    * next resume gives it new settings.
@@ -190,10 +195,15 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
   /** One cancellable prepare/send operation uses one readiness decision. */
   const prepared = new WeakMap<AbortSignal, AppServer>();
   const loaded = new Set<string>(); // threads open in the current app-server
+  /** The access mode each loaded thread opened under. */
+  const threadAccess = new Map<string, AgentAccess>();
+  const accessNow = (): AgentAccess => deps.access?.() ?? "sandboxed";
   /** Settings to pick a known thread up after its app-server is replaced. */
   const threads = new Map<string, ThreadSettings>();
   /** Threads Rufi let go of, until Codex says they are closed. */
   const closing = new Map<string, PromiseWithResolvers<undefined>>();
+  /** In-flight `unload()` promises by thread id so overlapping unloads share one waiter. */
+  const unloading = new Map<string, Promise<void>>();
   const turns = new Map<string, Running>(); // the running turn of each thread
   /** Each thread's tokens so far, as Codex last counted them. */
   const totals = new Map<string, TokenUsageBreakdown>();
@@ -319,8 +329,10 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
   /** The app-server is gone, and with it every thread it had open. */
   function forgetThreads(): void {
     loaded.clear();
+    threadAccess.clear();
     for (const waiting of closing.values()) waiting.resolve(undefined);
     closing.clear();
+    unloading.clear();
   }
 
   /** Ends every running turn the same way; their app-server is gone. */
@@ -357,10 +369,18 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       turnId: running.turnId,
       end: running.end ?? end,
     });
+    const app = server;
+    if (
+      app?.running() &&
+      loaded.has(running.threadId) &&
+      threadAccess.get(running.threadId) !== accessNow()
+    ) {
+      void unload(app, running.threadId).catch(() => undefined);
+    }
   }
 
   /** The settings a thread starts or resumes with; checked against Codex's answer. */
-  const settingsFor = (settings: ThreadSettings) => {
+  const settingsFor = (settings: ThreadSettings, access: AgentAccess) => {
     const config = {
       // Resumed with a model, Codex takes the effort from its config again,
       // not the thread's own: it is given here, before the resume runs
@@ -377,9 +397,11 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       model: settings.model,
       cwd: settings.cwd ?? deps.sandbox.folder,
       approvalPolicy: "never",
-      // The named profile, never the legacy `sandbox`: only a profile can
-      // deny reads.
-      permissions: AI_PROFILE,
+      // Sandboxed selects the named profile (only a profile can deny reads);
+      // full access uses danger-full-access (cannot be combined with `permissions`).
+      ...(access === "full"
+        ? { sandbox: "danger-full-access" as const }
+        : { permissions: AI_PROFILE }),
       developerInstructions: settings.instructions,
       ...(Object.keys(config).length > 0 && { config }),
     };
@@ -388,6 +410,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
   function check(
     response: ThreadStartResponse | ThreadResumeResponse,
     settings: ThreadSettings,
+    access: AgentAccess,
   ): void {
     const problems: string[] = [];
     if (response.model !== settings.model) {
@@ -402,15 +425,20 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     if (response.approvalPolicy !== "never") {
       problems.push("it asks for approvals");
     }
-    // The profile Codex says is active, not the legacy projection of it,
-    // which can't show denied reads.
-    if (response.activePermissionProfile?.id !== AI_PROFILE) {
+    if (access === "full") {
+      if (response.sandbox.type !== "dangerFullAccess") {
+        problems.push(`its sandbox is ${response.sandbox.type}`);
+      }
+    } else if (response.activePermissionProfile?.id !== AI_PROFILE) {
+      // The profile Codex says is active, not the legacy projection of it,
+      // which can't show denied reads.
       problems.push(
         `its permissions are ${response.activePermissionProfile?.id ?? "unknown"}`,
       );
     }
     if (problems.length > 0) {
       loaded.delete(response.thread.id);
+      threadAccess.delete(response.thread.id);
       throw new Error(
         `Codex didn't take Rufi's thread settings: ${problems.join("; ")}.`,
       );
@@ -456,6 +484,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       case "thread/closed":
         if (typeof threadId === "string") {
           loaded.delete(threadId);
+          threadAccess.delete(threadId);
           closing.get(threadId)?.resolve(undefined);
         }
         return;
@@ -860,17 +889,18 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     settings: ThreadSettings,
     signal?: AbortSignal,
   ) {
+    const access = accessNow();
     let response: ThreadResumeResponse;
     try {
       response = await abortable(
         request<ThreadResumeResponse>(app, "thread/resume", {
           threadId,
           excludeTurns: true,
-          ...settingsFor(settings),
+          ...settingsFor(settings, access),
         }).catch(toolsFailed),
         signal,
       );
-      check(response, settings);
+      check(response, settings, access);
     } catch (error) {
       if (error instanceof Stopped) throw error;
       if (
@@ -886,6 +916,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     const running =
       response.thread.status.type === "active" || turns.has(threadId);
     loaded.add(threadId);
+    threadAccess.set(threadId, access);
     threads.set(threadId, settings);
     return { model: response.model, running };
   }
@@ -899,22 +930,30 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
     threadId: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    const inFlight = unloading.get(threadId);
+    if (inFlight) return abortable(inFlight, signal);
     if (!loaded.has(threadId)) return;
-    const closed = Promise.withResolvers<undefined>();
-    closing.set(threadId, closed);
-    try {
-      const { status } = await request<ThreadUnsubscribeResponse>(
-        app,
-        "thread/unsubscribe",
-        { threadId },
-      );
-      if (status === "unsubscribed") {
-        await within(closed.promise, deadlines.requestMs, signal);
+    const runUnload = (async () => {
+      const closed = Promise.withResolvers<undefined>();
+      closing.set(threadId, closed);
+      try {
+        const { status } = await request<ThreadUnsubscribeResponse>(
+          app,
+          "thread/unsubscribe",
+          { threadId },
+        );
+        if (status === "unsubscribed") {
+          await within(closed.promise, deadlines.requestMs);
+        }
+      } finally {
+        closing.delete(threadId);
+        unloading.delete(threadId);
       }
-    } finally {
-      closing.delete(threadId);
-    }
-    loaded.delete(threadId);
+      loaded.delete(threadId);
+      threadAccess.delete(threadId);
+    })();
+    unloading.set(threadId, runUnload);
+    return abortable(runUnload, signal);
   }
 
   /** The models, every page, with their efforts. */
@@ -953,6 +992,15 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       const settings = previous !== app ? threads.get(threadId) : undefined;
       if (!settings) throw new Error("Open the chat's thread first.");
       await resume(app, threadId, settings, signal);
+    } else if (
+      !turns.has(threadId) &&
+      threadAccess.get(threadId) !== accessNow()
+    ) {
+      const settings = threads.get(threadId);
+      if (settings) {
+        await unload(app, threadId, signal);
+        await resume(app, threadId, settings, signal);
+      }
     }
     return app;
   }
@@ -1107,6 +1155,7 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
         }
       }
       loaded.delete(threadId);
+      threadAccess.delete(threadId);
     },
 
     release: async (threadId) => {
@@ -1116,18 +1165,32 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
       if (app?.running()) await unload(app, threadId);
     },
 
+    refreshAccess: async () => {
+      const app = server;
+      if (!app?.running()) return;
+      const wanted = accessNow();
+      const stale = [...loaded].filter(
+        (id) => !turns.has(id) && threadAccess.get(id) !== wanted,
+      );
+      await Promise.all(
+        stale.map((id) => unload(app, id).catch(() => undefined)),
+      );
+    },
+
     startThread: async (settings, signal) => {
       const app = await ready(signal);
+      const access = accessNow();
       const response = await abortable(
         request<ThreadStartResponse>(
           app,
           "thread/start",
-          settingsFor(settings),
+          settingsFor(settings, access),
         ).catch(toolsFailed),
         signal,
       );
-      check(response, settings);
+      check(response, settings, access);
       loaded.add(response.thread.id);
+      threadAccess.set(response.thread.id, access);
       threads.set(response.thread.id, settings);
       return { threadId: response.thread.id, model: response.model };
     },

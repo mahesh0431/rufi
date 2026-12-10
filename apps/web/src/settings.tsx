@@ -6,8 +6,8 @@
 // words for them, when a reply's Activity opens, what a message sent while a
 // reply runs does, how often Rufi carries on after a restart), Data (device
 // data, backups, the export of your data and where Rufi keeps it) and
-// Advanced (what Rufi AI is told, to read and edit). A change takes effect
-// at once; there is no Save.
+// Advanced (AI access and what Rufi AI is told, to read and edit). A change
+// takes effect at once; there is no Save.
 import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
 import { Backups, DataFolder, MAX_REPLY_WORDS } from "@rufi/contracts";
@@ -340,7 +340,12 @@ function GroupOptions({ group }: { group: Group }) {
         </>
       );
     case "advanced":
-      return <AdvancedOptions />;
+      return (
+        <>
+          <AgentAccessSection />
+          <AdvancedOptions />
+        </>
+      );
   }
 }
 
@@ -515,6 +520,29 @@ function PlanSection() {
         record only through Rufi.
       </p>
     </div>
+  );
+}
+
+/** How much of this Mac the AI's scripts can reach: sandboxed or full access. */
+function AgentAccessSection() {
+  const access = useSettings().data?.agentAccess ?? "sandboxed";
+  return (
+    <Section title="AI access" id="agent-access">
+      <SettingChoice
+        setting="agentAccess"
+        label="AI access"
+        labelledBy="agent-access"
+        choices={[
+          { value: "sandboxed", label: "Sandboxed" },
+          { value: "full", label: "Full access" },
+        ]}
+      />
+      <p className="text-muted">
+        {access === "full"
+          ? "Turns off the AI sandbox so scripts can read and change files anywhere on this Mac, including Rufi's files."
+          : "The AI runs scripts in its own folder inside each provider's sandbox."}
+      </p>
+    </Section>
   );
 }
 

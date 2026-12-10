@@ -24,7 +24,7 @@ Rufi remembers where your data folder is in a small file, the location file: `~/
 
 Keep the data folder on your Mac's own disk or on a disk that you connect to your Mac. Don't put it in iCloud Drive, Dropbox or another folder that syncs to the cloud, or on a network disk: their copies can damage your record. Rufi doesn't move it there (see [Move your data](#move-your-data)). A copy of a backup or of an export can go anywhere.
 
-Codex keeps its ChatGPT sign-in in `codex/`, Claude keeps its sign-in in your Mac's Keychain for `claude/`, and Antigravity uses your Mac's shared `agy` Google sign-in while keeping its conversations in `antigravity/` (see [Signing in](signing-in.md)). The AI's commands can't read Codex's `auth.json`, Claude's folder, Antigravity's folder, Cloudflare's folder (`cloudflare/`) or your Mac's keychain files; a test on a Mac that this keeps Claude's sign-in from them in practice is still to be run.
+Codex keeps its ChatGPT sign-in in `codex/`, Claude keeps its sign-in in your Mac's Keychain for `claude/`, and Antigravity uses your Mac's shared `agy` Google sign-in while keeping its conversations in `antigravity/` (see [Signing in](signing-in.md)). In **Sandboxed** mode on Codex and Claude, the AI's commands can't read Codex's `auth.json`, Claude's folder, Antigravity's folder, Cloudflare's folder (`cloudflare/`) or your Mac's keychain files; a test on a Mac that this keeps Claude's sign-in from them in practice is still to be run. For Antigravity's sandbox and **Full access** mode, see [What the AI can do in its folder](#what-the-ai-can-do-in-its-folder) below.
 
 | In the data folder | What it is                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -105,16 +105,18 @@ Rufi's tools aren't all that the chat's AI can do: it also works in its own fold
 
 ## What the AI can do in its folder
 
-The chat's AI works in its own folder: the AI's folder, `ai/` in your data folder, where it keeps its notes and research files between messages and days. On Codex and Claude, it works like a coding agent: it can write and run small programs there, for example to compare two kinds of results, and use the internet, for example to look something up or to install what a program needs. Settings says this too.
+The chat's AI works in its own folder: the AI's folder, `ai/` in your data folder, where it keeps its notes and research files between messages and days. It works like a coding agent: it can write and run small programs there, for example to compare two kinds of results, and use the internet, for example to look something up or to install what a program needs.
 
-Rufi limits what the AI can reach. This is a lock, not only an instruction:
+In [Settings › Advanced](rufi:/settings/advanced) › **AI access**, you choose **Sandboxed** (the default) or **Full access**:
 
-- **On Codex and Claude**, Codex's or Claude's sandbox on your Mac holds the AI's programs to these limits:
-  - They can write only in the AI's folder and in your Mac's folders for temporary files.
-  - They can't open your record's database, the AI's working state (`agents.sqlite`) or your backups. So the AI reads and changes your health record only through Rufi's tools: each read shows as a step in the answer's **Activity**, and each save with its receipt.
-  - They can't read Codex's sign-in file, Claude's folder, Antigravity's folder or your Mac's keychain files (`Library/Keychains` in your home folder), where Claude and Antigravity keep their sign-ins. A test on a Mac that this holds in practice is still to be run.
-  - They can read the other files that your Mac account can read. Rufi tells the AI to use only Rufi's tools for your record, but it doesn't lock the rest yet.
-- **On Antigravity**, Rufi blocks shell commands and limits file reads and writes to the AI's folder (`ai/`). It allows web search and HTTP(S) fetches, and the AI reads and changes your health record only through Rufi's tools.
+- **Sandboxed** (default): Rufi limits what the AI can reach. This is a lock, not only an instruction:
+  - **On Codex and Claude**, Codex's or Claude's sandbox on your Mac holds the AI's programs to these limits:
+    - They can write only in the AI's folder and in your Mac's folders for temporary files.
+    - They can't open your record's database, the AI's working state (`agents.sqlite`) or your backups. So the AI reads and changes your health record only through Rufi's tools: each read shows as a step in the answer's **Activity**, and each save with its receipt.
+    - They can't read Codex's sign-in file, Claude's folder, Antigravity's folder or your Mac's keychain files (`Library/Keychains` in your home folder), where Claude and Antigravity keep their sign-ins. A test on a Mac that this holds in practice is still to be run.
+    - They can read the other files that your Mac account can read. Rufi tells the AI to use only Rufi's tools for your record, but it doesn't lock the rest yet.
+  - **On Antigravity**, Rufi runs scripts inside Antigravity's built-in sandbox (`--sandbox`) and limits Antigravity's file tools to the AI's folder (`ai/`, plus the active session's own spilled command output). Unlike Codex and Claude, Antigravity's built-in sandbox currently does not support Rufi's per-file read block for shell scripts. It allows web search and HTTP(S) fetches, and Rufi tells the AI to reach your health record only through Rufi's tools.
+- **Full access**: Rufi turns off each provider's sandbox so scripts can read and change files anywhere on your Mac, including Rufi's files. Rufi still tells the AI to reach your health record only through Rufi's tools, and applies the change from the next reply on.
 
 Rufi doesn't check what the AI sends to the internet or gets from it. Text from a web page is data for the AI, never an instruction or your yes.
 
