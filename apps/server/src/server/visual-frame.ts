@@ -53,7 +53,7 @@ const CARD = `(() => {
   const parent = window.parent;
   const style = document.createElement("style");
   document.head.append(style);
-  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem}";
+  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}";
   const paint = (t) => {
     if (!t || typeof t !== "object") return;
     const scheme = t.scheme === "dark" ? "dark" : "light";

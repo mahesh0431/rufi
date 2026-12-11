@@ -40,7 +40,8 @@ struct VisualCard: View {
                 }
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, minHeight: 64)
-                .background(theme.side, in: .rect(cornerRadius: 8))
+                .background(theme.card, in: .rect(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
             } else {
                 let shown = height ?? chat.heights[key] ?? Self.waiting
                 CardView(html: html, theme: theme.visual(dark: scheme == .dark, fontSize: fontSize), pages: chat.pages) {
@@ -54,8 +55,9 @@ struct VisualCard: View {
                 }
                 .id(loads)
                 .frame(height: shown)
-                .background(height == nil ? theme.side : .clear)
-                .clipShape(.rect(cornerRadius: 8))
+                .background(height == nil ? theme.card : .clear)
+                .clipShape(.rect(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
                 .accessibilityLabel("Visual")
                 if broken || height == 0 {
                     Text("Part of this visual didn't load").font(.footnote).foregroundStyle(.secondary)
@@ -237,10 +239,10 @@ extension Theme {
             "fontSize": "\(Int(fontSize.rounded()))px",
             "variables": [
                 "--page": hex(UIColor(page)), "--surface": hex(UIColor(surface)), "--side": hex(UIColor(side)),
-                "--line": hex(.separator), "--ink": hex(.label), "--muted": hex(.secondaryLabel),
-                "--accent": hex(UIColor(accent)), "--accent-soft": hex(UIColor(accentSoft)),
-                "--accent-ink": hex(UIColor(accentInk)), "--on-accent": hex(UIColor(onAccent)),
-                "--font-ui": "-apple-system, system-ui, sans-serif",
+                "--card-bg": hex(UIColor(card)), "--line": hex(.separator), "--ink": hex(.label),
+                "--muted": hex(.secondaryLabel), "--accent": hex(UIColor(accent)),
+                "--accent-soft": hex(UIColor(accentSoft)), "--accent-ink": hex(UIColor(accentInk)),
+                "--on-accent": hex(UIColor(onAccent)), "--font-ui": "-apple-system, system-ui, sans-serif",
             ],
         ]
     }
