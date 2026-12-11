@@ -11,11 +11,9 @@ import { editInstruction, useInstructions } from "./reads.ts";
 import { useSavedText } from "./settings-link.tsx";
 import { Button, Problem, Section } from "./ui.tsx";
 
-const HIDDEN_PARTS = new Set<InstructionPartId>(["words", "wordsIntro"]);
-
 /** Each shown part's title and concise 1-line hint. */
 const PARTS: Record<
-  Exclude<InstructionPartId, "words" | "wordsIntro">,
+  Exclude<InstructionPartId, "words">,
   { title: string; about: string }
 > = {
   safety: {
@@ -36,14 +34,21 @@ const PARTS: Record<
     about:
       "The prompt line for the active reply style; each style keeps its own edit.",
   },
+  wordsIntro: {
+    title: "Before your own words",
+    about:
+      "Legacy lead-in before your personal instructions; reset to restore Rufi's default.",
+  },
 };
 
 export function isShownInstructionPart(
   part: InstructionPart,
 ): part is InstructionPart & {
-  id: Exclude<InstructionPartId, "words" | "wordsIntro">;
+  id: Exclude<InstructionPartId, "words">;
 } {
-  return !HIDDEN_PARTS.has(part.id);
+  if (part.id === "words") return false;
+  if (part.id === "wordsIntro") return part.edited;
+  return true;
 }
 
 export function AdvancedOptions() {
@@ -72,7 +77,7 @@ function PartEditor({
   part,
 }: {
   part: InstructionPart & {
-    id: Exclude<InstructionPartId, "words" | "wordsIntro">;
+    id: Exclude<InstructionPartId, "words">;
   };
 }) {
   const save = useMutation({

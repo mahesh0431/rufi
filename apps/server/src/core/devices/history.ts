@@ -225,12 +225,14 @@ export async function readHealthHistory(
   }
 
   // 3. Workouts (`device_workouts`), counted and top workout by duration per local date.
+  // Pad the UTC candidate window by ±1 day so midnight DST transitions (e.g. America/Havana)
+  // never clip boundary workouts before exact reporting-zone local-date filtering below.
   const workouts = await store.query
     .selectFrom("device_workouts")
     .select(["activity", "start_ms", "duration_s"])
     .where("person_id", "=", personId)
-    .where("start_ms", ">=", rangeStartMs)
-    .where("start_ms", "<", rangeEndMs)
+    .where("start_ms", ">=", rangeStartMs - DAY_MS)
+    .where("start_ms", "<", rangeEndMs + DAY_MS)
     .orderBy("start_ms", "asc")
     .execute();
 

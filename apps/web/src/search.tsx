@@ -196,7 +196,11 @@ export function SearchDialog({
       if (visibleCount > 0) {
         setIndex((i) => (i - 1 + visibleCount) % visibleCount);
       }
-    } else if (event.key === "Enter" && activeIndex >= 0) {
+    } else if (
+      event.key === "Enter" &&
+      event.target === inputRef.current &&
+      activeIndex >= 0
+    ) {
       event.preventDefault();
       if (hasQuery) {
         const picked = items[activeIndex];

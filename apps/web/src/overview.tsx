@@ -9,7 +9,7 @@ import type { HealthHistoryDay } from "@rufi/contracts/devices";
 import type { RecentChange, Tile } from "@rufi/contracts/record";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Smartphone } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AskRufi, ASKS } from "./ask.tsx";
 import { dayLine, printedDate, printedTime } from "./dates.ts";
 import { whenDue } from "./follow-ups.tsx";
@@ -278,22 +278,55 @@ function MiniChart({
 }
 
 export function OverviewPage({ person }: { person: Person }) {
-  const [now] = useState(() => new Date());
-  const todayStr = localIsoDate(now);
-  const currentMonth = todayStr.slice(0, 7);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => {
+      setNow(new Date());
+    };
+    const timer = setInterval(tick, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
-  const [grain, setGrain] = useState<Grain>("day");
-  const [selectedDay, setSelectedDay] = useState(todayStr);
-  const [weekOffset, setWeekOffset] = useState(0); // 0 = current 7-day window ending today
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
-
-  const historyFrom = useMemo(() => shiftDays(todayStr, -180), [todayStr]);
+  const localToday = localIsoDate(now);
+  // Cover from the 1st of the oldest selectable month (6 months including this month),
+  // omitting `to` so the server resolves today in the pinned Apple Health reporting zone.
+  const historyFrom = useMemo(
+    () => `${shiftMonth(localToday.slice(0, 7), -5)}-01`,
+    [localToday],
+  );
   const overview = useOverview(person.id);
-  const health = useHealthHistory(person.id, historyFrom, todayStr);
+  const health = useHealthHistory(person.id, historyFrom);
   const todayDoses = useToday(person.id);
 
   const data = overview.data;
   const history = health.data;
+  const todayStr = history?.to ?? localToday;
+  const currentMonth = todayStr.slice(0, 7);
+
+  const [grain, setGrain] = useState<Grain>("day");
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0); // 0 = current 7-day window ending today
+  const [pickedMonth, setPickedMonth] = useState<string | null>(null);
+
+  const selectedDay =
+    pickedDay !== null && pickedDay <= todayStr ? pickedDay : todayStr;
+  const selectedMonth =
+    pickedMonth !== null && pickedMonth <= currentMonth
+      ? pickedMonth
+      : currentMonth;
+  const setSelectedDay = (iso: string) => {
+    setPickedDay(iso === todayStr ? null : iso);
+  };
+  const setSelectedMonth = (ym: string) => {
+    setPickedMonth(ym === currentMonth ? null : ym);
+  };
 
   const dayMap = useMemo(() => {
     const map = new Map<string, HealthHistoryDay>();
