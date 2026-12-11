@@ -630,10 +630,13 @@ test("expanding a visual opens a wide sandboxed dialog and Escape dismisses it",
   await expect(dialog).toBeVisible();
   const expandedFrame = dialog.locator("iframe[title='Expanded visual']");
   await expect(expandedFrame).toHaveAttribute("sandbox", "allow-scripts");
-  await expect(
-    expandedFrame.contentFrame().getByText("Blood pressure trend"),
-  ).toBeVisible({ timeout: 15_000 });
+  const expandedText = expandedFrame
+    .contentFrame()
+    .getByText("Blood pressure trend");
+  await expect(expandedText).toBeVisible({ timeout: 15_000 });
 
+  // Focus inside the opaque iframe and verify Escape still closes the dialog.
+  await expandedText.click();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });

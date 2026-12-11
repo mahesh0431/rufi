@@ -91,6 +91,9 @@ const CARD = `(() => {
   };
   document.addEventListener("securitypolicyviolation", broke);
   addEventListener("error", broke, true);
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape") parent.postMessage({ type: "rufi-visual-escape" }, "*");
+  });
   // The root's size follows the body's; it is there from the start.
   new ResizeObserver(measure).observe(document.documentElement);
   addEventListener("load", measure);

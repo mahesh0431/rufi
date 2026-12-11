@@ -195,6 +195,10 @@ function ExpandedVisual({
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
   const [height, setHeight] = useState<number>();
   const [broken, setBroken] = useState(false);
 
@@ -216,6 +220,8 @@ function ExpandedVisual({
         setHeight(Math.max(0, Math.ceil(told)));
       } else if (type === "rufi-visual-broken") {
         setBroken(true);
+      } else if (type === "rufi-visual-escape") {
+        closeRef.current();
       }
     };
     addEventListener("message", heard);

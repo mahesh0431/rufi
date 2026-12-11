@@ -272,4 +272,12 @@ if (typeof addEventListener === "function") {
     }
     draw();
   });
+  if (typeof matchMedia === "function") {
+    matchMedia(`(max-width: ${String(NARROW_VIEWPORT_PX)}px)`).addEventListener(
+      "change",
+      () => {
+        draw();
+      },
+    );
+  }
 }
