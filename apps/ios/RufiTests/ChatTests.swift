@@ -602,6 +602,82 @@ struct ChatTests {
         #expect(crSplit.live == "Second paragraph.")
     }
 
+    @Test func friendlyStepMapsRawToolsAndPathsToPlainEnglish() {
+        #expect(Words.friendlyStep(text: "rufi.get_device_trends", detail: #"{"metric":"sleep"}"#, activity: "tool", status: "done")
+            == "Checked Apple Health trends")
+        #expect(Words.friendlyStep(text: "mcp__rufi__get_device_window", detail: nil, activity: "tool", status: "done")
+            == "Checked Apple Health details")
+        #expect(Words.friendlyStep(text: "rufi.get_device_readings", detail: nil, activity: "tool", status: "done")
+            == "Checked Apple Health readings")
+        #expect(Words.friendlyStep(text: "rufi.get_records", detail: nil, activity: "tool", status: "done")
+            == "Checked health record")
+        #expect(Words.friendlyStep(text: "rufi.get_overview", detail: nil, activity: "tool", status: "done")
+            == "Checked health record")
+        #expect(Words.friendlyStep(text: "rufi.save_changes", detail: nil, activity: "tool", status: "done")
+            == "Updated health record")
+        #expect(Words.friendlyStep(text: "rufi.save_changes", detail: nil, activity: "tool", status: "running")
+            == "Updating health record")
+        #expect(Words.friendlyStep(text: "rufi.save_changes", detail: nil, activity: "tool", status: "failed")
+            == "Couldn't update health record")
+        #expect(Words.friendlyStep(text: "mcp__rufi__save_changes", detail: nil, activity: "tool", status: "failed")
+            == "Couldn't update health record")
+        #expect(Words.friendlyStep(text: "rufi.log_dose", detail: nil, activity: "tool", status: "done")
+            == "Logged medicine dose")
+        #expect(Words.friendlyStep(text: "rufi.log_dose", detail: nil, activity: "tool", status: "running")
+            == "Logging medicine dose")
+        #expect(Words.friendlyStep(text: "rufi.log_dose", detail: nil, activity: "tool", status: "failed")
+            == "Couldn't log medicine dose")
+
+        // Commands never substring-match Rufi tool names like `save_changes`.
+        #expect(Words.friendlyStep(text: "cat ./tools/save_changes.ts", detail: "exit 0", activity: "command", status: "done")
+            == "Ran analysis")
+        #expect(Words.friendlyStep(text: "cat ./tools/save_changes.ts", detail: nil, activity: "command", status: "running")
+            == "Running analysis")
+        #expect(Words.friendlyStep(text: "cat ./tools/save_changes.ts", detail: "exit 1", activity: "command", status: "failed")
+            == "Analysis failed")
+        #expect(Words.friendlyStep(text: "python3 -c 'import json; print(1)'", detail: "exit 0", activity: "command", status: "done")
+            == "Ran analysis")
+
+        // Exact structured Rufi tool slugs only: non-Rufi or lookalike slugs never claim record writes.
+        #expect(Words.friendlyStep(text: "other.save_changes", detail: nil, activity: "tool", status: "done")
+            != "Updated health record")
+        #expect(Words.friendlyStep(text: "rufi.save_changes_extra", detail: nil, activity: "tool", status: "done")
+            != "Updated health record")
+
+        // Entry and Step overloads forward `status` into the compact Activity label.
+        let failedSave = Entry(
+            id: "e-save", seq: 10, turnId: "t-1", kind: "activity", text: "rufi.save_changes",
+            activity: "tool", detail: nil, status: "failed",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        #expect(Words.friendlyStep(failedSave) == "Couldn't update health record")
+        #expect(Words.friendlyStep(Step(failedSave)) == "Couldn't update health record")
+
+        #expect(Words.friendlyStep(text: "File ../antigravity/tools/get_device_trends.json", detail: nil, activity: nil)
+            == "Checked tools")
+        #expect(Words.friendlyStep(text: "HbA1c reference range", detail: nil, activity: "web_search", status: "done")
+            == "Searched: HbA1c reference range")
+        #expect(Words.friendlyStep(text: "HbA1c reference range", detail: nil, activity: "web_search", status: "running")
+            == "Searching: HbA1c reference range")
+        #expect(Words.friendlyStep(text: "HbA1c reference range", detail: nil, activity: "web_search", status: "failed")
+            == "Search failed: HbA1c reference range")
+        #expect(Words.friendlyStep(text: "Comparing 7-day sleep average", detail: nil, activity: "note")
+            == "Comparing 7-day sleep average")
+
+        // Short model names for the floating composer pill.
+        #expect(Words.shortModel("gemini-4-neon") == "Neon")
+        #expect(Words.shortModel("gpt-6-astra") == "Astra")
+        #expect(Words.shortModel("claude-opus-5-5") == "Opus")
+        #expect(Words.shortModel("custom-model") == "custom-model")
+
+        // Browse, Apple Health, and Profile routes stay person-scoped.
+        #expect(NativePage.of(Navigator.browsePath("asha"), person: "asha") == .browse)
+        #expect(NativePage.of(Navigator.healthPath("asha"), person: "asha") == .health)
+        #expect(NativePage.of(Navigator.profilePath("asha"), person: "asha") == .profile)
+        #expect(NativePage.of(Navigator.browsePath("ravi"), person: "asha") == nil)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

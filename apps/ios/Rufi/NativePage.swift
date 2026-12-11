@@ -7,6 +7,12 @@ nonisolated enum NativePage: Equatable, Sendable {
     /// The chat with Rufi.
     case chat
     case overview
+    /// Apple Health–style Browse / Record hub.
+    case browse
+    /// Apple Health sync & status page.
+    case health
+    /// This iPhone / Profile tab.
+    case profile
     /// A record page: its kind's rows.
     case list(String)
     /// Lab results: each test once, by section.
@@ -44,6 +50,12 @@ nonisolated enum NativePage: Equatable, Sendable {
         switch (rest.first, rest.count) {
         case ("chat", 1):
             return .chat
+        case ("browse", 1):
+            return .browse
+        case ("apple-health", 1):
+            return .health
+        case ("profile", 1):
+            return .profile
         case ("conversations", 2) where !rest[1].isEmpty:
             return .chat
         case ("briefs", 2) where !rest[1].isEmpty:

@@ -5,6 +5,7 @@ import Foundation
 // out from the saved record, never by the AI. Keep the two in step.
 nonisolated enum Words {
     static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
     /// The pages by their title.
     static let titles: [String: String] = [
@@ -107,6 +108,14 @@ nonisolated enum Words {
         var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: Locale(identifier: "en_GB"), calendar: calendar)
         style.timeZone = calendar.timeZone
         return now.formatted(style.weekday(.wide).day().month(.wide))
+    }
+
+    /// "Sun, 15 Nov" for Today's top header.
+    static func shortToday(_ now: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.weekday, .day, .month], from: now)
+        let weekday = weekdays[(parts.weekday ?? 1) - 1]
+        let month = months[(parts.month ?? 1) - 1]
+        return "\(weekday), \(parts.day ?? 0) \(month)"
     }
 
     /// Good morning, afternoon or evening, by the hour.

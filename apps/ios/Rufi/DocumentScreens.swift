@@ -67,7 +67,7 @@ struct DocumentsView: View {
         }
     }
 
-    /// Add: as the chat box's paperclip, while the box can take files.
+    /// Add: as the chat box's `+`, while the box can take files.
     private var add: some View {
         Menu {
             AddFrom.choices { adding = $0 }
@@ -75,7 +75,7 @@ struct DocumentsView: View {
             Label("Add", systemImage: "plus")
         }
         .menuOrder(.fixed)
-        .disabled(!shell.chat.loaded)
+        .disabled(!shell.canAddDocuments)
     }
 }
 

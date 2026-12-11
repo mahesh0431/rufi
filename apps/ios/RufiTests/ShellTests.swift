@@ -116,4 +116,246 @@ struct ShellTests {
         #expect(afterPaths.contains("/api/people/asha/chat/draft"))
         #expect(afterPaths.contains("/api/people/asha/chat/messages"))
     }
+
+    @Test func fourTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
+        var nav = Navigator(person: "asha", at: .chat)
+        #expect(nav.tab == .chat)
+        #expect(nav.stack(for: .chat).isEmpty)
+
+        // Push a document onto Chat, switch to Today, push a test onto Today.
+        let doc = nav.go("/people/asha/documents/doc-1")
+        #expect(nav.tab == .chat)
+        #expect(nav.stack(for: .chat) == [doc])
+
+        nav.select(.today)
+        #expect(nav.tab == .today)
+        let test = nav.go("/people/asha/tests/tst-hba1c")
+        #expect(nav.stack(for: .today) == [test])
+        // Chat's stack stayed warm while on Today.
+        #expect(nav.stack(for: .chat) == [doc])
+
+        // Choosing Medicines (e.g. tapping a reminder) switches to Browse with Medicines pushed on top.
+        let meds = nav.choose(.medicines)
+        #expect(nav.tab == .browse)
+        #expect(nav.stack(for: .browse) == [meds])
+        #expect(nav.page(meds)?.path == Place.medicines.path("asha"))
+        #expect(nav.page(meds)?.title == "Medicines")
+
+        // Tapping the active tab pops its stack to root and prunes removed pages.
+        nav.select(.browse)
+        #expect(nav.tab == .browse)
+        #expect(nav.stack(for: .browse).isEmpty)
+        #expect(nav.page(meds) == nil)
+
+        // Switching to Profile keeps Today and Chat stacks warm.
+        nav.select(.profile)
+        #expect(nav.tab == .profile)
+        #expect(nav.stack(for: .chat) == [doc])
+        #expect(nav.stack(for: .today) == [test])
+
+        // Choosing Chat returns straight to Chat root.
+        let chatRoot = nav.choose(.chat)
+        #expect(nav.tab == .chat)
+        #expect(chatRoot == nav.root(for: .chat))
+        #expect(nav.stack(for: .chat).isEmpty)
+    }
+
+    /// Two overlapping `Today` reads (as when warm Today and Medicines tabs both
+    /// refresh after a dose event or outbox drain) update the single observable
+    /// `shell.today` so neither screen stays stale or offers Taken again.
+    @Test func overlappingTodayReadsShareOneLatestState() async throws {
+        let suite = "rufi.shell.today.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-today-test-\(UUID())")
+        let pendingFile = folder.appending(path: "pending.json")
+        let outboxFile = folder.appending(path: "outbox.json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let todayFile = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/today.json")
+        let initialToday = try JSONDecoder().decode(Today.self, from: Data(contentsOf: todayFile))
+        let openDose = initialToday.doses[1]
+        #expect(openDose.logged == nil)
+
+        let takenLog = DoseLogged(
+            state: "taken",
+            takenAt: "2026-10-06T20:02:00.000Z",
+            loggedAt: "2026-10-06T20:02:00.000Z",
+            by: "mac"
+        )
+        let takenToday = Today(
+            day: initialToday.day,
+            zone: initialToday.zone,
+            doses: [
+                initialToday.doses[0],
+                Today.Dose(at: openDose.at, past: openDose.past, medicine: openDose.medicine, logged: takenLog),
+            ],
+            upcoming: initialToday.upcoming
+        )
+
+        let pairing = Pairing(
+            origin: URL(string: "https://shell-today.test")!,
+            app: "app-today-test",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Mac",
+            folder: "folder-1"
+        )
+        let theme = Theme(defaults: defaults)
+        let pending = Pending(file: pendingFile)
+        let outbox = Outbox(file: outboxFile)
+        let shell = Shell(
+            pairing: pairing,
+            key: "secret-key",
+            theme: theme,
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        // Seed both warm screens with the initial unlogged Today state.
+        await shell.loadToday { initialToday }
+        #expect(shell.today?.doses[1].shown(day: initialToday.day, pairing: pairing, outbox: outbox).0 == .open)
+
+        // Start Read 1 (e.g. Today tab) first and pause it; Read 2 (e.g. Medicines tab)
+        // starts second and answers first with Taken.
+        var releaseFirst: CheckedContinuation<Void, Never>?
+        let firstRead = Task { @MainActor in
+            await shell.loadToday {
+                await withCheckedContinuation { continuation in
+                    releaseFirst = continuation
+                }
+                return initialToday
+            }
+        }
+        while releaseFirst == nil {
+            await Task.yield()
+        }
+
+        // Read 2 finishes first and updates shared `shell.today`.
+        let secondResult = await shell.loadToday { takenToday }
+        #expect(secondResult == takenToday)
+        #expect(shell.today == takenToday)
+        #expect(shell.today?.doses[1].shown(day: takenToday.day, pairing: pairing, outbox: outbox).0 == .logged(takenLog))
+
+        // Read 1 finishes afterwards: NewestRead drops the stale response and
+        // returns the latest `shell.today` so neither screen reverts to `.open`.
+        releaseFirst?.resume()
+        let firstResult = await firstRead.value
+        #expect(firstResult == takenToday)
+        #expect(shell.today == takenToday)
+        #expect(shell.today?.doses[1].shown(day: takenToday.day, pairing: pairing, outbox: outbox).0 == .logged(takenLog))
+
+        // Outbox drain: a stale read started before `outbox.send` completes must not
+        // wipe `outbox.stored`, and a newer read started after replaces it cleanly.
+        let dose0 = initialToday.doses[0]
+        let unsent = UnsentLog(
+            id: "log-drain-1",
+            made: .init(pairing),
+            medicine: dose0.medicine.id,
+            label: dose0.medicine.name ?? "Medicine",
+            doseAt: "\(initialToday.day)T\(dose0.at)",
+            state: .cleared,
+            loggedAt: "2026-10-06T20:05:00.000Z",
+            takenAt: nil
+        )
+        try outbox.add([unsent])
+        var releaseBeforeDrain: CheckedContinuation<Void, Never>?
+        let readBeforeDrain = Task { @MainActor in
+            await shell.loadToday {
+                await withCheckedContinuation { continuation in
+                    releaseBeforeDrain = continuation
+                }
+                return takenToday
+            }
+        }
+        while releaseBeforeDrain == nil {
+            await Task.yield()
+        }
+        try await outbox.send(to: pairing) { _ in .stored }
+        #expect(outbox.logs.isEmpty)
+        #expect(outbox.stored.count == 1)
+
+        // Stale read from before the outbox send completes: `outbox.stored` stays intact
+        // because `stored.at >= asked`.
+        releaseBeforeDrain?.resume()
+        _ = await readBeforeDrain.value
+        #expect(outbox.stored.count == 1)
+        #expect(shell.today?.doses[0].shown(day: takenToday.day, pairing: pairing, outbox: outbox).0 == .open)
+
+        // Fresh read started after the outbox send clears `outbox.stored`.
+        let clearedToday = Today(
+            day: initialToday.day,
+            zone: initialToday.zone,
+            doses: [
+                Today.Dose(at: dose0.at, past: dose0.past, medicine: dose0.medicine, logged: nil),
+                takenToday.doses[1],
+            ],
+            upcoming: initialToday.upcoming
+        )
+        await shell.loadToday { clearedToday }
+        #expect(outbox.stored.isEmpty)
+        #expect(shell.today == clearedToday)
+        #expect(shell.today?.doses[1].shown(day: clearedToday.day, pairing: pairing, outbox: outbox).0 == .logged(takenLog))
+    }
+
+    @Test func attachmentGateAndProgrammaticNavigationClearFocus() async throws {
+        let suite = "rufi.shell.gate.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-gate-test-\(UUID())")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let pairing = Pairing(
+            origin: URL(string: "https://shell-gate.test")!,
+            app: "app-gate-test",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Mac",
+            folder: "folder-1"
+        )
+        let shell = Shell(
+            pairing: pairing,
+            key: "secret-key",
+            theme: Theme(defaults: defaults),
+            pending: Pending(file: folder.appending(path: "pending.json")),
+            outbox: Outbox(file: folder.appending(path: "outbox.json")),
+            cache: nil,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        // Before chat loads, attachments are gated off and camera triggers are ignored.
+        #expect(!shell.canAddDocuments)
+        shell.scan()
+        shell.takePhoto()
+        #expect(!shell.scanning)
+        #expect(!shell.photographing)
+        #expect(shell.addProblem == nil)
+
+        // Programmatic navigation clears composerFocus so the tab bar cannot get stuck hidden.
+        shell.composerFocused = true
+        await shell.go("/people/asha/documents/doc-1")
+        #expect(!shell.composerFocused)
+
+        shell.composerFocused = true
+        await shell.choose(.medicines)
+        #expect(!shell.composerFocused)
+
+        shell.composerFocused = true
+        await shell.show(.medicines)
+        #expect(!shell.composerFocused)
+
+        shell.composerFocused = true
+        shell.openChat()
+        #expect(!shell.composerFocused)
+    }
 }

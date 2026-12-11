@@ -4,8 +4,6 @@ import Foundation
 // thinking.ts and dates.ts. Days and times are this iPhone's.
 
 extension Words {
-    static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-
     /// The line before a day's first entry: "Today", "Yesterday", "Thu 8 Oct",
     /// and the year when it isn't this one.
     static func dayLine(_ iso: String, now: Date = .now, calendar: Calendar = .current) -> String {
@@ -57,6 +55,19 @@ extension Words {
 
     static func model(_ id: String) -> String {
         models.first { $0.0 == id }?.1 ?? id
+    }
+
+    /// Compact model label for the floating composer pill ("Neon", "Astra", "Opus").
+    static func shortModel(_ id: String) -> String {
+        switch id {
+        case "gpt-6-astra": "Astra"
+        case "gpt-6.1-sol": "Sol"
+        case "claude-fable-5-1": "Fable"
+        case "claude-opus-5-5": "Opus"
+        case "gemini-4-carbon": "Carbon"
+        case "gemini-4-neon": "Neon"
+        default: model(id)
+        }
     }
 
     /// Which provider runs `modelId`; Codex when unknown or unset.
@@ -183,5 +194,202 @@ extension Words {
     static func step(_ text: String, _ detail: String?) -> String {
         let line = detail.map { "\(text) · \($0)" } ?? text
         return line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Plain-English summary for an Activity step on the chat surface, hiding
+    /// raw MCP tool slugs, JSON schema paths, and shell commands while keeping
+    /// exact raw details inside `StepDetails`.
+    static func friendlyStep(_ entry: Entry) -> String {
+        friendlyStep(text: entry.text, detail: entry.detail, activity: entry.activity, status: entry.status)
+    }
+
+    static func friendlyStep(_ step: Step) -> String {
+        friendlyStep(text: step.text, detail: step.detail, activity: step.activity, status: step.status)
+    }
+
+    private enum StepState {
+        case running, failed, stopped, done
+
+        init(_ status: String?) {
+            switch status?.lowercased() {
+            case "running": self = .running
+            case "failed": self = .failed
+            case "stopped": self = .stopped
+            default: self = .done
+            }
+        }
+    }
+
+    private struct StepPhrases {
+        let running: String
+        let done: String
+        let failed: String
+        let stopped: String
+
+        init(_ running: String, _ done: String, _ failed: String, stopped: String? = nil) {
+            self.running = running
+            self.done = done
+            self.failed = failed
+            self.stopped = stopped ?? "Stopped · \(running)"
+        }
+
+        func text(for state: StepState) -> String {
+            switch state {
+            case .running: running
+            case .done: done
+            case .failed: failed
+            case .stopped: stopped
+            }
+        }
+    }
+
+    static func friendlyStep(text: String, detail: String?, activity: String?, status: String? = nil) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let state = StepState(status)
+
+        switch activity {
+        case "note":
+            return trimmed
+
+        case "tool":
+            if let name = exactRufiToolName(trimmed), let phrases = toolLabels[name] {
+                return phrases.text(for: state)
+            }
+            if let label = humanizedToolLabel(trimmed, state: state) {
+                return label
+            }
+            return fallbackLabel(step(trimmed, detail), state: state)
+
+        case "command":
+            return StepPhrases("Running analysis", "Ran analysis", "Analysis failed", stopped: "Analysis stopped")
+                .text(for: state)
+
+        case "web_search":
+            if trimmed.isEmpty {
+                return StepPhrases("Searching the web", "Searched the web", "Web search failed", stopped: "Web search stopped")
+                    .text(for: state)
+            }
+            return StepPhrases("Searching: \(trimmed)", "Searched: \(trimmed)", "Search failed: \(trimmed)",
+                               stopped: "Search stopped: \(trimmed)").text(for: state)
+
+        case "file_change":
+            return StepPhrases("Updating files", "Updated files", "Couldn't update files", stopped: "Stopped updating files")
+                .text(for: state)
+
+        case "sub_agent":
+            return StepPhrases("Running helper", "Helper finished", "Helper failed", stopped: "Helper stopped")
+                .text(for: state)
+
+        case "compaction":
+            return StepPhrases("Compacting chat history", "Compacted chat history", "Couldn't compact chat history",
+                               stopped: "Stopped compacting chat history").text(for: state)
+
+        case "picture":
+            return StepPhrases("Creating image", "Created image", "Couldn't create image", stopped: "Stopped creating image")
+                .text(for: state)
+
+        default:
+            // Non-tool steps (`other` / `nil`): file reads of tool schema JSONs or
+            // internal instruction files, never substring-matching Rufi tool names.
+            let lower = trimmed.lowercased()
+            let combined = detail.map { "\(lower) \($0.lowercased())" } ?? lower
+            if lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower == "read" || lower == "skill" || trimmed.contains("/") {
+                if combined.contains(".json") && (combined.contains("antigravity") || combined.contains("/tools/") || combined.contains("schema") || combined.contains("mcp")) {
+                    return StepPhrases("Checking tools", "Checked tools", "Couldn't check tools").text(for: state)
+                }
+                if combined.contains("skill.md") || combined.contains("/skills/") || lower == "skill" {
+                    return StepPhrases("Checking instructions", "Checked instructions", "Couldn't check instructions").text(for: state)
+                }
+                if lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower == "read"
+                    || lower.hasPrefix("../") || lower.hasPrefix("./") || lower.hasPrefix("/") {
+                    return StepPhrases("Reading file", "Read file", "Couldn't read file").text(for: state)
+                }
+            }
+            return fallbackLabel(step(trimmed, detail), state: state)
+        }
+    }
+
+    private static let toolLabels: [String: StepPhrases] = [
+        "get_device_trends": StepPhrases("Checking Apple Health trends", "Checked Apple Health trends", "Couldn't check Apple Health trends"),
+        "get_device_window": StepPhrases("Checking Apple Health details", "Checked Apple Health details", "Couldn't check Apple Health details"),
+        "get_device_readings": StepPhrases("Checking Apple Health readings", "Checked Apple Health readings", "Couldn't check Apple Health readings"),
+        "get_overview": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),
+        "get_records": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),
+        "search_records": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),
+        "get_documents": StepPhrases("Checking documents", "Checked documents", "Couldn't check documents"),
+        "read_document": StepPhrases("Reading document", "Read document", "Couldn't read document"),
+        "read_chat": StepPhrases("Checking chat history", "Checked chat history", "Couldn't check chat history"),
+        "read_doses": StepPhrases("Checking medicine doses", "Checked medicine doses", "Couldn't check medicine doses"),
+        "log_dose": StepPhrases("Logging medicine dose", "Logged medicine dose", "Couldn't log medicine dose"),
+        "save_changes": StepPhrases("Updating health record", "Updated health record", "Couldn't update health record"),
+        "save_reading": StepPhrases("Saving document reading", "Saved document reading", "Couldn't save document reading"),
+        "sort_documents": StepPhrases("Sorting documents", "Sorted documents", "Couldn't sort documents"),
+        "dismiss_items": StepPhrases("Dismissing draft items", "Dismissed draft items", "Couldn't dismiss draft items"),
+        "create_brief": StepPhrases("Creating visit brief", "Created visit brief", "Couldn't create visit brief"),
+        "show_face": StepPhrases("Showing expression", "Showed expression", "Couldn't show expression"),
+        "ask": StepPhrases("Asking a question", "Asked a question", "Couldn't ask a question"),
+        "start_agent": StepPhrases("Starting helper", "Started helper", "Couldn't start helper"),
+        "agent_status": StepPhrases("Checking helper", "Checked helper", "Couldn't check helper"),
+        "read_agent": StepPhrases("Checking helper", "Checked helper", "Couldn't check helper"),
+        "send_agent": StepPhrases("Messaging helper", "Messaged helper", "Couldn't message helper"),
+        "stop_agent": StepPhrases("Stopping helper", "Stopped helper", "Couldn't stop helper"),
+        "waiting_messages": StepPhrases("Checking waiting messages", "Checked waiting messages", "Couldn't check waiting messages"),
+        "set_agent_model": StepPhrases("Switching model", "Switched model", "Couldn't switch model"),
+        "usage": StepPhrases("Checking usage", "Checked usage", "Couldn't check usage"),
+    ]
+
+    /// Extracts an exact Rufi tool slug (`rufi.<name>`, `mcp__rufi__<name>`, or bare `<name>`)
+    /// only when the input is a single structured tool identifier with no spaces or paths.
+    private static func exactRufiToolName(_ raw: String) -> String? {
+        guard !raw.isEmpty,
+              !raw.contains(where: \.isWhitespace),
+              !raw.contains("/") else { return nil }
+        let lower = raw.lowercased()
+        let bare: String
+        if lower.hasPrefix("rufi.") {
+            bare = String(lower.dropFirst("rufi.".count))
+        } else if lower.hasPrefix("mcp__rufi__") {
+            bare = String(lower.dropFirst("mcp__rufi__".count))
+        } else if !lower.contains(".") {
+            bare = lower
+        } else {
+            return nil
+        }
+        guard !bare.isEmpty, !bare.contains(".") else { return nil }
+        return bare
+    }
+
+    private static func humanizedToolLabel(_ raw: String, state: StepState) -> String? {
+        guard !raw.isEmpty, !raw.contains(where: \.isWhitespace), !raw.contains("/") else { return nil }
+        let bare: String
+        if raw.lowercased().hasPrefix("mcp__") {
+            let parts = raw.split(separator: "_", omittingEmptySubsequences: false)
+            // `mcp__<server>__<tool>` -> take everything after the second `__`.
+            if let range = raw.range(of: "__", range: raw.index(raw.startIndex, offsetBy: 5)..<raw.endIndex) {
+                bare = String(raw[range.upperBound...])
+            } else {
+                _ = parts
+                bare = raw
+            }
+        } else {
+            bare = raw.split(separator: ".").last.map(String.init) ?? raw
+        }
+        let words = bare.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        guard let first = words.first else { return nil }
+        let title = first.uppercased() + words.dropFirst()
+        return switch state {
+        case .running: "Running \(words.lowercased())"
+        case .done: title
+        case .failed: "\(title) failed"
+        case .stopped: "\(title) stopped"
+        }
+    }
+
+    private static func fallbackLabel(_ base: String, state: StepState) -> String {
+        switch state {
+        case .failed: "\(base) (failed)"
+        case .stopped: "\(base) (stopped)"
+        case .running, .done: base
+        }
     }
 }
