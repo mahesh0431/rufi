@@ -521,6 +521,10 @@ interface BufferedReply {
   text: string;
   done: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** True while a snapshot of this batch's prefix is actively committing. */
+  inFlight: boolean;
+  /** Set when a background timer flush failed; retained until committed or dropped. */
+  failed?: Error;
 }
 
 export function transcripts(
@@ -529,12 +533,10 @@ export function transcripts(
 ) {
   const db = store.query;
   const listeners = new Map<string, Set<(change: Change) => void>>();
-  /** Buffered streaming reply text awaiting coalesced write, by chat id. */
-  const buffered = new Map<string, BufferedReply>();
+  /** Per-chat FIFO queue of buffered streaming reply batches awaiting SQLite commit. */
+  const queues = new Map<string, BufferedReply[]>();
   /** In-flight flush write per chat id, so flushes never overlap. */
   const flushing = new Map<string, Promise<Change | undefined>>();
-  /** Deferred error from a timer-driven flush, surfaced on next write/flush. */
-  const flushErrors = new Map<string, Error>();
   /** Where the agent system keeps replies' steps, once it says. */
   let steps: Steps | undefined;
 
@@ -542,6 +544,25 @@ export function transcripts(
     for (const listener of listeners.get(chatId) ?? []) {
       listener(changed);
     }
+  }
+
+  /** Discards any uncommitted buffered reply batches for a failed turn. */
+  function dropTurnBuffer(chatId: string, agentTurnId: string): void {
+    const queue = queues.get(chatId);
+    if (!queue) return;
+    const kept: BufferedReply[] = [];
+    for (const item of queue) {
+      if (item.agentTurnId === agentTurnId && !item.inFlight) {
+        if (item.timer !== undefined) {
+          clearTimeout(item.timer);
+          item.timer = undefined;
+        }
+      } else {
+        kept.push(item);
+      }
+    }
+    if (kept.length === 0) queues.delete(chatId);
+    else queues.set(chatId, kept);
   }
 
   /**
@@ -660,65 +681,89 @@ export function transcripts(
         })
         .where("id", "=", reply.id)
         .execute();
-      if (reply.questions === null) {
-        return {
-          entries: [],
-          turns: [],
+      const updatedRow: EntryRow = {
+        ...reply,
+        text: reply.text + text,
+        status: done ? "done" : reply.status,
+        revision,
+        updated_at: at,
+      };
+      return {
+        entries: [],
+        turns: [],
+        shown: [toEntry(updatedRow, turn.status)],
+        ...(reply.questions === null && {
           delta: {
             entryId: reply.id,
             text,
             updatedAt: at,
             ...(done && { status: "done" as const }),
           },
-        };
-      }
-      return { entries: [reply.id], turns: [] };
+        }),
+      };
     });
 
-  /** Flushes any buffered reply text for one chat (or all chats when omitted). */
-  async function flush(chatId?: string): Promise<Change | undefined> {
+  /**
+   * Flushes buffered reply batches in strict FIFO order for one chat (or all
+   * chats when omitted). Each batch stays in the queue until its SQLite
+   * transaction commits, so a failed flush never drops buffered text. Readers
+   * (`reader: true`) never consume or clear a failed batch's error.
+   */
+  async function flush(
+    chatId?: string,
+    options?: { reader?: boolean },
+  ): Promise<Change | undefined> {
     if (chatId === undefined) {
-      const ids = new Set([
-        ...buffered.keys(),
-        ...flushing.keys(),
-        ...flushErrors.keys(),
-      ]);
-      for (const id of ids) await flush(id);
+      const ids = new Set([...queues.keys(), ...flushing.keys()]);
+      for (const id of ids) await flush(id, options);
       return undefined;
     }
+    const reader = options?.reader === true;
     let last: Change | undefined;
-    while (
-      flushing.has(chatId) ||
-      buffered.has(chatId) ||
-      flushErrors.has(chatId)
-    ) {
+    while (flushing.has(chatId) || (queues.get(chatId)?.length ?? 0) > 0) {
       const prev = flushing.get(chatId);
       if (prev) {
         await prev.catch(() => undefined);
         continue;
       }
-      const pendingError = flushErrors.get(chatId);
-      if (pendingError !== undefined) {
-        flushErrors.delete(chatId);
-        throw pendingError;
-      }
-      const item = buffered.get(chatId);
+      const queue = queues.get(chatId);
+      const item = queue?.[0];
       if (!item) break;
-      buffered.delete(chatId);
+      if (reader && item.failed !== undefined) {
+        // Leave the failed batch intact for the reply's writer / recovery path.
+        break;
+      }
       if (item.timer !== undefined) {
         clearTimeout(item.timer);
         item.timer = undefined;
       }
+      const attemptText = item.text;
+      const attemptDone = item.done;
+      item.inFlight = true;
       const run = writeAppendReply(
         item.chat,
         item.agentTurnId,
         item.itemId,
-        item.text,
-        item.done,
+        attemptText,
+        attemptDone,
       );
       flushing.set(chatId, run);
       try {
         last = await run;
+        item.inFlight = false;
+        item.failed = undefined;
+        // Consume only the committed prefix; any text appended while in flight stays queued.
+        item.text = item.text.slice(attemptText.length);
+        if (item.text === "" && (!item.done || attemptDone)) {
+          queue.shift();
+          if (queue.length === 0) queues.delete(chatId);
+        }
+      } catch (error) {
+        item.inFlight = false;
+        const err = error instanceof Error ? error : new Error(String(error));
+        item.failed = err;
+        if (reader) break;
+        throw err;
       } finally {
         if (flushing.get(chatId) === run) flushing.delete(chatId);
       }
@@ -1379,7 +1424,7 @@ export function transcripts(
       | undefined
     > => {
       if (!Number.isInteger(sinceRev) || sinceRev <= 0) return undefined;
-      await flush(chat.id);
+      await flush(chat.id, { reader: true });
       return db.transaction().execute(async (trx) => {
         const row = await trx
           .selectFrom("chats")
@@ -1486,7 +1531,7 @@ export function transcripts(
     },
 
     page: async (chat: ChatRow, before?: number): Promise<Page> => {
-      await flush(chat.id);
+      await flush(chat.id, { reader: true });
       return db.transaction().execute(async (trx) => {
         // As stored now: its model may have changed since it was read.
         const row = await trx
@@ -1625,7 +1670,7 @@ export function transcripts(
       agentTurnId: string,
       shown?: readonly Step[],
     ) => {
-      await flush(chat.id);
+      await flush(chat.id, { reader: true });
       if (shown !== undefined && shown.length === 0) return undefined;
       if (shown === undefined && !steps) return undefined;
       const turn = await turnOf(db, chat.id, agentTurnId);
@@ -1732,13 +1777,18 @@ export function transcripts(
 
     /**
      * A reply ended: final from now on. Its unfinished activity and answers
-     * are stopped, and its replies and reasoning are sent again by the ended
-     * turn's state.
+     * are stopped, and its final settled agent steps are included atomically
+     * at the turn-end revision so a client reconnecting at this revision never
+     * retains a stale running step.
      */
-    endTurn: (chat: ChatRow, agentTurnId: string, end: TurnEnding) =>
-      change(chat.id, async (trx, revision) => {
+    endTurn: async (chat: ChatRow, agentTurnId: string, end: TurnEnding) => {
+      if (end.status === "failed" && end.reason === "save_failed") {
+        dropTurnBuffer(chat.id, agentTurnId);
+      }
+      return change(chat.id, async (trx, revision) => {
         const turn = await turnOf(trx, chat.id, agentTurnId);
         if (turn?.status !== "running") return undefined;
+        const endedAt = now();
         await trx
           .updateTable("turns")
           .set({
@@ -1746,13 +1796,13 @@ export function transcripts(
             end_reason: end.reason ?? null,
             end_text: end.text ?? null,
             resets_at: end.resetsAt ?? null,
-            ended_at: now(),
+            ended_at: endedAt,
           })
           .where("id", "=", turn.id)
           .execute();
         const stopped = await trx
           .updateTable("transcript_entries")
-          .set({ status: "stopped", revision, updated_at: now() })
+          .set({ status: "stopped", revision, updated_at: endedAt })
           .where("person_id", "=", turn.person_id)
           .where("turn_id", "=", turn.id)
           .where("status", "=", "running")
@@ -1766,11 +1816,22 @@ export function transcripts(
           .where("kind", "=", "reasoning")
           .where("details", "is", null)
           .execute();
+        const endedTurn: TurnRow = {
+          ...turn,
+          status: end.status,
+          end_reason: end.reason ?? null,
+          end_text: end.text ?? null,
+          resets_at: end.resetsAt ?? null,
+          ended_at: endedAt,
+        };
+        const kept = await stepsOf(trx, chat, [endedTurn]);
         return {
           entries: [...stopped, ...entries].map((row) => row.id),
           turns: [turn.id],
+          ...(kept.entries.length > 0 && { shown: kept.entries }),
         };
-      }),
+      });
+    },
 
     /**
      * A turn's start as the agent database keeps it (server/rufi-ai.ts),
@@ -2059,49 +2120,47 @@ export function transcripts(
       text: string,
       done = false,
     ) => {
-      const pendingError = flushErrors.get(chat.id);
-      if (pendingError !== undefined) {
-        flushErrors.delete(chat.id);
-        throw pendingError;
-      }
       if (text === "" && !done) return undefined;
-      const current = buffered.get(chat.id);
-      if (
-        current &&
-        (current.agentTurnId !== agentTurnId || current.itemId !== itemId)
-      ) {
-        await flush(chat.id);
+      let queue = queues.get(chat.id);
+      if (!queue) {
+        queue = [];
+        queues.set(chat.id, queue);
       }
-      const existing = buffered.get(chat.id);
-      if (existing) {
-        existing.text += text;
-        if (done) existing.done = true;
+      const tail = queue[queue.length - 1];
+      let item: BufferedReply;
+      let switchedItem = false;
+      if (
+        tail &&
+        !tail.inFlight &&
+        tail.agentTurnId === agentTurnId &&
+        tail.itemId === itemId
+      ) {
+        tail.text += text;
+        if (done) tail.done = true;
+        item = tail;
       } else {
-        buffered.set(chat.id, {
+        switchedItem = queue.length > 0;
+        item = {
           chat,
           agentTurnId,
           itemId,
           text,
           done,
           timer: undefined,
-        });
+          inFlight: false,
+        };
+        queue.push(item);
       }
-      const item = buffered.get(chat.id);
-      if (!item) return undefined;
       const closesFence =
-        text.includes("`") &&
-        /(?:^|\n)[ \t]*`{3,}[ \t]*(?:\n|$)/.test(item.text);
-      if (done || closesFence) {
+        (text.includes("`") || text.includes("~")) &&
+        /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:\n|$)/.test(item.text);
+      const hasFailed = queue.some((entry) => entry.failed !== undefined);
+      if (done || closesFence || switchedItem || hasFailed) {
         return flush(chat.id);
       }
       if (item.timer === undefined) {
         item.timer = setTimeout(() => {
-          flush(chat.id).catch((error: unknown) => {
-            flushErrors.set(
-              chat.id,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-          });
+          flush(chat.id).catch(() => undefined);
         }, REPLY_FLUSH_MS);
         item.timer.unref();
       }
@@ -2557,7 +2616,7 @@ export function transcripts(
      * its notes. Commands and thinking are left out.
      */
     lastMessages: async (chat: ChatRow, count: number) => {
-      await flush(chat.id);
+      await flush(chat.id, { reader: true });
       const rows = await db
         .selectFrom("transcript_entries as e")
         .leftJoin("turns as t", (join) =>

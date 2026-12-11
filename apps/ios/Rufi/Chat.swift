@@ -318,7 +318,9 @@ nonisolated struct AgentLog: Decodable, Equatable, Sendable {
 /// entry and turn keeps the chat's revision it was read at, so a read that
 /// comes late never replaces a newer one.
 nonisolated struct Transcript: Equatable, Sendable {
-    private(set) var revision = 0
+    /// Last revision received on the live stream (never advanced by older pages).
+    private(set) var streamRevision = 0
+    var revision: Int { streamRevision }
     private(set) var chat: ChatInfo?
     private(set) var entries: [String: Entry] = [:]
     /// Entry ids, in order.
@@ -335,7 +337,7 @@ nonisolated struct Transcript: Equatable, Sendable {
     mutating func apply(_ line: StreamLine) {
         switch line {
         case let .snapshot(page):
-            revision = page.revision
+            streamRevision = page.revision
             chat = page.chat
             entries = Dictionary(page.entries.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             order = Self.ordered(Array(entries.values))
@@ -345,11 +347,11 @@ nonisolated struct Transcript: Equatable, Sendable {
             before = page.before
             window += 1
         case let .update(revision, entries, turns, chat):
-            self.revision = max(self.revision, revision)
+            streamRevision = max(streamRevision, revision)
             merge(entries, turns, revision)
             if let chat { self.chat = chat }
         case let .delta(revision, entryId, text, updatedAt, status):
-            self.revision = max(self.revision, revision)
+            streamRevision = max(streamRevision, revision)
             guard (seen[entryId] ?? -1) < revision, var entry = entries[entryId] else { return }
             entry.text += text
             entry.updatedAt = updatedAt
@@ -357,16 +359,16 @@ nonisolated struct Transcript: Equatable, Sendable {
             entries[entryId] = entry
             seen[entryId] = revision
         case let .caughtUp(revision):
-            self.revision = max(self.revision, revision)
+            streamRevision = max(streamRevision, revision)
         default:
             break
         }
     }
 
     /// An older page asked for in `window`; after a reconnect it changes nothing.
+    /// Never advances `streamRevision`, so reconnects still replay newer live lines.
     mutating func addOlder(_ page: ChatPage, window: Int) {
         guard window == self.window else { return }
-        revision = max(revision, page.revision)
         merge(page.entries, page.turns, page.revision)
         before = page.before
     }
@@ -375,7 +377,7 @@ nonisolated struct Transcript: Equatable, Sendable {
     func page() -> ChatPage? {
         guard let chat else { return nil }
         return ChatPage(
-            revision: revision,
+            revision: streamRevision,
             chat: chat,
             entries: order.compactMap { entries[$0] },
             turns: turns.values.sorted { $0.startedAt < $1.startedAt },

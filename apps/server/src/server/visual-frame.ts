@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { App } from "./http.ts";
+import { acceptsGzip, type App } from "./http.ts";
 
 /** Where the page is, on either listener. */
 const VISUAL_FRAME_PATH = "/visual-frame.html";
@@ -258,7 +258,10 @@ export function visualFrameRoute(app: App, kit: string): void {
     c.header("X-DNS-Prefetch-Control", "off");
     c.header("Cache-Control", "no-store");
     c.header("Content-Type", "text/html; charset=utf-8");
-    if (/\bgzip\b/i.test(c.req.header("accept-encoding") ?? "")) {
+    if (
+      c.req.method !== "HEAD" &&
+      acceptsGzip(c.req.header("accept-encoding"))
+    ) {
       c.header("Content-Encoding", "gzip");
       c.header("Content-Length", String(gzipped.byteLength));
       c.header("Vary", "Accept-Encoding");
@@ -339,7 +342,10 @@ export function visualCardRoute(app: App): void {
     c.header("X-DNS-Prefetch-Control", "off");
     c.header("Cache-Control", "no-store");
     c.header("Content-Type", "text/html; charset=utf-8");
-    if (/\bgzip\b/i.test(c.req.header("accept-encoding") ?? "")) {
+    if (
+      c.req.method !== "HEAD" &&
+      acceptsGzip(c.req.header("accept-encoding"))
+    ) {
       c.header("Content-Encoding", "gzip");
       c.header("Content-Length", String(CARD_PAGE_GZIPPED.byteLength));
       c.header("Vary", "Accept-Encoding");

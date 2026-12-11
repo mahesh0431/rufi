@@ -374,9 +374,11 @@ nonisolated struct Door: Sendable {
     /// something every 15).
     func chat(for person: String, since: Int? = nil) async throws(Problem) -> URLSession.AsyncBytes? {
         var url = origin.appending(path: "\(Self.people)/\(person)/chat/stream")
+        var queryItems = [URLQueryItem(name: "deltas", value: "1")]
         if let since, since > 0 {
-            url.append(queryItems: [URLQueryItem(name: "since", value: String(since))])
+            queryItems.append(URLQueryItem(name: "since", value: String(since)))
         }
+        url.append(queryItems: queryItems)
         var request = URLRequest(url: url, timeoutInterval: 45)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let bytes: URLSession.AsyncBytes

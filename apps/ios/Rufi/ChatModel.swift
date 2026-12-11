@@ -176,8 +176,9 @@ final class ChatModel {
 
     // MARK: - The stream
 
-    /// Opens the stream, and reads the box (and queue/agents on initial open),
-    /// unless already open. Settings and provider status are coordinated by `Shell`.
+    /// Opens the stream and reads the box, unless already open. Queue and agents
+    /// refresh in parallel with each new stream connection inside `run()`, and
+    /// settings/provider status are coordinated by `Shell`.
     func open() {
         cancelScheduledClose()
         guard stream == nil, !ended else { return }
@@ -187,10 +188,6 @@ final class ChatModel {
                 await load()
                 if !Task.isCancelled { loading = nil }
             }
-        }
-        if !initialSyncDone {
-            Task { await readQueue() }
-            Task { await readAgents() }
         }
     }
 
@@ -259,8 +256,14 @@ final class ChatModel {
         var wait = 0.5
         while !Task.isCancelled {
             do {
-                let since = transcript.revision > 0 ? transcript.revision : nil
+                let since = transcript.streamRevision > 0 ? transcript.streamRevision : nil
+                // Refresh out-of-band queue and sub-agents in parallel with each
+                // new stream connection so incremental reconnects never leave them stale.
+                let syncQueue = Task { await readQueue() }
+                let syncAgents = Task { await readAgents() }
                 guard let bytes = try await door.chat(for: person, since: since) else {
+                    syncQueue.cancel()
+                    syncAgents.cancel()
                     transcript = Transcript()
                     status = .missing
                     cached = false
@@ -328,8 +331,6 @@ final class ChatModel {
             pages.resetFallbacks()
             saveCache(now: true)
             if wasSynced {
-                Task { await readQueue() }
-                Task { await readAgents() }
                 changed(.saved)
             }
             // Rufi is there again: what it couldn't keep, it keeps now.

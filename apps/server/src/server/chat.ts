@@ -371,12 +371,11 @@ export function chat(deps: ChatDeps) {
         return;
       case "turnEnded":
         await transcripts.endTurn(chat, event.turnId, event.end);
-        // Its steps as the agent database keeps them now it ended.
         for (const key of streaming.keys()) {
           if (key.startsWith(`${event.turnId}/`)) streaming.delete(key);
         }
-        await transcripts.show(chat, event.turnId);
-        // The turn and its writes have ended: the next rows may go.
+        // The turn and its writes (including final settled steps) have ended:
+        // the next rows may go.
         next(chat);
         return;
     }

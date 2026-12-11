@@ -15,7 +15,8 @@ import type {
 import { dayOf } from "./dates.ts";
 
 export interface Transcript {
-  revision: number;
+  /** Last revision received on the live stream (never advanced by older pages). */
+  streamRevision: number;
   chat: Chat | null;
   entries: Readonly<Record<string, Entry>>;
   /** Entry ids in transcript order. */
@@ -33,7 +34,7 @@ export interface Transcript {
 }
 
 export const emptyTranscript: Transcript = {
-  revision: 0,
+  streamRevision: 0,
   chat: null,
   entries: {},
   order: [],
@@ -53,7 +54,7 @@ export const emptyTranscript: Transcript = {
 export function apply(state: Transcript, line: StreamLine): Transcript {
   if (line.type === "snapshot") {
     return {
-      revision: line.revision,
+      streamRevision: line.revision,
       chat: line.chat,
       entries: byId(line.entries),
       order: inOrder(line.entries),
@@ -63,11 +64,19 @@ export function apply(state: Transcript, line: StreamLine): Transcript {
       window: state.window + 1,
     };
   }
+  if (line.type === "caught_up") {
+    const streamRevision = Math.max(state.streamRevision, line.revision);
+    return streamRevision === state.streamRevision
+      ? state
+      : { ...state, streamRevision };
+  }
   if (line.type === "delta") {
-    const revision = Math.max(state.revision, line.revision);
+    const streamRevision = Math.max(state.streamRevision, line.revision);
     const existing = state.entries[line.entryId];
     if (!existing || (state.seen[line.entryId] ?? -1) >= line.revision) {
-      return revision === state.revision ? state : { ...state, revision };
+      return streamRevision === state.streamRevision
+        ? state
+        : { ...state, streamRevision };
     }
     const updated: Entry = {
       ...existing,
@@ -77,21 +86,25 @@ export function apply(state: Transcript, line: StreamLine): Transcript {
     };
     return {
       ...state,
-      revision,
+      streamRevision,
       entries: { ...state.entries, [line.entryId]: updated },
       seen: { ...state.seen, [line.entryId]: line.revision },
     };
   }
   if (line.type !== "update") return state;
   const merged = merge(state, line.entries, line.turns, line.revision);
-  const revision = Math.max(merged.revision, line.revision);
-  const next = revision === merged.revision ? merged : { ...merged, revision };
+  const streamRevision = Math.max(merged.streamRevision, line.revision);
+  const next =
+    streamRevision === merged.streamRevision
+      ? merged
+      : { ...merged, streamRevision };
   return line.chat ? { ...next, chat: line.chat } : next;
 }
 
 /**
  * An older page, asked for in `window`: what it holds is added, unless a
- * newer read already shows it. After a reconnect it changes nothing.
+ * newer read already shows it. Never advances `streamRevision`, so a reconnect
+ * still replays live changes newer than the last stream event.
  */
 export function addOlder(
   state: Transcript,
@@ -101,7 +114,6 @@ export function addOlder(
   if (window !== state.window) return state;
   return {
     ...merge(state, page.entries, page.turns, page.revision),
-    revision: Math.max(state.revision, page.revision),
     before: page.before,
   };
 }

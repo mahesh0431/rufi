@@ -50,10 +50,10 @@ struct ReplyView: View {
     }
 }
 
-/// A reply's text, split into completed top-level Markdown blocks plus the
-/// single live trailing block so streaming only re-parses the trailing block.
-/// While a visual block is still open (word by word), it waits as an empty card
-/// until its closing fence arrives; its code never shows.
+/// A reply's text. Completed replies render as a single whole Markdown document
+/// so all CommonMark/GFM structure stays untouched; streaming replies split on
+/// `cmark_gfm`'s top-level AST boundaries so completed blocks stay memoized and
+/// only the live trailing block re-renders.
 private struct ReplyText: View {
     let text: String
     let incomplete: Bool
@@ -61,20 +61,31 @@ private struct ReplyText: View {
     let chat: ChatModel
 
     var body: some View {
-        let split = ReplyFlow.splitBlocks(text)
-        let blocks = split.live.isEmpty ? split.completed : split.completed + [split.live]
-        let offsets = Self.visualOffsets(for: blocks)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.indices), id: \.self) { index in
-                let isLive = index == blocks.count - 1 && !split.live.isEmpty
-                MarkdownBlockView(
-                    text: blocks[index],
-                    incomplete: incomplete && isLive,
-                    id: id,
-                    visualOffset: offsets[index],
-                    chat: chat
-                )
-                .equatable()
+        if !incomplete {
+            MarkdownBlockView(
+                text: text,
+                incomplete: false,
+                id: id,
+                visualOffset: 0,
+                chat: chat
+            )
+            .equatable()
+        } else {
+            let split = ReplyFlow.splitBlocks(text)
+            let blocks = split.live.isEmpty ? split.completed : split.completed + [split.live]
+            let offsets = Self.visualOffsets(for: blocks)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(blocks.indices), id: \.self) { index in
+                    let isLive = index == blocks.count - 1 && !split.live.isEmpty
+                    MarkdownBlockView(
+                        text: blocks[index],
+                        incomplete: isLive,
+                        id: id,
+                        visualOffset: offsets[index],
+                        chat: chat
+                    )
+                    .equatable()
+                }
             }
         }
     }
@@ -331,15 +342,11 @@ enum ReplyLink: Equatable {
         return .page(target)
     }
 
-    /// Builds `MarkdownContent` in a single `cmark_gfm` pass: when no link
-    /// syntax can exist in `markdown`, hands straight to `MarkdownContent`;
-    /// otherwise parses once with `cmark_gfm` and constructs `MarkdownContent`
-    /// directly from the AST so unsupported links unwrap to plain text without
-    /// ever double-parsing.
+    /// Builds `MarkdownContent` in a single `cmark_gfm` pass directly from the
+    /// parsed AST so every emitted link (including GFM autolinks decoded from
+    /// HTML character references such as `nurse&#64;example.com`) passes through
+    /// `ReplyLink.of` and `links` without ever double-parsing.
     static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
-        if !mayContainLink(markdown) {
-            return MarkdownContent(markdown)
-        }
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }
@@ -352,56 +359,6 @@ enum ReplyLink: Equatable {
         guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
         return blocks(of: document, links: links)
-    }
-
-    /// Zero-allocation O(N) scan for any syntax that can produce a
-    /// `CMARK_NODE_LINK` under CommonMark + GFM autolink (`[`, `@`, `://`,
-    /// `www.`, `mailto:`, or `<scheme:...>`).
-    private static func mayContainLink(_ markdown: String) -> Bool {
-        let utf8 = markdown.utf8
-        var i = utf8.startIndex
-        let end = utf8.endIndex
-        while i < end {
-            let b = utf8[i]
-            if b == 0x5B || b == 0x40 { return true } // '[' or '@'
-            if b == 0x3A { // ':'
-                let n1 = utf8.index(after: i)
-                if n1 < end, utf8[n1] == 0x2F {
-                    let n2 = utf8.index(after: n1)
-                    if n2 < end, utf8[n2] == 0x2F { return true } // "://"
-                }
-                if utf8.distance(from: utf8.startIndex, to: i) >= 6 {
-                    let start = utf8.index(i, offsetBy: -6)
-                    if markdown[start..<i].lowercased() == "mailto" { return true }
-                }
-            }
-            if b == 0x77 || b == 0x57 { // 'w'/'W' -> "www."
-                let n1 = utf8.index(after: i)
-                if n1 < end, utf8[n1] == 0x77 || utf8[n1] == 0x57 {
-                    let n2 = utf8.index(after: n1)
-                    if n2 < end, utf8[n2] == 0x77 || utf8[n2] == 0x57 {
-                        let n3 = utf8.index(after: n2)
-                        if n3 < end, utf8[n3] == 0x2E { return true }
-                    }
-                }
-            }
-            if b == 0x3C { // '<' -> "<scheme:"
-                var j = utf8.index(after: i)
-                if j < end, (utf8[j] >= 0x41 && utf8[j] <= 0x5A) || (utf8[j] >= 0x61 && utf8[j] <= 0x7A) {
-                    j = utf8.index(after: j)
-                    while j < end {
-                        let c = utf8[j]
-                        if c == 0x3A { return true }
-                        let valid = (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
-                            || (c >= 0x30 && c <= 0x39) || c == 0x2B || c == 0x2D || c == 0x2E
-                        if !valid { break }
-                        j = utf8.index(after: j)
-                    }
-                }
-            }
-            i = utf8.index(after: i)
-        }
-        return false
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>

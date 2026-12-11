@@ -131,15 +131,20 @@ function open(personId: string): Opened {
     }
   };
 
+  /** True until the first non-ping line of the current stream connection arrives. */
+  let awaitingFirstLine = true;
+
+  /** Out-of-band notifications aren't tracked by chat revision: refresh on every new connection. */
+  const refreshOutOfBand = () => {
+    void readQueue();
+    documentsChanged();
+    void dosesChanged(personId);
+    void queries.invalidateQueries({ queryKey: ["agents", personId] });
+  };
+
   const onLine = (raw: unknown) => {
     const line = Schema.decodeUnknownSync(StreamLine)(raw);
     if (line.type === "ping") return;
-    if (line.type === "caught_up") {
-      if (store.getState().status !== "open") {
-        store.setState({ status: "open" });
-      }
-      return;
-    }
     if (line.type === "queue") {
       void readQueue();
       return;
@@ -156,21 +161,27 @@ function open(personId: string): Opened {
       void dosesChanged(personId);
       return;
     }
+    const isFirstLine = awaitingFirstLine;
+    awaitingFirstLine = false;
     const next = apply(store.getState(), line);
+    if (line.type === "caught_up") {
+      store.setState({ ...next, status: "open" });
+      refreshOutOfBand();
+      return;
+    }
     if (line.type === "snapshot") {
       // A reconnect: the latest page only; an older page on its way is dropped.
       store.setState({ ...next, status: "open", older: "idle" });
-      void readQueue();
       // A save may have landed while the stream was down, its receipt maybe
       // not on the latest page: everything that shows saved data reads again,
-      // and what the sub-agents did.
+      // along with queue, doses and sub-agents.
       recordChanged();
-      void dosesChanged(personId);
-      void queries.invalidateQueries({ queryKey: ["agents", personId] });
+      refreshOutOfBand();
     } else if (line.type === "delta") {
       store.setState({ ...next, status: "open" });
     } else {
       store.setState({ ...next, status: "open" });
+      if (isFirstLine) refreshOutOfBand();
       if (line.entries.some((entry) => entry.kind === "receipt")) {
         recordChanged();
       }
@@ -207,11 +218,12 @@ function open(personId: string): Opened {
     let wait = RETRY_MS;
     while (!stopped()) {
       try {
+        awaitingFirstLine = true;
         const current = store.getState();
         const streamPath =
-          current.status === "open" && current.revision > 0
-            ? `${path}/stream?since=${String(current.revision)}`
-            : `${path}/stream`;
+          current.status === "open" && current.streamRevision > 0
+            ? `${path}/stream?deltas=1&since=${String(current.streamRevision)}`
+            : `${path}/stream?deltas=1`;
         await stream(streamPath, onLine, stop.signal);
         wait = RETRY_MS;
       } catch (error) {

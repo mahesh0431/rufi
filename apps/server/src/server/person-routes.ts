@@ -696,7 +696,9 @@ export function personRoutes(
   });
 
   // The live stream: a snapshot (or incremental catch-up when `?since=rev` is
-  // provided and valid), then every stored change after it.
+  // provided and valid), then every stored change after it. Clients opt into
+  // compact incremental reply deltas with `?deltas=1`; older clients without
+  // `deltas=1` continue receiving full `update` entries.
   app.get(`${one}/stream`, async (c) => {
     const found = await chatOf(c);
     const sinceParam = c.req.query("since");
@@ -704,6 +706,7 @@ export function personRoutes(
       sinceParam !== undefined && /^[1-9]\d{0,15}$/.test(sinceParam)
         ? Number(sinceParam)
         : undefined;
+    const wantsDeltas = c.req.query("deltas") === "1";
     const connection = c.env.outgoing;
     c.header("Content-Type", "application/x-ndjson; charset=utf-8");
     return stream(c, async (out) => {
@@ -725,8 +728,8 @@ export function personRoutes(
       // Listen first, then read the snapshot or catch-up: nothing falls in between.
       const unsubscribe = transcripts.subscribe(found.id, (change: Change) => {
         if (
+          wantsDeltas &&
           change.delta &&
-          change.entries.length === 0 &&
           change.turns.length === 0 &&
           !change.chat
         ) {
