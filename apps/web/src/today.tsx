@@ -98,7 +98,7 @@ const pendingOf = (key: string): LogDose | undefined => {
  * again on Try again, also after another page or a reload, so the core
  * takes it once.
  */
-function DoseLogged({
+export function DoseLogged({
   personId,
   day,
   dose,

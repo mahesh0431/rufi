@@ -1,46 +1,46 @@
-// Settings, a pop-up over the page you are on (settings-link.tsx says how it
-// opens), its options in groups: Sign-in (how Codex and Claude are signed
-// in), Profile (about you, and the region whose emergency number the AI
-// gives, and the profile's history), Appearance (light or dark, the colour
-// theme, the text size and how a reply sits in the chat), Chat (how Rufi AI's replies look and your own
-// words for them, when a reply's Activity opens, what a message sent while a
-// reply runs does, how often Rufi carries on after a restart), Data (device
-// data, backups, the export of your data and where Rufi keeps it) and
-// Advanced (AI access and what Rufi AI is told, to read and edit). A change
-// takes effect at once; there is no Save.
+// Mac Settings dialog: 4 crisp left-side vertical tabs (General, AI & Chat,
+// iPhone & Health, Data & Advanced) with calm Apple-style grouped rows and
+// concise 1-line hints. Changes take effect immediately; unsaved text saves
+// when leaving a field or closing Settings.
 import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
-import { Backups, DataFolder, MAX_REPLY_WORDS } from "@rufi/contracts";
+import {
+  Backups,
+  DataFolder,
+  MAX_REPLY_WORDS,
+  type ProviderStatus,
+} from "@rufi/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  ArrowUpRight,
+  ChevronDown,
   Database,
   DatabaseBackup,
   Download,
   FolderOpen,
-  KeyRound,
   MessageCircle,
-  Smartphone,
-  Palette,
   SlidersHorizontal,
-  UserRound,
+  Smartphone,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+import { AdvancedOptions, isShownInstructionPart } from "./advanced.tsx";
 import { download, read } from "./api.ts";
-import { AdvancedOptions } from "./advanced.tsx";
 import { AppearanceChoice } from "./appearance.tsx";
+import { SettingChoice } from "./choice.tsx";
+import { printedTime } from "./dates.ts";
 import { DeviceDataSection } from "./devices.tsx";
 import { IPhoneSection } from "./iphone.tsx";
 import { ProfileHistory, ProfileSection } from "./profile.tsx";
-import { SettingChoice } from "./choice.tsx";
-import { printedTime } from "./dates.ts";
 import {
   queries,
   saveSettings,
   useBackups,
   useDataFolder,
+  useInstructions,
   usePeople,
+  useProfile,
   useSettings,
   useStatus,
 } from "./reads.ts";
@@ -52,23 +52,13 @@ import {
   useSavedText,
   useSettingsGroup,
 } from "./settings-link.tsx";
-import {
-  Button,
-  ICON,
-  type Icon,
-  IconButton,
-  Problem,
-  Section,
-} from "./ui.tsx";
+import { Button, buttonLook, type Icon, IconButton, Problem } from "./ui.tsx";
 
 const NAMES: Record<Group, { name: string; icon: Icon }> = {
-  "sign-in": { name: "Sign-in", icon: KeyRound },
-  profile: { name: "Profile", icon: UserRound },
-  appearance: { name: "Appearance", icon: Palette },
-  chat: { name: "Chat", icon: MessageCircle },
-  iphone: { name: "iPhone", icon: Smartphone },
-  data: { name: "Data", icon: Database },
-  advanced: { name: "Advanced", icon: SlidersHorizontal },
+  general: { name: "General", icon: SlidersHorizontal },
+  ai: { name: "AI & Chat", icon: MessageCircle },
+  iphone: { name: "iPhone & Health", icon: Smartphone },
+  data: { name: "Data & Advanced", icon: Database },
 };
 
 /**
@@ -101,6 +91,7 @@ export function SettingsDialog() {
     );
     show(failed.find((at) => at !== undefined));
   };
+
   return (
     <Dialog.Root
       open={group !== undefined}
@@ -116,7 +107,7 @@ export function SettingsDialog() {
         />
         <Dialog.Popup
           data-over-chat
-          className="fixed top-1/2 left-1/2 z-40 flex h-[min(90vh,56rem)] w-[min(90vw,68rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[14px] bg-surface shadow-menu outline-none"
+          className="fixed top-1/2 left-1/2 z-40 flex h-[min(90vh,52rem)] w-[min(92vw,58rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[16px] border border-line bg-surface shadow-menu outline-none"
         >
           {group !== undefined && (
             <Tabs.Root
@@ -127,8 +118,8 @@ export function SettingsDialog() {
               orientation="vertical"
               className="flex min-w-0 flex-1"
             >
-              <div className="flex w-48 shrink-0 flex-col border-r border-line bg-side p-2.5">
-                <Dialog.Title className="px-2 pt-1 pb-3 text-[0.9375rem] font-semibold">
+              <div className="flex w-48 shrink-0 flex-col border-r border-line bg-side px-2.5 py-3.5">
+                <Dialog.Title className="px-2.5 pb-3 text-[0.875rem] font-bold">
                   Settings
                 </Dialog.Title>
                 <Tabs.List activateOnFocus className="flex flex-col gap-0.5">
@@ -138,9 +129,9 @@ export function SettingsDialog() {
                       <Tabs.Tab
                         key={id}
                         value={id}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-accent data-active:bg-accent-soft data-active:text-accent-ink"
+                        className="flex cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[0.8125rem] font-medium text-muted hover:bg-surface/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent data-active:bg-accent-soft data-active:font-semibold data-active:text-accent-ink"
                       >
-                        <Glyph size={ICON} aria-hidden />
+                        <Glyph size={15} aria-hidden />
                         {name}
                       </Tabs.Tab>
                     );
@@ -158,18 +149,18 @@ export function SettingsDialog() {
                   }
                 />
                 {GROUPS.map((id) => (
-                  // Mounted while Settings is open: a change not saved yet
-                  // stays in its group, with Retry, when you look at another.
+                  // Mounted while Settings is open: unsaved edits stay intact
+                  // when switching tabs.
                   <Tabs.Panel
                     key={id}
                     value={id}
                     keepMounted
                     className="min-h-0 flex-1 overflow-auto px-6 pt-5 pb-8 outline-none"
                   >
-                    <h3 className="mb-4 text-[0.9375rem] font-semibold">
+                    <h3 className="mb-4 text-[1rem] font-bold tracking-[-0.01em]">
                       {NAMES[id].name}
                     </h3>
-                    <div className="flex flex-col gap-6">
+                    <div className="flex flex-col gap-4">
                       <SettingsSaves value={{ saves, group: id }}>
                         <GroupOptions group={id} />
                       </SettingsSaves>
@@ -185,174 +176,358 @@ export function SettingsDialog() {
   );
 }
 
-/** The options of one group. */
+/** Calm Apple-style grouped card container. */
+function GroupCard({ children }: { children: ReactNode }) {
+  return (
+    <div className="divide-y divide-line overflow-hidden rounded-[13px] border border-line bg-page">
+      {children}
+    </div>
+  );
+}
+
+/** Calm grouped row with title + optional 1-line hint on the left and control on the right. */
+function GroupRow({
+  label,
+  hint,
+  id,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  id?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div id={id} className="text-[0.8125rem] font-semibold text-ink">
+          {label}
+        </div>
+        {hint !== undefined && (
+          <p className="mt-0.5 text-xs text-muted">{hint}</p>
+        )}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+/** Clean collapsed disclosure section matching Apple Settings style. */
+function Disclosure({
+  title,
+  summary,
+  children,
+}: {
+  title: string;
+  summary?: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="group overflow-hidden rounded-[13px] border border-line bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[0.8125rem] hover:bg-page">
+        <span className="min-w-0">
+          <strong className="font-semibold text-ink">{title}</strong>
+          {summary !== undefined && (
+            <span className="ml-1.5 text-xs text-muted">{summary}</span>
+          )}
+        </span>
+        <ChevronDown
+          size={15}
+          aria-hidden
+          className="shrink-0 text-muted transition-transform group-open:rotate-180"
+        />
+      </summary>
+      <div className="border-t border-line bg-page px-3.5 py-3">{children}</div>
+    </details>
+  );
+}
+
+/** The options of one of the 4 Settings tabs. */
 function GroupOptions({ group }: { group: Group }) {
   const person = usePeople().data?.[0];
   switch (group) {
-    case "sign-in":
-      return <PlanSection />;
-    case "profile":
+    case "general":
       return (
         <>
-          {person && <ProfileSection person={person} />}
-          <EmergencySection />
-          {person && <ProfileHistory person={person} />}
+          <GroupCard>
+            <GroupRow
+              label="Appearance"
+              hint="Follows your Mac or stays light or dark."
+              id="appearance-mode"
+            >
+              <AppearanceChoice labelledBy="appearance-mode" />
+            </GroupRow>
+          </GroupCard>
+
+          <div className="rounded-[13px] border border-line bg-page px-3.5 py-3">
+            {person && <ProfileSection person={person} />}
+          </div>
+
+          <GroupCard>
+            <EmergencyRow />
+          </GroupCard>
+
+          {person && <ProfileHistoryDisclosure person={person} />}
         </>
       );
-    case "appearance":
+
+    case "ai":
       return (
         <>
-          <Section title="Mode" id="appearance-mode">
-            <AppearanceChoice labelledBy="appearance-mode" />
-            <p className="text-muted">
-              System follows your Mac's light or dark appearance.
-            </p>
-          </Section>
-          <Section title="Text size" id="text-size">
-            <SettingChoice
-              setting="textSize"
-              label="Text size"
-              labelledBy="text-size"
-              choices={[
-                { value: "default", label: "Default" },
-                { value: "large", label: "Large" },
-                { value: "larger", label: "Larger" },
-              ]}
-            />
-            <p className="text-muted">
-              All of Rufi's text, Rufi AI's replies too. In the Rufi app, ⌘+ and
-              ⌘− zoom the whole window, and ⌘0 puts it back.
-            </p>
-          </Section>
-          <Section title="Rufi's replies" id="reply-shape">
-            <SettingChoice
-              setting="replyShape"
-              label="Rufi's replies"
-              labelledBy="reply-shape"
-              choices={[
-                { value: "flat", label: "Flat" },
-                { value: "panel", label: "Panel" },
-                { value: "card", label: "Card" },
-              ]}
-            />
-            <p className="text-muted">
-              How Rufi AI's reply sits in the chat. Flat: on the chat's
-              background. Panel: on its own soft surface. Card: the same, with a
-              thin border.
-            </p>
-          </Section>
+          <ProviderCards />
+
+          <GroupCard>
+            <GroupRow
+              label="Reply style"
+              hint="Default look for replies; you can still ask for another style in chat."
+              id="reply-style"
+            >
+              <SettingChoice
+                setting="replyStyle"
+                label="Reply style"
+                labelledBy="reply-style"
+                choices={[
+                  { value: "visual", label: "Visual" },
+                  { value: "balanced", label: "Balanced" },
+                  { value: "simple", label: "Simple" },
+                ]}
+              />
+            </GroupRow>
+            <ReplyWordsRow />
+            <AgentAccessRow />
+          </GroupCard>
+
+          <Disclosure
+            title="More chat options"
+            summary="Activity visibility, Steer vs Queue"
+          >
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="activity"
+                    className="text-[0.8125rem] font-semibold text-ink"
+                  >
+                    Activity
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">
+                    When the AI's steps stay open under each reply.
+                  </p>
+                </div>
+                <SettingChoice
+                  setting="activity"
+                  label="Activity"
+                  labelledBy="activity"
+                  choices={[
+                    { value: "working", label: "Show while working" },
+                    { value: "shown", label: "Always show" },
+                    { value: "hidden", label: "Always hide" },
+                  ]}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="while-replying"
+                    className="text-[0.8125rem] font-semibold text-ink"
+                  >
+                    Sending while Rufi replies
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">
+                    What Enter does mid-reply (⌘Enter does the other).
+                  </p>
+                </div>
+                <SettingChoice
+                  setting="whileReplying"
+                  label="Sending while Rufi replies"
+                  labelledBy="while-replying"
+                  choices={[
+                    { value: "steer", label: "Steer" },
+                    { value: "queue", label: "Queue" },
+                  ]}
+                />
+              </div>
+            </div>
+          </Disclosure>
         </>
       );
-    case "chat":
-      return (
-        <>
-          <Section title="Replies" id="reply-style">
-            <SettingChoice
-              setting="replyStyle"
-              label="Replies"
-              labelledBy="reply-style"
-              choices={[
-                { value: "visual", label: "Visual" },
-                { value: "balanced", label: "Balanced" },
-                { value: "simple", label: "Simple" },
-              ]}
-            />
-            <p className="text-muted">
-              How Rufi AI's replies look. Visual: cards, charts and sections.
-              Balanced: text first, with a table or chart where it helps.
-              Simple: short text. You can still ask for another way in the chat,
-              for one reply.
-            </p>
-          </Section>
-          <ReplyWordsSection />
-          <Section title="While Rufi writes" id="reply-flow">
-            <SettingChoice
-              setting="replyFlow"
-              label="While Rufi writes"
-              labelledBy="reply-flow"
-              choices={[
-                { value: "paragraphs", label: "Paragraph by paragraph" },
-                { value: "words", label: "Word by word" },
-                { value: "whole", label: "Whole reply" },
-              ]}
-            />
-            <p className="text-muted">
-              How Rufi AI's reply shows while it is written. Paragraph by
-              paragraph: each paragraph, list, table or card shows once it is
-              whole. Word by word: the words flow in as they come. Whole reply:
-              all of it shows once it is done. The finished reply is the same.
-            </p>
-          </Section>
-          <Section title="Activity" id="activity">
-            <SettingChoice
-              setting="activity"
-              label="Activity"
-              labelledBy="activity"
-              choices={[
-                { value: "working", label: "Show while working" },
-                { value: "shown", label: "Always show" },
-                { value: "hidden", label: "Always hide" },
-              ]}
-            />
-            <p className="text-muted">
-              What the AI did for each reply: its notes, its thinking and its
-              steps. Show while working opens it while the AI works and folds it
-              when the answer comes. Always show keeps it open after the answer.
-              Always hide keeps it folded, with one line while the AI works. You
-              can fold or open it under any reply.
-            </p>
-          </Section>
-          <Section title="Sending while Rufi replies" id="while-replying">
-            <SettingChoice
-              setting="whileReplying"
-              label="Sending while Rufi replies"
-              labelledBy="while-replying"
-              choices={[
-                { value: "steer", label: "Steer" },
-                { value: "queue", label: "Queue" },
-              ]}
-            />
-            <p className="text-muted">
-              What Enter does while a reply runs. Steer puts your message into
-              that reply. Queue keeps it until the reply ends, then it goes in
-              its own. Either way, ⌘Enter does the other.
-            </p>
-          </Section>
-          <RestartSection />
-        </>
-      );
+
     case "iphone":
-      return <IPhoneSection />;
+      return (
+        <div className="flex flex-col gap-6">
+          <IPhoneSection />
+          <DeviceDataSection />
+        </div>
+      );
+
     case "data":
       return (
         <>
-          <DeviceDataSection />
-          <BackupsSection />
-          <ExportSection />
-          <DataFolderSection />
-        </>
-      );
-    case "advanced":
-      return (
-        <>
-          <AgentAccessSection />
-          <AdvancedOptions />
+          <GroupCard>
+            <BackupsRow />
+            <ExportRow />
+            <DataFolderRow />
+          </GroupCard>
+
+          <SystemPromptDisclosure />
         </>
       );
   }
 }
 
-/**
- * The user's own words for how replies look and read, saved when they
- * leave the box or close Settings. Rufi AI reads them with every reply, after Rufi's rules.
- */
-function ReplyWordsSection() {
+function ProfileHistoryDisclosure({
+  person,
+}: {
+  person: { id: string; displayName: string };
+}) {
+  const count = useProfile(person.id).data?.history.length;
+  const summary =
+    count === undefined
+      ? undefined
+      : count === 0
+        ? "No changes yet"
+        : `${String(count)} ${count === 1 ? "change" : "changes"}`;
+  return (
+    <Disclosure title="Profile history" summary={summary}>
+      <ProfileHistory person={person} />
+    </Disclosure>
+  );
+}
+
+function SystemPromptDisclosure() {
+  const parts = useInstructions().data?.filter(isShownInstructionPart);
+  const editedCount = parts?.filter((p) => p.edited).length ?? 0;
+  const summary =
+    parts === undefined
+      ? undefined
+      : editedCount === 0
+        ? "All default"
+        : `${String(editedCount)} edited`;
+  return (
+    <Disclosure title="System prompt overrides" summary={summary}>
+      <AdvancedOptions />
+    </Disclosure>
+  );
+}
+
+/** Provider status cards for ChatGPT (Codex), Claude, and Antigravity. */
+function ProviderCards() {
+  const status = useStatus();
+  if (status.data === undefined && status.error) {
+    return <Problem error={status.error} retry={() => void status.refetch()} />;
+  }
+  const providers: readonly {
+    key: "codex" | "claude" | "antigravity";
+    name: string;
+    usageUrl?: string;
+    state: ProviderStatus | undefined;
+  }[] = [
+    {
+      key: "codex",
+      name: "ChatGPT (Codex)",
+      usageUrl: "https://chatgpt.com/codex/settings/usage",
+      state: status.data?.codex,
+    },
+    {
+      key: "claude",
+      name: "Claude",
+      state: status.data?.claude,
+    },
+    {
+      key: "antigravity",
+      name: "Antigravity",
+      state: status.data?.antigravity,
+    },
+  ];
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <GroupCard>
+        {providers.map(({ key, name, usageUrl, state }) => {
+          const signedIn = state?.state === "signed_in";
+          const subtitle =
+            signedIn && state.account !== null
+              ? state.account
+              : !signedIn && state && state.state !== "signed_out"
+                ? (state.text ?? undefined)
+                : undefined;
+          return (
+            <div
+              key={key}
+              className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold text-ink">
+                  {name}
+                </div>
+                {subtitle !== undefined && (
+                  <p className="mt-0.5 truncate text-xs text-muted">
+                    {subtitle}
+                  </p>
+                )}
+              </div>
+              {state !== undefined && (
+                <div className="flex items-center gap-2">
+                  {signedIn ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs font-semibold text-chart-4">
+                        <span
+                          aria-hidden
+                          className="size-1.5 rounded-full bg-chart-4"
+                        />
+                        Signed in
+                      </span>
+                      {usageUrl !== undefined && (
+                        <a
+                          href={usageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={buttonLook({ look: "plain" })}
+                        >
+                          Usage
+                          <ArrowUpRight size={13} aria-hidden />
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <Link
+                      to="/sign-in"
+                      className={buttonLook({ look: "plain" })}
+                    >
+                      Sign in
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </GroupCard>
+      <p className="px-1 text-xs text-muted">
+        The AI reaches your health record only through Rufi.
+      </p>
+    </div>
+  );
+}
+
+function ReplyWordsRow() {
   const kept = useSettings().data?.replyWords;
   return (
-    <Section title="Your own words">
-      {/* Your words changed elsewhere (Advanced, another tab): shown anew. */}
+    <div className="flex flex-col gap-2 px-3.5 py-3">
+      <div>
+        <label
+          htmlFor="reply-words"
+          className="text-[0.8125rem] font-semibold text-ink"
+        >
+          Your own instructions
+        </label>
+        <p className="mt-0.5 text-xs text-muted">
+          Read with every reply; Rufi's record and safety rules still come
+          first.
+        </p>
+      </div>
       {kept !== undefined && <ReplyWords kept={kept} />}
-    </Section>
+    </div>
   );
 }
 
@@ -364,25 +539,20 @@ function ReplyWords({ kept }: { kept: string }) {
   return (
     <>
       <textarea
-        aria-label="Your own words"
+        id="reply-words"
+        aria-label="Your own instructions"
         value={words.text}
         maxLength={MAX_REPLY_WORDS}
-        rows={3}
-        placeholder="For example: Explain medical words simply. Use kg and cm."
+        rows={2}
+        placeholder="For example: Explain medical terms simply. Use kg and cm."
         onChange={(event) => {
           words.type(event.target.value);
         }}
         onBlur={words.leave}
-        className="w-full resize-y rounded-lg border border-line bg-surface px-2.5 py-2"
+        className="w-full resize-y rounded-lg border border-line bg-surface px-2.5 py-2 text-[0.8125rem]"
       />
-      <p className="text-muted">
-        Rufi AI reads these with every reply, whichever way replies look. They
-        change how a reply looks and reads; Rufi's own rules still come first:
-        your values exactly as kept, where they come from, and asking before it
-        saves.
-      </p>
       {save.error && (
-        <p role="alert" className="text-muted">
+        <p role="alert" className="text-xs text-muted">
           {save.error.message}
         </p>
       )}
@@ -390,137 +560,18 @@ function ReplyWords({ kept }: { kept: string }) {
   );
 }
 
-/** The region whose emergency number the AI gives. */
-function EmergencySection() {
-  const settings = useSettings();
-  const save = useMutation({
-    mutationFn: (emergencyRegion: string | null) =>
-      saveSettings({ emergencyRegion }),
-  });
-  return (
-    <Section title="Emergency region">
-      {settings.data === undefined && settings.error ? (
-        <Problem error={settings.error} retry={() => void settings.refetch()} />
-      ) : (
-        settings.data && (
-          <>
-            <select
-              id="region"
-              aria-label="Emergency region"
-              value={settings.data.emergencyRegion ?? ""}
-              disabled={save.isPending}
-              onChange={(event) => {
-                save.mutate(event.target.value || null);
-              }}
-              className="w-64 rounded-lg border border-line bg-surface px-2 py-1.5"
-            >
-              <option value="">Not set</option>
-              {settings.data.regions.map((region) => (
-                <option key={region.region} value={region.region}>
-                  {region.name} ({region.number})
-                </option>
-              ))}
-            </select>
-            <p className="text-muted">
-              The AI gives this number when a message may describe an emergency.
-              Not set: it says to call your local emergency number.
-            </p>
-            {save.error && (
-              <p role="alert" className="text-muted">
-                {save.error.message}
-              </p>
-            )}
-          </>
-        )
-      )}
-    </Section>
-  );
-}
-
-/** How Codex, Claude and Antigravity are signed in, each as it says, or the way to sign in. */
-function PlanSection() {
-  const status = useStatus();
-  const codex = status.data?.codex;
-  const claude = status.data?.claude;
-  const antigravity = status.data?.antigravity;
-  return (
-    <div className="flex flex-col gap-2">
-      {status.data === undefined && status.error ? (
-        <Problem error={status.error} retry={() => void status.refetch()} />
-      ) : (
-        <>
-          {codex?.state === "signed_in" ? (
-            <p>
-              Codex is signed in with ChatGPT
-              {codex.account === null ? "" : ` (${codex.account})`}. Rufi's AI
-              uses your ChatGPT plan.{" "}
-              <a
-                href="https://chatgpt.com/codex/settings/usage"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline"
-              >
-                Manage usage
-              </a>
-            </p>
-          ) : (
-            codex && (
-              <p>
-                {codex.state === "signed_out"
-                  ? "Codex isn't signed in."
-                  : codex.text}{" "}
-                <Link to="/sign-in" className="underline">
-                  Sign in
-                </Link>
-              </p>
-            )
-          )}
-          {claude &&
-            (claude.state === "signed_in" ? (
-              <p>Claude is signed in.</p>
-            ) : (
-              <p>
-                {claude.state === "signed_out"
-                  ? "Claude isn't signed in."
-                  : claude.text}{" "}
-                {claude.state === "signed_out" && (
-                  <Link to="/sign-in" className="underline">
-                    Sign in
-                  </Link>
-                )}
-              </p>
-            ))}
-          {antigravity &&
-            (antigravity.state === "signed_in" ? (
-              <p>Antigravity is signed in.</p>
-            ) : (
-              <p>
-                {antigravity.state === "signed_out"
-                  ? "Antigravity isn't signed in."
-                  : antigravity.text}{" "}
-                {antigravity.state === "signed_out" && (
-                  <Link to="/sign-in" className="underline">
-                    Sign in
-                  </Link>
-                )}
-              </p>
-            ))}
-        </>
-      )}
-      <p className="text-muted">
-        The AI can use the internet from its own folder, such as to look
-        something up or to install what a program needs. It reaches your health
-        record only through Rufi.
-      </p>
-    </div>
-  );
-}
-
-/** How much of this Mac the AI's scripts can reach: sandboxed or full access. */
-function AgentAccessSection() {
+function AgentAccessRow() {
   const access = useSettings().data?.agentAccess ?? "sandboxed";
   return (
-    <Section title="AI access" id="agent-access">
+    <GroupRow
+      label="AI access"
+      hint={
+        access === "full"
+          ? "Scripts can read and change files anywhere on this Mac."
+          : "Runs scripts inside each provider's sandbox."
+      }
+      id="agent-access"
+    >
       <SettingChoice
         setting="agentAccess"
         label="AI access"
@@ -530,206 +581,218 @@ function AgentAccessSection() {
           { value: "full", label: "Full access" },
         ]}
       />
-      <p className="text-muted">
-        {access === "full"
-          ? "Turns off the AI sandbox so scripts can read and change files anywhere on this Mac, including Rufi's files."
-          : "The AI runs scripts in its own folder inside each provider's sandbox."}
-      </p>
-    </Section>
+    </GroupRow>
   );
 }
 
-/** How many restarts in a row Rufi carries on a reply that ran. */
-function RestartSection() {
+/** The region whose emergency number the AI gives. */
+function EmergencyRow() {
   const settings = useSettings();
-  const save = useMutation({ mutationFn: saveSettings });
-  const continues = settings.data?.continuesAfterRestart;
+  const save = useMutation({
+    mutationFn: (emergencyRegion: string | null) =>
+      saveSettings({ emergencyRegion }),
+  });
+  if (settings.data === undefined && settings.error) {
+    return (
+      <div className="px-3.5 py-3">
+        <Problem error={settings.error} retry={() => void settings.refetch()} />
+      </div>
+    );
+  }
   return (
-    <Section title="After a restart">
-      {continues !== undefined && (
-        <div className="flex items-center gap-2">
-          <label htmlFor="continues" className="font-medium">
-            Carry on up to
+    <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <label
+            htmlFor="region"
+            className="text-[0.8125rem] font-semibold text-ink"
+          >
+            Emergency number
           </label>
+          <p className="mt-0.5 text-xs text-muted">
+            Shown if a message sounds urgent.
+          </p>
+        </div>
+        {settings.data && (
           <select
-            id="continues"
-            value={continues}
+            id="region"
+            aria-label="Emergency number"
+            value={settings.data.emergencyRegion ?? ""}
             disabled={save.isPending}
             onChange={(event) => {
-              save.mutate({
-                continuesAfterRestart: Number(event.target.value),
-              });
+              save.mutate(event.target.value || null);
             }}
-            className="rounded-lg border border-line bg-surface px-2 py-1.5"
+            className="w-56 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[0.8125rem]"
           >
-            {Array.from({ length: 11 }, (_, count) => (
-              <option key={count} value={count}>
-                {count}
+            <option value="">Not set</option>
+            {settings.data.regions.map((region) => (
+              <option key={region.region} value={region.region}>
+                {region.name} ({region.number})
               </option>
             ))}
           </select>
-          <span>times in a row</span>
-        </div>
-      )}
-      <p className="text-muted">
-        When Rufi stops suddenly while the AI or its agents work, they carry on
-        when Rufi starts again. After this many restarts in a row, they stop
-        instead, and your waiting messages wait for you to send them. 0: they
-        never carry on by themselves.
-      </p>
+        )}
+      </div>
       {save.error && (
-        <p role="alert" className="text-muted">
+        <p role="alert" className="text-xs text-muted">
           {save.error.message}
         </p>
       )}
-    </Section>
+    </div>
   );
 }
 
-function BackupsSection() {
+function BackupsRow() {
   const backups = useBackups();
   const backUp = useMutation({
     mutationFn: () => read(Backups, "POST", "/api/backups"),
     onSuccess: (status) => queries.setQueryData(["backups"], status),
   });
   const status = backups.data;
-  return (
-    <Section title="Backups">
-      {status === undefined && backups.error ? (
+  if (status === undefined && backups.error) {
+    return (
+      <div className="px-3.5 py-3">
         <Problem error={backups.error} retry={() => void backups.refetch()} />
-      ) : (
-        status && (
-          <>
-            <p>
-              {status.last
-                ? `Last backup ${printedTime(status.last.createdAt)}. `
-                : !status.running && "No backup yet. "}
-              Rufi makes one when it starts, then each day while it runs.
-            </p>
-            {status.failed && (
-              <p role="alert" className="text-accent-ink">
-                The last try failed {printedTime(status.failed.at)}:{" "}
-                {status.failed.reason}.{" "}
-                {status.last
-                  ? `Your last good backup is from ${printedTime(status.last.createdAt).replace(/^at /, "")}.`
-                  : "There is no good backup yet."}
-              </p>
-            )}
-            <Button
-              icon={DatabaseBackup}
-              className="self-start"
-              busy={(status.running || backUp.isPending) && "Backing up…"}
-              onClick={() => {
-                backUp.mutate();
-              }}
-            >
-              Back up
-            </Button>
-            {/* The same minute as the last one shows no change above. */}
-            {backUp.data?.failed === null && !backUp.isPending && (
-              <p role="status" className="text-muted">
-                Backed up just now.
-              </p>
-            )}
-            {backUp.error && (
-              <p role="alert" className="text-muted">
-                {backUp.error.message}
-              </p>
-            )}
-          </>
-        )
+      </div>
+    );
+  }
+  const summary = status
+    ? status.last
+      ? `Last backup ${printedTime(status.last.createdAt)} · runs daily`
+      : status.running
+        ? "Backing up…"
+        : "No backup yet · runs daily"
+    : "Runs automatically each day";
+
+  return (
+    <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[0.8125rem] font-semibold text-ink">
+            Automatic backups
+          </div>
+          <p className="mt-0.5 text-xs text-muted">{summary}</p>
+        </div>
+        {status && (
+          <Button
+            icon={DatabaseBackup}
+            busy={(status.running || backUp.isPending) && "Backing up…"}
+            onClick={() => {
+              backUp.mutate();
+            }}
+          >
+            Back up now
+          </Button>
+        )}
+      </div>
+      {status?.failed && (
+        <p role="alert" className="text-xs text-accent-ink">
+          Last try failed {printedTime(status.failed.at)}:{" "}
+          {status.failed.reason}.
+        </p>
       )}
-    </Section>
+      {backUp.data?.failed === null && !backUp.isPending && (
+        <p role="status" className="text-xs text-muted">
+          Backed up just now.
+        </p>
+      )}
+      {backUp.error && (
+        <p role="alert" className="text-xs text-muted">
+          {backUp.error.message}
+        </p>
+      )}
+    </div>
   );
 }
 
-function ExportSection() {
+function ExportRow() {
   const exported = useMutation({ mutationFn: () => download("/api/export") });
   return (
-    <Section title="Export">
-      <p>
-        One zip with everything in your health record, your chat and Rufi's
-        settings.
-      </p>
-      <Button
-        icon={Download}
-        className="self-start"
-        busy={exported.isPending && "Exporting…"}
-        onClick={() => {
-          exported.mutate();
-        }}
-      >
-        Export
-      </Button>
-      {/* The page can't know the name chosen in the save dialog. */}
+    <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[0.8125rem] font-semibold text-ink">
+            Export everything
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            Records, chat, and settings in one ZIP.
+          </p>
+        </div>
+        <Button
+          icon={Download}
+          busy={exported.isPending && "Exporting…"}
+          onClick={() => {
+            exported.mutate();
+          }}
+        >
+          Export ZIP
+        </Button>
+      </div>
       {exported.isSuccess && (
-        <p role="status" className="text-muted">
+        <p role="status" className="text-xs text-muted">
           Exported your data as a zip.
         </p>
       )}
       {exported.error && (
-        <p role="alert" className="text-muted">
+        <p role="alert" className="text-xs text-muted">
           {exported.error.message}
         </p>
       )}
-    </Section>
+    </div>
   );
 }
 
-/** How the data folder was chosen, in a sentence. */
-const SOURCES = {
-  default: "Rufi made this folder for your data on its first start.",
-  moved: "You moved your data to this folder.",
-  RUFI_HOME:
-    "RUFI_HOME chose this folder when Rufi started. Without it, Rufi uses the folder it remembers.",
-} as const;
-
 /** Where Rufi keeps your data, and Show in Finder. */
-function DataFolderSection() {
+function DataFolderRow() {
   const folder = useDataFolder();
   const show = useMutation({
     mutationFn: () => read(DataFolder, "POST", "/api/data-folder/show"),
   });
-  return (
-    <Section title="Data folder">
-      {folder.data === undefined && folder.error ? (
+  if (folder.data === undefined && folder.error) {
+    return (
+      <div className="px-3.5 py-3">
         <Problem error={folder.error} retry={() => void folder.refetch()} />
-      ) : (
-        folder.data && (
-          <>
-            <p className="font-mono break-all select-text">
-              {folder.data.path}
-            </p>
-            <p className="text-muted">
-              {SOURCES[folder.data.source]} To move it, see{" "}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[0.8125rem] font-semibold text-ink">
+            Data folder
+          </div>
+          {folder.data && (
+            <p className="mt-0.5 font-mono text-xs break-all text-muted select-text">
+              {folder.data.path}{" "}
               <Link
                 to="/help/$page"
                 params={{ page: "your-data-and-the-ai" }}
                 hash="move-your-data"
-                className="underline"
+                className="font-sans underline"
               >
-                Move your data
+                Move
               </Link>
-              .
             </p>
-            <Button
-              icon={FolderOpen}
-              className="self-start"
-              disabled={show.isPending}
-              onClick={() => {
-                show.mutate();
-              }}
-            >
-              Show in Finder
-            </Button>
-            {show.error && (
-              <p role="alert" className="text-muted">
-                {show.error.message}
-              </p>
-            )}
-          </>
-        )
+          )}
+        </div>
+        {folder.data && (
+          <Button
+            icon={FolderOpen}
+            disabled={show.isPending}
+            onClick={() => {
+              show.mutate();
+            }}
+          >
+            Show in Finder
+          </Button>
+        )}
+      </div>
+      {show.error && (
+        <p role="alert" className="text-xs text-muted">
+          {show.error.message}
+        </p>
       )}
-    </Section>
+    </div>
   );
 }

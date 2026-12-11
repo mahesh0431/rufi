@@ -148,7 +148,7 @@ function OpenRow({ personId, row }: { personId: string; row: RecordRow }) {
   );
   if (row.kind === "profile") {
     return (
-      <SettingsLink group="profile" className={look}>
+      <SettingsLink group="general" className={look}>
         {label}
       </SettingsLink>
     );

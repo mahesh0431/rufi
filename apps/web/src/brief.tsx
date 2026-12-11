@@ -165,7 +165,7 @@ function Cited({
   }
   if (record && page === "profile") {
     return (
-      <SettingsLink group="profile" className={look}>
+      <SettingsLink group="general" className={look}>
         {what}
       </SettingsLink>
     );

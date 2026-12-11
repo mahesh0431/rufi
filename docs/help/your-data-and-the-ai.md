@@ -107,7 +107,7 @@ Rufi's tools aren't all that the chat's AI can do: it also works in its own fold
 
 The chat's AI works in its own folder: the AI's folder, `ai/` in your data folder, where it keeps its notes and research files between messages and days. It works like a coding agent: it can write and run small programs there, for example to compare two kinds of results, and use the internet, for example to look something up or to install what a program needs.
 
-In [Settings › Advanced](rufi:/settings/advanced) › **AI access**, you choose **Sandboxed** (the default) or **Full access**:
+In [Settings › AI & Chat](rufi:/settings/ai) › **AI access**, you choose **Sandboxed** (the default) or **Full access**:
 
 - **Sandboxed** (default): Rufi limits what the AI can reach. This is a lock, not only an instruction:
   - **On Codex and Claude**, Codex's or Claude's sandbox on your Mac holds the AI's programs to these limits:

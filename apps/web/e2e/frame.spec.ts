@@ -11,9 +11,7 @@ test("the link opens the Overview, leaves the address bar, keeps the session on 
   await rufi.start();
   await page.goto(rufi.link());
   await expect(
-    page.getByRole("heading", {
-      name: /^Good (morning|afternoon|evening), Asha Fictional$/,
-    }),
+    page.getByRole("heading", { name: "Today", level: 1 }),
   ).toBeVisible();
   expect(page.url()).not.toContain("launch");
   await expect(page.getByRole("complementary")).toContainText("Asha Fictional");

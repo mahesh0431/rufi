@@ -1,7 +1,6 @@
-// Settings › Advanced: what Rufi AI is told, in its parts as they are put
-// together, each as plain text the user can edit and put back. An edit is
-// kept with Rufi's settings and used from the next reply on; a part not
-// edited is Rufi's own and follows Rufi's updates (docs/help/chat.md).
+// System prompt overrides in Settings › Data & Advanced: editable instruction
+// parts excluding the duplicate `words` box (lives in AI & Chat) and internal
+// `wordsIntro` wrapper. Each part keeps a Reset to default action.
 import type {
   InstructionPart,
   InstructionPartId,
@@ -12,67 +11,75 @@ import { editInstruction, useInstructions } from "./reads.ts";
 import { useSavedText } from "./settings-link.tsx";
 import { Button, Problem, Section } from "./ui.tsx";
 
-/** Each part's name, and what the user should know about it. */
-const PARTS: Record<InstructionPartId, { title: string; about: string }> = {
+/** Each shown part's title and concise 1-line hint. */
+const PARTS: Record<
+  Exclude<InstructionPartId, "words">,
+  { title: string; about: string }
+> = {
   safety: {
-    title: "Safety and emergencies",
-    about:
-      "What Rufi AI does when a message may describe an emergency. Rufi's own gives the number of your emergency region (Settings › Profile).",
+    title: "Safety & emergencies",
+    about: "How Rufi responds to urgent messages using your emergency region.",
   },
   core: {
-    title: "Rufi's core instructions",
+    title: "Core health instructions",
     about:
-      "How Rufi AI reads and changes your health record, asks before it saves, and uses its tools and skills.",
+      "How Rufi reads and updates your record, asks before saving, and uses tools.",
   },
   visual: {
-    title: "Visual instructions",
-    about:
-      "When and how Rufi AI draws a chart, a comparison or a process as a visual in a reply.",
+    title: "Visual & chart instructions",
+    about: "When and how Rufi draws charts, comparisons, or cards in a reply.",
   },
   style: {
-    title: "Reply style in use",
+    title: "Reply style prompt",
     about:
-      "After everything else: the line for the style chosen in Settings › Chat. Each style keeps its own edit.",
+      "The prompt line for the active reply style; each style keeps its own edit.",
   },
   wordsIntro: {
     title: "Before your own words",
     about:
-      "How Rufi AI is told what your own words are. Sent only when you have written some.",
-  },
-  words: {
-    title: "Your own words",
-    about:
-      "The same as in Settings › Chat. They come last, after the line above.",
+      "Legacy lead-in before your personal instructions; reset to restore Rufi's default.",
   },
 };
 
+export function isShownInstructionPart(
+  part: InstructionPart,
+): part is InstructionPart & {
+  id: Exclude<InstructionPartId, "words">;
+} {
+  if (part.id === "words") return false;
+  if (part.id === "wordsIntro") return part.edited;
+  return true;
+}
+
 export function AdvancedOptions() {
   const instructions = useInstructions();
+  const visible = instructions.data?.filter(isShownInstructionPart);
   return (
-    <>
-      <p>
-        What Rufi AI is told with every reply, in its parts. Edits here change
-        how Rufi AI answers, handles your health record and responds to an
-        emergency. <b>Reset to default</b> puts Rufi's own back. An edit is used
-        from your next reply on; a part you haven't edited follows Rufi's
-        updates.
+    <div className="flex flex-col gap-5">
+      <p className="text-xs text-muted">
+        Edits apply from your next reply; Reset to default restores Rufi's
+        built-in prompt.
       </p>
-      {instructions.data === undefined
+      {visible === undefined
         ? instructions.error && (
             <Problem
               error={instructions.error}
               retry={() => void instructions.refetch()}
             />
           )
-        : instructions.data.map((part) => (
-            <PartEditor key={part.id} part={part} />
-          ))}
-    </>
+        : visible.map((part) => <PartEditor key={part.id} part={part} />)}
+    </div>
   );
 }
 
 /** One part: its text to edit, saved when you leave it or close Settings, and Reset. */
-function PartEditor({ part }: { part: InstructionPart }) {
+function PartEditor({
+  part,
+}: {
+  part: InstructionPart & {
+    id: Exclude<InstructionPartId, "words">;
+  };
+}) {
   const save = useMutation({
     mutationFn: (edit: string | null) => editInstruction(part.id, edit),
   });
@@ -82,17 +89,16 @@ function PartEditor({ part }: { part: InstructionPart }) {
     <Section title={title}>
       <div className="flex items-center gap-2">
         {part.edited && (
-          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent-ink">
+          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink">
             Edited
           </span>
         )}
-        <p className="flex-1 text-muted">{about}</p>
+        <p className="flex-1 text-xs text-muted">{about}</p>
         {part.edited && (
           <Button
             icon={RotateCcw}
             busy={save.isPending && save.variables === null && "Resetting…"}
             onClick={() => {
-              // Rufi's own comes back in place of what you typed.
               save.mutateAsync(null).then(text.drop, () => undefined);
             }}
           >
@@ -104,7 +110,7 @@ function PartEditor({ part }: { part: InstructionPart }) {
         aria-label={title}
         value={text.text}
         spellCheck={false}
-        rows={part.id === "core" ? 16 : 6}
+        rows={part.id === "core" ? 12 : 5}
         onChange={(event) => {
           text.type(event.target.value);
         }}
@@ -112,7 +118,7 @@ function PartEditor({ part }: { part: InstructionPart }) {
         className="w-full resize-y rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-xs"
       />
       {save.error && (
-        <p role="alert" className="text-muted">
+        <p role="alert" className="text-xs text-muted">
           {save.error.message}
         </p>
       )}

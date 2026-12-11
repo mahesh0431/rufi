@@ -3,13 +3,8 @@
 // where you read your health; Ask Rufi on them adds to its box, and the bar
 // lights up a moment. Click it or press ⌘J and the panel opens over the
 // page, always the same size; –, Esc or a click outside it steps back to
-// the bar. "Open as page" shows the chat at its own address, Chat with Rufi
-// in the sidebar. A small window opens the page instead of the panel. On a
-// phone the bar spans the bottom, and the panel rises from it to under the
-// app's title bar, with the keyboard; the arrow down, or a swipe down on
-// its top, steps back to the bar. While Rufi AI's question is open, the
-// question panel takes the box's place (question.tsx): in the bar, its one
-// line, which opens the chat.
+// the bar. "Open as page" shows the chat at its own address, Chat in the
+// sidebar. A small window opens the page instead of the panel.
 import type { Person } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Maximize2, Minus } from "lucide-react";
@@ -27,7 +22,7 @@ import { IconButton } from "./ui.tsx";
 import { FloatingWaiting } from "./waiting.tsx";
 
 /** The chat's name on screen. */
-export const CHAT_TITLE = "Chat with Rufi";
+export const CHAT_TITLE = "Chat";
 
 /** How long the bar stays lit after a page added to it. */
 const LIT_MS = 900;
@@ -43,14 +38,11 @@ export function ChatDock({ person }: { person: Person }) {
   const open = usePanel((state) => state.open);
   const asked = usePanel((state) => state.asked);
   const [lit, setLit] = useState(false);
-  // Room under the chat's last message for the waiting list over it.
   const [room, setRoom] = useState(0);
   const seen = useRef(asked);
-  /** Closing with nowhere to go back to: the bar's box takes the focus. */
   const refocus = useRef(false);
   const live = useLive(person.id);
   const navigate = useNavigate();
-  /** The box's text field in the panel; the pill, in the bar. */
   const field = useRef<HTMLElement | null>(null);
   const menus = useRef<HTMLDivElement | null>(null);
   const dock = useRef<HTMLElement | null>(null);
@@ -93,14 +85,12 @@ export function ChatDock({ person }: { person: Person }) {
       removeEventListener("keydown", onKey);
     };
   });
-  // The panel opens with the box ready for typing; the bar's box, drawn
-  // anew, takes the focus when it had nowhere else to go back to.
+
   useEffect(() => {
     if (open || refocus.current) field.current?.focus();
     refocus.current = false;
   }, [open]);
-  // A page added to the box: the bar lights up a moment; an open panel's
-  // box takes the focus.
+
   useEffect(() => {
     if (asked === seen.current) return;
     seen.current = asked;
@@ -113,9 +103,8 @@ export function ChatDock({ person }: { person: Person }) {
       clearTimeout(off);
     };
   }, [asked]);
-  // A click outside the panel and its menus steps back to the bar; focus
-  // goes where the click put it. Ask Rufi on the page adds to the open
-  // panel's box instead, and an agent's pop-up opens over the panel.
+
+  // A click outside the panel and its menus steps back to the bar.
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
@@ -153,9 +142,7 @@ export function ChatDock({ person }: { person: Person }) {
           {open && (
             <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-2">
               <IconButton label="Minimise" icon={Minus} onClick={close} />
-              <h2 className="flex-1 truncate px-1 font-semibold">
-                {CHAT_TITLE}
-              </h2>
+              <h2 className="flex-1 truncate px-1 font-semibold">Rufi Chat</h2>
               <IconButton
                 label="Open as page"
                 icon={Maximize2}
@@ -192,7 +179,6 @@ export function ChatDock({ person }: { person: Person }) {
                   live={live}
                   personId={person.id}
                   onHeight={setRoom}
-                  // Over the 4 px above the box, as close as on the page.
                   className="inset-x-3 bottom-[calc(100%-0.25rem)]"
                 />
               )}
@@ -214,7 +200,7 @@ export function ChatDock({ person }: { person: Person }) {
   );
 }
 
-/** The chat at its own address. */
+/** The chat at its own address: airy centered reading column. */
 export function ChatPage({ person }: { person: Person }) {
   const live = useLive(person.id);
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -224,8 +210,7 @@ export function ChatPage({ person }: { person: Person }) {
   useEffect(() => {
     field.current?.focus();
   }, [person.id]);
-  // Something put in the box from the chat (a question card's Reply): the
-  // box takes the focus, for the person's words.
+
   const asked = usePanel((state) => state.asked);
   const seenAsk = useRef(asked);
   useEffect(() => {
@@ -233,7 +218,8 @@ export function ChatPage({ person }: { person: Person }) {
     seenAsk.current = asked;
     field.current?.focus();
   }, [asked]);
-  // ⌘J goes to the box.
+
+  // ⌘J focuses the composer on the full Chat page.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
@@ -249,6 +235,7 @@ export function ChatPage({ person }: { person: Person }) {
 
   return (
     <FileDrop personId={person.id} className="flex h-full flex-col">
+      <h1 className="sr-only">Chat</h1>
       <div ref={menus} />
       <Menus value={menus}>
         <TranscriptView
@@ -256,10 +243,10 @@ export function ChatPage({ person }: { person: Person }) {
           personId={person.id}
           onOlder={() => void loadOlder(person.id)}
           className="flex-1 overflow-auto"
-          inner="mx-auto max-w-[760px] px-gutter py-6"
+          inner="mx-auto max-w-[700px] px-gutter py-6"
           room={room}
         />
-        <div className="mx-auto w-full max-w-[760px] px-gutter pb-1">
+        <div className="mx-auto w-full max-w-[700px] px-gutter pb-2">
           <div className="relative">
             <FloatingWaiting
               live={live}

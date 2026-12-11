@@ -3,18 +3,9 @@
 // be. Enter sends. From the send until the reply ends, the one round button
 // is Stop while the box is empty, and sends once you type: Enter or a click
 // does what Settings chose (Steer puts the message into the reply, Queue
-// keeps it for after it), ⌘Enter or a ⌘-click the other. Its tooltip says
-// both; while ⌘ is held, it shows the other. Nothing appears under the box,
-// so the box never moves (Activity shows what the AI does; the bar, where it
-// doesn't show, has a busy sign from the send on; the chat's working line
-// shows the send, not the box). The box clears only when the core took the message, and nothing
-// is sent again by itself. Signed out, the core takes nothing: the box says so, with Sign in.
-// The model and effort are chosen beside Send; what waits shows in the
-// chat (waiting.tsx). Chips (references to documents, draft items and records) sit above
-// the text and go with it; a document's chip names it. The paperclip adds files as documents. The bar is a pill of one fixed
-// size that opens the panel: on one line, what was added (the first chip's
-// name and how many more), then the text's start, or a reason when there is
-// one; the panel shows it whole.
+// keeps it for after it), ⌘Enter or a ⌘-click the other. Chips (references
+// to documents, draft items and records) sit above the text and go with it.
+// The bar is a pill of one fixed size that opens the panel.
 import {
   isSignedOutMessage,
   MAX_MESSAGE_CHARS,
@@ -24,13 +15,13 @@ import {
 } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowUp,
   ListPlus,
   LoaderCircle,
   LogIn,
   type LucideProps,
   Merge,
   RotateCw,
-  Send,
   Square,
 } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
@@ -111,19 +102,14 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
   const notice = useStore(box.store, (state) => state.notice);
   const chips = useStore(box.store, (state) => state.refs);
   const refused = usePanel((state) => state.refused);
-  // From the send until the reply ends: Stop, or Steer and Queue, and the
-  // bar's busy sign.
   const working = useStore(live, (state) => workingOf(state, locked) !== null);
-  // What Enter does while a reply runs, and ⌘Enter.
   const enter = useSettings().data?.whileReplying ?? "steer";
   const other: WhileReplying = enter === "steer" ? "queue" : "steer";
   const [problem, setProblem] = useState<string | null>(null);
   const long = tooLong(text);
   const many = tooMany(chips);
   const hasText = (text.trim() !== "" || chips.length > 0) && !long && !many;
-  const placeholder = `Ask or tell Rufi about ${person.displayName}…`;
 
-  // Leaving the screen, the box saves at once what isn't saved yet.
   useEffect(() => () => void box.saveNow(), [box]);
 
   const submit = (kind: WhileReplying = enter) => {
@@ -159,10 +145,6 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
       box.remove(chip);
     });
 
-  /**
-   * Why the box can't keep, send or add what it should, in words; an add
-   * refused just now comes first.
-   */
   const why = long
     ? `Too long to keep or send: at most ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters, and this is ${text.length.toLocaleString("en")}.`
     : many
@@ -179,9 +161,7 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
     working,
     enter,
     other,
-    long,
     hasText,
-    placeholder,
     why,
     submit,
     act,
@@ -217,20 +197,17 @@ export function Box({
     enter,
     other,
     hasText,
-    placeholder,
     why,
     submit,
     act,
     stop,
     remove,
   } = useBoxLogic(person, live);
-  // While ⌘ is held, the button shows what a click does then.
   const shown = useCommandHeld() ? other : enter;
   const navigate = useNavigate();
-  /** In the pill, for the moment, in place of the text. */
+  const placeholder = "Ask Rufi…";
   const reason = why ?? saved;
 
-  // The box grows with its text up to a few lines, then scrolls.
   const field = (
     <div
       className="grow-box max-h-40 min-w-0 flex-1 self-center overflow-auto"
@@ -273,7 +250,7 @@ export function Box({
       type="submit"
       look="main"
       label="Send"
-      icon={Send}
+      icon={ArrowUp}
       disabled={!hasText || locked}
       className="rounded-full disabled:bg-muted/40 disabled:opacity-100"
     />
@@ -287,10 +264,6 @@ export function Box({
       className="rounded-full bg-ink text-surface not-disabled:hover:bg-ink"
     />
   );
-  /**
-   * While a reply runs, the one button: Stop until you type, then what
-   * Settings chose, the other with ⌘.
-   */
   const whileWorking =
     hasText && !locked ? (
       <IconButton
@@ -327,7 +300,6 @@ export function Box({
             onClick={onOpen}
             className="flex h-full min-w-0 flex-1 items-center rounded-l-full pl-3 text-left"
           >
-            {/* Its name says what it does, then what it shows. */}
             <span className="sr-only">Open the chat: </span>
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               {working && (
@@ -354,12 +326,11 @@ export function Box({
         </div>
       ) : (
         <div
-          className={`rounded-2xl border border-line bg-surface px-3.5 pt-2.5 pb-1.5 ${size === "page" ? "shadow-sm" : ""}`}
+          className={`rounded-[20px] border border-line bg-surface px-3.5 pt-2.5 pb-2 transition-colors focus-within:border-accent/50 ${
+            size === "page" ? "shadow-sm" : ""
+          }`}
         >
           {chips.length > 0 && (
-            // On a touch screen, room inside the scroller for the touches
-            // each remove button takes around it (chips.tsx), in the same
-            // place: a scroller cuts off what goes past its edge.
             <ul
               aria-label="Added to this message"
               className="mb-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-auto pointer-coarse:-mx-2.5 pointer-coarse:-mt-2.5 pointer-coarse:mb-[-4px] pointer-coarse:max-h-[116px] pointer-coarse:p-2.5"
@@ -379,7 +350,7 @@ export function Box({
             </ul>
           )}
           <div className="flex">{field}</div>
-          <div className="mt-1 flex items-center gap-1.5">
+          <div className="mt-1.5 flex items-center gap-1.5">
             <AttachButton personId={person.id} />
             <span className="flex-1" />
             {choice}

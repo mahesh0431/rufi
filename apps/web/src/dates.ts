@@ -35,21 +35,13 @@ export function printedDate(value: string): string {
   return time === undefined ? date : `${date} ${time}`;
 }
 
-/** "Sunday, 4 October" for today's greeting. */
+/** "Sunday, 4 October" for today's heading. */
 export function today(now: Date): string {
   return now.toLocaleDateString("en-GB", {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
-}
-
-/** Good morning, afternoon or evening, by the hour. */
-export function greeting(now: Date): string {
-  const hour = now.getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
 }
 
 /** An ISO time as "at 18:30 on 4 Oct 2026", in this Mac's time zone. */

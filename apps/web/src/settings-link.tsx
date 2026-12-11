@@ -1,9 +1,7 @@
-// Settings is a pop-up over the page you are on, open at one of its groups.
-// The address says which: `?settings=<group>` on any page, so a link from the
-// sidebar, a help page or Rufi AI opens it at its group, and closing it leaves
-// the page as it was. Rufi AI and the help pages write such a link as
-// rufi:/settings/<group>. What you typed and left unsaved is saved before
-// it closes (useSavedOnClose).
+// Settings is a pop-up over the page you are on, open at one of its 4 groups:
+// General, AI & Chat, iPhone & Health, and Data & Advanced. Legacy `?settings=`
+// values and `rufi:/settings/<group>` links map cleanly onto these 4 groups.
+// What you typed and left unsaved is saved before it closes (useSavedOnClose).
 import { Link, useSearch } from "@tanstack/react-router";
 import {
   createContext,
@@ -14,37 +12,47 @@ import {
   useState,
 } from "react";
 
-/** Settings' groups, in their order; the first is where Settings opens. */
-export const GROUPS = [
-  "sign-in",
-  "profile",
-  "appearance",
-  "chat",
-  "iphone",
-  "data",
-  "advanced",
-] as const;
+/** Settings' 4 groups, in their order; the first is where Settings opens. */
+export const GROUPS = ["general", "ai", "iphone", "data"] as const;
 export type Group = (typeof GROUPS)[number];
+
+const LEGACY_GROUPS: Readonly<Record<string, Group>> = {
+  "sign-in": "ai",
+  profile: "general",
+  appearance: "general",
+  chat: "ai",
+  advanced: "data",
+};
 
 const isGroup = (value: unknown): value is Group =>
   GROUPS.includes(value as Group);
 
+/** Resolves a current or legacy group name to one of the 4 Settings tabs. */
+function resolveGroup(value: unknown): Group | undefined {
+  if (typeof value !== "string") return undefined;
+  const key = value.toLowerCase();
+  if (isGroup(key)) return key;
+  return LEGACY_GROUPS[key];
+}
+
 /** `?settings=<group>`: the Settings group open over the page. */
 export const settingsSearch = (
   search: Record<string, unknown>,
-): { settings?: Group } =>
-  isGroup(search["settings"]) ? { settings: search["settings"] } : {};
+): { settings?: Group } => {
+  const group = resolveGroup(search["settings"]);
+  return group !== undefined ? { settings: group } : {};
+};
 
 /**
- * The group a rufi:/settings link opens: rufi:/settings/data opens Data;
- * rufi:/settings, or a group Settings doesn't have, the first group.
+ * The group a rufi:/settings link opens: rufi:/settings/data opens Data &
+ * Advanced; legacy names (profile, appearance, chat, sign-in, advanced) map
+ * cleanly to their consolidated tab; rufi:/settings opens the first tab.
  * Undefined when it isn't a link to Settings.
  */
 export function settingsGroupOf(href: string): Group | undefined {
   const match = /^rufi:\/settings(?:\/([^/?#]*))?\/?(?:[?#].*)?$/i.exec(href);
   if (!match) return undefined;
-  const named = match[1]?.toLowerCase();
-  return isGroup(named) ? named : GROUPS[0];
+  return resolveGroup(match[1]) ?? GROUPS[0];
 }
 
 /** Which Settings group is open over the page; undefined when it is shut. */
@@ -110,7 +118,6 @@ export function useSavedText(
   kept: string,
   save: (text: string) => Promise<unknown>,
 ) {
-  // What you typed, until it is the kept text.
   const [draft, setDraft] = useState<string>();
   if (draft !== undefined && draft === kept) setDraft(undefined);
   const sending = useRef<{ text: string; saved: Promise<unknown> }>(undefined);

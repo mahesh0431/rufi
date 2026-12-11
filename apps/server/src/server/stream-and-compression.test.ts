@@ -55,6 +55,7 @@ function mountPersonStream(transcripts: Transcripts) {
       drafts: {} as never,
       chat: { queue: { subscribe: noopSub } } as never,
       overview: () => Promise.resolve({} as never),
+      healthHistory: () => Promise.resolve({} as never),
       record: {} as never,
       profile: {} as never,
       brief: () => Promise.resolve(undefined),

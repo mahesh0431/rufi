@@ -47,7 +47,7 @@ test("Rufi AI asks with ask: the card takes the box's place, clicking an answer 
   await page.goto(rufi.link());
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat with Rufi" })
+    .getByRole("link", { name: "Chat", exact: true })
     .click();
   await box(page).fill("Where can I get my scan? note first");
   await box(page).press("Enter");

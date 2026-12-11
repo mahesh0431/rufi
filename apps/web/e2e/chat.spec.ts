@@ -151,7 +151,7 @@ test("Markdown in a reply: tables and web links work, Rufi's own links open in p
   await reply.getByRole("link", { name: "data settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(
-    settings.getByRole("tab", { name: "Data", selected: true }),
+    settings.getByRole("tab", { name: "Data & Advanced", selected: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   expect(page.url()).toBe(at);

@@ -1,6 +1,6 @@
 # Device data
 
-Device data is what your devices measure, such as your heart rate, steps, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts from Apple Health. Rufi keeps it apart from your health record: nobody confirms each synced value in the chat, and Rufi AI reads it through dedicated read-only tools whenever you ask about trends, a specific time window, or recent readings. On your Mac, [Settings › Data](rufi:/settings/data) › **Device data** shows your connected sources, **Keep values**, and **Clear**. This page says how your iPhone sends it, what Rufi keeps, how the AI reads it, and how Settings manages it.
+Device data is what your devices measure, such as your heart rate, steps, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts from Apple Health. Rufi keeps it apart from your health record: nobody confirms each synced value in the chat, and Rufi AI reads it through dedicated read-only tools whenever you ask about trends, a specific time window, or recent readings. On your Mac, [Settings › iPhone & Health](rufi:/settings/iphone) › **Device data** shows your connected sources, **Keep values**, and **Clear**. This page says how your iPhone sends it, what Rufi keeps, how the AI reads it, and how Settings manages it.
 
 Rufi on your iPhone sends it (see [Apple Health from your iPhone](#apple-health-from-your-iphone)). A developer can also put fictional device data in with the terminal (see [For developers](#for-developers)).
 
