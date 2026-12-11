@@ -47,7 +47,7 @@ struct VisualCard: View {
                 CardView(html: html, theme: theme.visual(dark: scheme == .dark, fontSize: fontSize), pages: chat.pages) {
                     let drawn = Self.height($0)
                     height = drawn
-                    chat.heights[key] = drawn
+                    chat.rememberHeight(drawn, for: key)
                 } broke: {
                     broken = true
                 } ended: {
@@ -234,16 +234,21 @@ extension Theme {
             return alpha < 1 ? String(format: "rgba(%d, %d, %d, %.2f)", byte(red), byte(green), byte(blue), alpha)
                 : String(format: "#%02x%02x%02x", byte(red), byte(green), byte(blue))
         }
+        let charts = Self.chartHex(dark: dark)
+        var variables: [String: String] = [
+            "--page": hex(UIColor(page)), "--surface": hex(UIColor(surface)), "--side": hex(UIColor(side)),
+            "--card-bg": hex(UIColor(card)), "--line": hex(.separator), "--ink": hex(.label),
+            "--muted": hex(.secondaryLabel), "--accent": hex(UIColor(accent)),
+            "--accent-soft": hex(UIColor(accentSoft)), "--accent-ink": hex(UIColor(accentInk)),
+            "--on-accent": hex(UIColor(onAccent)), "--font-ui": "-apple-system, system-ui, sans-serif",
+        ]
+        for (index, colour) in charts.enumerated() {
+            variables["--chart-\(index + 1)"] = colour
+        }
         return [
             "scheme": dark ? "dark" : "light",
             "fontSize": "\(Int(fontSize.rounded()))px",
-            "variables": [
-                "--page": hex(UIColor(page)), "--surface": hex(UIColor(surface)), "--side": hex(UIColor(side)),
-                "--card-bg": hex(UIColor(card)), "--line": hex(.separator), "--ink": hex(.label),
-                "--muted": hex(.secondaryLabel), "--accent": hex(UIColor(accent)),
-                "--accent-soft": hex(UIColor(accentSoft)), "--accent-ink": hex(UIColor(accentInk)),
-                "--on-accent": hex(UIColor(onAccent)), "--font-ui": "-apple-system, system-ui, sans-serif",
-            ],
+            "variables": variables,
         ]
     }
 }

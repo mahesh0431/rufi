@@ -92,9 +92,9 @@ final class Shell {
     }
     /// An original is being fetched.
     private(set) var fetching = false
-    /// Fetched while Rufi was hidden or locked: it shows once Rufi is seen again.
+    /// Fetched while Rufi was hidden: it shows once Rufi is active again.
     private var waiting = false
-    /// Rufi is on screen and unlocked.
+    /// Rufi is active on screen.
     private let seen: () -> Bool
     /// Why the original couldn't be shown, in one line.
     var originalProblem: String?
@@ -128,21 +128,13 @@ final class Shell {
             if change != .documents { refresh() }
             Task { await self.count() }
         }
-        chat.onColour = { [weak self] colour in self?.applyColour(colour) }
     }
 
     var tab: Tab { navigator.tab }
 
-    private func applyColour(_ colour: String) {
-        guard theme.owner == pairing.app else { return }
-        theme.apply(colour: colour, for: pairing.app)
-    }
-
-    /// Reads the Mac's settings (`GET /api/settings`) to sync the colour theme
-    /// and chat settings natively.
+    /// Reads the Mac's settings (`GET /api/settings`) to sync chat settings natively.
     func readSettings() async {
         guard let settings = try? await door.settings() else { return }
-        applyColour(settings.colour)
         chat.apply(settings)
     }
 
@@ -199,6 +191,12 @@ final class Shell {
             if error == .unpaired { unpaired() }
             throw error
         }
+    }
+
+    /// Searches the paired person's active health records and documents.
+    func search(_ query: String) async throws(Door.Problem) -> [Door.SearchItem] {
+        let answer: Door.SearchResults = try await read("search", query: ["q": query])
+        return answer.items
     }
 
     /// Posts for a page drawn here: a delete. Out of reach or unpaired, as a read.
@@ -474,9 +472,13 @@ final class Shell {
     }
 
     /// From a page drawn here: chips, and text after what is typed, go in
-    /// the chat's box, as Ask Rufi does on the Mac's pages.
+    /// the chat's box and switch straight to Chat when triggered off-Chat,
+    /// including when the box declines with a notice (e.g. while loading).
     func ask(_ chips: [Chip], text: String = "") async {
-        chat.append(text, chips)
+        _ = chat.append(text, chips)
+        if !onChat {
+            openChat()
+        }
     }
 
     /// A link in the chat to a page of the person's: opens on top.
@@ -530,7 +532,7 @@ final class Shell {
         if seen() { original = copies.first } else { waiting = true }
     }
 
-    /// Rufi is on screen and unlocked again: an original fetched meanwhile shows.
+    /// Rufi is active on screen again: an original fetched meanwhile shows.
     func appeared() {
         guard waiting else { return }
         waiting = false
@@ -588,7 +590,6 @@ final class Shell {
 struct ShellView: View {
     @Bindable var shell: Shell
     @State private var reminding = false
-    @State private var signingIn = false
     let app: AppModel
 
     private var hideTabBar: Bool {
@@ -638,20 +639,15 @@ struct ShellView: View {
                             shell.select(chosen)
                         }
                         .background(tabBarBackground.ignoresSafeArea(edges: .bottom))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.opacity)
                     }
                 }
-                .animation(.snappy(duration: 0.2), value: hideTabBar)
+                .animation(.easeInOut(duration: 0.2), value: hideTabBar)
             }
         }
         .background {
             Color.clear.ignoresSafeArea(.keyboard)
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { shell.indicator = $0 }
-        }
-        .sheet(isPresented: $signingIn) {
-            SignInSheet(shell: shell) {
-                Task { await shell.chat.readStatus(confirmed: ["codex"]) }
-            }
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
@@ -681,13 +677,10 @@ struct ShellView: View {
         .onChange(of: shell.problem != nil) { _, blocked in
             if blocked {
                 reminding = false
-                signingIn = false
             }
         }
-        .onChange(of: app.seen) { _, seen in
-            if seen { shell.appeared() }
-        }
         .onChange(of: app.active) { _, active in
+            if active { shell.appeared() }
             shell.activeChanged(active)
         }
         .task {
@@ -718,26 +711,14 @@ struct ShellView: View {
         ScreenView(app: app, shell: shell, screen: screen)
             // On the page itself, so its last row scrolls cleanly above the floating bar.
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                if tab == .profile {
-                    if shell.away || shell.reach == .back {
-                        ReachPill(shell: shell)
-                            .padding(.bottom, 8)
-                    }
-                } else if native == .missing {
+                if native != .chat, shell.away || shell.reach == .back {
                     ReachPill(shell: shell)
                         .padding(.bottom, 8)
-                } else if native != .chat {
-                    VStack(spacing: 8) {
-                        ReachPill(shell: shell)
-                        AskBar(shell: shell, signIn: { signingIn = true }) {
-                            shell.openChat()
-                        }
-                    }
-                    .padding(.bottom, 8)
                 }
             }
-            .navigationTitle(shell.title(screen))
+            .navigationTitle(native == .chat ? "" : shell.title(screen))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(native == .chat ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if native == .list("medicine_use") {
                     ToolbarItem(placement: .topBarTrailing) {

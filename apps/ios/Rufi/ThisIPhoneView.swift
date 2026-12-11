@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-/// This iPhone: whose record and which Mac, light or dark, the lock's switch, whether iOS
+/// This iPhone: whose record and which Mac, light or dark, whether iOS
 /// lets Rufi ring and until when reminders are set, Apple Health, and Unpair.
 /// Rendered inline as Tab 4 inside its own NavigationStack.
 struct ThisIPhoneView: View {
@@ -18,7 +18,6 @@ struct ThisIPhoneView: View {
     private var pairing: Pairing { shell.pairing }
 
     var body: some View {
-        @Bindable var lock = app.lock
         Form {
             Group {
                 Section {
@@ -41,14 +40,6 @@ struct ThisIPhoneView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                }
-                Section {
-                    Toggle("Lock Rufi", isOn: $lock.on)
-                        .disabled(!lock.available)
-                } footer: {
-                    Text(lock.available
-                        ? "Face ID, or your passcode, when you open Rufi and after a minute away."
-                        : "Set a passcode in Settings › Face ID & Passcode to lock Rufi.")
                 }
                 Section {
                     LabeledContent("Notifications", value: notifications == nil ? "" : allowed ? "On" : "Off")

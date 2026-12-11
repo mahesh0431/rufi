@@ -61,10 +61,10 @@ export interface PersonDeps {
   chat: Chat;
   /** A person's Overview: Needs you, the tiles and the latest saves. */
   overview: (personId: string) => Promise<Overview>;
-  /** The record's pages, tests and rows, read only. */
+  /** The record's pages, tests, rows and search, read only. */
   record: Pick<
     RecordViews,
-    "page" | "labResults" | "test" | "detail" | "followUps" | "today"
+    "page" | "labResults" | "test" | "detail" | "followUps" | "today" | "search"
   >;
   /** A person's profile with its history; what they enter in its form. */
   profile: {
@@ -198,6 +198,9 @@ export function personRoutes(
 
   app.get("/api/people/:personId/overview", async (c) =>
     c.json({ overview: await deps.overview((await person(c)).id) }),
+  );
+  app.get("/api/people/:personId/search", async (c) =>
+    c.json(await deps.record.search((await person(c)).id, c.req.query("q"))),
   );
 
   // The record, read only: a kind's page, Lab results by test, a test's

@@ -39,5 +39,6 @@ struct BottomTabBar: View {
         .padding(.top, 2)
         .frame(height: 46)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .sensoryFeedback(.selection, trigger: selected)
     }
 }

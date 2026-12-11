@@ -734,3 +734,35 @@ export const SaveProfile = Schema.Struct({
   }),
 });
 export type SaveProfile = typeof SaveProfile.Type;
+
+/** The kind of a record or document returned by person-scoped search. */
+export const SearchKind = Schema.Literals([
+  "medicine_use",
+  "test",
+  "lab_result",
+  "measurement",
+  "condition",
+  "allergy",
+  "visit",
+  "symptom",
+  "care_event",
+  "follow_up",
+  "document",
+]);
+export type SearchKind = typeof SearchKind.Type;
+
+/** One search match scoped to a single person's record or documents. */
+export const SearchItem = Schema.Struct({
+  id: Id,
+  kind: SearchKind,
+  title: Schema.String,
+  subtitle: Schema.optionalKey(Schema.String),
+  path: Schema.String,
+});
+export type SearchItem = typeof SearchItem.Type;
+
+/** Person-scoped search results (`GET /api/people/:personId/search?q=...`). */
+export const SearchResults = Schema.Struct({
+  items: Schema.Array(SearchItem),
+});
+export type SearchResults = typeof SearchResults.Type;

@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { CHART_PALETTE } from "@rufi/brand/charts";
 import { acceptsGzip, type App } from "./http.ts";
 
 /** Where the page is, on either listener. */
@@ -39,7 +40,7 @@ const THEME_ID = "rufi-theme";
  * a little, under any class or style of the visual's.
  */
 const TAILWIND =
-  '@import "tailwindcss";@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));@theme inline{--color-*:initial;--shadow-*:initial;--inset-shadow-*:initial;--drop-shadow-*:initial;--text-shadow-*:initial;--color-page:var(--page);--color-side:var(--side);--color-surface:var(--surface);--color-line:var(--line);--color-ink:var(--ink);--color-muted:var(--muted);--color-accent:var(--accent);--color-accent-soft:var(--accent-soft);--color-accent-ink:var(--accent-ink);--color-on-accent:var(--on-accent);--font-sans:var(--font-ui)}@layer base{th,td{padding:0.25rem 0.5rem}}';
+  '@import "tailwindcss";@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));@theme inline{--color-*:initial;--shadow-*:initial;--inset-shadow-*:initial;--drop-shadow-*:initial;--text-shadow-*:initial;--color-page:var(--page);--color-side:var(--side);--color-surface:var(--surface);--color-line:var(--line);--color-ink:var(--ink);--color-muted:var(--muted);--color-accent:var(--accent);--color-accent-soft:var(--accent-soft);--color-accent-ink:var(--accent-ink);--color-on-accent:var(--on-accent);--color-chart-1:var(--chart-1);--color-chart-2:var(--chart-2);--color-chart-3:var(--chart-3);--color-chart-4:var(--chart-4);--color-chart-5:var(--chart-5);--color-chart-6:var(--chart-6);--font-sans:var(--font-ui)}@layer base{th,td{padding:0.25rem 0.5rem}}';
 
 /**
  * The visual's own document runs this first. Rufi's theme as CSS variables,
@@ -54,11 +55,13 @@ const CARD = `(() => {
   const style = document.createElement("style");
   document.head.append(style);
   const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}";
+  const CHARTS = ${JSON.stringify(CHART_PALETTE)};
   const paint = (t) => {
     if (!t || typeof t !== "object") return;
     const scheme = t.scheme === "dark" ? "dark" : "light";
     document.documentElement.dataset.theme = scheme;
     let css = ":root{color-scheme:" + scheme + ";";
+    CHARTS[scheme].forEach((c, i) => { css += "--chart-" + (i + 1) + ":" + c + ";"; });
     const size = typeof t.fontSize === "string" ? parseFloat(t.fontSize) : NaN;
     if (Number.isFinite(size) && size > 0) css += "font-size:" + (size * 16) / 13 + "px;";
     const variables = t.variables && typeof t.variables === "object" ? t.variables : {};

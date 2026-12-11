@@ -98,8 +98,6 @@ final class ChatModel {
     private(set) var whileReplying = "steer"
     /// How a reply shows while it is written.
     private(set) var replyFlow = ReplyFlow.paragraphs
-    /// The Mac's chosen colour theme (`GET /api/settings`).
-    @ObservationIgnored var onColour: (String) -> Void = { _ in }
     /// Provider sign-in status, shared with This iPhone (`NewestRead` ordered).
     let providers: ProviderStatusStore
     /// Which providers are signed in on the Mac: codex, claude, antigravity.
@@ -146,6 +144,10 @@ final class ChatModel {
     @ObservationIgnored private var ended = false
     /// Waiting to write the cache while a reply streams.
     @ObservationIgnored private var cacheSave: Task<Void, Never>?
+    /// Debounced persistence of measured visual card heights.
+    @ObservationIgnored private var heightsSave: Task<Void, Never>?
+    /// True once `pages.warm()` has been kicked off for this session.
+    @ObservationIgnored private var warmedVisuals = false
     /// Brief background grace timer before closing the live stream.
     @ObservationIgnored private var closeTask: Task<Void, Never>?
     /// True once the initial open has synced queue/agents/stream in this session.
@@ -164,9 +166,12 @@ final class ChatModel {
         self.providers = providers ?? ProviderStatusStore(door: door)
         generation = pending.generation
         pages = VisualPages(door: door, cache: cache, pairing: pairing)
-        if let cache, let pairing, let page = cache.load(for: pairing) {
-            transcript.apply(.snapshot(page))
-            cached = true
+        if let cache, let pairing {
+            heights = cache.loadHeights(for: pairing)
+            if let page = cache.load(for: pairing) {
+                transcript.apply(.snapshot(page))
+                cached = true
+            }
         }
         pages.preferDisk = { [weak self] in
             guard let self else { return false }
@@ -196,6 +201,7 @@ final class ChatModel {
     func scheduleClose(after delay: Duration = .seconds(5)) {
         guard !ended else { return }
         if status == .open { saveCache(now: true) }
+        saveHeights(now: true)
         closeTask?.cancel()
         closeTask = Task {
             try? await Task.sleep(for: delay)
@@ -218,6 +224,8 @@ final class ChatModel {
         providers.end()
         cacheSave?.cancel()
         cacheSave = nil
+        heightsSave?.cancel()
+        heightsSave = nil
         pages.invalidate()
         close()
         loading?.cancel()
@@ -233,6 +241,7 @@ final class ChatModel {
     func close() {
         cancelScheduledClose()
         if !ended, status == .open { saveCache(now: true) }
+        if !ended { saveHeights(now: true) }
         stream?.cancel()
         stream = nil
         loading?.cancel()
@@ -328,6 +337,7 @@ final class ChatModel {
             pages.resetFallbacks()
             saveCache(now: true)
             if first {
+                warmVisualsIfNeeded()
                 Task { await readQueue() }
                 Task { await readAgents() }
             }
@@ -347,6 +357,7 @@ final class ChatModel {
                 pages.resetFallbacks()
             }
             if first {
+                warmVisualsIfNeeded()
                 Task { await readQueue() }
                 Task { await readAgents() }
                 if wasSynced { changed(.saved) }
@@ -365,6 +376,7 @@ final class ChatModel {
             }
             if status == .open { saveCache(now: transcript.running == nil) }
             if first {
+                warmVisualsIfNeeded()
                 Task { await readQueue() }
                 Task { await readAgents() }
             }
@@ -396,6 +408,37 @@ final class ChatModel {
             break
         }
         settle()
+    }
+
+    /// Records a measured visual card height and persists it scoped to this pairing.
+    func rememberHeight(_ height: Double, for key: String) {
+        guard heights[key] != height else { return }
+        heights[key] = height
+        saveHeights(now: false)
+    }
+
+    private func warmVisualsIfNeeded() {
+        guard !ended, !warmedVisuals else { return }
+        warmedVisuals = true
+        Task { await pages.warm() }
+    }
+
+    private func saveHeights(now: Bool) {
+        guard !ended, !heights.isEmpty, let cache, let pairing else { return }
+        if now {
+            heightsSave?.cancel()
+            heightsSave = nil
+            cache.saveHeights(heights, for: pairing)
+            return
+        }
+        guard heightsSave == nil else { return }
+        heightsSave = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            heightsSave = nil
+            guard !ended, !heights.isEmpty else { return }
+            cache.saveHeights(heights, for: pairing)
+        }
     }
 
     /// Writes the current transcript to the cache: at once when idle or

@@ -24,6 +24,7 @@ struct AttachButton: View {
     let disabled: Bool
     let choose: (AddFrom) -> Void
     @State private var menuShown = false
+    @State private var tapHaptic = 0
 
     var body: some View {
         Image(systemName: "plus")
@@ -34,8 +35,10 @@ struct AttachButton: View {
             .contentShape(.circle)
             .onTapGesture {
                 guard !disabled else { return }
+                tapHaptic += 1
                 menuShown = true
             }
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: tapHaptic)
             .onLongPressGesture(minimumDuration: 0.4) {
                 guard !disabled else { return }
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()

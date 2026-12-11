@@ -161,7 +161,7 @@ Each person's one conversation with Rufi's AI, kept by Rufi and made with the pe
 _Avoid_: conversation, thread, session
 
 **Chat bar**:
-On the Mac, the box at the bottom right of the pages where you read your health (Overview, the record's pages, Follow-ups, Documents, a document's page, a visit brief), a pill with the model and effort and Send: the person's chat, the same in every browser tab. The pages leave room for it, so it covers nothing. It is one line, always the same size: what **Ask Rufi** added (the first chip's name and how many more), then the start of the draft, or a reason for the moment; a click opens the chat panel. While a reply runs, it shows a turning circle, with Stop. Help and Settings reach the chat with **Chat with Rufi** in the sidebar. On the iPhone, the floating bar sits above the bottom tab bar on **Today**, **Browse**, and your record pages with **+** and your draft, and a tap switches to the **Chat** tab.
+On the Mac, the box at the bottom right of the pages where you read your health (Overview, the record's pages, Follow-ups, Documents, a document's page, a visit brief), a pill with the model and effort and Send: the person's chat, the same in every browser tab. The pages leave room for it, so it covers nothing. It is one line, always the same size: what **Ask Rufi** added (the first chip's name and how many more), then the start of the draft, or a reason for the moment; a click opens the chat panel. While a reply runs, it shows a turning circle, with Stop. Help and Settings reach the chat with **Chat with Rufi** in the sidebar. On the iPhone, the chat box lives on the **Chat** tab; **Ask Rufi**, **Save in chat**, and **Retry** on other tabs put a chip in the box and switch to **Chat**.
 _Avoid_: composer, input
 
 **Chat panel**:
@@ -428,10 +428,6 @@ _Avoid_: tunnel (for the route itself), connection
 **Pairing**:
 Giving an app its key: the Mac shows a code, as a QR code and the same link, that works once, for 10 minutes; the app scans or pastes it.
 _Avoid_: linking, registering
-
-**Lock Rufi**:
-On the iPhone, Face ID or the iPhone's passcode before Rufi shows anything, when it opens and after more than a minute away. It hides what is shown; the key stays on the iPhone.
-_Avoid_: PIN, app lock
 
 **Phone mode**:
 Rufi's screens inside the iPhone app: the page alone, under the iPhone's own tab bar and title bar, at the iPhone's text size. A link goes through the app, which opens the page on top or in its tab.

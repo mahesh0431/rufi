@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Light or dark on this iPhone: as the iPhone is set (System), or always
-/// one. It is kept on this iPhone; the colour theme is still the Mac's.
-/// The pages follow it too, as they follow the iPhone's own.
+/// one. Kept on this iPhone; every screen follows it.
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark
 

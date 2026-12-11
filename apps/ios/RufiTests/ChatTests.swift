@@ -174,6 +174,11 @@ struct ChatTests {
             #expect(cache.load(for: other) == nil)
             #expect(cache.load(for: asha) == nil)
         }
+
+        cache.saveHeights(["entry-1:0": 264, "entry-2:0": 312], for: asha)
+        #expect(cache.loadHeights(for: asha) == ["entry-1:0": 264, "entry-2:0": 312])
+        #expect(cache.loadHeights(for: Self.pairing(person: "ravi")).isEmpty)
+        #expect(cache.loadHeights(for: asha).isEmpty)
     }
 
     @Test func offlineColdOpenShowsCachedChatReadOnlyAndUnpairWipesWithoutResurrection() throws {

@@ -5,6 +5,7 @@
 // variables, so a chart takes its colours and text size from `themeAt` each
 // time the theme changes. No colour says anything about a value: series are
 // told apart by colour and by shape (ADR 0037).
+import { CHART_PALETTE, withAlpha } from "@rufi/brand/charts";
 import {
   BarController,
   BarElement,
@@ -78,6 +79,8 @@ export interface ChartTheme {
   font: string;
   /** A chart's text, as the Mac's trend labels: 0.6875rem, in pixels. */
   size: number;
+  /** The 6 soothing multi-series chart colours (`--chart-1`..`--chart-6`). */
+  series: readonly string[];
 }
 
 /** The theme's variables where `element` is, as a chart takes them. */
@@ -85,6 +88,8 @@ export function themeAt(element: Element): ChartTheme {
   const style = getComputedStyle(element);
   const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const read = (name: string) => style.getPropertyValue(name).trim();
+  const dark = document.documentElement.dataset["theme"] === "dark";
+  const fallback = dark ? CHART_PALETTE.dark : CHART_PALETTE.light;
   return {
     ink: read("--ink"),
     muted: read("--muted"),
@@ -94,6 +99,9 @@ export function themeAt(element: Element): ChartTheme {
     surface: read("--surface"),
     font: read("--font-ui"),
     size: Math.round((Number.isFinite(root) ? root : 16) * 0.6875),
+    series: fallback.map(
+      (colour, index) => read(`--chart-${String(index + 1)}`) || colour,
+    ),
   };
 }
 
@@ -116,29 +124,54 @@ const SHAPES: PointStyle[] = [
 ];
 
 /**
- * The look of a chart's `index`th series, of chart type `type`: ink,
- * accent, then muted, then the same three dashed; each series its own point
- * shape. Bars, which have no shape, differ by fill: solid, soft, outline.
+ * Shape defaults for a chart series of type `type`, applied even when the
+ * series supplies its own colours (unless explicitly overridden).
+ */
+export function seriesShape(type: string): Record<string, unknown> {
+  if (type === "bar") {
+    return {
+      borderRadius: 6,
+      borderSkipped: "bottom",
+    };
+  }
+  return {
+    borderWidth: 2,
+    tension: 0.25,
+  };
+}
+
+/**
+ * The look of a chart's `index`th series, of chart type `type`: curated
+ * 6-colour soothing palette (`--chart-1`..`--chart-6`). Bars use rounded
+ * corners with soft rich fill and no border; lines use crisp 2px strokes
+ * with subtle smoothing and distinct point shapes.
  */
 export function seriesLook(
   index: number,
   type: string,
   theme: ChartTheme,
 ): Record<string, unknown> {
-  const colour = [theme.ink, theme.accent, theme.muted][index % 3] ?? theme.ink;
+  const palette = theme.series.length > 0 ? theme.series : CHART_PALETTE.light;
+  const colour = palette[index % palette.length] ?? theme.accent;
   if (type === "bar") {
-    const fill = [colour, theme.accentSoft, "transparent"][index % 3];
-    return { backgroundColor: fill, borderColor: colour, borderWidth: 1.5 };
+    return {
+      backgroundColor: withAlpha(colour, 0.88),
+      hoverBackgroundColor: colour,
+      borderColor: colour,
+      borderWidth: 0,
+      ...seriesShape(type),
+    };
   }
   return {
     borderColor: colour,
-    backgroundColor: colour,
+    backgroundColor: withAlpha(colour, 0.16),
     pointBackgroundColor: theme.surface,
     pointBorderColor: colour,
+    pointBorderWidth: 2,
     pointStyle: SHAPES[index % SHAPES.length] ?? "circle",
     pointRadius: 3.5,
     pointHoverRadius: 5,
-    borderWidth: 1.5,
-    ...(index >= 3 && { borderDash: [4, 3] }),
+    ...seriesShape(type),
+    ...(index >= palette.length && { borderDash: [4, 3] }),
   };
 }
