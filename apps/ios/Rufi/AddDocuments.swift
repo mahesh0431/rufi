@@ -1,25 +1,108 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-/// Where documents are added from: the chat box's paperclip and Documents'
-/// Add offer the same three.
+/// Where documents are added from: the floating `+` button and Documents' Add offer the same four.
 enum AddFrom: Hashable {
-    case photos, files, camera
+    case scan, camera, photos, files
 
-    /// The three choices, for a menu.
+    /// The four choices, for a menu.
     @ViewBuilder
     static func choices(_ choose: @escaping (AddFrom) -> Void) -> some View {
-        Button("Photos", systemImage: "photo.on.rectangle") { choose(.photos) }
-        Button("Files", systemImage: "folder") { choose(.files) }
-        Button("Camera", systemImage: "camera") { choose(.camera) }
+        Button("Scan Document", systemImage: "doc.viewfinder") { choose(.scan) }
+        Button("Take Photo", systemImage: "camera") { choose(.camera) }
+        Button("Photo Library", systemImage: "photo.on.rectangle") { choose(.photos) }
+        Button("Choose File", systemImage: "folder") { choose(.files) }
+    }
+}
+
+/// Circular `+` button inside the floating composer pill:
+/// - Tap opens a compact popover menu (`Scan Document`, `Take Photo`, `Photo Library`, `Choose File`).
+/// - Long-press triggers instant Photo Library picker (Claude iOS shortcut).
+struct AttachButton: View {
+    let disabled: Bool
+    let choose: (AddFrom) -> Void
+    @State private var menuShown = false
+
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(Color(.label).opacity(disabled ? 0.35 : 0.85))
+            .frame(width: 34, height: 34)
+            .background(Color(.tertiarySystemFill), in: .circle)
+            .contentShape(.circle)
+            .onTapGesture {
+                guard !disabled else { return }
+                menuShown = true
+            }
+            .onLongPressGesture(minimumDuration: 0.4) {
+                guard !disabled else { return }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                choose(.photos)
+            }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Add Document")
+            .accessibilityHint("Opens options. Hold for Photo Library.")
+            .popover(isPresented: $menuShown, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                AttachPopover { picked in
+                    menuShown = false
+                    choose(picked)
+                }
+                .presentationCompactAdaptation(.popover)
+            }
+    }
+}
+
+private struct AttachPopover: View {
+    let choose: (AddFrom) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row("Scan Document", symbol: "doc.viewfinder", from: .scan)
+            row("Take Photo", symbol: "camera", from: .camera)
+            row("Photo Library", symbol: "photo.on.rectangle", from: .photos)
+            row("Choose File", symbol: "folder", from: .files)
+            Divider()
+                .padding(.vertical, 6)
+            Text("Hold + for instant Photos")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
+        .padding(.top, 6)
+        .frame(minWidth: 210)
+    }
+
+    private func row(_ title: String, symbol: String, from: AddFrom) -> some View {
+        Button {
+            choose(from)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16))
+                    .frame(width: 22)
+                    .foregroundStyle(.primary)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 
 extension View {
     /// Adds documents from where `from` says, then sets it back to none:
     /// Photos and Files read what was chosen, two or more photos ask first
-    /// whether they are one document, and the camera scans one.
+    /// whether they are one document, Scan opens the document camera, and
+    /// Camera takes a photo.
     func addingDocuments(shell: Shell, from: Binding<AddFrom?>) -> some View {
         modifier(AddingDocuments(shell: shell, from: from))
     }
@@ -48,9 +131,16 @@ private struct AddingDocuments: ViewModifier {
                 }
             }
             .onChange(of: from) { _, now in
-                guard now == .camera else { return }
-                from = nil
-                shell.scan()
+                switch now {
+                case .scan:
+                    from = nil
+                    shell.scan()
+                case .camera:
+                    from = nil
+                    shell.takePhoto()
+                default:
+                    break
+                }
             }
             .confirmationDialog("Add \(grouping.count) photos", isPresented: groupingShown, titleVisibility: .visible) {
                 Button("\(grouping.count) photos → one document") { add(grouping, together: true) }

@@ -524,9 +524,9 @@ private struct ActivityView: View {
             }
             Text(label(running: running, open: unfolded, now: now)).lineLimit(1)
             if running, !unfolded, let newest = steps.last {
-                Text(newest.kind == "reasoning" ? Words.heading(newest.text) : Words.step(newest))
-                    .lineLimit(1).truncationMode(.middle)
-                    .font(newest.activity == "note" || newest.kind == "reasoning" ? .subheadline : .footnote.monospaced())
+                Text(newest.kind == "reasoning" ? Words.heading(newest.text) : Words.friendlyStep(newest))
+                    .lineLimit(1).truncationMode(.tail)
+                    .font(.subheadline)
             }
         }
     }
@@ -598,12 +598,12 @@ struct StepView: View {
             Button { open(step) } label: {
                 HStack(spacing: 6) {
                     StatusSign(status: step.status)
-                    Text(Words.step(step.text, step.detail)).lineLimit(1).truncationMode(.middle).font(.footnote.monospaced())
+                    Text(Words.friendlyStep(step)).lineLimit(1).truncationMode(.tail).font(.subheadline)
                 }
                 .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(step.status ?? "done"): \(step.text)")
+            .accessibilityLabel("\(step.status ?? "done"): \(Words.friendlyStep(step))")
         }
     }
 }

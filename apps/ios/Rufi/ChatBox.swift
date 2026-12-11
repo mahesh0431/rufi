@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// The chat's box: one line at rest, the text line and its options while in
-/// use, and under it a reminder. Its rules are the chat's (`ChatModel`).
+/// The chat's floating Liquid Glass composer pill:
+/// - At rest: circular `+`, text field, compact `Model ▾` pill, and crisp circular send button.
+/// - Focused or typing: expanded pill with multiline text field above `+`, `Model · Effort ▾`,
+///   context `%` ring, and send button.
 struct ChatBoxView: View {
     let shell: Shell
     let chat: ChatModel
@@ -10,17 +12,17 @@ struct ChatBoxView: View {
     @FocusState private var focused: Bool
     @State private var lit = false
     @State private var meter = false
-    /// Where the paperclip adds from now.
+    /// Where `+` adds documents from now.
     @State private var adding: AddFrom?
 
     var body: some View {
-        let open = focused || !chat.text.isEmpty || !chat.chips.isEmpty
+        let expanded = focused || !chat.text.isEmpty || !chat.chips.isEmpty
         let away = shell.away
         let editable = chat.loaded && !chat.readOnly
         VStack(spacing: 4) {
             // While Rufi can't be reached, the pill over the box says so.
             if !away { BoxLine(chat: chat, signIn: signIn) }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: expanded ? 6 : 0) {
                 if !chat.chips.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -28,45 +30,67 @@ struct ChatBoxView: View {
                                 ChipView(chip: chip, removable: editable) { Task { await chat.remove(chip) } }
                             }
                         }
-                        .padding(.top, 6)
+                        .padding(.top, 4)
                     }
+                    .padding(.horizontal, 6)
                 }
-                HStack(alignment: .bottom, spacing: 8) {
+
+                if expanded {
                     TextField("Ask or tell Rufi about \(shell.pairing.person.name)…",
                               text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
                         .lineLimit(1...5)
                         .focused($focused)
                         .disabled(!editable)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 6)
+                        .padding(.bottom, 2)
                         .accessibilityLabel("Message to Rufi")
-                    if !open || away { send() }
-                }
-                // What needs Rufi waits until it can be reached.
-                if open, !away {
-                    HStack(spacing: 2) {
-                        attach()
-                        model()
+
+                    HStack(spacing: 8) {
+                        AttachButton(disabled: away || !editable) { adding = $0 }
                         Spacer(minLength: 4)
-                        if let used { meter(used) }
+                        if !away {
+                            modelPill(compact: false)
+                            if let used { meter(used) }
+                        }
                         send()
                     }
-                    .padding(.bottom, 2)
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        AttachButton(disabled: away || !editable) { adding = $0 }
+                        TextField("Ask or tell Rufi about \(shell.pairing.person.name)…",
+                                  text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
+                            .lineLimit(1)
+                            .focused($focused)
+                            .disabled(!editable)
+                            .padding(.vertical, 6)
+                            .accessibilityLabel("Message to Rufi")
+                        if !away {
+                            modelPill(compact: true)
+                        }
+                        send()
+                    }
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 5)
-            .padding(.vertical, 4)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: expanded ? 24 : 26))
             .overlay {
-                if lit { RoundedRectangle(cornerRadius: 22).strokeBorder(theme.accent, lineWidth: 2) }
+                if lit {
+                    RoundedRectangle(cornerRadius: expanded ? 24 : 26)
+                        .strokeBorder(theme.accent, lineWidth: 2)
+                }
             }
             // Not with the keyboard up. At the accessibility sizes, as at
             // the largest other size: never more than two lines.
             if !focused { Disclaimer().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         }
-        .padding(.horizontal)
-        .floating(shell, keyboard: focused)
-        .animation(.snappy(duration: 0.2), value: open)
+        .padding(.horizontal, 14)
+        .padding(.bottom, focused ? 6 : 2)
+        .animation(.snappy(duration: 0.2), value: expanded)
+        .onChange(of: focused) { _, isFocused in
+            shell.composerFocused = isFocused
+        }
         .onChange(of: chat.asked) {
             lit = true
             Task {
@@ -75,7 +99,11 @@ struct ChatBoxView: View {
             }
         }
         // Leaving the screen keeps what is typed now.
-        .onDisappear { if editable { chat.save() } }
+        .onDisappear {
+            if focused { focused = false }
+            shell.composerFocused = false
+            if editable { chat.save() }
+        }
         .addingDocuments(shell: shell, from: $adding)
     }
 
@@ -103,7 +131,6 @@ struct ChatBoxView: View {
         }
         .disabled(!can)
         .accessibilityLabel(button.capitalized)
-        .padding(.bottom, 3)
     }
 
     private static func symbol(_ button: String) -> String {
@@ -115,24 +142,9 @@ struct ChatBoxView: View {
         }
     }
 
-    /// The paperclip: Photos, Files and Camera.
-    private func attach() -> some View {
-        Menu {
-            AddFrom.choices { adding = $0 }
-        } label: {
-            Image(systemName: "paperclip")
-                .font(.system(size: 17))
-                .frame(width: 34, height: 34)
-                .foregroundStyle(.secondary)
-        }
-        .menuOrder(.fixed)
-        .disabled(!chat.loaded || chat.readOnly)
-        .accessibilityLabel("Add Documents")
-    }
-
     /// The model and the effort, from the next reply; a model whose
     /// provider is signed out on the Mac can't be chosen.
-    private func model() -> some View {
+    private func modelPill(compact: Bool) -> some View {
         let info = chat.transcript.chat
         let available = Words.models.filter { chat.signedIn.contains($0.2) }
         let model = info?.model ?? available.first?.0 ?? Words.models[0].0
@@ -160,14 +172,21 @@ struct ChatBoxView: View {
             Text(Words.effortWords)
         } label: {
             HStack(spacing: 4) {
-                Text(Words.model(model)).lineLimit(1)
-                Text(Words.effort(effort)).foregroundStyle(.secondary).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                if compact {
+                    Text(Words.shortModel(model)).lineLimit(1)
+                } else {
+                    Text("\(Words.shortModel(model)) · \(Words.effort(effort))").lineLimit(1)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
-            .font(.subheadline)
+            .font(.subheadline.weight(.medium))
             .foregroundStyle(Color(.label))
-            .padding(.horizontal, 6)
-            .frame(minHeight: 34)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(Color(.tertiarySystemFill), in: .capsule)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .menuOrder(.fixed)
         .accessibilityLabel("Model and effort: \(Words.model(model)), \(Words.effort(effort))")
@@ -176,21 +195,18 @@ struct ChatBoxView: View {
     /// How much of the AI's memory the chat uses; a tap says what it means.
     private func meter(_ used: Int) -> some View {
         Button { meter = true } label: {
-            HStack(spacing: 4) {
-                ZStack {
-                    Circle().stroke(.secondary.opacity(0.3), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: Double(used) / 100)
-                        .stroke(.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 14, height: 14)
+            ZStack {
+                Circle().stroke(.secondary.opacity(0.25), lineWidth: 2.5)
+                Circle().trim(from: 0, to: Double(used) / 100)
+                    .stroke(theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
                 Text("\(used)%")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(minHeight: 34)
-            .padding(.horizontal, 4)
+            .frame(width: 34, height: 34)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Context used: \(used)%")
         .popover(isPresented: $meter) {
             VStack(alignment: .leading, spacing: 4) {

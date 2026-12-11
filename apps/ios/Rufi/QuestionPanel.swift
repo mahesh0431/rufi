@@ -55,9 +55,15 @@ struct QuestionPanelView: View {
             }
             if !typing { Disclaimer().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         }
-        .padding(.horizontal)
-        .floating(shell, keyboard: typing)
+        .padding(.horizontal, 14)
+        .padding(.bottom, typing ? 6 : 2)
         .animation(.snappy(duration: 0.2), value: folded)
+        .onChange(of: typing) { _, isTyping in
+            shell.composerFocused = isTyping
+        }
+        .onDisappear {
+            shell.composerFocused = false
+        }
     }
 
     private var panel: some View {

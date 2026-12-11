@@ -4,8 +4,6 @@ import Foundation
 // thinking.ts and dates.ts. Days and times are this iPhone's.
 
 extension Words {
-    static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-
     /// The line before a day's first entry: "Today", "Yesterday", "Thu 8 Oct",
     /// and the year when it isn't this one.
     static func dayLine(_ iso: String, now: Date = .now, calendar: Calendar = .current) -> String {
@@ -57,6 +55,19 @@ extension Words {
 
     static func model(_ id: String) -> String {
         models.first { $0.0 == id }?.1 ?? id
+    }
+
+    /// Compact model label for the floating composer pill ("Neon", "Astra", "Opus").
+    static func shortModel(_ id: String) -> String {
+        switch id {
+        case "gpt-6-astra": "Astra"
+        case "gpt-6.1-sol": "Sol"
+        case "claude-fable-5-1": "Fable"
+        case "claude-opus-5-5": "Opus"
+        case "gemini-4-carbon": "Carbon"
+        case "gemini-4-neon": "Neon"
+        default: model(id)
+        }
     }
 
     /// Which provider runs `modelId`; Codex when unknown or unset.
@@ -183,5 +194,131 @@ extension Words {
     static func step(_ text: String, _ detail: String?) -> String {
         let line = detail.map { "\(text) · \($0)" } ?? text
         return line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Plain-English summary for an Activity step on the chat surface, hiding
+    /// raw MCP tool slugs, JSON schema paths, and shell commands while keeping
+    /// exact raw details inside `StepDetails`.
+    static func friendlyStep(_ entry: Entry) -> String {
+        friendlyStep(text: entry.text, detail: entry.detail, activity: entry.activity)
+    }
+
+    static func friendlyStep(_ step: Step) -> String {
+        friendlyStep(text: step.text, detail: step.detail, activity: step.activity)
+    }
+
+    static func friendlyStep(text: String, detail: String?, activity: String?) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if activity == "note" { return trimmed }
+
+        if activity == "web_search" {
+            return trimmed.isEmpty ? "Searched the web" : "Searched: \(trimmed)"
+        }
+
+        // File reads of tool schema JSONs or internal instruction files.
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("file ") || lower.hasPrefix("read ") || trimmed.contains("/") {
+            if lower.hasSuffix(".json") && (lower.contains("antigravity") || lower.contains("/tools/") || lower.contains("schema") || lower.contains("mcp")) {
+                return "Checked tools"
+            }
+            if lower.contains("skill.md") || lower.contains("/skills/") {
+                return "Checked instructions"
+            }
+            if let tool = knownToolLabel(in: trimmed) {
+                return lower.hasSuffix(".json") ? "Checked tools" : tool
+            }
+            if lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower.hasPrefix("../") || lower.hasPrefix("./") || lower.hasPrefix("/") {
+                return "Read file"
+            }
+        }
+
+        // Known Rufi MCP/dynamic tool names (`rufi.get_device_trends`, `mcp__rufi__get_records`, etc.).
+        if let label = knownToolLabel(in: trimmed) {
+            return label
+        }
+
+        // Shell commands / script runs.
+        if activity == "command" || looksLikeShellCommand(trimmed) {
+            let firstWord = trimmed.split(whereSeparator: \.isWhitespace).first.map(String.init)?.lowercased() ?? ""
+            if ["python", "python3", "node", "bun", "ruby", "Rscript".lowercased()].contains(firstWord) {
+                return "Ran analysis"
+            }
+            if ["cat", "head", "tail", "ls", "find", "rg", "grep", "wc"].contains(firstWord) {
+                return "Checked files"
+            }
+            return "Ran analysis"
+        }
+
+        // Unknown `server.tool_name` slug: humanize without leaking raw underscores.
+        if !trimmed.contains(" "), trimmed.contains("_") || trimmed.contains(".") {
+            let clean = trimmed
+                .replacingOccurrences(of: "mcp__rufi__", with: "")
+                .replacingOccurrences(of: "tools.", with: "")
+                .replacingOccurrences(of: "rufi.", with: "")
+            let bare = clean.split(separator: ".").last.map(String.init) ?? clean
+            if bare.hasPrefix("save_") || bare.hasPrefix("record_") {
+                return "Updated health record"
+            }
+            let words = bare.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+            if let first = words.first {
+                return first.uppercased() + words.dropFirst()
+            }
+        }
+
+        return step(trimmed, detail)
+    }
+
+    private static let toolLabels: [(String, String)] = [
+        ("get_device_trends", "Checked Apple Health trends"),
+        ("get_device_window", "Checked Apple Health details"),
+        ("get_device_readings", "Checked Apple Health readings"),
+        ("get_overview", "Checked health record"),
+        ("get_records", "Checked health record"),
+        ("search_records", "Checked health record"),
+        ("get_documents", "Checked documents"),
+        ("read_document", "Read document"),
+        ("read_chat", "Checked chat history"),
+        ("read_doses", "Checked medicine doses"),
+        ("log_dose", "Logged medicine dose"),
+        ("save_changes", "Updated health record"),
+        ("save_reading", "Saved document reading"),
+        ("sort_documents", "Sorted documents"),
+        ("dismiss_items", "Dismissed draft items"),
+        ("create_brief", "Created visit brief"),
+        ("show_face", "Showed expression"),
+        ("start_agent", "Started helper"),
+        ("agent_status", "Checked helper"),
+        ("read_agent", "Checked helper"),
+        ("send_agent", "Messaged helper"),
+        ("stop_agent", "Stopped helper"),
+        ("waiting_messages", "Checked waiting messages"),
+        ("set_agent_model", "Switched model"),
+        ("usage", "Checked usage"),
+    ]
+
+    private static func knownToolLabel(in raw: String) -> String? {
+        let lower = raw.lowercased()
+        for (name, label) in toolLabels where lower.contains(name) {
+            return label
+        }
+        // Match exact `ask` / `rufi.ask` without matching normal English words containing "ask".
+        let normalized = lower
+            .replacingOccurrences(of: "mcp__rufi__", with: "")
+            .replacingOccurrences(of: "tools.", with: "")
+            .replacingOccurrences(of: "rufi.", with: "")
+        if normalized == "ask" { return "Asked a question" }
+        if normalized.hasPrefix("save_") || normalized.hasPrefix("record_") {
+            return "Updated health record"
+        }
+        return nil
+    }
+
+    private static func looksLikeShellCommand(_ text: String) -> Bool {
+        let first = text.split(whereSeparator: \.isWhitespace).first.map(String.init)?.lowercased() ?? ""
+        let shells: Set<String> = [
+            "python", "python3", "node", "bash", "sh", "zsh", "sqlite3", "jq", "awk", "sed",
+            "rg", "grep", "cat", "head", "tail", "ls", "find", "wc", "curl",
+        ]
+        return shells.contains(first)
     }
 }

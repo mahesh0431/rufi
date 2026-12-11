@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import VisionKit
 
 /// VisionKit's document camera: it finds the paper's edges, straightens each
@@ -62,6 +63,49 @@ struct DocumentCamera: UIViewControllerRepresentable {
 
         func documentCameraViewController(_ camera: VNDocumentCameraViewController, didFailWithError error: any Error) {
             done(.failed)
+        }
+    }
+}
+
+/// System still camera for taking a single photo straight into memory (never saved on disk).
+struct PhotoCamera: UIViewControllerRepresentable {
+    enum Result: Equatable {
+        case photo(Data)
+        case cancelled
+        case failed
+    }
+
+    let done: (Result) -> Void
+
+    static var available: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: (Result) -> Void
+
+        init(done: @escaping (Result) -> Void) { self.done = done }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            let jpeg = autoreleasepool {
+                (info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.85)
+            }
+            done(jpeg.map(Result.photo) ?? .failed)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            done(.cancelled)
         }
     }
 }
