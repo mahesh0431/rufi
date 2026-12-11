@@ -11,7 +11,7 @@ nonisolated enum Tab: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .chat: "Chat"
         case .today: "Today"
         case .browse: "Browse"
-        case .profile: "This iPhone"
+        case .profile: "Profile"
         }
     }
 
@@ -150,7 +150,7 @@ struct Navigator {
         case .chat: Page(path: Place.chat.path(person), title: "Rufi")
         case .today: Page(path: Place.overview.path(person), title: "Today")
         case .browse: Page(path: browsePath(person), title: "Browse")
-        case .profile: Page(path: profilePath(person), title: "This iPhone")
+        case .profile: Page(path: profilePath(person), title: "Profile")
         }
     }
 

@@ -1,0 +1,323 @@
+import Foundation
+import Testing
+@testable import Rufi
+
+/// Pure Swift Testing suite for in-memory HealthKit history aggregation, overlap-merged
+/// sleep stages, Day/Week/Month rollups, interactive calendar cells, delta badges,
+/// chart slot builders, and Ask Rufi prompts.
+struct HealthHistoryTests {
+    private let utc = TimeZone(identifier: "UTC")!
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        var comps = DateComponents()
+        comps.calendar = HealthDates.gregorian(in: utc)
+        comps.timeZone = utc
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        comps.hour = hour
+        comps.minute = minute
+        return comps.calendar!.date(from: comps)!
+    }
+
+    @Test func dailySleepMergesOverlappingSourcesAttributesByWakeDayAndIgnoresShorterNap() throws {
+        // Overnight sleep Dec 11 23:00 -> Dec 12 06:00 (420 min) recorded by Watch (staged)
+        // AND overlapping iPhone asleepUnspecified 23:15 -> 05:45 (must NOT double-count!),
+        // plus a 40-min afternoon nap on Dec 12 14:00 -> 14:40 (must NOT overwrite or add to overnight).
+        let intervals: [SleepInterval] = [
+            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 0, 30), stage: .deep),     // 90m
+            SleepInterval(start: date(2026, 12, 12, 0, 30), end: date(2026, 12, 12, 4, 30), stage: .core),     // 240m
+            SleepInterval(start: date(2026, 12, 12, 4, 30), end: date(2026, 12, 12, 6, 0), stage: .rem),       // 90m
+            // Overlapping second source (ring/phone)
+            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 5, 45), stage: .asleepUnspecified),
+            // Awake moment inside night (does not count as asleep)
+            SleepInterval(start: date(2026, 12, 12, 2, 0), end: date(2026, 12, 12, 2, 15), stage: .awake),
+            // Afternoon nap on Dec 12
+            SleepInterval(start: date(2026, 12, 12, 14, 0), end: date(2026, 12, 12, 14, 40), stage: .core),
+        ]
+
+        let byDate = HealthHistory.dailySleepByLocalDate(from: intervals, zone: utc)
+        #expect(byDate["2026-12-11"] == nil)
+
+        let dec12 = try #require(byDate["2026-12-12"])
+        #expect(dec12.minutes == 420)
+        #expect(dec12.breakdown.totalMinutes == 420)
+        #expect(dec12.breakdown.deepMinutes == 90)
+        #expect(dec12.breakdown.coreMinutes == 240)
+        #expect(dec12.breakdown.remMinutes == 90)
+        #expect(dec12.breakdown.awakeMinutes == 15)
+        #expect(dec12.breakdown.hasStages == true)
+    }
+
+    @Test func sleepHourlySlotsBucketAcrossMidnightWithoutDoubleCounting() throws {
+        // 23:30 Dec 11 -> 02:30 Dec 12 (30m in 11p, 60m in 12a, 60m in 1a, 30m in 2a)
+        // plus overlapping duplicate source 23:45 -> 02:15.
+        let intervals: [SleepInterval] = [
+            SleepInterval(start: date(2026, 12, 11, 23, 30), end: date(2026, 12, 12, 2, 30), stage: .core),
+            SleepInterval(start: date(2026, 12, 11, 23, 45), end: date(2026, 12, 12, 2, 15), stage: .asleepUnspecified),
+        ]
+
+        let result = HealthHistory.sleepHourlySlots(for: "2026-12-12", from: intervals, zone: utc)
+        #expect(result.breakdown?.totalMinutes == 180)
+        #expect(result.slots.map(\.label) == ["11p", "12a", "1a", "2a"])
+        #expect(result.slots.map(\.value) == [30, 60, 60, 30])
+    }
+
+    @Test func buildsRollingWeeksAndCalendarMonthsWithAccurateAveragesAndCalendarDots() throws {
+        let now = date(2026, 12, 12, 15, 0) // Saturday Dec 12, 2026
+        let walk = WorkoutSummary(
+            id: "w-1",
+            activity: .walking,
+            rawActivityName: nil,
+            startDate: date(2026, 12, 12, 8, 0),
+            endDate: date(2026, 12, 12, 8, 28),
+            durationSeconds: 28 * 60,
+            activeEnergyKcal: 145,
+            distanceMeters: 2400
+        )
+        let run = WorkoutSummary(
+            id: "w-2",
+            activity: .running,
+            rawActivityName: nil,
+            startDate: date(2026, 12, 11, 7, 0),
+            endDate: date(2026, 12, 11, 7, 38),
+            durationSeconds: 38 * 60,
+            activeEnergyKcal: 380,
+            distanceMeters: 6200
+        )
+
+        let history = HealthHistory.build(
+            now: now,
+            zone: utc,
+            stepsByDate: [
+                "2026-12-10": 9000,
+                "2026-12-11": 11000,
+                "2026-12-12": 8000,
+                "2026-11-15": 7000,
+            ],
+            activeEnergyByDate: [
+                "2026-12-11": 600,
+                "2026-12-12": 400,
+            ],
+            restingHRByDate: [
+                "2026-12-10": 60,
+                "2026-12-11": 58,
+                "2026-12-12": 59,
+            ],
+            distanceMetersByDate: [
+                "2026-12-12": 6400,
+            ],
+            sleepIntervals: [
+                SleepInterval(start: date(2026, 12, 10, 23, 0), end: date(2026, 12, 11, 6, 0), stage: .core), // 420m on Dec 11
+                SleepInterval(start: date(2026, 12, 11, 22, 30), end: date(2026, 12, 12, 6, 30), stage: .core), // 480m on Dec 12
+            ],
+            workouts: [walk, run]
+        )
+
+        #expect(history.todayLocalDate == "2026-12-12")
+        #expect(history.hasAnyData == true)
+        #expect(history.weeks.count == 16)
+        #expect(history.months.count == 12)
+
+        // Latest week ("This wk": Dec 6 – 12) averages ONLY days that have readings (never zeros out missing days).
+        let thisWeek = try #require(history.weeks.last)
+        #expect(thisWeek.label == "Dec 6 – 12")
+        #expect(thisWeek.shortSublabel == "This wk")
+        #expect(thisWeek.days.count == 7)
+        #expect(thisWeek.avgSleepMinutes == 450) // (420 + 480) / 2
+        #expect(thisWeek.avgRestingHR == 59)     // (60 + 58 + 59) / 3
+        #expect(thisWeek.totalSteps == 28000)
+        #expect(abs((thisWeek.avgSteps ?? 0) - (28000.0 / 3.0)) < 0.01)
+        #expect(thisWeek.avgActiveEnergyKcal == 500)
+        #expect(thisWeek.workoutCount == 2)
+
+        let lastWeek = history.weeks[history.weeks.count - 2]
+        #expect(lastWeek.shortSublabel == "Last wk")
+        #expect(lastWeek.label == "Nov 29 – Dec 5")
+
+        // December 2026 calendar grid: Dec 1, 2026 is Tuesday -> 2 leading blank cells (Sun, Mon).
+        let dec = try #require(history.months.last)
+        #expect(dec.id == "2026-12")
+        #expect(dec.fullLabel == "December 2026")
+        #expect(dec.shortLabel == "Dec")
+        #expect(dec.yearLabel == "2026")
+        #expect(dec.days.count == 12) // Dec 1..12 elapsed
+
+        let blanks = dec.calendarCells.prefix(while: { $0.dayNumber == nil })
+        #expect(blanks.count == 2)
+
+        let dec12Cell = try #require(dec.calendarCells.first(where: { $0.localDate == "2026-12-12" }))
+        #expect(dec12Cell.isToday == true)
+        #expect(dec12Cell.isFuture == false)
+        #expect(dec12Cell.hasData == true)
+        #expect(dec12Cell.hasWorkout == true)
+
+        let dec13Cell = try #require(dec.calendarCells.first(where: { $0.localDate == "2026-12-13" }))
+        #expect(dec13Cell.isFuture == true)
+        #expect(dec13Cell.hasData == false)
+
+        let dec5Cell = try #require(dec.calendarCells.first(where: { $0.localDate == "2026-12-05" }))
+        #expect(dec5Cell.isFuture == false)
+        #expect(dec5Cell.hasData == false)
+    }
+
+    @Test func bentoDisplaysComputeRealDeltaBadgesAndOmitMissingOnes() throws {
+        let now = date(2026, 12, 12, 12, 0)
+        let walk = WorkoutSummary(
+            id: "w-1",
+            activity: .walking,
+            rawActivityName: nil,
+            startDate: date(2026, 12, 12, 9, 0),
+            endDate: date(2026, 12, 12, 9, 28),
+            durationSeconds: 28 * 60,
+            activeEnergyKcal: 150,
+            distanceMeters: 2200
+        )
+
+        let history = HealthHistory.build(
+            now: now,
+            zone: utc,
+            stepsByDate: ["2026-12-12": 8420, "2026-12-11": 7000],
+            activeEnergyByDate: ["2026-12-12": 460],
+            restingHRByDate: ["2026-12-11": 58, "2026-12-12": 58],
+            distanceMetersByDate: ["2026-12-12": 6400],
+            sleepIntervals: [
+                SleepInterval(start: date(2026, 12, 10, 23, 0), end: date(2026, 12, 11, 5, 30), stage: .core), // 390m
+                SleepInterval(start: date(2026, 12, 11, 22, 42), end: date(2026, 12, 12, 6, 0), stage: .core), // 438m
+            ],
+            workouts: [walk]
+        )
+
+        let today = try #require(history.daysByDate["2026-12-12"])
+        let sleepCard = history.bentoDisplay(for: .sleep, day: today)
+        #expect(sleepCard.primaryValue == "7h 18m")
+        #expect(sleepCard.badge == "+24m vs avg") // avg(390, 438) = 414 -> 438 - 414 = +24m
+
+        let rhrCard = history.bentoDisplay(for: .restingHR, day: today)
+        #expect(rhrCard.primaryValue == "58")
+        #expect(rhrCard.unit == "bpm")
+        #expect(rhrCard.badge == "Steady")
+
+        let stepsCard = history.bentoDisplay(for: .steps, day: today)
+        #expect(stepsCard.primaryValue == "8,420")
+        #expect(stepsCard.badge == "6.4 km")
+
+        let energyCard = history.bentoDisplay(for: .activeEnergy, day: today)
+        #expect(energyCard.primaryValue == "460")
+        #expect(energyCard.unit == "kcal")
+        #expect(energyCard.badge == "28m Walk")
+
+        // Day without distance or workout must omit badges cleanly (no fabricated values).
+        let yesterday = try #require(history.daysByDate["2026-12-11"])
+        #expect(history.bentoDisplay(for: .steps, day: yesterday).badge == nil)
+        #expect(history.bentoDisplay(for: .activeEnergy, day: yesterday).primaryValue == "–")
+        #expect(history.bentoDisplay(for: .activeEnergy, day: yesterday).badge == nil)
+    }
+
+    @Test func dayStripExpandsWhenSelectingAnOlderCalendarDate() {
+        let now = date(2026, 12, 12, 12, 0)
+        let history = HealthHistory.empty(now: now, zone: utc)
+
+        let defaultStrip = history.dayStrip()
+        #expect(defaultStrip.count == 90)
+        #expect(defaultStrip.last?.localDate == "2026-12-12")
+
+        // Tapping a date 5 months earlier expands the strip to include it seamlessly.
+        let expanded = history.dayStrip(including: "2026-06-15")
+        #expect(expanded.first?.localDate == "2026-06-15")
+        #expect(expanded.last?.localDate == "2026-12-12")
+    }
+
+    @Test func detailStatsShowRealStageBreakdownAndDashesWhenUnavailable() throws {
+        let now = date(2026, 12, 12, 12, 0)
+        let history = HealthHistory.build(
+            now: now,
+            zone: utc,
+            stepsByDate: ["2026-12-12": 8420],
+            activeEnergyByDate: [:],
+            restingHRByDate: ["2026-12-12": 58],
+            distanceMetersByDate: ["2026-12-12": 6400],
+            sleepIntervals: [
+                SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 0, 28), stage: .deep),
+                SleepInterval(start: date(2026, 12, 12, 0, 28), end: date(2026, 12, 12, 2, 14), stage: .rem),
+                SleepInterval(start: date(2026, 12, 12, 2, 14), end: date(2026, 12, 12, 6, 18), stage: .core),
+            ],
+            workouts: []
+        )
+        let today = try #require(history.daysByDate["2026-12-12"])
+        let intraday = DayIntradayData(
+            localDate: "2026-12-12",
+            hourlySteps: HealthHistory.buildHourlySlots(prefix: "steps", valuesByHour: [9: 1200, 18: 2360]),
+            hourlyActiveEnergy: [],
+            hourlyHeartRate: HealthHistory.buildHourlySlots(prefix: "hr", valuesByHour: [6: 54, 18: 118]),
+            minHeartRate: 52,
+            maxHeartRate: 128,
+            sleepHourlyMinutes: [],
+            sleepBreakdown: today.sleepBreakdown,
+            sleepIntervals: []
+        )
+
+        let sleepStats = HealthHistory.dayStats(for: .sleep, day: today, intraday: intraday)
+        #expect(sleepStats == [
+            MetricStatItem(title: "Deep", value: "1h 28m"),
+            MetricStatItem(title: "REM", value: "1h 46m"),
+            MetricStatItem(title: "Core", value: "4h 04m"),
+        ])
+
+        let stepsStats = HealthHistory.dayStats(for: .steps, day: today, intraday: intraday)
+        #expect(stepsStats == [
+            MetricStatItem(title: "Total", value: "8,420"),
+            MetricStatItem(title: "Peak", value: "6 PM"),
+            MetricStatItem(title: "Distance", value: "6.4 km"),
+        ])
+
+        let rhrStats = HealthHistory.dayStats(for: .restingHR, day: today, intraday: intraday)
+        #expect(rhrStats == [
+            MetricStatItem(title: "Resting", value: "58 bpm"),
+            MetricStatItem(title: "Min", value: "52 bpm"),
+            MetricStatItem(title: "Max", value: "128 bpm"),
+        ])
+
+        // Empty period stats cleanly return "–" placeholders.
+        let emptyPeriod = HealthHistory.periodStats(for: .activeEnergy, days: [])
+        #expect(emptyPeriod == [
+            MetricStatItem(title: "Average", value: "–"),
+            MetricStatItem(title: "Min", value: "–"),
+            MetricStatItem(title: "Max", value: "–"),
+        ])
+    }
+
+    @Test func askRufiPromptAndDayCaptionsFormatCleanly() throws {
+        let now = date(2026, 12, 12, 12, 0)
+        let history = HealthHistory.empty(now: now, zone: utc)
+
+        let today = try #require(history.daysByDate["2026-12-12"])
+        let yesterday = try #require(history.daysByDate["2026-12-11"])
+        let earlier = try #require(history.daysByDate["2026-12-08"])
+
+        #expect(history.dayCaption(for: today) == "Today · Sat 12 Dec")
+        #expect(history.dayCaption(for: yesterday) == "Yesterday · Fri 11 Dec")
+        #expect(history.dayCaption(for: earlier) == "Tue 8 Dec")
+
+        #expect(
+            HealthHistory.askPrompt(metric: .sleep, grain: .day, periodLabel: "Sat 12 Dec")
+                == "How does my sleep look on Sat 12 Dec?"
+        )
+        #expect(
+            HealthHistory.askPrompt(metric: .steps, grain: .week, periodLabel: "Dec 6 – 12")
+                == "How did my steps trend during Dec 6 – 12?"
+        )
+        #expect(
+            HealthHistory.askPrompt(metric: .restingHR, grain: .month, periodLabel: "December 2026")
+                == "How did my resting heart rate trend in December 2026?"
+        )
+    }
+
+    @Test func metricChartColorIndicesMatchThemePalette() {
+        let light = Theme.chartHex(dark: false)
+        #expect(light[HealthBentoMetric.sleep.chartColorIndex] == "#247b8c")
+        #expect(light[HealthBentoMetric.steps.chartColorIndex] == "#4f46e5")
+        #expect(light[HealthBentoMetric.restingHR.chartColorIndex] == "#c24a32")
+        #expect(light[HealthBentoMetric.activeEnergy.chartColorIndex] == "#a66810")
+    }
+}
