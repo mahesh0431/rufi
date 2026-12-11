@@ -61,6 +61,7 @@ import {
 import { SKILLS } from "../core/skills/skills.ts";
 import { backupsPath } from "../core/store/backup.ts";
 import { devices as openDevices } from "../core/devices/devices.ts";
+import { readHealthHistory } from "../core/devices/history.ts";
 import { pairedApps } from "../core/paired/paired-apps.ts";
 import {
   holdRufiLock,
@@ -530,6 +531,11 @@ export const startCore = (options: CoreOptions) =>
           },
         };
       },
+      healthHistory: (personId, range) =>
+        readHealthHistory(reader ?? writer, personId, {
+          ...range,
+          now: clock(),
+        }),
       record,
       profile: {
         read: (personId) =>

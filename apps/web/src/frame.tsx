@@ -1,9 +1,8 @@
-// The frame around every page: the sidebar (with the person's record by
-// kind), the toolbar, the chat bar at the bottom right of the pages where
-// you read your health, and what the connection to Rufi is doing. It holds
-// the person's live stream on every page, so a save shows wherever you are.
-// It stays when a page fails. Until first run is known to be done, it shows
-// first run only, over the whole window, whatever the address.
+// Unified Calm Mac shell: slim 212px sidebar mirroring iPhone (Chat · Today ·
+// Browse + compact Health Record + Settings/Help), ⌘K quick search dialog,
+// sleek minimal top action strip (no redundant double-title toolbar), and a
+// toggleable right-hand Chat Split pane (⌘J) replacing the floating dock.
+// Holds the person's live stream on every page so saves show immediately.
 import {
   Link,
   Outlet,
@@ -13,34 +12,55 @@ import {
 import {
   Activity,
   CalendarClock,
+  CalendarDays,
   CircleHelp,
   FileText,
   FlaskConical,
   HeartPulse,
-  House,
+  LayoutGrid,
   MessageCircle,
+  PanelRight,
   Pill,
   Ruler,
+  Search,
   Settings,
   ShieldAlert,
   Stethoscope,
   Syringe,
 } from "lucide-react";
 import type { Person } from "@rufi/contracts";
-import { RemindersMenu } from "./reminders.tsx";
-import { lazy, Suspense, type ReactNode, useEffect } from "react";
+import type { PageKind } from "@rufi/contracts/record";
+import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
 import { useConnection } from "./api.ts";
-import { Dog } from "./dog.tsx";
 import { useAppearance } from "./appearance.tsx";
-import { CHAT_TITLE, ChatDock } from "./chat.tsx";
-import { ReadingSheet } from "./reading.tsx";
+import { CHAT_TITLE, ChatSplitPane } from "./chat.tsx";
+import { Dog } from "./dog.tsx";
+import { retain } from "./live.ts";
+import {
+  chatPage,
+  closePanel,
+  isSmall,
+  openPanel,
+  syncPanelRoute,
+  usePanel,
+} from "./panel.ts";
 import { AgentSheet } from "./agents.tsx";
 import { QuestionSheet } from "./question.tsx";
-import { retain } from "./live.ts";
-import { resetPanel } from "./panel.ts";
-import { SidebarDog } from "./sidebar-dog.tsx";
+import { ReadingSheet } from "./reading.tsx";
+import {
+  useDocuments,
+  useFirstRun,
+  useHealthHistory,
+  useOverview,
+  usePeople,
+  useStatus,
+} from "./reads.ts";
 import { isPageKind, KIND_TITLES } from "./record-kinds.ts";
+import { RemindersMenu } from "./reminders.tsx";
+import { SearchDialog } from "./search.tsx";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
+import { SidebarDog } from "./sidebar-dog.tsx";
+import { type Icon } from "./ui.tsx";
 
 const FirstRun = lazy(() =>
   import("./first-run.tsx").then((m) => ({ default: m.FirstRun })),
@@ -48,8 +68,6 @@ const FirstRun = lazy(() =>
 const SettingsDialog = lazy(() =>
   import("./settings.tsx").then((m) => ({ default: m.SettingsDialog })),
 );
-import { useFirstRun, useOverview, usePeople, useStatus } from "./reads.ts";
-import { ICON, type Icon } from "./ui.tsx";
 
 const TITLES: Record<string, string> = {
   help: "Help",
@@ -59,6 +77,10 @@ const TITLES: Record<string, string> = {
 /** Whether the address is a person's chat page. */
 const isChatPage = (pathname: string) =>
   /^\/people\/[^/]+\/chat$/.test(pathname);
+
+/** Whether the address is a person's Browse page. */
+const isBrowsePage = (pathname: string) =>
+  /^\/people\/[^/]+\/browse$/.test(pathname);
 
 /** Whether the address is one of a person's visit briefs. */
 const isBriefPage = (pathname: string) =>
@@ -71,6 +93,10 @@ const isVisitPage = (pathname: string) =>
 /** Whether the address is one of a person's tests. */
 const isTestPage = (pathname: string) =>
   /^\/people\/[^/]+\/tests\/[^/]+$/.test(pathname);
+
+/** Whether the address is a Help page. */
+const isHelpPage = (pathname: string) =>
+  pathname === "/help" || pathname.startsWith("/help/");
 
 /** The kind of a person's record page at the address, if it is one. */
 const recordKind = (pathname: string) => {
@@ -93,11 +119,13 @@ const isDocumentsPage = (pathname: string) =>
   /^\/people\/[^/]+\/documents(\/[^/]+)?$/.test(pathname);
 
 /**
- * Whether the page has the chat bar: the pages where you read your health.
- * Not the chat's page (it has its own box), Help or Sign in.
+ * Whether the page supports the toggleable right Chat Split pane: every
+ * reading page (Today, Browse, Record kinds, Follow-ups, Documents, Briefs,
+ * Visits, Tests). Not the full Chat page, Help, or Sign in.
  */
-const hasBar = (pathname: string) =>
+const hasSplit = (pathname: string) =>
   pathname === "/" ||
+  isBrowsePage(pathname) ||
   recordKind(pathname) !== undefined ||
   isFollowUpsPage(pathname) ||
   isDocumentsPage(pathname) ||
@@ -105,56 +133,95 @@ const hasBar = (pathname: string) =>
   isVisitPage(pathname) ||
   isTestPage(pathname);
 
-/** The title of the page at the address, as its bar shows it. */
+/** Pages that render their own primary `<h1>`, so the minimal top bar never repeats a title. */
+const ownsTitle = (pathname: string) =>
+  pathname === "/" ||
+  isBrowsePage(pathname) ||
+  isChatPage(pathname) ||
+  isHelpPage(pathname);
+
+/** Compact page title for sub-pages that don't render their own `<h1>`. */
 function titleOf(pathname: string): string {
   const kind = recordKind(pathname);
   if (isChatPage(pathname)) return CHAT_TITLE;
+  if (isBrowsePage(pathname)) return "Browse";
   if (kind !== undefined) return KIND_TITLES[kind];
   if (isFollowUpsPage(pathname)) return "Follow-ups";
   if (isDocumentsPage(pathname)) return "Documents";
   if (isBriefPage(pathname)) return "Visit brief";
   if (isVisitPage(pathname)) return "Visit";
   if (isTestPage(pathname)) return "Test";
-  return TITLES[pathname.split("/")[1] ?? ""] ?? "Overview";
+  return TITLES[pathname.split("/")[1] ?? ""] ?? "Today";
 }
 
 export function Frame() {
   useAppearance();
   const connection = useConnection();
   const step = useFirstRun().data?.step;
-  /** First run is done: known only once the core says so. */
   const welcomed = step === "done";
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
-  // The person whose page this is; elsewhere, the first person, for
-  // navigation only: what acts on a person needs the page's own.
   const people = usePeople().data;
   const pagePerson = people?.find((p) => p.id === personAt(pathname));
   const person = pagePerson ?? people?.[0];
   const kind = recordKind(pathname);
   const settingsGroup = useSettingsGroup();
   const settingsOpen = settingsGroup !== undefined;
-  const bar =
-    person !== undefined && connection !== "ended" && hasBar(pathname);
-  // Their stream on every page: a save, an undo or a reading shows at once.
+  const splitOpen = usePanel((state) => state.open);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const splitAvailable =
+    person !== undefined && connection !== "ended" && hasSplit(pathname);
   const streaming = welcomed && connection !== "ended" ? person?.id : undefined;
+
   useEffect(
     () => (streaming === undefined ? undefined : retain(streaming)),
     [streaming],
   );
-  // Another page, or another person's: the panel closes, and forgets where
-  // focus was.
+
+  // Sync split pane state when changing pages (closes on full Chat, honours openNext).
   useEffect(() => {
-    resetPanel();
+    syncPanelRoute(isChatPage(pathname));
   }, [pathname]);
-  // During first run, another page's address leads home, where Rufi opens
-  // once first run is done.
+
+  // Global ⌘K / Ctrl+K toggles the quick Search dialog.
+  useEffect(() => {
+    if (!welcomed || person === undefined || connection === "ended") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "k"
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setSearchOpen((prev) => !prev);
+    };
+    addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("keydown", onKey);
+    };
+  }, [welcomed, person, connection]);
+
   const navigate = useNavigate();
   const elsewhere = step !== undefined && !welcomed && pathname !== "/";
   useEffect(() => {
     if (elsewhere) void navigate({ to: "/", replace: true });
   }, [elsewhere, navigate]);
+
+  const toggleSplit = () => {
+    if (!person) return;
+    if (usePanel.getState().open) {
+      closePanel();
+      return;
+    }
+    if (isSmall()) {
+      void navigate(chatPage(person.id));
+      return;
+    }
+    openPanel();
+  };
 
   if (!welcomed) {
     return (
@@ -172,24 +239,31 @@ export function Frame() {
       </div>
     );
   }
+
+  const showTopTitle = !ownsTitle(pathname);
+  const showReminders =
+    kind === "medicine_use" && pagePerson && connection !== "ended";
+
   return (
     <div data-frame="" className="flex h-full">
       <aside
         data-sidebar=""
-        className="flex w-60 shrink-0 flex-col gap-0.5 border-r border-line bg-side p-2.5"
+        className="flex w-[212px] shrink-0 flex-col gap-0.5 border-r border-line bg-side px-2 py-2.5"
       >
-        <div className="flex items-center gap-2 px-2 py-1.5">
+        <div className="flex items-center gap-2 px-1.5 py-1">
           {person ? (
-            // Keyed by person: what it remembers (a job just done) is theirs.
             <SidebarDog key={person.id} person={person} />
           ) : (
             <Dog size={36} />
           )}
           {person ? (
-            // Your name opens your profile: Settings › Profile.
             <SettingsLink
               group="profile"
-              className={`min-w-0 truncate rounded-md px-1 font-semibold hover:bg-surface/60 ${settingsGroup === "profile" ? "bg-accent-soft text-accent-ink" : ""}`}
+              className={`min-w-0 truncate rounded-md px-1 py-0.5 font-semibold hover:bg-surface/60 ${
+                settingsGroup === "profile"
+                  ? "bg-accent-soft text-accent-ink"
+                  : ""
+              }`}
             >
               <span title="Profile">{person.displayName}</span>
             </SettingsLink>
@@ -197,72 +271,119 @@ export function Frame() {
             <p className="truncate font-semibold">Rufi</p>
           )}
         </div>
+
+        {person && connection !== "ended" && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(true);
+            }}
+            className="mx-0.5 mt-1.5 mb-1 flex items-center justify-between gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-1.5 text-xs text-muted transition-colors hover:text-ink"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Search size={13} aria-hidden />
+              <span>Search…</span>
+            </span>
+            <kbd
+              aria-hidden
+              className="rounded bg-side px-1 py-0.5 text-[0.625rem] font-semibold text-muted"
+            >
+              ⌘K
+            </kbd>
+          </button>
+        )}
+
         <nav
           aria-label="Pages"
-          // Scrolls within its height when the text is large.
-          className="-mx-1 mt-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-1"
+          className="-mx-0.5 mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-0.5 pb-1"
         >
           {person && (
             <Link
               to="/people/$personId/chat"
               params={{ personId: person.id }}
-              className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60"
-              activeProps={{ className: "bg-accent-soft text-accent-ink" }}
+              className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+              activeProps={{
+                className: "bg-accent-soft font-semibold text-accent-ink",
+              }}
             >
-              <MessageCircle size={ICON} aria-hidden />
+              <MessageCircle size={15} aria-hidden />
               {CHAT_TITLE}
             </Link>
           )}
-          <Place to="/" icon={<House size={ICON} aria-hidden />}>
-            Overview
+          <Place to="/" icon={<CalendarDays size={15} aria-hidden />}>
+            Today
           </Place>
-          {person && <RecordNav person={person} />}
-          {person && <FollowUpsNav person={person} />}
           {person && (
             <Link
-              to="/people/$personId/documents"
+              to="/people/$personId/browse"
               params={{ personId: person.id }}
-              className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60"
-              activeProps={{ className: "bg-accent-soft text-accent-ink" }}
+              className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+              activeProps={{
+                className: "bg-accent-soft font-semibold text-accent-ink",
+              }}
             >
-              <FileText size={ICON} aria-hidden />
-              Documents
+              <LayoutGrid size={15} aria-hidden />
+              Browse
             </Link>
           )}
-          <div className="flex-1" />
-          <Place to="/help" icon={<CircleHelp size={ICON} aria-hidden />}>
-            Help
-          </Place>
+
+          {person && <HealthRecordNav person={person} />}
+        </nav>
+
+        <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-2">
+          {person && connection !== "ended" && (
+            <SyncStatus personId={person.id} />
+          )}
           <SettingsLink
             group="sign-in"
-            className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60 ${settingsOpen ? "bg-accent-soft text-accent-ink" : ""}`}
+            className={`flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink ${
+              settingsOpen ? "bg-accent-soft font-semibold text-accent-ink" : ""
+            }`}
           >
-            <Settings size={ICON} aria-hidden />
+            <Settings size={15} aria-hidden />
             Settings
           </SettingsLink>
-        </nav>
-        <Account />
+          <Place to="/help" icon={<CircleHelp size={15} aria-hidden />}>
+            Help
+          </Place>
+          <Account />
+        </div>
       </aside>
+
       <div data-pane="" className="flex min-w-0 flex-1 flex-col bg-page">
         <header
           data-toolbar=""
-          className="flex h-[52px] shrink-0 items-center border-b border-line bg-page/80 px-5 backdrop-blur"
+          className={`flex h-10 shrink-0 items-center gap-2 px-5 ${
+            showTopTitle ? "border-b border-line bg-page/85 backdrop-blur" : ""
+          }`}
         >
-          <h1 className="truncate text-[0.9375rem] font-semibold">
-            {titleOf(pathname)}
-          </h1>
-          {kind === "medicine_use" && pagePerson && connection !== "ended" && (
-            <div className="ml-auto">
-              <RemindersMenu personId={pagePerson.id} />
-            </div>
+          {showTopTitle && (
+            <h1 className="truncate text-[0.875rem] font-semibold">
+              {titleOf(pathname)}
+            </h1>
           )}
+          <div className="ml-auto flex items-center gap-1.5">
+            {showReminders && <RemindersMenu personId={pagePerson.id} />}
+            {splitAvailable && (
+              <button
+                type="button"
+                aria-pressed={splitOpen}
+                onClick={toggleSplit}
+                title="Toggle right Chat pane (⌘J)"
+                className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[0.75rem] font-semibold transition-colors ${
+                  splitOpen
+                    ? "border-transparent bg-accent-soft text-accent-ink"
+                    : "border-line bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                <PanelRight size={13} aria-hidden />
+                <span>⌘J Chat Split</span>
+              </button>
+            )}
+          </div>
         </header>
         <Offline shown={connection === "offline"} />
-        {/* With the bar, the page ends above the room it floats in, so it
-            never covers a row or a button. */}
-        <main
-          className={`min-h-0 flex-1 overflow-auto ${bar ? "pb-[76px]" : ""}`}
-        >
+        <main className="min-h-0 flex-1 overflow-auto">
           {connection === "ended" ? (
             <Ended alone={false} />
           ) : (
@@ -272,7 +393,16 @@ export function Frame() {
           )}
         </main>
       </div>
-      {bar && <ChatDock person={person} />}
+
+      {splitAvailable && <ChatSplitPane person={person} />}
+
+      {person && connection !== "ended" && (
+        <SearchDialog
+          personId={person.id}
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+        />
+      )}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsDialog />
@@ -285,27 +415,20 @@ export function Frame() {
   );
 }
 
-/** Follow-ups, with how many are open; apart from the record, as things to do. */
-function FollowUpsNav({ person }: { person: Person }) {
-  const open = useOverview(person.id).data?.openFollowUps ?? 0;
-  return (
-    <Link
-      to="/people/$personId/follow-ups"
-      params={{ personId: person.id }}
-      className="mt-3 flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60"
-      activeProps={{ className: "bg-accent-soft text-accent-ink" }}
-    >
-      <CalendarClock size={ICON} aria-hidden />
-      Follow-ups
-      {open > 0 && (
-        <span className="ml-auto text-muted tabular-nums">{open}</span>
-      )}
-    </Link>
-  );
-}
+/** Sidebar order for the compact Health Record section. */
+const RECORD_ORDER: readonly PageKind[] = [
+  "lab_result",
+  "medicine_use",
+  "condition",
+  "allergy",
+  "symptom",
+  "measurement",
+  "care_event",
+  "visit",
+];
 
 /** Each record page's icon in the sidebar. */
-const KIND_ICONS: Record<keyof typeof KIND_TITLES, Icon> = {
+const KIND_ICONS: Record<PageKind, Icon> = {
   lab_result: FlaskConical,
   measurement: Ruler,
   medicine_use: Pill,
@@ -316,37 +439,101 @@ const KIND_ICONS: Record<keyof typeof KIND_TITLES, Icon> = {
   care_event: Syringe,
 };
 
-/** The person's record by kind, each with its count, as Overview's tiles. */
-function RecordNav({ person }: { person: Person }) {
-  const tiles = useOverview(person.id).data?.tiles;
+/** Compact Health Record links with muted item counts. */
+function HealthRecordNav({ person }: { person: Person }) {
+  const overview = useOverview(person.id).data;
+  const documents = useDocuments(person.id).data;
+  const tiles = overview?.tiles;
+  const openFollowUps = overview?.openFollowUps ?? 0;
+  const docCount = documents?.length ?? 0;
+
   return (
     <>
-      <p className="px-2 pt-3 pb-0.5 text-[0.6875rem] text-muted">
-        Health record
+      <p className="px-2 pt-3 pb-1 text-[0.65rem] font-semibold tracking-[0.05em] text-muted uppercase">
+        Health Record
       </p>
-      {(Object.keys(KIND_TITLES) as (keyof typeof KIND_TITLES)[]).map(
-        (kind) => {
-          const count = tiles?.find((tile) => tile.kind === kind)?.count ?? 0;
-          const KindIcon = KIND_ICONS[kind];
-          return (
-            <Link
-              key={kind}
-              to="/people/$personId/record/$kind"
-              params={{ personId: person.id, kind }}
-              className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60 ${count === 0 ? "text-muted" : ""}`}
-              activeProps={{ className: "bg-accent-soft text-accent-ink" }}
-            >
-              <KindIcon size={ICON} aria-hidden />
-              {KIND_TITLES[kind]}
-              {count > 0 && (
-                <span className="ml-auto text-muted tabular-nums">{count}</span>
-              )}
-            </Link>
-          );
-        },
-      )}
-      <div className="h-3" />
+      {RECORD_ORDER.map((kind) => {
+        const count = tiles?.find((tile) => tile.kind === kind)?.count ?? 0;
+        const KindIcon = KIND_ICONS[kind];
+        return (
+          <Link
+            key={kind}
+            to="/people/$personId/record/$kind"
+            params={{ personId: person.id, kind }}
+            className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+            activeProps={{
+              className: "bg-accent-soft font-semibold text-accent-ink",
+            }}
+          >
+            <KindIcon size={14} aria-hidden />
+            <span className="truncate">{KIND_TITLES[kind]}</span>
+            {count > 0 && (
+              <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+                {count}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+      <Link
+        to="/people/$personId/follow-ups"
+        params={{ personId: person.id }}
+        className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+        activeProps={{
+          className: "bg-accent-soft font-semibold text-accent-ink",
+        }}
+      >
+        <CalendarClock size={14} aria-hidden />
+        <span className="truncate">Follow-ups</span>
+        {openFollowUps > 0 && (
+          <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+            {openFollowUps}
+          </span>
+        )}
+      </Link>
+      <Link
+        to="/people/$personId/documents"
+        params={{ personId: person.id }}
+        className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+        activeProps={{
+          className: "bg-accent-soft font-semibold text-accent-ink",
+        }}
+      >
+        <FileText size={14} aria-hidden />
+        <span className="truncate">Documents</span>
+        {docCount > 0 && (
+          <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+            {docCount}
+          </span>
+        )}
+      </Link>
     </>
+  );
+}
+
+/** Formats how recently Apple Health synced, e.g. "2m", "3h", "2d". */
+function relativeSyncAge(iso: string): string {
+  const diffMs = Math.max(0, Date.now() - Date.parse(iso));
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${String(mins)}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${String(hours)}h`;
+  const days = Math.floor(hours / 24);
+  return `${String(days)}d`;
+}
+
+/** Subtle green sync status indicator pinned above Settings when iPhone has synced. */
+function SyncStatus({ personId }: { personId: string }) {
+  const history = useHealthHistory(personId).data;
+  if (!history?.hasSource || history.lastSyncAt === null) return null;
+  return (
+    <div className="flex items-center gap-1.5 px-2 py-1 text-[0.6875rem] text-muted">
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-chart-4" />
+      <span className="truncate">
+        iPhone synced · {relativeSyncAge(history.lastSyncAt)}
+      </span>
+    </div>
   );
 }
 
@@ -387,8 +574,10 @@ function Place({
     <Link
       to={to}
       activeOptions={{ exact: to === "/" }}
-      className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface/60"
-      activeProps={{ className: "bg-accent-soft text-accent-ink" }}
+      className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+      activeProps={{
+        className: "bg-accent-soft font-semibold text-accent-ink",
+      }}
     >
       {icon}
       {children}
@@ -405,7 +594,7 @@ function Account() {
   return (
     <Link
       to="/sign-in"
-      className="px-2 pt-2 text-xs text-accent-ink hover:underline"
+      className="px-2 pt-1 text-xs text-accent-ink hover:underline"
     >
       {states.includes("signed_out") ? "Not signed in" : "AI can't start"}
     </Link>

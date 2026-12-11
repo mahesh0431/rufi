@@ -1,21 +1,21 @@
-// Where the person's chat shows: the bar at the bottom right of the page,
-// the panel over it, or the chat's own page. Pages add to the chat box with
-// `askRufi`: the chips go in the box, the bar lights up, and the page stays
-// where it is.
+// Where the person's chat shows: the toggleable right Chat Split pane (⌘J)
+// beside reading pages, or the full Chat page. Pages add to the chat box
+// with `askRufi`: the chips go in the box and the right split pane opens so
+// the person sees their chip ready to send beside the page.
 import { create } from "zustand/react";
 import { boxFor } from "./boxes.ts";
 import type { BoxChip, BoxState } from "./draft.ts";
 
 export const usePanel = create<{
-  /** The panel is open over the page. */
+  /** The right Chat Split pane is open beside the current reading page. */
   open: boolean;
-  /** Where focus was before it opened, to go back to. */
+  /** Where focus was before it opened, to go back to on close. */
   focusBefore: Element | null;
-  /** Counts the adds from the pages: each one lights up the bar. */
+  /** Counts the adds from the pages: each one focuses the split pane's box. */
   asked: number;
   /** Why the last add from a page didn't go in the box. */
   refused: string | null;
-  /** The panel opens on the next page, instead of closing. */
+  /** The split pane opens on the next page (used after document deletion). */
   openNext: boolean;
 }>(() => ({
   open: false,
@@ -25,28 +25,42 @@ export const usePanel = create<{
   openNext: false,
 }));
 
-/** Opens the panel, remembering where focus goes back to. */
+/** Opens the right Chat Split pane, remembering where focus goes back to. */
 export const openPanel = () => {
   if (usePanel.getState().open) return;
   usePanel.setState({ open: true, focusBefore: document.activeElement });
 };
 
+/** Closes the right Chat Split pane, returning focus if still connected. */
+export const closePanel = () => {
+  const back = usePanel.getState().focusBefore;
+  usePanel.setState({ open: false, focusBefore: null });
+  if (
+    back instanceof HTMLElement &&
+    back.isConnected &&
+    back !== document.body
+  ) {
+    back.focus();
+  }
+};
+
 /**
- * Another page or person: the panel closes and forgets where focus was,
- * or opens when the last page asked for that (`openNext`).
+ * Syncs panel state on route navigation: closes when entering the full Chat
+ * page, honours `openNext`, and otherwise preserves an open split pane across
+ * reading pages so the person can browse alongside Chat.
  */
-export const resetPanel = () => {
+export const syncPanelRoute = (onChatPage: boolean) => {
   usePanel.setState((now) => ({
-    open: now.openNext,
+    open: onChatPage ? false : now.open || now.openNext,
     openNext: false,
-    focusBefore: null,
+    focusBefore: onChatPage ? null : now.focusBefore,
     refused: null,
   }));
 };
 
 /**
- * A Mac window too small for the panel next to the page: the chat opens as
- * the page.
+ * A window too narrow for a split pane next to the page: open full Chat
+ * instead.
  */
 export const isSmall = () =>
   matchMedia("(max-width: 799px), (max-height: 499px)").matches;
@@ -66,10 +80,9 @@ export function whyClosed(state: BoxState): string | null {
 }
 
 /**
- * Puts `chips` (and `text`, after what is there) in the person's chat box,
- * from a page: the bar lights up (an open panel's box takes the focus),
- * and the page stays.
- * When the box takes nothing now, the bar says why. False then.
+ * Puts `chips` (and `text`, after what is there) in the person's chat box
+ * and opens the right Chat Split pane so the person can send beside the page.
+ * When the box takes nothing now, the box says why. False then.
  */
 export function askRufi(
   personId: string,
@@ -81,11 +94,17 @@ export function askRufi(
   const why = whyClosed(state);
   if (why !== null) {
     usePanel.setState({
+      open: true,
       refused: state.unresolved ? why : `${why} Add this again in a moment.`,
     });
     return false;
   }
   box.append(text, chips);
-  usePanel.setState((now) => ({ asked: now.asked + 1, refused: null }));
+  usePanel.setState((now) => ({
+    open: true,
+    focusBefore: now.open ? now.focusBefore : document.activeElement,
+    asked: now.asked + 1,
+    refused: null,
+  }));
   return true;
 }

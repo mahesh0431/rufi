@@ -6,7 +6,7 @@
 // the person has, and a line saying so.
 import type { useNavigate } from "@tanstack/react-router";
 import { Added } from "@rufi/contracts/documents";
-import { Paperclip } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   type DragEvent,
   type ReactNode,
@@ -142,14 +142,14 @@ export function showChat(
   else openPanel();
 }
 
-/** The box's paperclip: choose files to add as documents. */
+/** The box's subtle + button: choose files to add as documents. */
 export function AttachButton({ personId }: { personId: string }) {
   const picker = useRef<HTMLInputElement | null>(null);
   return (
     <>
       <IconButton
         label="Add documents…"
-        icon={Paperclip}
+        icon={Plus}
         onClick={() => picker.current?.click()}
       />
       <input

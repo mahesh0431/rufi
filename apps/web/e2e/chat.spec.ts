@@ -33,8 +33,8 @@ test.afterEach(async ({ page }) => {
 const chat = (page: Page) => page.getByRole("region", { name: "Chat" });
 const box = (scope: Page | Locator) =>
   scope.getByRole("textbox", { name: "Message to Rufi" });
-const opener = (scope: Locator) =>
-  scope.getByRole("button", { name: "Open the chat" });
+const splitToggle = (page: Page) =>
+  page.getByRole("button", { name: /Chat Split/ });
 const log = (scope: Page | Locator) =>
   scope.getByRole("log", { name: "Messages" });
 
@@ -73,7 +73,7 @@ test("sending a message streams a reply, shows a save receipt, and persists afte
       ],
     },
   });
-  await opener(chat(page)).click();
+  await splitToggle(page).click();
   await box(chat(page)).fill("drip: I have a headache");
   await box(chat(page)).press("Enter");
 
@@ -86,7 +86,7 @@ test("sending a message streams a reply, shows a save receipt, and persists afte
   await expect(log(chat(page)).locator(".reply")).toHaveText("ok:drip");
 
   await page.reload();
-  await opener(chat(page)).click();
+  await splitToggle(page).click();
   await expect(receipt.getByRole("listitem")).toHaveText([
     "Added symptom Headache",
   ]);
@@ -100,7 +100,7 @@ test("Markdown in a reply: tables and web links work, Rufi's own links open in p
   await opened(page, rufi);
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
-  await opener(chat(page)).click();
+  await splitToggle(page).click();
   await box(chat(page)).fill(
     [
       "![pixel](http://127.0.0.1:9/pixel.png) <img src=http://127.0.0.1:9/x.png>",

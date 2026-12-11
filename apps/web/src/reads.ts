@@ -10,7 +10,7 @@ import {
   Status,
 } from "@rufi/contracts";
 import { BriefPage } from "@rufi/contracts/briefs";
-import { DeviceData } from "@rufi/contracts/devices";
+import { DeviceData, HealthHistory } from "@rufi/contracts/devices";
 import { PairedApps } from "@rufi/contracts/remote";
 import {
   type InstructionPartId,
@@ -30,6 +30,7 @@ import {
   type LogDose,
   Reminders,
   type SaveReminders,
+  SearchResults,
   TestPage,
   Today,
 } from "@rufi/contracts/record";
@@ -210,6 +211,47 @@ export const useOverview = (personId: string) =>
       (await read(OverviewAnswer, "GET", `${personPath(personId)}/overview`))
         .overview,
   });
+
+/**
+ * The person's synced daily health history (sleep, resting HR, steps,
+ * active energy, workouts) over `[from, to]`, read-only.
+ */
+export const useHealthHistory = (
+  personId: string,
+  from?: string,
+  to?: string,
+) => {
+  const params = new URLSearchParams();
+  if (from !== undefined) params.set("from", from);
+  if (to !== undefined) params.set("to", to);
+  const qs = params.toString();
+  return useQuery({
+    queryKey: ["health-history", personId, from ?? "", to ?? ""],
+    refetchOnWindowFocus: true,
+    refetchInterval: CLOCK_MS,
+    queryFn: () =>
+      read(
+        HealthHistory,
+        "GET",
+        `${personPath(personId)}/health-history${qs === "" ? "" : `?${qs}`}`,
+      ),
+  });
+};
+
+/** Person-scoped search across active health records and live documents. */
+export const useSearch = (personId: string, query: string, enabled = true) => {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: ["search", personId, trimmed],
+    enabled: enabled && trimmed.length > 0,
+    queryFn: () =>
+      read(
+        SearchResults,
+        "GET",
+        `${personPath(personId)}/search?q=${encodeURIComponent(trimmed)}`,
+      ),
+  });
+};
 
 /** The person's follow-ups by when they are due, read again as Overview is. */
 export const useFollowUps = (personId: string) =>

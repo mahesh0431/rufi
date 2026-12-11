@@ -256,3 +256,37 @@ export const KeepPreview = Schema.Struct({
   before: Schema.NullOr(Schema.String),
 });
 export type KeepPreview = typeof KeepPreview.Type;
+
+/** One local calendar day of synced device health history (read-only). */
+export const HealthHistoryDay = Schema.Struct({
+  /** Local calendar date 'YYYY-MM-DD' in the person's reporting zone. */
+  date: LocalDate,
+  /** Total steps for the day (cumulative sum), null if not recorded. */
+  steps: Schema.NullOr(Schema.Finite),
+  /** Active energy burned in kcal (cumulative sum), null if not recorded. */
+  activeEnergyKcal: Schema.NullOr(Schema.Finite),
+  /** Resting heart rate in bpm (daily average), null if not recorded. */
+  restingHrBpm: Schema.NullOr(Schema.Finite),
+  /** Heart rate variability (SDNN) in ms (daily average), null if not recorded. */
+  hrvMs: Schema.NullOr(Schema.Finite),
+  /** Exercise minutes (cumulative sum), null if not recorded. */
+  exerciseMin: Schema.NullOr(Schema.Finite),
+  /** Total asleep minutes for sleep episodes waking on this date, null if none. */
+  sleepAsleepMin: Schema.NullOr(Schema.Finite),
+  /** Number of workouts starting on this local date. */
+  workoutCount: NonNegativeInt,
+  /** Longest workout activity key for this date (e.g. 'running'), null if none. */
+  topWorkout: Schema.NullOr(Schema.String),
+});
+export type HealthHistoryDay = typeof HealthHistoryDay.Type;
+
+/** Read-only person-scoped daily health history (`GET /api/people/:personId/health-history`). */
+export const HealthHistory = Schema.Struct({
+  from: LocalDate,
+  to: LocalDate,
+  reportingZone: Schema.String,
+  hasSource: Schema.Boolean,
+  lastSyncAt: Schema.NullOr(Schema.String),
+  days: Schema.Array(HealthHistoryDay),
+});
+export type HealthHistory = typeof HealthHistory.Type;

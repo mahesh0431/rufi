@@ -48,10 +48,11 @@ async function opened(
 
 /** Sends a message; the scripted Codex answers "ok:" and the message. */
 async function send(page: Page, text: string) {
-  const opener = chat(page).getByRole("button", { name: "Open the chat" });
   const box = chat(page).getByRole("textbox", { name: "Message to Rufi" });
-  await expect(opener.or(box).first()).toBeVisible();
-  if (await opener.isVisible()) await opener.click();
+  if (!(await box.isVisible())) {
+    await page.getByRole("button", { name: /Chat Split/ }).click();
+  }
+  await expect(box).toBeVisible();
   await box.fill(text);
   await box.press("Enter");
   await expect(box).toHaveValue("");

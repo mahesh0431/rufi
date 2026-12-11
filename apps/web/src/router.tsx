@@ -22,6 +22,9 @@ import { buttonLook, ICON, Problem } from "./ui.tsx";
 const BriefPage = lazy(() =>
   import("./brief.tsx").then((m) => ({ default: m.BriefPage })),
 );
+const BrowsePage = lazy(() =>
+  import("./browse.tsx").then((m) => ({ default: m.BrowsePage })),
+);
 const DocumentPage = lazy(() =>
   import("./document-page.tsx").then((m) => ({ default: m.DocumentPage })),
 );
@@ -95,6 +98,27 @@ const chat = createRoute({
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
     return <ChatPage key={personId} person={person} />;
+  },
+});
+
+const browse = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/browse",
+  component: function Browse() {
+    const { personId } = browse.useParams();
+    const people = usePeople();
+    if (people.data === undefined) {
+      return people.error ? (
+        <div className="px-6 py-8">
+          <Problem error={people.error} retry={() => void people.refetch()} />
+        </div>
+      ) : null;
+    }
+    const person = people.data.find((p) => p.id === personId);
+    if (!person) {
+      return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    return <BrowsePage key={personId} person={person} />;
   },
 });
 
@@ -447,6 +471,7 @@ export const router = createRouter({
   routeTree: root.addChildren([
     home,
     chat,
+    browse,
     documents,
     document,
     record,
@@ -473,7 +498,7 @@ export const router = createRouter({
       There is no page here.{" "}
       <Link to="/" className={buttonLook({ look: "quiet" })}>
         <House size={ICON} aria-hidden />
-        Go to Overview
+        Go to Today
       </Link>
     </div>
   ),

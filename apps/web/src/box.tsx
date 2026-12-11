@@ -1,20 +1,11 @@
-// The chat's box, the same in every size: what you type is the chat's
-// draft, kept by the core, saved quietly; the box says only when it couldn't
-// be. Enter sends. From the send until the reply ends, the one round button
-// is Stop while the box is empty, and sends once you type: Enter or a click
-// does what Settings chose (Steer puts the message into the reply, Queue
-// keeps it for after it), ⌘Enter or a ⌘-click the other. Its tooltip says
-// both; while ⌘ is held, it shows the other. Nothing appears under the box,
-// so the box never moves (Activity shows what the AI does; the bar, where it
-// doesn't show, has a busy sign from the send on; the chat's working line
-// shows the send, not the box). The box clears only when the core took the message, and nothing
-// is sent again by itself. Signed out, the core takes nothing: the box says so, with Sign in.
-// The model and effort are chosen beside Send; what waits shows in the
-// chat (waiting.tsx). Chips (references to documents, draft items and records) sit above
-// the text and go with it; a document's chip names it. The paperclip adds files as documents. The bar is a pill of one fixed
-// size that opens the panel: on one line, what was added (the first chip's
-// name and how many more), then the text's start, or a reason when there is
-// one; the panel shows it whole.
+// The chat's composer box, shared by the full Chat page and the right Chat
+// Split pane: what you type is the chat's draft, kept by the core, saved
+// quietly; the box says only when it couldn't be. Enter sends. From the send
+// until the reply ends, the one round button is Stop while the box is empty,
+// and sends once you type: Enter or a click does what Settings chose (Steer
+// puts the message into the reply, Queue keeps it for after it), ⌘Enter or a
+// ⌘-click the other. Chips (references to documents, draft items and records)
+// sit above the text and go with it.
 import {
   isSignedOutMessage,
   MAX_MESSAGE_CHARS,
@@ -24,13 +15,12 @@ import {
 } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowUp,
   ListPlus,
-  LoaderCircle,
   LogIn,
   type LucideProps,
   Merge,
   RotateCw,
-  Send,
   Square,
 } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
@@ -111,19 +101,14 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
   const notice = useStore(box.store, (state) => state.notice);
   const chips = useStore(box.store, (state) => state.refs);
   const refused = usePanel((state) => state.refused);
-  // From the send until the reply ends: Stop, or Steer and Queue, and the
-  // bar's busy sign.
   const working = useStore(live, (state) => workingOf(state, locked) !== null);
-  // What Enter does while a reply runs, and ⌘Enter.
   const enter = useSettings().data?.whileReplying ?? "steer";
   const other: WhileReplying = enter === "steer" ? "queue" : "steer";
   const [problem, setProblem] = useState<string | null>(null);
   const long = tooLong(text);
   const many = tooMany(chips);
   const hasText = (text.trim() !== "" || chips.length > 0) && !long && !many;
-  const placeholder = `Ask or tell Rufi about ${person.displayName}…`;
 
-  // Leaving the screen, the box saves at once what isn't saved yet.
   useEffect(() => () => void box.saveNow(), [box]);
 
   const submit = (kind: WhileReplying = enter) => {
@@ -159,10 +144,6 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
       box.remove(chip);
     });
 
-  /**
-   * Why the box can't keep, send or add what it should, in words; an add
-   * refused just now comes first.
-   */
   const why = long
     ? `Too long to keep or send: at most ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters, and this is ${text.length.toLocaleString("en")}.`
     : many
@@ -179,9 +160,7 @@ function useBoxLogic(person: Person, live: StoreApi<Live>) {
     working,
     enter,
     other,
-    long,
     hasText,
-    placeholder,
     why,
     submit,
     act,
@@ -194,15 +173,12 @@ export function Box({
   person,
   live,
   size,
-  onOpen,
   inputRef,
 }: {
   person: Person;
   live: StoreApi<Live>;
-  size: "bar" | "panel" | "page";
-  /** The bar: a click opens the chat. */
-  onOpen?: () => void;
-  /** The box's text field, for focus; in the bar, the pill. */
+  size: "panel" | "page";
+  /** The box's text field, for focus. */
   inputRef: RefObject<HTMLElement | null>;
 }) {
   const {
@@ -217,20 +193,15 @@ export function Box({
     enter,
     other,
     hasText,
-    placeholder,
     why,
     submit,
     act,
     stop,
     remove,
   } = useBoxLogic(person, live);
-  // While ⌘ is held, the button shows what a click does then.
   const shown = useCommandHeld() ? other : enter;
   const navigate = useNavigate();
-  /** In the pill, for the moment, in place of the text. */
-  const reason = why ?? saved;
 
-  // The box grows with its text up to a few lines, then scrolls.
   const field = (
     <div
       className="grow-box max-h-40 min-w-0 flex-1 self-center overflow-auto"
@@ -242,7 +213,7 @@ export function Box({
         }}
         rows={1}
         aria-label="Message to Rufi"
-        placeholder={placeholder}
+        placeholder="Ask Rufi…"
         value={text}
         readOnly={!loaded || locked}
         onChange={(event) => {
@@ -273,7 +244,7 @@ export function Box({
       type="submit"
       look="main"
       label="Send"
-      icon={Send}
+      icon={ArrowUp}
       disabled={!hasText || locked}
       className="rounded-full disabled:bg-muted/40 disabled:opacity-100"
     />
@@ -287,10 +258,6 @@ export function Box({
       className="rounded-full bg-ink text-surface not-disabled:hover:bg-ink"
     />
   );
-  /**
-   * While a reply runs, the one button: Stop until you type, then what
-   * Settings chose, the other with ⌘.
-   */
   const whileWorking =
     hasText && !locked ? (
       <IconButton
@@ -316,102 +283,58 @@ export function Box({
         submit();
       }}
     >
-      {size !== "bar" && <AttachStatus personId={person.id} />}
-      {size === "bar" ? (
-        <div className="flex h-11 items-center gap-1.5 pr-1.5">
-          <button
-            type="button"
-            ref={(element) => {
-              inputRef.current = element;
-            }}
-            onClick={onOpen}
-            className="flex h-full min-w-0 flex-1 items-center rounded-l-full pl-3 text-left"
+      <AttachStatus personId={person.id} />
+      <div
+        className={`rounded-[20px] border border-line bg-surface px-3.5 pt-2.5 pb-2 transition-colors focus-within:border-accent/50 ${
+          size === "page" ? "shadow-sm" : ""
+        }`}
+      >
+        {chips.length > 0 && (
+          <ul
+            aria-label="Added to this message"
+            className="mb-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-auto pointer-coarse:-mx-2.5 pointer-coarse:-mt-2.5 pointer-coarse:mb-[-4px] pointer-coarse:max-h-[116px] pointer-coarse:p-2.5"
           >
-            {/* Its name says what it does, then what it shows. */}
-            <span className="sr-only">Open the chat: </span>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              {working && (
-                <LoaderCircle
-                  size={14}
-                  className="shrink-0 animate-spin text-muted"
-                  aria-hidden
+            {chips.map((chip) => (
+              <li key={chipKey(chip)} className="max-w-full">
+                <ChipView
+                  chip={chip}
+                  {...(!locked && {
+                    onRemove: () => {
+                      void remove(chip);
+                    },
+                  })}
                 />
-              )}
-              <Added chips={chips} />{" "}
-              {reason !== null ? (
-                <span className="truncate text-muted">{reason}</span>
-              ) : (
-                <span
-                  className={`truncate ${text.trim() === "" ? "text-muted" : ""}`}
-                >
-                  {text.trim() === "" ? placeholder : text}
-                </span>
-              )}
-            </span>
-          </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex">{field}</div>
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <AttachButton personId={person.id} />
+          <span className="flex-1" />
           {choice}
+          <ContextMeter live={live} />
           {working ? whileWorking : sendButton}
         </div>
-      ) : (
-        <div
-          className={`rounded-2xl border border-line bg-surface px-3.5 pt-2.5 pb-1.5 ${size === "page" ? "shadow-sm" : ""}`}
+      </div>
+      {saved !== null && (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 px-3.5 pb-1 text-xs text-muted"
         >
-          {chips.length > 0 && (
-            // On a touch screen, room inside the scroller for the touches
-            // each remove button takes around it (chips.tsx), in the same
-            // place: a scroller cuts off what goes past its edge.
-            <ul
-              aria-label="Added to this message"
-              className="mb-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-auto pointer-coarse:-mx-2.5 pointer-coarse:-mt-2.5 pointer-coarse:mb-[-4px] pointer-coarse:max-h-[116px] pointer-coarse:p-2.5"
+          {saved}
+          {saved === "Not saved" && (
+            <Button
+              look="quiet"
+              icon={RotateCw}
+              onClick={() => void box.saveNow()}
             >
-              {chips.map((chip) => (
-                <li key={chipKey(chip)} className="max-w-full">
-                  <ChipView
-                    chip={chip}
-                    {...(!locked && {
-                      onRemove: () => {
-                        void remove(chip);
-                      },
-                    })}
-                  />
-                </li>
-              ))}
-            </ul>
+              Retry
+            </Button>
           )}
-          <div className="flex">{field}</div>
-          <div className="mt-1 flex items-center gap-1.5">
-            <AttachButton personId={person.id} />
-            <span className="flex-1" />
-            {choice}
-            <ContextMeter live={live} />
-            {working ? whileWorking : sendButton}
-          </div>
-        </div>
+        </p>
       )}
-      {size === "bar"
-        ? why !== null && (
-            <p role="alert" className="sr-only">
-              {why}
-            </p>
-          )
-        : saved !== null && (
-            <p
-              role="status"
-              className="flex items-center gap-1.5 px-3.5 pb-1 text-xs text-muted"
-            >
-              {saved}
-              {saved === "Not saved" && (
-                <Button
-                  look="quiet"
-                  icon={RotateCw}
-                  onClick={() => void box.saveNow()}
-                >
-                  Retry
-                </Button>
-              )}
-            </p>
-          )}
-      {size !== "bar" && why !== null && (
+      {why !== null && (
         <p
           role="alert"
           className="flex items-center gap-1.5 px-3.5 pb-2 text-muted"
@@ -429,28 +352,6 @@ export function Box({
         </p>
       )}
     </form>
-  );
-}
-
-/** In the bar: what is added to the message, as its first chip and how many more. */
-function Added({ chips }: { chips: readonly BoxChip[] }) {
-  const first = chips[0];
-  if (first === undefined) return null;
-  return (
-    <span
-      title={chips.map((chip) => chip.label).join("\n")}
-      className="inline-flex max-w-[180px] min-w-0 items-center gap-1 rounded-lg border border-line bg-side px-1.5 text-xs"
-    >
-      <span className="truncate">
-        {first.label === "" ? "Adding…" : first.label}
-      </span>
-      {chips.length > 1 && (
-        <span className="font-semibold text-accent-ink">
-          {" "}
-          +{chips.length - 1}
-        </span>
-      )}
-    </span>
   );
 }
 

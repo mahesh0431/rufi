@@ -15,6 +15,7 @@ import {
   type StreamLine,
 } from "@rufi/contracts";
 import type { Brief } from "@rufi/contracts/briefs";
+import type { HealthHistory } from "@rufi/contracts/devices";
 import { DeleteDocument, FixItem } from "@rufi/contracts/documents";
 import {
   LogDose,
@@ -38,6 +39,7 @@ import {
   type Deletions,
 } from "../core/documents/delete.ts";
 import { NotADocument, type Documents } from "../core/documents/documents.ts";
+import { BadHealthHistoryRange } from "../core/devices/history.ts";
 import { IdTaken, NoSuchMedicine, type DoseLog } from "../core/doses/log.ts";
 import { StaleFix, type DraftItems } from "../core/documents/items.ts";
 import type { Pages } from "../core/documents/pages.ts";
@@ -61,6 +63,11 @@ export interface PersonDeps {
   chat: Chat;
   /** A person's Overview: Needs you, the tiles and the latest saves. */
   overview: (personId: string) => Promise<Overview>;
+  /** Read-only synced daily health history for the person over `[from, to]`. */
+  healthHistory: (
+    personId: string,
+    range: { from?: string; to?: string },
+  ) => Promise<HealthHistory>;
   /** The record's pages, tests, rows and search, read only. */
   record: Pick<
     RecordViews,
@@ -199,6 +206,24 @@ export function personRoutes(
   app.get("/api/people/:personId/overview", async (c) =>
     c.json({ overview: await deps.overview((await person(c)).id) }),
   );
+  app.get("/api/people/:personId/health-history", async (c) => {
+    const { id } = await person(c);
+    const from = c.req.query("from");
+    const to = c.req.query("to");
+    try {
+      return c.json(
+        await deps.healthHistory(id, {
+          ...(from !== undefined && { from }),
+          ...(to !== undefined && { to }),
+        }),
+      );
+    } catch (error) {
+      if (error instanceof BadHealthHistoryRange) {
+        throw new HttpError(400, error.message);
+      }
+      throw error;
+    }
+  });
   app.get("/api/people/:personId/search", async (c) =>
     c.json(await deps.record.search((await person(c)).id, c.req.query("q"))),
   );
