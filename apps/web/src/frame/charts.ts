@@ -95,6 +95,36 @@ function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
     filter: (item: { raw: unknown }) => textOf(item.raw) !== undefined,
     callbacks,
   };
+  // Clean subtle horizontal gridlines: hide vertical category/time gridlines
+  // unless the chart explicitly configured them.
+  const scales = isObject(options["scales"]) ? options["scales"] : {};
+  options["scales"] = scales;
+  const horizontal = options["indexAxis"] === "y";
+  const categoryKey = horizontal ? "y" : "x";
+  const valueKey = horizontal ? "x" : "y";
+  const categoryScale = isObject(scales[categoryKey])
+    ? scales[categoryKey]
+    : {};
+  const categoryGrid = isObject(categoryScale["grid"])
+    ? categoryScale["grid"]
+    : {};
+  if (categoryGrid["display"] === undefined) {
+    categoryScale["grid"] = { ...categoryGrid, display: false };
+    scales[categoryKey] = categoryScale;
+  }
+  const valueScale = isObject(scales[valueKey]) ? scales[valueKey] : {};
+  const valueGrid = isObject(valueScale["grid"]) ? valueScale["grid"] : {};
+  if (valueGrid["color"] === undefined) {
+    valueScale["grid"] = { ...valueGrid, color: theme.line };
+    scales[valueKey] = valueScale;
+  }
+  const valueBorder = isObject(valueScale["border"])
+    ? valueScale["border"]
+    : {};
+  if (valueBorder["display"] === undefined) {
+    valueScale["border"] = { ...valueBorder, display: false };
+    scales[valueKey] = valueScale;
+  }
   const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   datasets.forEach((dataset: unknown, index) => {
     if (!isObject(dataset)) return;
@@ -110,7 +140,10 @@ function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
       return;
     }
     const look = typeof dataset["type"] === "string" ? dataset["type"] : type;
-    Object.assign(dataset, seriesLook(index, look, theme));
+    const defaults = seriesLook(index, look, theme);
+    for (const [key, value] of Object.entries(defaults)) {
+      if (dataset[key] === undefined) dataset[key] = value;
+    }
   });
   if (!canvas.hasAttribute("aria-label")) {
     const names = datasets.flatMap((dataset: unknown) =>

@@ -128,21 +128,13 @@ final class Shell {
             if change != .documents { refresh() }
             Task { await self.count() }
         }
-        chat.onColour = { [weak self] colour in self?.applyColour(colour) }
     }
 
     var tab: Tab { navigator.tab }
 
-    private func applyColour(_ colour: String) {
-        guard theme.owner == pairing.app else { return }
-        theme.apply(colour: colour, for: pairing.app)
-    }
-
-    /// Reads the Mac's settings (`GET /api/settings`) to sync the colour theme
-    /// and chat settings natively.
+    /// Reads the Mac's settings (`GET /api/settings`) to sync chat settings natively.
     func readSettings() async {
         guard let settings = try? await door.settings() else { return }
-        applyColour(settings.colour)
         chat.apply(settings)
     }
 

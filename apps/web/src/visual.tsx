@@ -32,6 +32,12 @@ const TOKENS = [
   "--accent-soft",
   "--accent-ink",
   "--on-accent",
+  "--chart-1",
+  "--chart-2",
+  "--chart-3",
+  "--chart-4",
+  "--chart-5",
+  "--chart-6",
   "--font-ui",
 ];
 
@@ -93,7 +99,7 @@ export function Visual({ html }: { html: string }) {
       }
     };
     addEventListener("message", heard);
-    // A new theme, colour or text size reaches a visual already drawn.
+    // A new theme or text size reaches a visual already drawn.
     const changes = new MutationObserver(() => {
       if (loads.current === 0 || !box.current) return;
       frame.current?.contentWindow?.postMessage(
@@ -103,7 +109,7 @@ export function Visual({ html }: { html: string }) {
     });
     changes.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-colour", "data-text-size", "style"],
+      attributeFilter: ["data-theme", "data-text-size", "style"],
     });
     return () => {
       removeEventListener("message", heard);

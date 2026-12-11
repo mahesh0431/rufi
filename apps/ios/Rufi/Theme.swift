@@ -1,134 +1,49 @@
 import SwiftUI
 import UIKit
 
-/// The colour theme chosen on the Mac (`GET /api/settings`), in light and in
-/// dark: the app's own parts (the tint, the sidebar, the sheets, behind the
-/// page) take it, using the same palettes as `packages/brand/tokens.css`. Kept
-/// in `UserDefaults` for the next start, so Rufi opens in it. Until a theme
-/// has been read, iOS's own colours.
+/// Rufi's calm light and dark colour tokens, matching `packages/brand/tokens.css`.
 @Observable
 final class Theme {
-    /// The theme's colours, as `#rrggbb`.
-    struct Colours: Codable, Equatable, Sendable {
-        var page: String
-        var side: String
-        var surface: String
-        var accent: String
-        var accentSoft: String
-        var accentInk: String
-        /// Text and icons on the accent; none in a theme kept before it came.
-        var onAccent: String?
+    /// One colour mode's hex tokens, as `#rrggbb`.
+    struct Colours: Equatable, Sendable {
+        let page: String
+        let side: String
+        let surface: String
+        let line: String
+        let accent: String
+        let accentSoft: String
+        let accentInk: String
+        let onAccent: String
+        let charts: [String]
     }
 
-    /// Light and dark values of one named colour theme.
-    struct Palette: Equatable, Sendable {
-        let light: Colours
-        let dark: Colours
-    }
+    static let light = Colours(
+        page: "#fafafa",
+        side: "#f5f6f8",
+        surface: "#ffffff",
+        line: "#e5e7eb",
+        accent: "#1f7a8c",
+        accentSoft: "#e4f3f6",
+        accentInk: "#17606e",
+        onAccent: "#ffffff",
+        charts: ["#3aa6b9", "#6366f1", "#e06d53", "#3f9b6e", "#d99430", "#9b6bb0"]
+    )
 
-    /// The Mac's 7 colour themes (`packages/brand/tokens.css`).
-    static let palettes: [String: Palette] = [
-        "white": Palette(
-            light: Colours(page: "#ffffff", side: "#f7f7f7", surface: "#ffffff",
-                           accent: "#1f1f1f", accentSoft: "#f0f0f0", accentInk: "#1d4ed8", onAccent: "#ffffff"),
-            dark: Colours(page: "#161616", side: "#1f1f1f", surface: "#242424",
-                          accent: "#f2f2f2", accentSoft: "#2e2e2e", accentInk: "#adc9fc", onAccent: "#161616")
-        ),
-        "blue": Palette(
-            light: Colours(page: "#f7f7f7", side: "#f1f1f1", surface: "#ffffff",
-                           accent: "#2563eb", accentSoft: "#e3edfc", accentInk: "#1d4ed8", onAccent: "#ffffff"),
-            dark: Colours(page: "#1c1c1c", side: "#262626", surface: "#2a2a2a",
-                          accent: "#2f6fe6", accentSoft: "#1e3250", accentInk: "#adc9fc", onAccent: "#ffffff")
-        ),
-        "periwinkle": Palette(
-            light: Colours(page: "#f6f6fb", side: "#eeeef8", surface: "#ffffff",
-                           accent: "#5b5fd0", accentSoft: "#e8e9fc", accentInk: "#4a4fb8", onAccent: "#ffffff"),
-            dark: Colours(page: "#1c1c24", side: "#25252f", surface: "#2b2b36",
-                          accent: "#8083db", accentSoft: "#2a2c4f", accentInk: "#b9bdfc", onAccent: "#1c1c24")
-        ),
-        "plum": Palette(
-            light: Colours(page: "#f8f6f9", side: "#f1edf3", surface: "#ffffff",
-                           accent: "#8a3ea6", accentSoft: "#f3e8f8", accentInk: "#7a3394", onAccent: "#ffffff"),
-            dark: Colours(page: "#1e1b20", side: "#27232a", surface: "#2d2930",
-                          accent: "#b372ca", accentSoft: "#3a2a44", accentInk: "#dcb6ec", onAccent: "#1e1b20")
-        ),
-        "ocean": Palette(
-            light: Colours(page: "#f5f8f8", side: "#edf2f3", surface: "#ffffff",
-                           accent: "#0e7490", accentSoft: "#e0f2f6", accentInk: "#0b6177", onAccent: "#ffffff"),
-            dark: Colours(page: "#1a1e1f", side: "#222829", surface: "#283031",
-                          accent: "#139abf", accentSoft: "#173840", accentInk: "#8fd3e6", onAccent: "#1a1e1f")
-        ),
-        "graphite": Palette(
-            light: Colours(page: "#f7f7f7", side: "#f1f1f1", surface: "#ffffff",
-                           accent: "#3f4651", accentSoft: "#e6e8eb", accentInk: "#2f3640", onAccent: "#ffffff"),
-            dark: Colours(page: "#1c1c1c", side: "#262626", surface: "#2a2a2a",
-                          accent: "#dfe2e7", accentSoft: "#33383f", accentInk: "#dfe2e7", onAccent: "#191c20")
-        ),
-        "sand": Palette(
-            light: Colours(page: "#f7f4ef", side: "#f0ebe3", surface: "#ffffff",
-                           accent: "#6b4f3a", accentSoft: "#efe6dc", accentInk: "#5e4532", onAccent: "#ffffff"),
-            dark: Colours(page: "#1f1c19", side: "#282420", surface: "#2e2a25",
-                          accent: "#e3d3c3", accentSoft: "#3a322a", accentInk: "#e3d3c3", onAccent: "#1f1c19")
-        ),
-    ]
+    static let dark = Colours(
+        page: "#0e0e10",
+        side: "#16161a",
+        surface: "#1a1a1e",
+        line: "#2d2d34",
+        accent: "#5ac8d8",
+        accentSoft: "#14333a",
+        accentInk: "#7cd4e2",
+        onAccent: "#0e0e10",
+        charts: ["#5ac8d8", "#818cf8", "#f08a73", "#5ac18e", "#eab354", "#b88cce"]
+    )
 
-    private(set) var owner: String?
-    private(set) var colour: String?
-    private(set) var light: Colours?
-    private(set) var dark: Colours?
-    private let defaults: UserDefaults
-
-    private static let legacyStored = "theme"
-    private static let legacyColour = "theme.colour"
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-    }
-
-    private func colourKey(for app: String) -> String { "theme.\(app).colour" }
-
-    /// Scopes the active theme to `app`, loading that pairing's saved palette
-    /// or resetting to iOS defaults when none was saved for it yet.
-    func bind(app: String) {
-        owner = app
-        if let name = defaults.string(forKey: colourKey(for: app)), let palette = Self.palettes[name] {
-            colour = name
-            light = palette.light
-            dark = palette.dark
-        } else {
-            colour = nil
-            light = nil
-            dark = nil
-        }
-    }
-
-    /// Clears the active pairing's theme on unpair (along with any legacy global keys).
-    func forget() {
-        if let owner {
-            defaults.removeObject(forKey: colourKey(for: owner))
-        }
-        defaults.removeObject(forKey: Self.legacyStored)
-        defaults.removeObject(forKey: Self.legacyColour)
-        owner = nil
-        colour = nil
-        light = nil
-        dark = nil
-    }
-
-    /// Applies the Mac's named colour theme (`white`, `blue`, …) from `/api/settings`
-    /// only if `app` still owns the theme.
-    func apply(colour name: String, for app: String) {
-        guard owner == app, let palette = Self.palettes[name] else { return }
-        guard colour != name || light != palette.light || dark != palette.dark else { return }
-        colour = name
-        light = palette.light
-        dark = palette.dark
-        defaults.set(name, forKey: colourKey(for: app))
-    }
-
-    var page: Color { colour(\.page, light: "#fafafa", dark: "#0e0e10") }
-    var side: Color { colour(\.side, light: "#f5f6f8", dark: "#0e0e10") }
-    var surface: Color { colour(\.surface, light: "#ffffff", dark: "#1a1a1e") }
+    var page: Color { dynamic(\.page) }
+    var side: Color { dynamic(\.side) }
+    var surface: Color { dynamic(\.surface) }
     /// The grouped canvas behind Bento cards, Browse groups, and This iPhone.
     var canvas: Color { side }
     /// Elevated card fill over `canvas`.
@@ -149,33 +64,22 @@ final class Theme {
                 : UIColor.black.withAlphaComponent(0.07)
         })
     }
-    // Not iOS's tint: that is this colour, once the app takes it.
-    var accent: Color { colour(\.accent, or: UIColor(named: "AccentColor") ?? .systemBlue) }
-    var accentSoft: Color { colour(\.accentSoft, or: .tertiarySystemFill) }
-    var accentInk: Color { colour(\.accentInk, or: .label) }
-    var onAccent: Color { colour(\.onAccent, or: .white) }
+    var accent: Color { dynamic(\.accent) }
+    var accentSoft: Color { dynamic(\.accentSoft) }
+    var accentInk: Color { dynamic(\.accentInk) }
+    var onAccent: Color { dynamic(\.onAccent) }
 
-    private func colour(_ key: (Colours) -> String?, or fallback: UIColor) -> Color {
-        Color(uiColor: uiColour(key, or: fallback))
+    /// The 6 soothing multi-series chart hex colours for `dark` or light mode.
+    static func chartHex(dark: Bool) -> [String] {
+        dark ? Self.dark.charts : Self.light.charts
     }
 
-    private func colour(_ key: (Colours) -> String?, light fallbackLight: String, dark fallbackDark: String) -> Color {
-        let lightDefault = UIColor(hex: fallbackLight) ?? .systemBackground
-        let darkDefault = UIColor(hex: fallbackDark) ?? .systemBackground
-        let light = light.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
-        let dark = dark.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
+    private func dynamic(_ key: KeyPath<Colours, String>) -> Color {
+        let lightColor = UIColor(hex: Self.light[keyPath: key]) ?? .systemBackground
+        let darkColor = UIColor(hex: Self.dark[keyPath: key]) ?? .systemBackground
         return Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle == .dark ? (dark ?? darkDefault) : (light ?? lightDefault)
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
         })
-    }
-
-    private func uiColour(_ key: (Colours) -> String?, or fallback: UIColor) -> UIColor {
-        let light = light.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
-        let dark = dark.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
-        // SwiftUI can resolve it off the main thread: it holds only colours.
-        return UIColor { @Sendable traits in
-            (traits.userInterfaceStyle == .dark ? dark : light) ?? fallback.resolvedColor(with: traits)
-        }
     }
 }
 

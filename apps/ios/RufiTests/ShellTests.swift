@@ -13,14 +13,11 @@ struct ShellTests {
     /// clears the problem, syncs theme/settings, and drains pending messages.
     @Test func mismatchBlocksLiveChatAndRecoversOnUpgrade() async throws {
         let host = "shell-upgrade-\(UUID().uuidString.lowercased()).test"
-        let suite = "rufi.shell.test.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appending(path: "shell-test-\(UUID())")
         let pendingFile = folder.appending(path: "pending.json")
         let outboxFile = folder.appending(path: "outbox.json")
         defer {
             StandInDoor.unregister(host: host)
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
 
@@ -59,8 +56,7 @@ struct ShellTests {
             mac: "Mac",
             folder: "folder-1"
         )
-        let theme = Theme(defaults: defaults)
-        theme.bind(app: pairing.app)
+        let theme = Theme()
         let pending = Pending(file: pendingFile)
         try pending.add("How are my labs?", refs: [], kind: nil)
         let outbox = Outbox(file: outboxFile)
@@ -82,7 +78,6 @@ struct ShellTests {
         await shell.start()
         #expect(shell.problem != nil)
         #expect(!shell.compatible)
-        #expect(theme.colour == nil)
         #expect(pending.messages.count == 1)
         let beforePaths = lock.withLock { seenPaths }
         #expect(beforePaths == ["/api/me"])
@@ -102,7 +97,6 @@ struct ShellTests {
         await shell.check()
         #expect(shell.problem == nil)
         #expect(shell.compatible)
-        #expect(theme.colour == "ocean")
 
         // `chat.open()` loads the draft and drains pending messages asynchronously.
         for _ in 0..<200 where !pending.messages.isEmpty {
@@ -164,13 +158,10 @@ struct ShellTests {
     /// refresh after a dose event or outbox drain) update the single observable
     /// `shell.today` so neither screen stays stale or offers Taken again.
     @Test func overlappingTodayReadsShareOneLatestState() async throws {
-        let suite = "rufi.shell.today.test.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appending(path: "shell-today-test-\(UUID())")
         let pendingFile = folder.appending(path: "pending.json")
         let outboxFile = folder.appending(path: "outbox.json")
         defer {
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
 
@@ -202,7 +193,7 @@ struct ShellTests {
             mac: "Mac",
             folder: "folder-1"
         )
-        let theme = Theme(defaults: defaults)
+        let theme = Theme()
         let pending = Pending(file: pendingFile)
         let outbox = Outbox(file: outboxFile)
         let shell = Shell(
@@ -305,11 +296,8 @@ struct ShellTests {
     }
 
     @Test func attachmentGateAndProgrammaticNavigationClearFocus() async throws {
-        let suite = "rufi.shell.gate.test.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appending(path: "shell-gate-test-\(UUID())")
         defer {
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
 
@@ -323,7 +311,7 @@ struct ShellTests {
         let shell = Shell(
             pairing: pairing,
             key: "secret-key",
-            theme: Theme(defaults: defaults),
+            theme: Theme(),
             pending: Pending(file: folder.appending(path: "pending.json")),
             outbox: Outbox(file: folder.appending(path: "outbox.json")),
             cache: nil,

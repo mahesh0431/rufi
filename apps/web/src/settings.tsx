@@ -29,7 +29,7 @@ import {
 import { useState } from "react";
 import { download, read } from "./api.ts";
 import { AdvancedOptions } from "./advanced.tsx";
-import { AppearanceChoice, ColourChoice } from "./appearance.tsx";
+import { AppearanceChoice } from "./appearance.tsx";
 import { DeviceDataSection } from "./devices.tsx";
 import { IPhoneSection } from "./iphone.tsx";
 import { ProfileHistory, ProfileSection } from "./profile.tsx";
@@ -206,13 +206,6 @@ function GroupOptions({ group }: { group: Group }) {
             <AppearanceChoice labelledBy="appearance-mode" />
             <p className="text-muted">
               System follows your Mac's light or dark appearance.
-            </p>
-          </Section>
-          <Section title="Colour" id="appearance-colour">
-            <ColourChoice labelledBy="appearance-colour" />
-            <p className="text-muted">
-              Changes at once when you pick it: the background, and the colour
-              of buttons, links, what is selected and your own messages.
             </p>
           </Section>
           <Section title="Text size" id="text-size">

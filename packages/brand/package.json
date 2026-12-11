@@ -6,6 +6,10 @@
   "type": "module",
   "exports": {
     "./tokens.css": "./tokens.css",
+    "./charts": {
+      "types": "./charts.d.ts",
+      "default": "./charts.js"
+    },
     "./mark": {
       "types": "./mark/rufi.d.ts",
       "default": "./mark/rufi.js"

@@ -7,7 +7,6 @@ import { queries, saveSettings, useSettings } from "./reads.ts";
 
 type Chosen =
   | "appearance"
-  | "colour"
   | "replyShape"
   | "textSize"
   | "replyStyle"
@@ -20,7 +19,7 @@ type Chosen =
  * A setting's chosen value, shown at once when a new one is picked, and the
  * pick, saved one at a time so the last is the one kept.
  */
-export function useChoice<K extends Chosen>(setting: K) {
+function useChoice<K extends Chosen>(setting: K) {
   const settings = useSettings();
   // What was just chosen, shown until the core has it.
   const [picked, setPicked] = useState<Settings[K]>();

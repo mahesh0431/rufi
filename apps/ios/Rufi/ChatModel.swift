@@ -98,8 +98,6 @@ final class ChatModel {
     private(set) var whileReplying = "steer"
     /// How a reply shows while it is written.
     private(set) var replyFlow = ReplyFlow.paragraphs
-    /// The Mac's chosen colour theme (`GET /api/settings`).
-    @ObservationIgnored var onColour: (String) -> Void = { _ in }
     /// Provider sign-in status, shared with This iPhone (`NewestRead` ordered).
     let providers: ProviderStatusStore
     /// Which providers are signed in on the Mac: codex, claude, antigravity.
