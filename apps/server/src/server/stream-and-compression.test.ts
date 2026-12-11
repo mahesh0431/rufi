@@ -144,6 +144,86 @@ describe("buffered reply flush durability & ordering", () => {
     const page = await tx.page(chatRow);
     expect(page.entries.map((e) => e.text)).toEqual(["A", "B", "C"]);
   });
+
+  it("keeps buffered suffix intact if endTurn(..., save_failed) fails to commit, and drops it once save_failed commits", async () => {
+    await tx.startTurn(
+      chatRow,
+      "turn-sf",
+      { id: "thr-1", model: "gpt-6-astra", effort: "medium" },
+      [],
+      [],
+    );
+    await tx.appendReply(
+      chatRow,
+      "turn-sf",
+      "item-1",
+      "Fictional prefix",
+      false,
+    );
+    await tx.flush(chatRow.id);
+
+    // Fault both the reply flush AND the subsequent save_failed turn-end commit.
+    store.db.exec(`
+      CREATE TEMP TRIGGER fail_reply_update BEFORE UPDATE ON transcript_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated reply flush failure');
+      END;
+      CREATE TEMP TRIGGER fail_turn_end BEFORE UPDATE ON turns
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated save_failed commit failure');
+      END;
+    `);
+
+    await tx.appendReply(chatRow, "turn-sf", "item-1", " suffix", false);
+    await expect(tx.flush(chatRow.id)).rejects.toThrow(
+      /simulated reply flush failure/,
+    );
+
+    // endTurn(save_failed) fails to commit: it must NOT discard the queued suffix early.
+    await expect(
+      tx.endTurn(chatRow, "turn-sf", {
+        status: "failed",
+        reason: "save_failed",
+      }),
+    ).rejects.toThrow(/simulated save_failed commit failure/);
+
+    // Once both transient faults clear, the buffered suffix is still intact and flushes cleanly.
+    store.db.exec(`
+      DROP TRIGGER temp.fail_reply_update;
+      DROP TRIGGER temp.fail_turn_end;
+    `);
+    await tx.flush(chatRow.id);
+    const healed = await tx.page(chatRow);
+    expect(healed.entries.find((e) => e.kind === "reply")?.text).toBe(
+      "Fictional prefix suffix",
+    );
+
+    // Conversely, when save_failed DOES commit while a broken suffix is pending,
+    // the broken suffix is dropped afterward so future flushes succeed cleanly.
+    store.db.exec(`
+      CREATE TEMP TRIGGER fail_reply_update_2 BEFORE UPDATE ON transcript_entries
+      WHEN NEW.text != OLD.text
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated second reply failure');
+      END;
+    `);
+    await tx.appendReply(chatRow, "turn-sf", "item-1", " lost", false);
+    await expect(tx.flush(chatRow.id)).rejects.toThrow(
+      /simulated second reply failure/,
+    );
+    const ended = await tx.endTurn(chatRow, "turn-sf", {
+      status: "failed",
+      reason: "save_failed",
+    });
+    expect(ended?.turns[0]?.status).toBe("failed");
+    expect(ended?.turns[0]?.endReason).toBe("save_failed");
+    store.db.exec("DROP TRIGGER temp.fail_reply_update_2;");
+    await tx.flush(chatRow.id);
+    const afterCommit = await tx.page(chatRow);
+    expect(afterCommit.entries.find((e) => e.kind === "reply")?.text).toBe(
+      "Fictional prefix suffix",
+    );
+  });
 });
 
 describe("stream deltas opt-in and turn-end settled steps", () => {
@@ -288,6 +368,83 @@ describe("stream deltas opt-in and turn-end settled steps", () => {
         }),
       ]),
     );
+  });
+
+  it("includes settled final agent steps atomically in durable applyEnd and serves them on ?since reconnect", async () => {
+    store.db.exec(`
+      INSERT INTO agent_owners (agent_id, person_id, chat_id, root, created_at)
+        VALUES ('agent-root', 'asha', 'c-asha', 1, '2026-10-01T09:00:00Z');
+    `);
+    tx.readSteps({
+      of: (_agent, turns) =>
+        new Map(
+          turns.map((turn) => [
+            turn,
+            [
+              {
+                id: "step-apply-1",
+                position: 1,
+                type: "step",
+                kind: "tool",
+                title: "Read labs",
+                detail: null,
+                status: "running",
+                text: null,
+                createdAt: "2026-10-01T09:00:01Z",
+                updatedAt: "2026-10-01T09:00:02Z",
+              },
+            ],
+          ]),
+        ),
+      details: () => undefined,
+    });
+
+    await tx.startTurn(
+      chatRow,
+      "turn-apply-end",
+      { id: "thr-1", model: "gpt-6-astra", effort: "medium" },
+      [],
+      [],
+    );
+    const beforeEnd = (await tx.page(chatRow)).revision;
+
+    const ended = await tx.applyEnd(
+      chatRow,
+      "turn-apply-end",
+      { status: "completed" },
+      { text: "Done", item: "r-1" },
+      () => Promise.resolve(),
+    );
+    expect(ended).toBeDefined();
+    expect(ended?.turns[0]?.status).toBe("completed");
+    expect(ended?.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "activity",
+          text: "Read labs",
+          status: "stopped",
+        }),
+      ]),
+    );
+
+    // Reconnecting from before applyEnd receives the settled step inside the incremental update.
+    const missed = await tx.since(chatRow, beforeEnd);
+    expect(missed?.kind).toBe("update");
+    if (missed?.kind === "update") {
+      expect(missed.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "activity",
+            text: "Read labs",
+            status: "stopped",
+          }),
+        ]),
+      );
+    }
+
+    // Reconnecting right at applyEnd's revision is cleanly caught up with no stale step.
+    const atEnd = await tx.since(chatRow, ended?.revision ?? 0);
+    expect(atEnd).toEqual({ kind: "caught_up", revision: ended?.revision });
   });
 });
 

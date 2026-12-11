@@ -941,6 +941,25 @@ export function transcripts(
     return { entries: out, gone };
   }
 
+  /** Agent-backed steps of `turn`, settled with its ended status for turn-end commits. */
+  async function settledSteps(
+    trx: Db,
+    chat: ChatRow,
+    turn: TurnRow,
+    end: TurnEnding,
+    endedAt: string,
+  ): Promise<Entry[]> {
+    const endedTurn: TurnRow = {
+      ...turn,
+      status: end.status,
+      end_reason: end.reason ?? null,
+      end_text: end.text ?? null,
+      resets_at: end.resetsAt ?? null,
+      ended_at: endedAt,
+    };
+    return (await stepsOf(trx, chat, [endedTurn])).entries;
+  }
+
   async function insertEntry(
     trx: Transaction<Tables>,
     chat: ChatRow,
@@ -1782,10 +1801,10 @@ export function transcripts(
      * retains a stale running step.
      */
     endTurn: async (chat: ChatRow, agentTurnId: string, end: TurnEnding) => {
-      if (end.status === "failed" && end.reason === "save_failed") {
-        dropTurnBuffer(chat.id, agentTurnId);
-      }
-      return change(chat.id, async (trx, revision) => {
+      const saveFailed =
+        end.status === "failed" && end.reason === "save_failed";
+      const run = saveFailed ? changeRaw : change;
+      const result = await run(chat.id, async (trx, revision) => {
         const turn = await turnOf(trx, chat.id, agentTurnId);
         if (turn?.status !== "running") return undefined;
         const endedAt = now();
@@ -1816,21 +1835,16 @@ export function transcripts(
           .where("kind", "=", "reasoning")
           .where("details", "is", null)
           .execute();
-        const endedTurn: TurnRow = {
-          ...turn,
-          status: end.status,
-          end_reason: end.reason ?? null,
-          end_text: end.text ?? null,
-          resets_at: end.resetsAt ?? null,
-          ended_at: endedAt,
-        };
-        const kept = await stepsOf(trx, chat, [endedTurn]);
+        const shown = await settledSteps(trx, chat, turn, end, endedAt);
         return {
           entries: [...stopped, ...entries].map((row) => row.id),
           turns: [turn.id],
-          ...(kept.entries.length > 0 && { shown: kept.entries }),
+          ...(shown.length > 0 && { shown }),
         };
       });
+      // Discard the broken turn's buffered suffix only AFTER `save_failed` commits.
+      if (saveFailed) dropTurnBuffer(chat.id, agentTurnId);
+      return result;
     },
 
     /**
@@ -2065,9 +2079,11 @@ export function transcripts(
           .where("status", "=", "running")
           .returning("id")
           .execute();
+        const shown = await settledSteps(trx, chat, turn, end, at);
         return {
           entries: [...entries, ...stopped.map((row) => row.id)],
           turns: [turn.id],
+          ...(shown.length > 0 && { shown }),
         };
       }),
 

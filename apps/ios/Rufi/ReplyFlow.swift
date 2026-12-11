@@ -18,6 +18,89 @@ enum ReplyFlow: String {
         let live: String
     }
 
+    /// Splits `text` into lines following CommonMark / `cmark_gfm` line endings
+    /// (`\r\n`, `\n`, and bare `\r` each end a line).
+    static func lines(of text: String) -> [Substring] {
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var result: [Substring] = []
+        var lineStart = utf8.startIndex
+        var cursor = lineStart
+        while cursor < end {
+            let byte = utf8[cursor]
+            if byte == 0x0A { // '\n'
+                result.append(text[lineStart..<cursor])
+                cursor = utf8.index(after: cursor)
+                lineStart = cursor
+            } else if byte == 0x0D { // '\r' or '\r\n'
+                result.append(text[lineStart..<cursor])
+                cursor = utf8.index(after: cursor)
+                if cursor < end, utf8[cursor] == 0x0A {
+                    cursor = utf8.index(after: cursor)
+                }
+                lineStart = cursor
+            } else {
+                cursor = utf8.index(after: cursor)
+            }
+        }
+        result.append(text[lineStart..<end])
+        return result
+    }
+
+    /// Builds 1-based line start indices matching CommonMark / `cmark_gfm` line
+    /// endings (`\r\n`, `\n`, and bare `\r` each advance one line).
+    private static func lineStarts(in text: String) -> [String.Index] {
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var starts: [String.Index] = [utf8.startIndex]
+        var cursor = utf8.startIndex
+        while cursor < end {
+            let byte = utf8[cursor]
+            if byte == 0x0A { // '\n'
+                cursor = utf8.index(after: cursor)
+                starts.append(cursor)
+            } else if byte == 0x0D { // '\r' or '\r\n'
+                cursor = utf8.index(after: cursor)
+                if cursor < end, utf8[cursor] == 0x0A {
+                    cursor = utf8.index(after: cursor)
+                }
+                starts.append(cursor)
+            } else {
+                cursor = utf8.index(after: cursor)
+            }
+        }
+        return starts
+    }
+
+    private static func parseDocument(_ text: String) -> UnsafeMutablePointer<cmark_node>? {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
+        defer { cmark_parser_free(parser) }
+        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
+            if let syntax = cmark_find_syntax_extension(name) {
+                cmark_parser_attach_syntax_extension(parser, syntax)
+            }
+        }
+        cmark_parser_feed(parser, text, text.utf8.count)
+        return cmark_parser_finish(parser)
+    }
+
+    /// True when `node` is a top-level `rufi-visual` fenced code block whose
+    /// closing fence has already arrived in `text`.
+    private static func isClosedVisual(
+        _ node: UnsafeMutablePointer<cmark_node>,
+        in text: String,
+        lineStarts: [String.Index]
+    ) -> Bool {
+        guard cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK else { return false }
+        let info = cmark_node_get_fence_info(node).map(String.init(cString:))
+        guard Visuals.isVisual(info) else { return false }
+        let zeroBased = max(0, Int(cmark_node_get_start_line(node)) - 1)
+        let from = zeroBased < lineStarts.count ? lineStarts[zeroBased] : text.endIndex
+        let scanned = Visuals.scan(String(text[from..<text.endIndex]))
+        return scanned.last?.whole == true
+    }
+
     /// Splits `text` using `cmark_gfm`'s actual top-level AST block boundaries
     /// so nested visuals under list items, indented code blocks with blank
     /// lines, and all GFM constructs keep exact structure. Falls back to a
@@ -28,86 +111,70 @@ enum ReplyFlow: String {
         if text.contains("]:") {
             return SplitBlocks(completed: [], live: text)
         }
-        cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else {
-            return SplitBlocks(completed: [], live: text)
-        }
-        defer { cmark_parser_free(parser) }
-        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
-            if let syntax = cmark_find_syntax_extension(name) {
-                cmark_parser_attach_syntax_extension(parser, syntax)
-            }
-        }
-        cmark_parser_feed(parser, text, text.utf8.count)
-        guard let document = cmark_parser_finish(parser) else {
+        guard let document = parseDocument(text) else {
             return SplitBlocks(completed: [], live: text)
         }
         defer { cmark_node_free(document) }
 
-        var startLines: [Int] = []
+        var nodes: [UnsafeMutablePointer<cmark_node>] = []
         var child = cmark_node_first_child(document)
         while let node = child {
-            startLines.append(Int(cmark_node_get_start_line(node)))
+            nodes.append(node)
             child = cmark_node_next(node)
         }
-        guard startLines.count > 1 else {
+        guard !nodes.isEmpty else {
+            return SplitBlocks(completed: [], live: "")
+        }
+
+        let starts = lineStarts(in: text)
+        func indexOf(line: Int) -> String.Index {
+            let zeroBased = max(0, line - 1)
+            return zeroBased < starts.count ? starts[zeroBased] : text.endIndex
+        }
+
+        let lastComplete = isClosedVisual(nodes[nodes.count - 1], in: text, lineStarts: starts)
+        if nodes.count == 1 && !lastComplete {
             return SplitBlocks(completed: [], live: text)
         }
 
-        // Build 1-based line start indices in one UTF-8 pass.
-        let utf8 = text.utf8
-        var lineStarts: [String.Index] = [utf8.startIndex]
-        var cursor = utf8.startIndex
-        while cursor < utf8.endIndex {
-            if utf8[cursor] == 0x0A { // '\n'
-                lineStarts.append(utf8.index(after: cursor))
-            }
-            cursor = utf8.index(after: cursor)
-        }
-
-        func indexOf(line: Int) -> String.Index {
-            let zeroBased = max(0, line - 1)
-            return zeroBased < lineStarts.count ? lineStarts[zeroBased] : text.endIndex
-        }
-
+        let completedCount = lastComplete ? nodes.count : nodes.count - 1
         var completed: [String] = []
-        completed.reserveCapacity(startLines.count - 1)
-        for i in 0..<(startLines.count - 1) {
-            let from = indexOf(line: startLines[i])
-            let to = indexOf(line: startLines[i + 1])
+        completed.reserveCapacity(completedCount)
+        for i in 0..<completedCount {
+            let from = indexOf(line: Int(cmark_node_get_start_line(nodes[i])))
+            let to = (i + 1 < nodes.count)
+                ? indexOf(line: Int(cmark_node_get_start_line(nodes[i + 1])))
+                : text.endIndex
             guard from <= to else { continue }
             var slice = text[from..<to]
             while slice.last?.isWhitespace == true { slice.removeLast() }
             if !slice.isEmpty { completed.append(String(slice)) }
         }
-        let liveFrom = indexOf(line: startLines[startLines.count - 1])
+        if lastComplete {
+            return SplitBlocks(completed: completed, live: "")
+        }
+        let liveFrom = indexOf(line: Int(cmark_node_get_start_line(nodes[nodes.count - 1])))
         var liveSlice = text[liveFrom..<text.endIndex]
         while liveSlice.last?.isWhitespace == true { liveSlice.removeLast() }
         return SplitBlocks(completed: completed, live: String(liveSlice))
     }
 
-    /// The reply's blocks that are whole: every top-level block but the
-    /// last, which may still grow. "" while the first is being written.
+    /// The reply's blocks that are whole: every top-level block before the
+    /// last, plus the last block itself when it is a closed `rufi-visual`
+    /// fenced code block. "" while the first unfinished block is being written.
     static func finishedBlocks(_ text: String) -> String {
-        cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return "" }
-        defer { cmark_parser_free(parser) }
-        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
-            if let syntax = cmark_find_syntax_extension(name) {
-                cmark_parser_attach_syntax_extension(parser, syntax)
-            }
-        }
-        cmark_parser_feed(parser, text, text.utf8.count)
-        guard let document = cmark_parser_finish(parser) else { return "" }
+        guard !text.isEmpty, let document = parseDocument(text) else { return "" }
         defer { cmark_node_free(document) }
         guard let last = cmark_node_last_child(document) else { return "" }
-        let start = Int(cmark_node_get_start_line(last))
-        var line = 1
-        var cut = text.startIndex
-        while line < start, let newline = text[cut...].firstIndex(of: "\n") {
-            line += 1
-            cut = text.index(after: newline)
+        let starts = lineStarts(in: text)
+        if isClosedVisual(last, in: text, lineStarts: starts) {
+            var whole = text[...]
+            while whole.last?.isWhitespace == true { whole.removeLast() }
+            return String(whole)
         }
+        let start = Int(cmark_node_get_start_line(last))
+        let zeroBased = max(0, start - 1)
+        let cut = zeroBased < starts.count ? starts[zeroBased] : text.endIndex
         var finished = text[..<cut]
         while finished.last?.isWhitespace == true { finished.removeLast() }
         return String(finished)

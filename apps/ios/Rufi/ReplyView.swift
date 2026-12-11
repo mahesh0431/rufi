@@ -290,7 +290,7 @@ enum Visuals {
     static func scan(_ text: String) -> [Block] {
         var blocks: [Block] = []
         var open: (mark: Character, count: Int, indent: Int, visual: Bool, lines: [Substring])?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in ReplyFlow.lines(of: text) {
             let indent = line.prefix { $0 == " " }.count
             let rest = line.dropFirst(indent)
             if let fence = open {

@@ -177,7 +177,7 @@ final class ChatModel {
     // MARK: - The stream
 
     /// Opens the stream and reads the box, unless already open. Queue and agents
-    /// refresh in parallel with each new stream connection inside `run()`, and
+    /// refresh on each stream connection's opening transcript line, and
     /// settings/provider status are coordinated by `Shell`.
     func open() {
         cancelScheduledClose()
@@ -257,13 +257,7 @@ final class ChatModel {
         while !Task.isCancelled {
             do {
                 let since = transcript.streamRevision > 0 ? transcript.streamRevision : nil
-                // Refresh out-of-band queue and sub-agents in parallel with each
-                // new stream connection so incremental reconnects never leave them stale.
-                let syncQueue = Task { await readQueue() }
-                let syncAgents = Task { await readAgents() }
                 guard let bytes = try await door.chat(for: person, since: since) else {
-                    syncQueue.cancel()
-                    syncAgents.cancel()
                     transcript = Transcript()
                     status = .missing
                     cached = false
@@ -302,24 +296,27 @@ final class ChatModel {
             for try await line in bytes.lines {
                 guard let data = line.data(using: .utf8), !data.isEmpty,
                       let line = try? JSONDecoder().decode(StreamLine.self, from: data) else { continue }
+                var isFirst = false
                 if !hasOpened {
                     switch line {
                     case .snapshot, .caughtUp, .update:
                         hasOpened = true
+                        isFirst = true
                         opened()
                     default:
                         break
                     }
                 }
-                take(line)
+                take(line, first: isFirst)
             }
         } catch {
             throw .unreachable
         }
     }
 
-    /// One line of the stream.
-    func take(_ line: StreamLine) {
+    /// One line of the stream. `first` is true for the opening transcript line
+    /// of a new stream connection (after the server has subscribed).
+    func take(_ line: StreamLine, first: Bool = false) {
         switch line {
         case .snapshot:
             transcript.apply(line)
@@ -330,6 +327,10 @@ final class ChatModel {
             older = .idle
             pages.resetFallbacks()
             saveCache(now: true)
+            if first {
+                Task { await readQueue() }
+                Task { await readAgents() }
+            }
             if wasSynced {
                 changed(.saved)
             }
@@ -337,6 +338,7 @@ final class ChatModel {
             if failed { save() }
         case .caughtUp:
             transcript.apply(line)
+            let wasSynced = initialSyncDone
             initialSyncDone = true
             if status != .open {
                 status = .open
@@ -344,9 +346,15 @@ final class ChatModel {
                 older = .idle
                 pages.resetFallbacks()
             }
+            if first {
+                Task { await readQueue() }
+                Task { await readAgents() }
+                if wasSynced { changed(.saved) }
+            }
             if failed { save() }
         case let .update(_, entries, turns, _):
             transcript.apply(line)
+            let wasSynced = initialSyncDone
             let wasOpening = status != .open
             if wasOpening {
                 initialSyncDone = true
@@ -356,8 +364,14 @@ final class ChatModel {
                 pages.resetFallbacks()
             }
             if status == .open { saveCache(now: transcript.running == nil) }
-            if entries.contains(where: { $0.kind == "receipt" }) { changed(.saved) }
-            if wasOpening, failed { save() }
+            if first {
+                Task { await readQueue() }
+                Task { await readAgents() }
+            }
+            if entries.contains(where: { $0.kind == "receipt" }) || (first && wasSynced) {
+                changed(.saved)
+            }
+            if (wasOpening || first), failed { save() }
             let signedOutTurns = turns.filter { $0.endReason == "sign_in" }
             if !signedOutTurns.isEmpty {
                 for turn in signedOutTurns {

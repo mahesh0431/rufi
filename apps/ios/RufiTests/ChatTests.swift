@@ -564,6 +564,44 @@ struct ChatTests {
         #expect(refSplit.live == multilineRef)
     }
 
+    @Test func finishedBlocksShowsClosedVisualImmediatelyAndHandlesCRLFAndBareCR() {
+        let closedVisual = """
+        Summary first.
+
+        ```rufi-visual
+        <div>chart</div>
+        ```
+        """
+        #expect(ReplyFlow.finishedBlocks(closedVisual) == closedVisual)
+        let closedSplit = ReplyFlow.splitBlocks(closedVisual)
+        #expect(closedSplit.completed.count == 2)
+        #expect(closedSplit.live.isEmpty)
+
+        let onlyClosedVisual = "```rufi-visual\n<div>solo</div>\n```"
+        #expect(ReplyFlow.finishedBlocks(onlyClosedVisual) == onlyClosedVisual)
+
+        let openVisual = "Summary first.\n\n```rufi-visual\n<div>still streaming"
+        #expect(ReplyFlow.finishedBlocks(openVisual) == "Summary first.")
+        let openSplit = ReplyFlow.splitBlocks(openVisual)
+        #expect(openSplit.completed == ["Summary first."])
+        #expect(openSplit.live == "```rufi-visual\n<div>still streaming")
+
+        let crlf = "First paragraph.\r\n\r\nSecond in progress"
+        #expect(ReplyFlow.finishedBlocks(crlf) == "First paragraph.")
+        let crlfSplit = ReplyFlow.splitBlocks(crlf)
+        #expect(crlfSplit.completed == ["First paragraph."])
+        #expect(crlfSplit.live == "Second in progress")
+
+        let crlfVisual = "```rufi-visual\r\n<div>crlf chart</div>\r\n```"
+        #expect(ReplyFlow.finishedBlocks(crlfVisual) == crlfVisual)
+
+        let bareCR = "First paragraph.\r\rSecond paragraph."
+        #expect(ReplyFlow.finishedBlocks(bareCR) == "First paragraph.")
+        let crSplit = ReplyFlow.splitBlocks(bareCR)
+        #expect(crSplit.completed == ["First paragraph."])
+        #expect(crSplit.live == "Second paragraph.")
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

@@ -271,12 +271,12 @@ export function chat(deps: ChatDeps) {
     if (unsaved.has(event.turnId)) {
       // What was saved stays as it is; nothing more of this reply is added.
       if (event.type !== "turnEnded") return;
-      unsaved.delete(event.turnId);
       await transcripts.endTurn(chat, event.turnId, {
         status: "failed",
         reason: "save_failed",
         text: "Rufi couldn't save all of this reply, so it stopped it.",
       });
+      unsaved.delete(event.turnId);
       next(chat);
       return;
     }
