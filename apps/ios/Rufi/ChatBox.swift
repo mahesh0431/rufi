@@ -35,38 +35,21 @@ struct ChatBoxView: View {
                     .padding(.horizontal, 6)
                 }
 
-                if expanded {
+                ComposerLayout(expanded: expanded) {
+                    AttachButton(disabled: !shell.canAddDocuments) { adding = $0 }
                     TextField("Ask or tell Rufi about \(shell.pairing.person.name)…",
                               text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
-                        .lineLimit(1...5)
+                        .lineLimit(expanded ? 1...5 : 1...1)
                         .focused($focused)
                         .disabled(!editable)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, expanded ? 8 : 0)
                         .padding(.top, 6)
-                        .padding(.bottom, 2)
+                        .padding(.bottom, expanded ? 2 : 6)
                         .accessibilityLabel("Message to Rufi")
-
                     HStack(spacing: 8) {
-                        AttachButton(disabled: away || !editable) { adding = $0 }
-                        Spacer(minLength: 4)
                         if !away {
-                            modelPill(compact: false)
-                            if let used { meter(used) }
-                        }
-                        send()
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        AttachButton(disabled: away || !editable) { adding = $0 }
-                        TextField("Ask or tell Rufi about \(shell.pairing.person.name)…",
-                                  text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
-                            .lineLimit(1)
-                            .focused($focused)
-                            .disabled(!editable)
-                            .padding(.vertical, 6)
-                            .accessibilityLabel("Message to Rufi")
-                        if !away {
-                            modelPill(compact: true)
+                            modelPill(compact: !expanded)
+                            if expanded, let used { meter(used) }
                         }
                         send()
                     }
@@ -217,6 +200,53 @@ struct ChatBoxView: View {
             .padding()
             .frame(width: 260)
             .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Single-row (collapsed) or two-row (expanded) composer layout that keeps ONE
+/// stable `TextField` identity so tapping to focus never drops keyboard focus.
+/// Subviews in order: `[attach, field, trailing]`.
+private struct ComposerLayout: Layout {
+    let expanded: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let attach = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[2].sizeThatFits(.unspecified)
+        if expanded {
+            let field = subviews[1].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            let totalWidth = proposal.width ?? max(field.width, attach.width + trailing.width + 8)
+            let row2 = max(attach.height, trailing.height)
+            return CGSize(width: totalWidth, height: field.height + 6 + row2)
+        } else {
+            let spacing: CGFloat = 8
+            let fieldWidth = proposal.width.map { max(0, $0 - attach.width - trailing.width - spacing * 2) }
+            let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
+            let totalWidth = proposal.width ?? (attach.width + field.width + trailing.width + spacing * 2)
+            return CGSize(width: totalWidth, height: max(attach.height, field.height, trailing.height))
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let attach = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[2].sizeThatFits(.unspecified)
+        if expanded {
+            let fieldProposal = ProposedViewSize(width: bounds.width, height: nil)
+            let field = subviews[1].sizeThatFits(fieldProposal)
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: fieldProposal)
+            let row2Mid = bounds.minY + field.height + 6 + max(attach.height, trailing.height) / 2
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: row2Mid), anchor: .leading, proposal: .unspecified)
+            subviews[2].place(at: CGPoint(x: bounds.maxX, y: row2Mid), anchor: .trailing, proposal: .unspecified)
+        } else {
+            let spacing: CGFloat = 8
+            let midY = bounds.midY
+            let fieldWidth = max(0, bounds.width - attach.width - trailing.width - spacing * 2)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: midY), anchor: .leading, proposal: .unspecified)
+            subviews[1].place(at: CGPoint(x: bounds.minX + attach.width + spacing, y: midY),
+                              anchor: .leading, proposal: ProposedViewSize(width: fieldWidth, height: nil))
+            subviews[2].place(at: CGPoint(x: bounds.maxX, y: midY), anchor: .trailing, proposal: .unspecified)
         }
     }
 }

@@ -179,7 +179,7 @@ struct AskBar: View {
                     .padding(.top, 2)
                 }
                 HStack(alignment: .center, spacing: 8) {
-                    AttachButton(disabled: away || !chat.loaded || chat.readOnly) { adding = $0 }
+                    AttachButton(disabled: !shell.canAddDocuments) { adding = $0 }
                     Button(action: ask) {
                         HStack(spacing: 8) {
                             Text(chat.text.isEmpty ? "Ask or tell Rufi about \(name)…" : chat.text)
@@ -295,8 +295,6 @@ struct RecordListView: View {
     @State private var read: RecordPage?
     @State private var problem: String?
     @State private var reading = false
-    /// On Medicines: today's doses.
-    @State private var today: Today?
 
     private var path: String { "record/\(kind)" }
     /// Every row read so far, and where to read on.
@@ -317,8 +315,8 @@ struct RecordListView: View {
                     }
                 } else {
                     List {
-                        if kind == "medicine_use", let today = today ?? shell.kept["today"] as? Today {
-                            TodaySection(shell: shell, today: today) { if let read = await TodaySection.read(shell) { self.today = read } }
+                        if kind == "medicine_use", let today = shell.today {
+                            TodaySection(shell: shell, today: today) { await shell.loadToday() }
                         }
                         if kind == "measurement" {
                             // By the day they were taken, newest first.
@@ -357,8 +355,7 @@ struct RecordListView: View {
     }
 
     private func readToday() async {
-        // None when it failed or a newer read answered first: what is shown stays.
-        if kind == "medicine_use", let read = await TodaySection.read(shell) { today = read }
+        if kind == "medicine_use" { await shell.loadToday() }
     }
 
     /// The first page again: what is newest now.

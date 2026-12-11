@@ -38,13 +38,10 @@ struct TodaySection: View {
         }
     }
 
-    /// Reads Today for its page, kept for when the page opens again.
+    /// Reads Today into `shell.today`, shared by Today and Medicines.
+    @discardableResult
     static func read(_ shell: Shell) async -> Today? {
-        let asked = Date.now
-        guard let answer: Today = await shell.todayReads.read({ try? await shell.read("today") }) else { return nil }
-        shell.outbox.forget(storedBefore: asked)
-        shell.kept["today"] = answer
-        return answer
+        await shell.loadToday()
     }
 }
 
@@ -221,7 +218,7 @@ struct MedicineDoses: View {
     /// Reads a medicine's doses on the Mac's last 14 days, kept for when it opens again.
     static func read(_ shell: Shell, medicine: String) async -> Read? {
         let key = "doses:\(medicine)"
-        guard let today: Today = (try? await shell.read("today")) ?? shell.kept["today"] as? Today,
+        guard let today = await shell.loadToday() ?? shell.today,
               let from = Words.days(before: today.day, 13),
               let doses: Doses = try? await shell.read(
                 "doses", query: ["from": from, "to": today.day, "medicine": medicine]) else {

@@ -9,7 +9,6 @@ struct TodayScreen: View {
 
     @State private var overview: Overview?
     @State private var overviewAt = Date.now
-    @State private var today: Today?
     @State private var snapshot = HealthReader.Snapshot(
         heartRate: nil, restingHeartRate: nil, todaySteps: nil, lastNightSleepMinutes: nil)
     @State private var healthAsked = false
@@ -25,10 +24,6 @@ struct TodayScreen: View {
         overview ?? (shell.kept["overview-data"] as? Overview)
     }
 
-    private var shownToday: Today? {
-        today ?? (shell.kept["today"] as? Today)
-    }
-
     private var healthConnected: Bool {
         health?.connected == true && healthAsked
     }
@@ -40,7 +35,7 @@ struct TodayScreen: View {
                     VStack(alignment: .leading, spacing: 14) {
                         header
                         bentoGrid(overview: shown)
-                        if let today = shownToday, !today.doses.isEmpty {
+                        if let today = shell.today, !today.doses.isEmpty {
                             dosesCard(today: today)
                         }
                         if !shown.needsYou.documents.isEmpty || !shown.needsYou.followUps.isEmpty {
@@ -69,6 +64,18 @@ struct TodayScreen: View {
         .refreshable { await reload() }
         .onChange(of: shell.outbox.logs.count) { old, new in
             if new < old { Task { await loadToday() } }
+        }
+        .onChange(of: health?.connected) { _, connected in
+            if connected == true {
+                Task { await loadHealth() }
+            } else {
+                healthAsked = false
+            }
+        }
+        .onChange(of: shell.tab) { _, tab in
+            if tab == .today {
+                Task { await loadHealth() }
+            }
         }
     }
 
@@ -106,7 +113,7 @@ struct TodayScreen: View {
             if hasRHR, let rhr = snapshot.restingHeartRate {
                 restingHRCard(latest: rhr)
             }
-            medicinesCard(today: shownToday, tile: medTile)
+            medicinesCard(today: shell.today, tile: medTile)
             if hasSteps, let steps = snapshot.todaySteps {
                 stepsCard(steps: steps)
             }
@@ -481,9 +488,7 @@ struct TodayScreen: View {
     }
 
     private func loadToday() async {
-        if let read = await TodaySection.read(shell) {
-            today = read
-        }
+        await shell.loadToday()
     }
 
     private func loadHealth() async {

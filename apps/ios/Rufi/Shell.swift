@@ -54,6 +54,8 @@ final class Shell {
     private(set) var counts: Door.Counts?
     /// Document count for the Browse hub, as last read.
     private(set) var documentCount: Int?
+    /// Today's medicine doses, shared across warm `Today` and `Medicines` screens.
+    private(set) var today: Today?
     /// Goes up when the pages drawn here should read again: Rufi is back.
     private(set) var fresh = 0
     /// The last read of each page drawn here, by its route, while Rufi is
@@ -62,6 +64,11 @@ final class Shell {
     @ObservationIgnored var kept: [String: any Sendable] = [:]
     /// Today's reads, which may overlap: only the newest answer is applied.
     @ObservationIgnored let todayReads = NewestRead()
+
+    /// Whether documents can be added right now across every entry point.
+    var canAddDocuments: Bool {
+        !away && chat.loaded && !chat.readOnly && !adding
+    }
 
     /// The document scanner camera is up.
     var scanning = false
@@ -372,6 +379,25 @@ final class Shell {
         return nil
     }
 
+    /// Reads Today into shared observable state so warm Today and Medicines
+    /// screens stay in sync and reconcile against the same latest snapshot.
+    @discardableResult
+    func loadToday() async -> Today? {
+        await loadToday { try? await self.read("today") }
+    }
+
+    /// Reads Today through `todayReads`, forgetting outbox acknowledgements
+    /// covered by the newest accepted response and updating `shell.today`.
+    @discardableResult
+    func loadToday(_ fetch: () async -> Today?) async -> Today? {
+        let asked = Date.now
+        guard let answer = await todayReads.read(fetch) else { return today }
+        outbox.forget(storedBefore: asked)
+        today = answer
+        kept["today"] = answer
+        return answer
+    }
+
     /// Reads Browse's record & document counts; when they can't be read, the last stay.
     func count() async {
         async let overviewCounts: Door.Counts? = try? await door.counts(for: pairing.person.id)
@@ -382,7 +408,7 @@ final class Shell {
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.
     func scan() {
-        guard !adding else { return }
+        guard canAddDocuments else { return }
         if DocumentCamera.available {
             scanning = true
         } else {
@@ -392,7 +418,7 @@ final class Shell {
 
     /// Take Photo: system camera, where the iPhone has one.
     func takePhoto() {
-        guard !adding else { return }
+        guard canAddDocuments else { return }
         if PhotoCamera.available {
             photographing = true
         } else {
@@ -511,11 +537,16 @@ final class Shell {
         original = originals.first
     }
 
+    private func clearComposerFocus() {
+        guard composerFocused else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        composerFocused = false
+    }
+
     /// Selects a tab in the bottom bar (or pops that tab to root if already active).
     func select(_ next: Tab) {
-        if next != tab, composerFocused {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            composerFocused = false
+        if next != tab {
+            clearComposerFocus()
         }
         navigator.select(next)
         if next == .browse, counts == nil {
@@ -525,21 +556,25 @@ final class Shell {
 
     /// Switches straight to the Chat tab root.
     func openChat() {
+        clearComposerFocus()
         _ = navigator.choose(.chat)
     }
 
     /// Pushes `path` onto the active tab's stack (or switches to a root tab if matching).
     func go(_ path: String) async {
+        clearComposerFocus()
         _ = navigator.go(path)
     }
 
     /// Jumps to a named `Place` cleanly on its tab.
     func choose(_ place: Place) async {
+        clearComposerFocus()
         _ = navigator.choose(place)
     }
 
     /// Shows `place`: for example, tapping a medicine reminder opens Medicines.
     func show(_ place: Place) async {
+        clearComposerFocus()
         _ = navigator.choose(place)
     }
 
@@ -557,7 +592,7 @@ struct ShellView: View {
     let app: AppModel
 
     private var hideTabBar: Bool {
-        shell.tab == .chat && shell.composerFocused
+        shell.onChat && shell.composerFocused
     }
 
     private var tabBarBackground: Color {

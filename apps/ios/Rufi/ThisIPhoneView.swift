@@ -114,6 +114,9 @@ struct ThisIPhoneView: View {
             await readNotifications()
             await readAI()
         }
+        .onChange(of: app.active) { _, active in
+            if active { Task { await readNotifications() } }
+        }
         .onChange(of: shell.away) { _, away in
             if !away { Task { await readAI() } }
         }

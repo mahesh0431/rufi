@@ -48,9 +48,13 @@ struct AttachButton: View {
             .popover(isPresented: $menuShown, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 AttachPopover { picked in
                     menuShown = false
+                    guard !disabled else { return }
                     choose(picked)
                 }
                 .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: disabled) { _, isDisabled in
+                if isDisabled { menuShown = false }
             }
     }
 }
@@ -131,6 +135,11 @@ private struct AddingDocuments: ViewModifier {
                 }
             }
             .onChange(of: from) { _, now in
+                guard let now else { return }
+                guard shell.canAddDocuments else {
+                    from = nil
+                    return
+                }
                 switch now {
                 case .scan:
                     from = nil
@@ -151,7 +160,7 @@ private struct AddingDocuments: ViewModifier {
     }
 
     private func showing(_ place: AddFrom) -> Binding<Bool> {
-        Binding { from == place } set: { if !$0, from == place { from = nil } }
+        Binding { from == place && shell.canAddDocuments } set: { if !$0, from == place { from = nil } }
     }
 
     private var groupingShown: Binding<Bool> {

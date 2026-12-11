@@ -6,7 +6,7 @@ Rufi on your iPhone sends it (see [Apple Health from your iPhone](#apple-health-
 
 ## Apple Health from your iPhone
 
-Pair Rufi on your iPhone with your Mac first (see [iPhone](iphone.md)). Then, on the iPhone, open **This iPhone** (your initials at the bottom of the sidebar: tap the sidebar button at the top left) › **Apple Health**.
+Pair Rufi on your iPhone with your Mac first (see [iPhone](iphone.md)). Then, on the iPhone, open **This iPhone** › **Apple Health** (or **Browse** › **Apple Health**).
 
 1. Tap **Connect Apple Health**. Apple's own sheet asks which health data Rufi may read: daily and 15-minute summaries (heart rate, steps, active energy, resting heart rate, walking heart rate, HRV, SpO₂, respiratory rate, VO₂ max, sleeping wrist temperature, walking and running distance, exercise minutes, and flights climbed), individual readings (sleep stages, blood pressure, body weight, body fat, blood glucose, AFib burden, heart rhythm and hypertension alerts, and ECG classification), and workouts. Rufi only reads; it never writes to Apple Health. You can change what you allowed later in the Health app: tap your picture, then Apps › Rufi.
 2. Once connected, the page shows a compact snapshot from Apple Health — latest heart rate, resting heart rate, today's steps, and last night's sleep (or `–` when absent).
