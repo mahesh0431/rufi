@@ -132,7 +132,7 @@ export async function searchRecord(
 
   // 3. Individual current lab results whose printed name / value / context matched
   if (remaining() > 0) {
-    const labs = await db
+    let labQuery = db
       .selectFrom("results as r")
       .select([
         "r.id",
@@ -151,13 +151,15 @@ export async function searchRecord(
           like("r.value_text"),
           like("r.context_text"),
         ]),
-      )
+      );
+    if (matchedTestIds.size > 0) {
+      labQuery = labQuery.where("r.test_id", "not in", [...matchedTestIds]);
+    }
+    const labs = await labQuery
       .orderBy("r.measured_at", "desc")
-      .limit(remaining() + matchedTestIds.size)
+      .limit(remaining())
       .execute();
     for (const r of labs) {
-      if (remaining() <= 0) break;
-      if (matchedTestIds.has(r.test_id)) continue;
       const value = [r.value_text, r.unit].filter(Boolean).join(" ");
       items.push(
         withSubtitle(

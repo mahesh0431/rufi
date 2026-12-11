@@ -472,9 +472,11 @@ final class Shell {
     }
 
     /// From a page drawn here: chips, and text after what is typed, go in
-    /// the chat's box and switch straight to Chat when triggered off-Chat.
+    /// the chat's box and switch straight to Chat when triggered off-Chat,
+    /// including when the box declines with a notice (e.g. while loading).
     func ask(_ chips: [Chip], text: String = "") async {
-        if chat.append(text, chips), !onChat {
+        _ = chat.append(text, chips)
+        if !onChat {
             openChat()
         }
     }

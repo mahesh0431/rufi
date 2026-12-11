@@ -36,12 +36,12 @@
   --shade-menu: rgb(0 0 0 / 0.12); /* the shadow under menus, over the panels */
 
   /* Curated soothing multi-series chart palette (light mode). */
-  --chart-1: #3aa6b9;
-  --chart-2: #6366f1;
-  --chart-3: #e06d53;
-  --chart-4: #3f9b6e;
-  --chart-5: #d99430;
-  --chart-6: #9b6bb0;
+  --chart-1: #247b8c;
+  --chart-2: #4f46e5;
+  --chart-3: #c24a32;
+  --chart-4: #2b7a54;
+  --chart-5: #a66810;
+  --chart-6: #7c4d94;
 
   /* Rufi's own colours, for light pages only (the website). They have no
      dark values: the app doesn't use them. */

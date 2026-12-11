@@ -9,6 +9,23 @@ struct ChatView: View {
     /// Shown as a sheet over a page.
     var sheet = false
     @State private var position = ScrollPosition(edge: .bottom)
+    private struct ScrollMetrics: Equatable {
+        let contentHeight: CGFloat
+        let visibleMaxY: CGFloat
+
+        var below: CGFloat { contentHeight - visibleMaxY }
+    }
+
+    /// Identity and size of the bottommost transcript content, so only
+    /// growth from the bottom triggers auto-scroll (never prepended history
+    /// or a visual card resizing above).
+    private struct BottomKey: Equatable {
+        let lastLine: Transcript.Line?
+        let lastLineLength: Int
+        let outgoingIDs: [String]
+        let starting: Bool
+    }
+
     /// The view follows the end as the chat grows: until the person
     /// scrolls up from it, and again when they come back to it or send.
     @State private var pinned = true
@@ -16,8 +33,11 @@ struct ChatView: View {
     @State private var userScrolling = false
     /// How far the end is below what shows.
     @State private var below: CGFloat = 0
-    /// Guards against auto-scrolling when older history prepends at the top.
-    @State private var skipNextGrowth = false
+    /// The bottommost content last seen.
+    @State private var lastBottomKey: BottomKey?
+    /// Armed only for the layout pass immediately following bottom growth.
+    @State private var pendingBottomScroll = false
+    @State private var pendingBottomScrollToken = 0
     /// A step opened: its details.
     @State private var opened: Step?
     /// A waiting message opened to edit: here, so it stays open if the
@@ -32,6 +52,12 @@ struct ChatView: View {
         let transcript = chat.transcript
         let lines = transcript.lines()
         let outgoing = chat.outgoing
+        let bottomKey = Self.bottomKey(
+            transcript: transcript,
+            lines: lines,
+            outgoing: outgoing,
+            starting: chat.clock?.key == "starting"
+        )
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if transcript.before != nil, chat.status == .open, !shell.away { earlier }
@@ -50,31 +76,53 @@ struct ChatView: View {
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY } action: { _, now in
-            below = now
-            if now >= 40 { pinned = false }
+        .onAppear {
+            if lastBottomKey == nil {
+                lastBottomKey = bottomKey
+            }
+        }
+        .onScrollGeometryChange(for: ScrollMetrics.self) {
+            ScrollMetrics(contentHeight: $0.contentSize.height, visibleMaxY: $0.visibleRect.maxY)
+        } action: { was, now in
+            below = now.below
+            let grew = now.contentHeight > was.contentHeight
+            if userScrolling {
+                pinned = false
+            } else if now.visibleMaxY < was.visibleMaxY - 1, now.below >= 40 {
+                // Viewport moved upward away from the bottom (e.g., status-bar tap).
+                pinned = false
+            } else if !grew, now.below >= 40 {
+                pinned = false
+            }
+
+            guard grew else { return }
+            let advanced = Self.bottomAdvanced(from: lastBottomKey, to: bottomKey)
+            if advanced {
+                lastBottomKey = bottomKey
+            }
+            if (advanced || pendingBottomScroll), pinned, !userScrolling {
+                pendingBottomScroll = false
+                position.scrollTo(edge: .bottom)
+            }
         }
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
             if phase == .interacting {
                 pinned = false
+                pendingBottomScroll = false
             } else if phase == .idle {
                 pinned = below < 40
             }
         }
-        .onChange(of: lines.first) { old, now in
-            if let old, let now, old != now {
-                skipNextGrowth = true
-            }
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { was, now in
-            guard now > was else { return }
-            if skipNextGrowth {
-                skipNextGrowth = false
-                return
-            }
-            if pinned, !userScrolling, chat.older != .loading {
+        .onChange(of: bottomKey) { old, now in
+            guard lastBottomKey != now else { return }
+            let previous = lastBottomKey ?? old
+            if Self.bottomAdvanced(from: previous, to: now), pinned, !userScrolling {
+                armBottomScroll(for: now)
                 position.scrollTo(edge: .bottom)
+            } else {
+                lastBottomKey = now
+                pendingBottomScroll = false
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -124,7 +172,7 @@ struct ChatView: View {
         }
         .onChange(of: chat.sends) {
             pinned = true
-            skipNextGrowth = false
+            armBottomScroll(for: bottomKey)
             position.scrollTo(edge: .bottom)
         }
         .environment(\.openURL, OpenURLAction { url in
@@ -174,6 +222,51 @@ struct ChatView: View {
         .font(.footnote)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity)
+    }
+
+    private func armBottomScroll(for key: BottomKey) {
+        lastBottomKey = key
+        pendingBottomScroll = true
+        pendingBottomScrollToken += 1
+        let token = pendingBottomScrollToken
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if pendingBottomScrollToken == token {
+                    pendingBottomScroll = false
+                }
+            }
+        }
+    }
+
+    private static func bottomKey(
+        transcript: Transcript,
+        lines: [Transcript.Line],
+        outgoing: [ChatModel.Outgoing],
+        starting: Bool
+    ) -> BottomKey {
+        let lastLine = lines.last
+        let lastLineLength: Int = switch lastLine {
+        case let .entry(id):
+            transcript.entries[id]?.text.count ?? 0
+        case let .activity(id):
+            transcript.steps(of: id).reduce(0) { $0 + 1 + $1.text.count }
+        default:
+            0
+        }
+        return BottomKey(
+            lastLine: lastLine,
+            lastLineLength: lastLineLength,
+            outgoingIDs: outgoing.map(\.id),
+            starting: starting
+        )
+    }
+
+    private static func bottomAdvanced(from old: BottomKey?, to now: BottomKey) -> Bool {
+        guard let old else { return false }
+        return (now.lastLine != old.lastLine && now.lastLine != nil)
+            || (now.lastLine == old.lastLine && now.lastLineLength > old.lastLineLength)
+            || (now.outgoingIDs.last != old.outgoingIDs.last && !now.outgoingIDs.isEmpty)
+            || (now.starting && !old.starting)
     }
 
 }

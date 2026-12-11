@@ -8,6 +8,8 @@ struct BrowseScreen: View {
 
     @State private var query = ""
     @State private var results: [Door.SearchItem] = []
+    @State private var resultsQuery = ""
+    @State private var searchGeneration = 0
     @State private var searching = false
     @State private var searchFailed = false
     @State private var matchTapHaptic = 0
@@ -51,13 +53,21 @@ struct BrowseScreen: View {
         .task(id: shell.fresh) {
             await shell.count()
         }
+        .onChange(of: trimmedQuery) { _, next in
+            searchGeneration += 1
+            results = []
+            resultsQuery = ""
+            searchFailed = false
+            searching = !next.isEmpty
+        }
         .task(id: trimmedQuery) {
             await runSearch(for: trimmedQuery)
         }
         .refreshable {
             await shell.count()
-            if !trimmedQuery.isEmpty {
-                await runSearch(for: trimmedQuery, debounce: false)
+            let current = trimmedQuery
+            if !current.isEmpty {
+                await runSearch(for: current, debounce: false)
             }
         }
     }
@@ -77,8 +87,11 @@ struct BrowseScreen: View {
                 .accessibilityLabel("Search health records and documents")
             if !query.isEmpty {
                 Button {
+                    searchGeneration += 1
                     query = ""
                     results = []
+                    resultsQuery = ""
+                    searching = false
                     searchFailed = false
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -98,14 +111,17 @@ struct BrowseScreen: View {
     @ViewBuilder
     private var searchResultsContent: some View {
         let categories = matchingCategories(for: trimmedQuery)
-        let grouped = groupedResults
+        let isCurrent = resultsQuery == trimmedQuery
+        let grouped = isCurrent ? groupedResults : []
+        let failed = isCurrent && searchFailed
+        let loading = searching || (!isCurrent && !failed)
 
         if !categories.isEmpty {
             sectionHeader("Categories")
             cardGroup(categories, hapticOnTap: true)
         }
 
-        if searching && grouped.isEmpty {
+        if loading && grouped.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Searching…")
@@ -122,15 +138,15 @@ struct BrowseScreen: View {
             searchResultGroup(section.items)
         }
 
-        if !searching, categories.isEmpty, grouped.isEmpty {
+        if !loading, categories.isEmpty, grouped.isEmpty {
             VStack(spacing: 6) {
-                Text(searchFailed || shell.away ? "Can't reach Rufi" : "No results for \"\(trimmedQuery)\"")
+                Text(failed || shell.away ? "Can't reach Rufi" : "No results for \"\(trimmedQuery)\"")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
-        } else if !searching, (searchFailed || shell.away), grouped.isEmpty {
+        } else if !loading, (failed || shell.away), grouped.isEmpty {
             Text("Can't reach Rufi to search individual items.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -196,35 +212,56 @@ struct BrowseScreen: View {
     }
 
     private func runSearch(for term: String, debounce: Bool = true) async {
+        searchGeneration += 1
+        let generation = searchGeneration
         guard !term.isEmpty else {
             results = []
+            resultsQuery = ""
             searching = false
             searchFailed = false
             return
+        }
+        if resultsQuery != term {
+            results = []
+            resultsQuery = ""
         }
         searching = true
         searchFailed = false
         if debounce {
             try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == searchGeneration, term == trimmedQuery else {
+                if generation == searchGeneration { searching = false }
+                return
+            }
         }
         guard !shell.away else {
+            guard generation == searchGeneration, term == trimmedQuery else { return }
             results = []
+            resultsQuery = term
             searching = false
             searchFailed = true
             return
         }
         do {
             let found = try await shell.search(term)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == searchGeneration, term == trimmedQuery else {
+                if generation == searchGeneration { searching = false }
+                return
+            }
             results = found.filter { NativePage.of($0.path, person: person) != nil }
+            resultsQuery = term
             searchFailed = false
+            searching = false
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == searchGeneration, term == trimmedQuery else {
+                if generation == searchGeneration { searching = false }
+                return
+            }
             results = []
+            resultsQuery = term
             searchFailed = true
+            searching = false
         }
-        searching = false
     }
 
     private var groupedResults: [(title: String, items: [Door.SearchItem])] {

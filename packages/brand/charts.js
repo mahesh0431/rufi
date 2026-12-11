@@ -2,7 +2,7 @@
 // exported from @rufi/brand so charts and visual frames share one source of truth.
 
 export const CHART_PALETTE = {
-  light: ["#3aa6b9", "#6366f1", "#e06d53", "#3f9b6e", "#d99430", "#9b6bb0"],
+  light: ["#247b8c", "#4f46e5", "#c24a32", "#2b7a54", "#a66810", "#7c4d94"],
   dark: ["#5ac8d8", "#818cf8", "#f08a73", "#5ac18e", "#eab354", "#b88cce"],
 };
 

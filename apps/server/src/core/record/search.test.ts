@@ -165,4 +165,58 @@ describe("person-scoped record search", () => {
     const underscore = await searchRecord(store.query, "asha", "___");
     expect(underscore.items).toEqual([]);
   });
+
+  it("excludes matched test IDs before SQL LIMIT so dense lab history never hides another test's result", async () => {
+    store.db.exec(`
+      INSERT INTO tests (id, person_id, name, section, unit, removed) VALUES
+        ('tst-winter', 'asha', 'Fictional Winter Panel', 'Seasonal', 'U/L', 0),
+        ('tst-autumn', 'asha', 'Fictional Autumn Marker', 'Seasonal', 'mg/L', 0);
+    `);
+    const insertResult = store.db.prepare(`
+      INSERT INTO results (
+        id, person_id, category, test_name, test_id, value_text, unit, context_text, measured_at, entered_at, removed
+      ) VALUES (?, 'asha', 'lab', ?, ?, ?, ?, ?, ?, ?, 0)
+    `);
+    for (let i = 1; i <= 25; i++) {
+      const day = String(i).padStart(2, "0");
+      insertResult.run(
+        `res-winter-${String(i)}`,
+        "Fictional Winter Panel",
+        "tst-winter",
+        String(40 + i),
+        "U/L",
+        "Winter routine check",
+        `2026-09-${day}`,
+        `2026-09-${day}T09:00:00Z`,
+      );
+    }
+    insertResult.run(
+      "res-autumn-winter-note",
+      "Fictional Autumn Marker",
+      "tst-autumn",
+      "12.4",
+      "mg/L",
+      "Measured during Winter follow-up",
+      "2025-01-15",
+      "2025-01-15T09:00:00Z",
+    );
+
+    const found = await searchRecord(store.query, "asha", "Winter");
+    expect(found.items).toContainEqual(
+      expect.objectContaining({
+        id: "tst-winter",
+        kind: "test",
+        title: "Fictional Winter Panel",
+        path: "/people/asha/tests/tst-winter",
+      }),
+    );
+    expect(found.items).toContainEqual(
+      expect.objectContaining({
+        id: "res-autumn-winter-note",
+        kind: "lab_result",
+        title: "Fictional Autumn Marker",
+        path: "/people/asha/tests/tst-autumn?open=res-autumn-winter-note",
+      }),
+    );
+  });
 });

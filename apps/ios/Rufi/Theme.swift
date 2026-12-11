@@ -26,7 +26,7 @@ final class Theme {
         accentSoft: "#e4f3f6",
         accentInk: "#17606e",
         onAccent: "#ffffff",
-        charts: ["#3aa6b9", "#6366f1", "#e06d53", "#3f9b6e", "#d99430", "#9b6bb0"]
+        charts: ["#247b8c", "#4f46e5", "#c24a32", "#2b7a54", "#a66810", "#7c4d94"]
     )
 
     static let dark = Colours(

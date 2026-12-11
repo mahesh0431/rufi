@@ -124,6 +124,23 @@ const SHAPES: PointStyle[] = [
 ];
 
 /**
+ * Shape defaults for a chart series of type `type`, applied even when the
+ * series supplies its own colours (unless explicitly overridden).
+ */
+export function seriesShape(type: string): Record<string, unknown> {
+  if (type === "bar") {
+    return {
+      borderRadius: 6,
+      borderSkipped: "bottom",
+    };
+  }
+  return {
+    borderWidth: 2,
+    tension: 0.25,
+  };
+}
+
+/**
  * The look of a chart's `index`th series, of chart type `type`: curated
  * 6-colour soothing palette (`--chart-1`..`--chart-6`). Bars use rounded
  * corners with soft rich fill and no border; lines use crisp 2px strokes
@@ -142,8 +159,7 @@ export function seriesLook(
       hoverBackgroundColor: colour,
       borderColor: colour,
       borderWidth: 0,
-      borderRadius: 6,
-      borderSkipped: "bottom",
+      ...seriesShape(type),
     };
   }
   return {
@@ -155,8 +171,7 @@ export function seriesLook(
     pointStyle: SHAPES[index % SHAPES.length] ?? "circle",
     pointRadius: 3.5,
     pointHoverRadius: 5,
-    borderWidth: 2,
-    tension: 0.25,
+    ...seriesShape(type),
     ...(index >= palette.length && { borderDash: [4, 3] }),
   };
 }

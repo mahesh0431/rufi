@@ -13,6 +13,7 @@ import {
   Chart,
   type ChartTheme,
   seriesLook,
+  seriesShape,
   themeAt,
   themeCharts,
 } from "../charts.ts";
@@ -58,11 +59,11 @@ const callbacks = {
   },
 };
 
-/** One chart, from its canvas's JSON. */
-function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
-  const given: unknown = JSON.parse(
-    canvas.getAttribute("data-rufi-chart") ?? "",
-  );
+/** Prepares a parsed Chart.js JSON config with Rufi's defaults and callbacks. */
+export function prepareChartConfig(
+  given: unknown,
+  theme: ChartTheme,
+): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
     typeof given["type"] !== "string" ||
@@ -95,37 +96,65 @@ function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
     filter: (item: { raw: unknown }) => textOf(item.raw) !== undefined,
     callbacks,
   };
-  // Clean subtle horizontal gridlines: hide vertical category/time gridlines
-  // unless the chart explicitly configured them.
+  const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
+  // Clean subtle horizontal gridlines: apply grid/border defaults only to the
+  // scales actually referenced by the datasets (never inject an unused `x` or
+  // `y` axis when a chart uses custom `xAxisID` / `yAxisID`).
+  const categoryIds = new Set<string>();
+  const valueIds = new Set<string>();
+  for (const dataset of datasets) {
+    if (!isObject(dataset)) continue;
+    const horizontal = (dataset["indexAxis"] ?? options["indexAxis"]) === "y";
+    const xId =
+      typeof dataset["xAxisID"] === "string" && dataset["xAxisID"] !== ""
+        ? dataset["xAxisID"]
+        : "x";
+    const yId =
+      typeof dataset["yAxisID"] === "string" && dataset["yAxisID"] !== ""
+        ? dataset["yAxisID"]
+        : "y";
+    if (horizontal) {
+      categoryIds.add(yId);
+      valueIds.add(xId);
+    } else {
+      categoryIds.add(xId);
+      valueIds.add(yId);
+    }
+  }
+  if (categoryIds.size === 0 && valueIds.size === 0) {
+    const horizontal = options["indexAxis"] === "y";
+    categoryIds.add(horizontal ? "y" : "x");
+    valueIds.add(horizontal ? "x" : "y");
+  }
   const scales = isObject(options["scales"]) ? options["scales"] : {};
   options["scales"] = scales;
-  const horizontal = options["indexAxis"] === "y";
-  const categoryKey = horizontal ? "y" : "x";
-  const valueKey = horizontal ? "x" : "y";
-  const categoryScale = isObject(scales[categoryKey])
-    ? scales[categoryKey]
-    : {};
-  const categoryGrid = isObject(categoryScale["grid"])
-    ? categoryScale["grid"]
-    : {};
-  if (categoryGrid["display"] === undefined) {
-    categoryScale["grid"] = { ...categoryGrid, display: false };
-    scales[categoryKey] = categoryScale;
+  for (const categoryKey of categoryIds) {
+    const categoryScale = isObject(scales[categoryKey])
+      ? scales[categoryKey]
+      : {};
+    const categoryGrid = isObject(categoryScale["grid"])
+      ? categoryScale["grid"]
+      : {};
+    if (categoryGrid["display"] === undefined) {
+      categoryScale["grid"] = { ...categoryGrid, display: false };
+      scales[categoryKey] = categoryScale;
+    }
   }
-  const valueScale = isObject(scales[valueKey]) ? scales[valueKey] : {};
-  const valueGrid = isObject(valueScale["grid"]) ? valueScale["grid"] : {};
-  if (valueGrid["color"] === undefined) {
-    valueScale["grid"] = { ...valueGrid, color: theme.line };
-    scales[valueKey] = valueScale;
+  for (const valueKey of valueIds) {
+    const valueScale = isObject(scales[valueKey]) ? scales[valueKey] : {};
+    const valueGrid = isObject(valueScale["grid"]) ? valueScale["grid"] : {};
+    if (valueGrid["color"] === undefined) {
+      valueScale["grid"] = { ...valueGrid, color: theme.line };
+      scales[valueKey] = valueScale;
+    }
+    const valueBorder = isObject(valueScale["border"])
+      ? valueScale["border"]
+      : {};
+    if (valueBorder["display"] === undefined) {
+      valueScale["border"] = { ...valueBorder, display: false };
+      scales[valueKey] = valueScale;
+    }
   }
-  const valueBorder = isObject(valueScale["border"])
-    ? valueScale["border"]
-    : {};
-  if (valueBorder["display"] === undefined) {
-    valueScale["border"] = { ...valueBorder, display: false };
-    scales[valueKey] = valueScale;
-  }
-  const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   datasets.forEach((dataset: unknown, index) => {
     if (!isObject(dataset)) return;
     // A series' own tooltip callbacks come before the chart's: Rufi's
@@ -133,18 +162,27 @@ function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
     if (isObject(dataset["tooltip"])) {
       dataset["tooltip"] = { ...dataset["tooltip"], callbacks };
     }
-    if (
-      dataset["borderColor"] !== undefined ||
-      dataset["backgroundColor"] !== undefined
-    ) {
-      return;
-    }
     const look = typeof dataset["type"] === "string" ? dataset["type"] : type;
-    const defaults = seriesLook(index, look, theme);
+    const hasColour =
+      dataset["borderColor"] !== undefined ||
+      dataset["backgroundColor"] !== undefined;
+    const defaults = hasColour
+      ? seriesShape(look)
+      : seriesLook(index, look, theme);
     for (const [key, value] of Object.entries(defaults)) {
       if (dataset[key] === undefined) dataset[key] = value;
     }
   });
+  return { type, data, options };
+}
+
+/** One chart, from its canvas's JSON. */
+function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
+  const given: unknown = JSON.parse(
+    canvas.getAttribute("data-rufi-chart") ?? "",
+  );
+  const { type, data, options } = prepareChartConfig(given, theme);
+  const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   if (!canvas.hasAttribute("aria-label")) {
     const names = datasets.flatMap((dataset: unknown) =>
       isObject(dataset) && typeof dataset["label"] === "string"
@@ -179,14 +217,16 @@ export function draw(): void {
 // every chart is drawn again from its JSON. Chart.js copies a theme's
 // colours into a chart's scales when it first draws it, so an update alone
 // would keep the old ones there.
-addEventListener("message", (event: MessageEvent<unknown>) => {
-  const message = event.data;
-  if (
-    event.source !== window.parent ||
-    !isObject(message) ||
-    message["type"] !== "rufi-visual-theme"
-  ) {
-    return;
-  }
-  draw();
-});
+if (typeof addEventListener === "function") {
+  addEventListener("message", (event: MessageEvent<unknown>) => {
+    const message = event.data;
+    if (
+      event.source !== window.parent ||
+      !isObject(message) ||
+      message["type"] !== "rufi-visual-theme"
+    ) {
+      return;
+    }
+    draw();
+  });
+}
