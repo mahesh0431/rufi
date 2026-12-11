@@ -885,4 +885,36 @@ describe("chat security, auditability, and provider isolation", () => {
     expect(codexTurns).toHaveLength(3);
     expect((await transcript()).turns.at(-1)?.model).toBe("gpt-6-astra");
   });
+
+  it("threads sender device to the AI turn without mutating stored transcript text", async () => {
+    await startChat();
+    const row = await chatRow();
+    await chat?.send(
+      row,
+      uuid(),
+      "Show sleep trend",
+      [],
+      "steer",
+      false,
+      "mobile",
+    );
+    await ended(1);
+    await chat?.send(row, uuid(), "Show labs", [], "steer", false, "desktop");
+    await ended(2);
+
+    const log = (await readFile(join(home, "fake.jsonl"), "utf8"))
+      .split("\n")
+      .filter((line) => line.includes('"method":"turn/start"'));
+    expect(log).toHaveLength(2);
+    expect(log[0]).toContain("[Device: iPhone]");
+    expect(log[1]).toContain("[Device: Mac]");
+
+    const messages = (await transcript()).entries.filter(
+      ([kind]) => kind === "message",
+    );
+    expect(messages).toEqual([
+      ["message", "Show sleep trend"],
+      ["message", "Show labs"],
+    ]);
+  });
 });

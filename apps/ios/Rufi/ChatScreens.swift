@@ -26,13 +26,19 @@ struct ChatView: View {
         let starting: Bool
     }
 
+    /// Non-observable tracker for per-frame scroll metrics so dragging never
+    /// invalidates `ChatView.body`.
+    private final class ScrollTracker {
+        var below: CGFloat = 0
+    }
+
     /// The view follows the end as the chat grows: until the person
     /// scrolls up from it, and again when they come back to it or send.
     @State private var pinned = true
     /// The person is actively dragging or coasting through the transcript.
     @State private var userScrolling = false
-    /// How far the end is below what shows.
-    @State private var below: CGFloat = 0
+    /// How far the end is below what shows, tracked without triggering body re-evals.
+    @State private var scrollTracker = ScrollTracker()
     /// The bottommost content last seen.
     @State private var lastBottomKey: BottomKey?
     /// Armed only for the layout pass immediately following bottom growth.
@@ -67,6 +73,7 @@ struct ChatView: View {
                 ForEach(outgoing) { message in
                     MessageBubble(text: message.text, chips: message.chips,
                                   caption: message.state == .pending && shell.away ? .pending : nil)
+                        .equatable()
                 }
                 if chat.clock?.key == "starting" { ThinkingLine(since: chat.clock?.since ?? .now) }
             }
@@ -84,34 +91,36 @@ struct ChatView: View {
         .onScrollGeometryChange(for: ScrollMetrics.self) {
             ScrollMetrics(contentHeight: $0.contentSize.height, visibleMaxY: $0.visibleRect.maxY)
         } action: { was, now in
-            below = now.below
+            scrollTracker.below = now.below
             let grew = now.contentHeight > was.contentHeight
             if userScrolling {
-                pinned = false
+                if pinned { pinned = false }
             } else if now.visibleMaxY < was.visibleMaxY - 1, now.below >= 40 {
                 // Viewport moved upward away from the bottom (e.g., status-bar tap).
-                pinned = false
+                if pinned { pinned = false }
             } else if !grew, now.below >= 40 {
-                pinned = false
+                if pinned { pinned = false }
             }
 
             guard grew else { return }
             let advanced = Self.bottomAdvanced(from: lastBottomKey, to: bottomKey)
-            if advanced {
+            if advanced, lastBottomKey != bottomKey {
                 lastBottomKey = bottomKey
             }
             if (advanced || pendingBottomScroll), pinned, !userScrolling {
-                pendingBottomScroll = false
+                if pendingBottomScroll { pendingBottomScroll = false }
                 position.scrollTo(edge: .bottom)
             }
         }
         .onScrollPhaseChange { _, phase in
-            userScrolling = phase == .interacting || phase == .decelerating
+            let scrolling = phase == .interacting || phase == .decelerating
+            if userScrolling != scrolling { userScrolling = scrolling }
             if phase == .interacting {
-                pinned = false
-                pendingBottomScroll = false
+                if pinned { pinned = false }
+                if pendingBottomScroll { pendingBottomScroll = false }
             } else if phase == .idle {
-                pinned = below < 40
+                let nextPinned = scrollTracker.below < 40
+                if pinned != nextPinned { pinned = nextPinned }
             }
         }
         .onChange(of: bottomKey) { old, now in
@@ -122,7 +131,7 @@ struct ChatView: View {
                 position.scrollTo(edge: .bottom)
             } else {
                 lastBottomKey = now
-                pendingBottomScroll = false
+                if pendingBottomScroll { pendingBottomScroll = false }
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -320,13 +329,13 @@ private struct LineView: View {
         let live = chat.status == .open && !shell.away
         switch line {
         case let .day(id):
-            if let entry = transcript.entries[id] { DayLine(words: Words.dayLine(entry.createdAt)) }
+            if let entry = transcript.entries[id] { DayLine(words: Words.dayLine(entry.createdAt)).equatable() }
         case let .model(id):
-            if let turn = transcript.turns[id] { QuietLine(words: Words.modelChanged(turn)) }
+            if let turn = transcript.turns[id] { QuietLine(words: Words.modelChanged(turn)).equatable() }
         case .compacting:
-            QuietLine(words: "Compacting chat history…")
+            QuietLine(words: "Compacting chat history…").equatable()
         case .compacted:
-            QuietLine(words: "Chat history compacted")
+            QuietLine(words: "Chat history compacted").equatable()
         case let .entry(id):
             if let entry = transcript.entries[id] {
                 EntryView(entry: entry, shell: shell, chat: chat, live: live, sheet: sheet, open: open)
@@ -358,7 +367,7 @@ private struct EntryView: View {
     var body: some View {
         switch entry.kind {
         case "message", "steer":
-            MessageBubble(text: entry.text, chips: entry.refs ?? [], caption: nil)
+            MessageBubble(text: entry.text, chips: entry.refs ?? [], caption: nil).equatable()
         case "receipt":
             ReceiptView(text: entry.text)
         case "event":
@@ -402,7 +411,7 @@ private struct EntryView: View {
 }
 
 /// The person's message: their words as written, its chips above them.
-struct MessageBubble: View {
+struct MessageBubble: View, Equatable {
     enum Caption: Equatable {
         case pending
     }
@@ -411,6 +420,10 @@ struct MessageBubble: View {
     let chips: [Chip]
     let caption: Caption?
     @Environment(Theme.self) private var theme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text && lhs.chips == rhs.chips && lhs.caption == rhs.caption
+    }
 
     var body: some View {
         // An answer to a question card starts with the card's quote.
@@ -544,6 +557,7 @@ private struct RufiLine<Action: View>: View {
 private struct AgentBubble: View {
     let entry: Entry
     let chat: ChatModel
+    @Environment(Theme.self) private var theme
     @State private var all = false
     @State private var height: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var few: CGFloat = 92
@@ -556,7 +570,7 @@ private struct AgentBubble: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "cpu").accessibilityHidden(true)
-                    Text(title).fontWeight(.medium).foregroundStyle(.primary)
+                    Text(title).fontWeight(.medium).foregroundStyle(theme.ink)
                     if let about = entry.from?.about, about == "stopped" || about == "failed" { Text("· \(about)") }
                     if entry.from?.about == "signed_out" { Text("· signed out") }
                 }
@@ -591,7 +605,7 @@ private struct AgentBubble: View {
 }
 
 /// A day's line: "Today", "Thu 8 Oct".
-private struct DayLine: View {
+private struct DayLine: View, Equatable {
     let words: String
 
     var body: some View {
@@ -603,7 +617,7 @@ private struct DayLine: View {
     }
 }
 
-struct QuietLine: View {
+struct QuietLine: View, Equatable {
     let words: String
 
     var body: some View {

@@ -11,7 +11,13 @@
 // goes when the person sends it; one whose AI thread didn't open can go in
 // a new thread too. A message with files goes like any other: Rufi's note
 // on them goes with it (server/chat.ts).
-import type { Chip, Pointer, Queue, QueueItem } from "@rufi/contracts";
+import type {
+  Chip,
+  DeviceKind,
+  Pointer,
+  Queue,
+  QueueItem,
+} from "@rufi/contracts";
 import type { Kysely, Transaction } from "kysely";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
@@ -41,6 +47,8 @@ export interface HandOver {
   text: string | undefined;
   /** The person's message's references, as its chips. */
   refs: Chip[];
+  /** Which kind of device sent the message, when known. */
+  device?: DeviceKind | undefined;
 }
 
 /** Rufi's answer when the agent system claims a row (Host.claim). */
@@ -71,12 +79,17 @@ const handOverOf = (row: {
   origin: string;
   text: string;
   refs: string;
+  device: string | null;
 }): HandOver => ({
   id: row.id,
   origin: row.origin as HandOver["origin"],
   notes: row.origin === "rufi" ? [row.text] : [],
   text: row.origin === "person" ? row.text : undefined,
   refs: row.origin === "person" ? (JSON.parse(row.refs) as Chip[]) : [],
+  ...(row.origin === "person" &&
+    (row.device === "mobile" || row.device === "desktop") && {
+      device: row.device,
+    }),
 });
 
 const CHANGED_ELSEWHERE =
@@ -93,6 +106,7 @@ export async function addRow(
     text: string;
     eventId?: string;
     refs?: readonly Chip[];
+    device?: DeviceKind | undefined;
   },
   at: string,
 ): Promise<void> {
@@ -122,6 +136,7 @@ export async function addRow(
       turn_id: null,
       created_at: at,
       updated_at: at,
+      device: row.device ?? null,
     })
     .execute();
 }
@@ -299,6 +314,7 @@ export function chatQueue(
       refs: readonly Pointer[] = [],
       kind: "steer" | "queue" = "steer",
       keepDraft = false,
+      device?: DeviceKind,
     ) =>
       write(chat, async (trx) => {
         const there = await trx
@@ -352,6 +368,7 @@ export function chatQueue(
             kind,
             text,
             refs: chips,
+            device,
           },
           at,
         );

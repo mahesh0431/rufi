@@ -185,7 +185,7 @@ struct BrowseScreen: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(match.title)
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(theme.ink)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                             if let subtitle = match.subtitle, !subtitle.isEmpty {
@@ -372,7 +372,7 @@ struct BrowseScreen: View {
                         IconBadge(symbol: row.symbol, tint: row.tint, size: 32)
                         Text(row.title)
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(theme.ink)
                         Spacer(minLength: 8)
                         if let count = row.count {
                             Text("\(count)")

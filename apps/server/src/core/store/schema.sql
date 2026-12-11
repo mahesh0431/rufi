@@ -626,6 +626,7 @@ CREATE TABLE chat_queue (
   turn_id TEXT,                -- the turn that used it
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  device TEXT CHECK (device IN ('mobile', 'desktop')),
   UNIQUE (person_id, id),
   FOREIGN KEY (person_id, chat_id) REFERENCES chats (person_id, id),
   FOREIGN KEY (person_id, event_id) REFERENCES transcript_entries (person_id, id),
@@ -926,4 +927,4 @@ CREATE TABLE agent_cursor (
 ) STRICT;
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 38;
+PRAGMA user_version = 39;

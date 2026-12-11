@@ -158,7 +158,7 @@ struct RufiMarkdown<Code: View>: View {
             .markdownTheme(MarkdownUI.Theme.rufi(size: muted ? size * 0.88 : size, theme: theme).codeBlock(body: code))
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
-            .foregroundStyle(muted ? .secondary : .primary)
+            .foregroundStyle(muted ? theme.muted : theme.ink)
             .textSelection(.enabled)
     }
 }

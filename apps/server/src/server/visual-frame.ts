@@ -54,12 +54,13 @@ const CARD = `(() => {
   const parent = window.parent;
   const style = document.createElement("style");
   document.head.append(style);
-  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}";
+  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios] .rufi-card{border:0;border-radius:0}";
   const CHARTS = ${JSON.stringify(CHART_PALETTE)};
   const paint = (t) => {
     if (!t || typeof t !== "object") return;
     const scheme = t.scheme === "dark" ? "dark" : "light";
     document.documentElement.dataset.theme = scheme;
+    document.documentElement.dataset.framed = t.framed === "ios" ? "ios" : "";
     let css = ":root{color-scheme:" + scheme + ";";
     CHARTS[scheme].forEach((c, i) => { css += "--chart-" + (i + 1) + ":" + c + ";"; });
     const size = typeof t.fontSize === "string" ? parseFloat(t.fontSize) : NaN;

@@ -23,6 +23,8 @@ struct VisualCard: View {
     @State private var failed = false
     /// Goes up at Reload: a new card.
     @State private var loads = 0
+    /// Fullscreen zoomable visual viewer.
+    @State private var expanded = false
 
     /// Its height until the visual says, and the most it takes.
     static let waiting = 160.0
@@ -58,6 +60,23 @@ struct VisualCard: View {
                 .background(height == nil ? theme.card : .clear)
                 .clipShape(.rect(cornerRadius: 16))
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                .overlay(alignment: .topTrailing) {
+                    if height != nil {
+                        Button {
+                            expanded = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.muted)
+                                .frame(width: 28, height: 28)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay { Circle().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Expand visual")
+                        .padding(8)
+                    }
+                }
                 .accessibilityLabel("Visual")
                 if broken || height == 0 {
                     Text("Part of this visual didn't load").font(.footnote).foregroundStyle(.secondary)
@@ -70,6 +89,9 @@ struct VisualCard: View {
                 failed = false
                 loads += 1
             }
+        }
+        .fullScreenCover(isPresented: $expanded) {
+            ExpandedVisualSheet(html: html, pages: chat.pages)
         }
     }
 
@@ -87,11 +109,91 @@ struct VisualCard: View {
     }
 }
 
+/// Fullscreen zoomable visual viewer using the same sandboxed `VisualPages`
+/// handler, non-persistent data store, and navigation gate as inline cards.
+private struct ExpandedVisualSheet: View {
+    let html: String
+    let pages: VisualPages
+    @Environment(Theme.self) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
+    @State private var zoomed = false
+    @State private var zoomTrigger = 0
+    @State private var broken = false
+    @State private var failed = false
+    @State private var loads = 0
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if failed {
+                    VStack(spacing: 12) {
+                        Text("Can't show this visual").foregroundStyle(theme.muted)
+                        Button("Reload", systemImage: "arrow.clockwise") {
+                            failed = false
+                            loads += 1
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 0) {
+                        CardView(
+                            html: html,
+                            theme: theme.visual(dark: scheme == .dark, fontSize: fontSize, framed: false),
+                            pages: pages,
+                            interactive: true,
+                            zoomScale: zoomed ? 1.5 : 1.0,
+                            zoomTrigger: zoomTrigger
+                        ) { _ in
+                        } broke: {
+                            broken = true
+                        } ended: {
+                            failed = true
+                        }
+                        .id(loads)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        if broken {
+                            Text("Part of this visual didn't load")
+                                .font(.footnote)
+                                .foregroundStyle(theme.muted)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                }
+            }
+            .background(theme.page)
+            .navigationTitle("Visual")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(zoomed ? "1×" : "1.5×") {
+                        zoomed.toggle()
+                        zoomTrigger += 1
+                    }
+                    .accessibilityLabel(zoomed ? "Reset zoom to 1×" : "Zoom in to 1.5×")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .foregroundStyle(theme.ink)
+    }
+}
+
 /// The card's web view. All cards keep nothing: their data store is in memory.
 struct CardView: UIViewRepresentable {
     let html: String
     let theme: [String: Any]
     let pages: VisualPages
+    /// Fullscreen expanded viewer enables pinch-zoom and scrolling; inline cards stay fixed.
+    var interactive = false
+    var zoomScale: CGFloat = 1.0
+    var zoomTrigger = 0
     let measured: (Double) -> Void
     let broke: () -> Void
     let ended: () -> Void
@@ -118,7 +220,15 @@ struct CardView: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
         view.backgroundColor = .clear
-        view.scrollView.isScrollEnabled = false
+        if coordinator.card.interactive {
+            view.scrollView.isScrollEnabled = true
+            view.scrollView.bounces = true
+            view.scrollView.bouncesZoom = true
+            view.scrollView.minimumZoomScale = 1.0
+            view.scrollView.maximumZoomScale = 3.0
+        } else {
+            view.scrollView.isScrollEnabled = false
+        }
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.allowsLinkPreview = false
         view.navigationDelegate = coordinator
@@ -130,6 +240,9 @@ struct CardView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.card = self
         context.coordinator.themed()
+        if interactive {
+            context.coordinator.applyZoom(zoomScale, trigger: zoomTrigger)
+        }
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
@@ -144,16 +257,30 @@ struct CardView: UIViewRepresentable {
         private var shown: Data?
         private var ready = false
         private var restarted = false
+        private var lastZoomTrigger = 0
 
         init(_ card: CardView) {
             self.card = card
+            self.lastZoomTrigger = card.zoomTrigger
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
+            if card.interactive {
+                webView.scrollView.minimumZoomScale = 1.0
+                webView.scrollView.maximumZoomScale = 3.0
+            }
             shown = try? JSONSerialization.data(withJSONObject: card.theme)
             webView.callAsyncJavaScript("rufiCard.show(html, theme)", arguments: ["html": card.html, "theme": card.theme],
                                         in: nil, in: .page, completionHandler: nil)
+        }
+
+        func applyZoom(_ scale: CGFloat, trigger: Int) {
+            guard trigger != lastZoomTrigger, let view else { return }
+            lastZoomTrigger = trigger
+            view.scrollView.minimumZoomScale = 1.0
+            view.scrollView.maximumZoomScale = 3.0
+            view.scrollView.setZoomScale(scale, animated: true)
         }
 
         /// The theme changed (light or dark, the text size): the visual takes it.
@@ -224,7 +351,7 @@ struct CardView: UIViewRepresentable {
 extension Theme {
     /// The theme a visual takes (ADR 0034): light or dark, the chat's text
     /// size, and the colours as CSS variables, as the Mac sends them.
-    func visual(dark: Bool, fontSize: CGFloat) -> [String: Any] {
+    func visual(dark: Bool, fontSize: CGFloat, framed: Bool = true) -> [String: Any] {
         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         let hex = { (colour: UIColor) -> String in
             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
@@ -237,18 +364,22 @@ extension Theme {
         let charts = Self.chartHex(dark: dark)
         var variables: [String: String] = [
             "--page": hex(UIColor(page)), "--surface": hex(UIColor(surface)), "--side": hex(UIColor(side)),
-            "--card-bg": hex(UIColor(card)), "--line": hex(.separator), "--ink": hex(.label),
-            "--muted": hex(.secondaryLabel), "--accent": hex(UIColor(accent)),
+            "--card-bg": hex(UIColor(card)), "--line": hex(.separator), "--ink": hex(UIColor(ink)),
+            "--muted": hex(UIColor(muted)), "--accent": hex(UIColor(accent)),
             "--accent-soft": hex(UIColor(accentSoft)), "--accent-ink": hex(UIColor(accentInk)),
             "--on-accent": hex(UIColor(onAccent)), "--font-ui": "-apple-system, system-ui, sans-serif",
         ]
         for (index, colour) in charts.enumerated() {
             variables["--chart-\(index + 1)"] = colour
         }
-        return [
+        var payload: [String: Any] = [
             "scheme": dark ? "dark" : "light",
             "fontSize": "\(Int(fontSize.rounded()))px",
             "variables": variables,
         ]
+        if framed {
+            payload["framed"] = "ios"
+        }
+        return payload
     }
 }

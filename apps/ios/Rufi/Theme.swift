@@ -10,6 +10,8 @@ final class Theme {
         let side: String
         let surface: String
         let line: String
+        let ink: String
+        let muted: String
         let accent: String
         let accentSoft: String
         let accentInk: String
@@ -22,6 +24,8 @@ final class Theme {
         side: "#f5f6f8",
         surface: "#ffffff",
         line: "#e5e7eb",
+        ink: "#222226",
+        muted: "#5e5e66",
         accent: "#1f7a8c",
         accentSoft: "#e4f3f6",
         accentInk: "#17606e",
@@ -34,6 +38,8 @@ final class Theme {
         side: "#16161a",
         surface: "#1a1a1e",
         line: "#2d2d34",
+        ink: "#e7e7e9",
+        muted: "#a1a1aa",
         accent: "#5ac8d8",
         accentSoft: "#14333a",
         accentInk: "#7cd4e2",
@@ -44,6 +50,8 @@ final class Theme {
     var page: Color { dynamic(\.page) }
     var side: Color { dynamic(\.side) }
     var surface: Color { dynamic(\.surface) }
+    var ink: Color { dynamic(\.ink) }
+    var muted: Color { dynamic(\.muted) }
     /// The grouped canvas behind Bento cards, Browse groups, and This iPhone.
     var canvas: Color { side }
     /// Elevated card fill over `canvas`.

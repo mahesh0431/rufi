@@ -392,6 +392,7 @@ export function draftBox(api: DraftApi) {
         ],
         kind,
         draft: "keep",
+        device: "desktop",
       });
       if (!current()) return;
       setCard(card, { ...send, status: "sent" });
@@ -612,6 +613,7 @@ export function draftBox(api: DraftApi) {
               text,
               refs: pointers(state.refs),
               ...(kind && { kind }),
+              device: "desktop",
             }),
           );
           forget();
