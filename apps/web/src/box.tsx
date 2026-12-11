@@ -1,11 +1,11 @@
-// The chat's composer box, shared by the full Chat page and the right Chat
-// Split pane: what you type is the chat's draft, kept by the core, saved
-// quietly; the box says only when it couldn't be. Enter sends. From the send
-// until the reply ends, the one round button is Stop while the box is empty,
-// and sends once you type: Enter or a click does what Settings chose (Steer
-// puts the message into the reply, Queue keeps it for after it), ⌘Enter or a
-// ⌘-click the other. Chips (references to documents, draft items and records)
-// sit above the text and go with it.
+// The chat's box, the same in every size: what you type is the chat's
+// draft, kept by the core, saved quietly; the box says only when it couldn't
+// be. Enter sends. From the send until the reply ends, the one round button
+// is Stop while the box is empty, and sends once you type: Enter or a click
+// does what Settings chose (Steer puts the message into the reply, Queue
+// keeps it for after it), ⌘Enter or a ⌘-click the other. Chips (references
+// to documents, draft items and records) sit above the text and go with it.
+// The bar is a pill of one fixed size that opens the panel.
 import {
   isSignedOutMessage,
   MAX_MESSAGE_CHARS,
@@ -17,6 +17,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUp,
   ListPlus,
+  LoaderCircle,
   LogIn,
   type LucideProps,
   Merge,
@@ -173,12 +174,15 @@ export function Box({
   person,
   live,
   size,
+  onOpen,
   inputRef,
 }: {
   person: Person;
   live: StoreApi<Live>;
-  size: "panel" | "page";
-  /** The box's text field, for focus. */
+  size: "bar" | "panel" | "page";
+  /** The bar: a click opens the chat. */
+  onOpen?: () => void;
+  /** The box's text field, for focus; in the bar, the pill. */
   inputRef: RefObject<HTMLElement | null>;
 }) {
   const {
@@ -201,6 +205,8 @@ export function Box({
   } = useBoxLogic(person, live);
   const shown = useCommandHeld() ? other : enter;
   const navigate = useNavigate();
+  const placeholder = "Ask Rufi…";
+  const reason = why ?? saved;
 
   const field = (
     <div
@@ -213,7 +219,7 @@ export function Box({
         }}
         rows={1}
         aria-label="Message to Rufi"
-        placeholder="Ask Rufi…"
+        placeholder={placeholder}
         value={text}
         readOnly={!loaded || locked}
         onChange={(event) => {
@@ -283,58 +289,100 @@ export function Box({
         submit();
       }}
     >
-      <AttachStatus personId={person.id} />
-      <div
-        className={`rounded-[20px] border border-line bg-surface px-3.5 pt-2.5 pb-2 transition-colors focus-within:border-accent/50 ${
-          size === "page" ? "shadow-sm" : ""
-        }`}
-      >
-        {chips.length > 0 && (
-          <ul
-            aria-label="Added to this message"
-            className="mb-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-auto pointer-coarse:-mx-2.5 pointer-coarse:-mt-2.5 pointer-coarse:mb-[-4px] pointer-coarse:max-h-[116px] pointer-coarse:p-2.5"
+      {size !== "bar" && <AttachStatus personId={person.id} />}
+      {size === "bar" ? (
+        <div className="flex h-11 items-center gap-1.5 pr-1.5">
+          <button
+            type="button"
+            ref={(element) => {
+              inputRef.current = element;
+            }}
+            onClick={onOpen}
+            className="flex h-full min-w-0 flex-1 items-center rounded-l-full pl-3 text-left"
           >
-            {chips.map((chip) => (
-              <li key={chipKey(chip)} className="max-w-full">
-                <ChipView
-                  chip={chip}
-                  {...(!locked && {
-                    onRemove: () => {
-                      void remove(chip);
-                    },
-                  })}
+            <span className="sr-only">Open the chat: </span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              {working && (
+                <LoaderCircle
+                  size={14}
+                  className="shrink-0 animate-spin text-muted"
+                  aria-hidden
                 />
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex">{field}</div>
-        <div className="mt-1.5 flex items-center gap-1.5">
-          <AttachButton personId={person.id} />
-          <span className="flex-1" />
+              )}
+              <Added chips={chips} />{" "}
+              {reason !== null ? (
+                <span className="truncate text-muted">{reason}</span>
+              ) : (
+                <span
+                  className={`truncate ${text.trim() === "" ? "text-muted" : ""}`}
+                >
+                  {text.trim() === "" ? placeholder : text}
+                </span>
+              )}
+            </span>
+          </button>
           {choice}
-          <ContextMeter live={live} />
           {working ? whileWorking : sendButton}
         </div>
-      </div>
-      {saved !== null && (
-        <p
-          role="status"
-          className="flex items-center gap-1.5 px-3.5 pb-1 text-xs text-muted"
+      ) : (
+        <div
+          className={`rounded-[20px] border border-line bg-surface px-3.5 pt-2.5 pb-2 transition-colors focus-within:border-accent/50 ${
+            size === "page" ? "shadow-sm" : ""
+          }`}
         >
-          {saved}
-          {saved === "Not saved" && (
-            <Button
-              look="quiet"
-              icon={RotateCw}
-              onClick={() => void box.saveNow()}
+          {chips.length > 0 && (
+            <ul
+              aria-label="Added to this message"
+              className="mb-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-auto pointer-coarse:-mx-2.5 pointer-coarse:-mt-2.5 pointer-coarse:mb-[-4px] pointer-coarse:max-h-[116px] pointer-coarse:p-2.5"
             >
-              Retry
-            </Button>
+              {chips.map((chip) => (
+                <li key={chipKey(chip)} className="max-w-full">
+                  <ChipView
+                    chip={chip}
+                    {...(!locked && {
+                      onRemove: () => {
+                        void remove(chip);
+                      },
+                    })}
+                  />
+                </li>
+              ))}
+            </ul>
           )}
-        </p>
+          <div className="flex">{field}</div>
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <AttachButton personId={person.id} />
+            <span className="flex-1" />
+            {choice}
+            <ContextMeter live={live} />
+            {working ? whileWorking : sendButton}
+          </div>
+        </div>
       )}
-      {why !== null && (
+      {size === "bar"
+        ? why !== null && (
+            <p role="alert" className="sr-only">
+              {why}
+            </p>
+          )
+        : saved !== null && (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 px-3.5 pb-1 text-xs text-muted"
+            >
+              {saved}
+              {saved === "Not saved" && (
+                <Button
+                  look="quiet"
+                  icon={RotateCw}
+                  onClick={() => void box.saveNow()}
+                >
+                  Retry
+                </Button>
+              )}
+            </p>
+          )}
+      {size !== "bar" && why !== null && (
         <p
           role="alert"
           className="flex items-center gap-1.5 px-3.5 pb-2 text-muted"
@@ -352,6 +400,28 @@ export function Box({
         </p>
       )}
     </form>
+  );
+}
+
+/** In the bar: what is added to the message, as its first chip and how many more. */
+function Added({ chips }: { chips: readonly BoxChip[] }) {
+  const first = chips[0];
+  if (first === undefined) return null;
+  return (
+    <span
+      title={chips.map((chip) => chip.label).join("\n")}
+      className="inline-flex max-w-[180px] min-w-0 items-center gap-1 rounded-lg border border-line bg-side px-1.5 text-xs"
+    >
+      <span className="truncate">
+        {first.label === "" ? "Adding…" : first.label}
+      </span>
+      {chips.length > 1 && (
+        <span className="font-semibold text-accent-ink">
+          {" "}
+          +{chips.length - 1}
+        </span>
+      )}
+    </span>
   );
 }
 

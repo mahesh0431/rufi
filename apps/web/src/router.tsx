@@ -409,14 +409,14 @@ const conversation = createRoute({
   },
 });
 
-// Settings' address before it was a pop-up: Overview, with Settings open.
+// Settings' address before it was a pop-up: Today, with Settings open.
 const settings = createRoute({
   getParentRoute: () => root,
   path: "/settings",
   beforeLoad: () => {
     redirect({
       to: "/",
-      search: { settings: "sign-in" },
+      search: { settings: "general" },
       replace: true,
       throw: true,
     });

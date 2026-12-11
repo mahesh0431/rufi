@@ -62,7 +62,7 @@ test("Lab results render by section, a Test page shows its trend and values, and
 
   // Save a removal from chat and verify Today and Lab results reflect it.
   await sidebar(page).getByRole("link", { name: "Today", exact: true }).click();
-  await page.getByRole("button", { name: /Chat Split/ }).click();
+  await chat(page).getByRole("button", { name: "Open the chat" }).click();
   const box = chat(page).getByRole("textbox", { name: "Message to Rufi" });
   await box.fill("Remove the CRP result");
   await box.press("Enter");

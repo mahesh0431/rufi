@@ -485,7 +485,7 @@ export function OverviewPage({ person }: { person: Person }) {
     (data.needsYou.documents.length > 0 || data.needsYou.followUps.length > 0);
 
   return (
-    <div className="@container mx-auto max-w-[920px] px-6 pt-3 pb-10">
+    <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
       {/* Header: Today + date/sync subtitle + Today jump + Day/Week/Month switcher */}
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
         <div>

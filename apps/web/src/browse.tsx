@@ -257,7 +257,7 @@ export function BrowsePage({ person }: { person: Person }) {
   const results = search.data?.items ?? [];
 
   return (
-    <div className="@container mx-auto max-w-[880px] px-6 pt-3 pb-10">
+    <div className="@container mx-auto max-w-[880px] px-6 pt-6 pb-10">
       <div className="mb-4">
         <h1 className="text-[1.375rem] font-bold tracking-[-0.02em]">Browse</h1>
         <p className="mt-0.5 text-xs text-muted">

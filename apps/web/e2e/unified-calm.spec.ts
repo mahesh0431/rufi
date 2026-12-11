@@ -125,7 +125,7 @@ test("Living Today shows Connect Apple Health card without fake numbers when no 
   ).toHaveCount(0);
 });
 
-test("Browse search, ⌘K search dialog, and ⌘J Chat Split work cleanly across reading pages", async ({
+test("Browse search, ⌘K search dialog, ChatDock, and 4-tab Settings work cleanly", async ({
   page,
   rufi,
 }) => {
@@ -133,35 +133,32 @@ test("Browse search, ⌘K search dialog, and ⌘J Chat Split work cleanly across
   await rufi.start();
   await page.goto(rufi.link());
 
-  // No floating Chat panel visible initially on Today
-  await expect(page.getByRole("region", { name: "Chat" })).toHaveCount(0);
-
-  // Toggle right Chat Split via button and keyboard shortcut
-  const splitBtn = page.getByRole("button", { name: /Chat Split/ });
-  await splitBtn.click();
+  // ChatDock ("chat everywhere") is present on Today and opens/closes with ⌘J
   const chatRegion = page.getByRole("region", { name: "Chat" });
-  await expect(chatRegion).toBeVisible();
   await expect(
-    chatRegion.getByRole("heading", { name: "Rufi Chat" }),
+    chatRegion.getByRole("button", { name: "Open the chat" }),
   ).toBeVisible();
-  await expect(splitBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: /Chat Split/ })).toHaveCount(0);
 
-  // Close Chat Split via ⌘J / Ctrl+J
   await page.keyboard.press("Control+j");
-  await expect(chatRegion).toHaveCount(0);
-  await expect(splitBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    chatRegion.getByRole("textbox", { name: "Message to Rufi" }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+j");
+  await expect(
+    chatRegion.getByRole("button", { name: "Open the chat" }),
+  ).toBeVisible();
 
-  // Ask Rufi on Latest Lab opens Chat Split with prompt prefilled
+  // Ask Rufi on Latest Lab appends into ChatDock's box
   await page
     .getByRole("region", { name: "Latest Lab" })
     .getByRole("button", { name: "Ask Rufi" })
     .click();
-  await expect(chatRegion).toBeVisible();
+  await chatRegion.getByRole("button", { name: "Open the chat" }).click();
   await expect(
     chatRegion.getByRole("textbox", { name: "Message to Rufi" }),
   ).toHaveValue(/latest lab results/i);
-  await chatRegion.getByRole("button", { name: "Close chat split" }).click();
-  await expect(chatRegion).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // Navigate to Browse and use instant search
   await page
@@ -189,13 +186,85 @@ test("Browse search, ⌘K search dialog, and ⌘J Chat Split work cleanly across
 
   // Open ⌘K search dialog from anywhere and jump to a lab test
   await page.keyboard.press("Control+k");
-  const dialog = page.getByRole("dialog", { name: "Search health record" });
-  await expect(dialog).toBeVisible();
-  await dialog
+  const searchDialog = page.getByRole("dialog", {
+    name: "Search health record",
+  });
+  await expect(searchDialog).toBeVisible();
+  await searchDialog
     .getByRole("searchbox", { name: "Search health record" })
     .fill("TSH");
-  await expect(dialog.getByRole("button", { name: /TSH/ })).toBeVisible();
+  await expect(searchDialog.getByRole("button", { name: /TSH/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/people\/asha\/tests\//);
-  await expect(dialog).toHaveCount(0);
+  await expect(searchDialog).toHaveCount(0);
+
+  // Open revamped 4-tab vertical Mac Settings dialog
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Settings" })
+    .click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await expect(settings.getByRole("tab")).toHaveText([
+    "General",
+    "AI & Chat",
+    "iPhone & Health",
+    "Data & Advanced",
+  ]);
+  await expect(
+    settings.getByRole("tab", { name: "General", selected: true }),
+  ).toBeVisible();
+  // Cut controls are gone from General
+  await expect(settings.getByText("Text size")).toHaveCount(0);
+  await expect(settings.getByText("Rufi's replies")).toHaveCount(0);
+  // Profile history is tucked behind a disclosure
+  await expect(settings.getByText("Profile history")).toBeVisible();
+
+  const { violations: settingsViolations } = await new AxeBuilder({
+    page,
+  }).analyze();
+  expect(settingsViolations.map((v) => v.id)).toEqual([]);
+
+  // AI & Chat tab: providers, Reply style, Your own instructions, AI access, More chat options
+  await settings.getByRole("tab", { name: "AI & Chat" }).click();
+  await expect(
+    settings.getByText("ChatGPT (Codex)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    settings.getByText("Reply style", { exact: true }),
+  ).toBeVisible();
+  await expect(settings.getByLabel("Your own instructions")).toBeVisible();
+  await expect(settings.getByText("AI access", { exact: true })).toBeVisible();
+  await expect(
+    settings.getByText("More chat options", { exact: true }),
+  ).toBeVisible();
+  await expect(settings.getByText("While Rufi writes")).toHaveCount(0);
+  await expect(settings.getByText("After a restart")).toHaveCount(0);
+
+  // iPhone & Health tab: iPhone pairing + Apple Health device data together
+  await settings.getByRole("tab", { name: "iPhone & Health" }).click();
+  await expect(
+    settings.getByRole("heading", { name: "iPhone & Health" }),
+  ).toBeVisible();
+
+  // Data & Advanced tab: backups, export, data folder, System prompt overrides (no duplicate words/wordsIntro)
+  await settings.getByRole("tab", { name: "Data & Advanced" }).click();
+  await expect(settings.getByText("Automatic backups")).toBeVisible();
+  await expect(settings.getByText("Export everything")).toBeVisible();
+  await expect(settings.getByText("Data folder")).toBeVisible();
+  await settings.getByText("System prompt overrides").click();
+  await expect(
+    settings.getByRole("textbox", { name: "Core health instructions" }),
+  ).toBeVisible();
+  await expect(settings.getByLabel("Your own words")).toHaveCount(0);
+  await expect(settings.getByLabel("Before your own words")).toHaveCount(0);
+
+  // Legacy ?settings=chat query param maps gracefully to AI & Chat
+  const origin = new URL(page.url()).origin;
+  await page.goto(`${origin}/?settings=chat`);
+  await expect(
+    page
+      .getByRole("dialog", { name: "Settings" })
+      .getByRole("tab", { name: "AI & Chat", selected: true }),
+  ).toBeVisible();
 });

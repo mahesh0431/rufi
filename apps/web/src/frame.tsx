@@ -1,7 +1,7 @@
 // Unified Calm Mac shell: slim 212px sidebar mirroring iPhone (Chat · Today ·
 // Browse + compact Health Record + Settings/Help), ⌘K quick search dialog,
-// sleek minimal top action strip (no redundant double-title toolbar), and a
-// toggleable right-hand Chat Split pane (⌘J) replacing the floating dock.
+// sleek minimal top strip (no redundant 52px double-title toolbar), and Rufi's
+// floating ChatDock ("chat everywhere") on reading pages.
 // Holds the person's live stream on every page so saves show immediately.
 import {
   Link,
@@ -19,7 +19,6 @@ import {
   HeartPulse,
   LayoutGrid,
   MessageCircle,
-  PanelRight,
   Pill,
   Ruler,
   Search,
@@ -33,17 +32,10 @@ import type { PageKind } from "@rufi/contracts/record";
 import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
 import { useConnection } from "./api.ts";
 import { useAppearance } from "./appearance.tsx";
-import { CHAT_TITLE, ChatSplitPane } from "./chat.tsx";
+import { CHAT_TITLE, ChatDock } from "./chat.tsx";
 import { Dog } from "./dog.tsx";
 import { retain } from "./live.ts";
-import {
-  chatPage,
-  closePanel,
-  isSmall,
-  openPanel,
-  syncPanelRoute,
-  usePanel,
-} from "./panel.ts";
+import { resetPanel } from "./panel.ts";
 import { AgentSheet } from "./agents.tsx";
 import { QuestionSheet } from "./question.tsx";
 import { ReadingSheet } from "./reading.tsx";
@@ -119,11 +111,10 @@ const isDocumentsPage = (pathname: string) =>
   /^\/people\/[^/]+\/documents(\/[^/]+)?$/.test(pathname);
 
 /**
- * Whether the page supports the toggleable right Chat Split pane: every
- * reading page (Today, Browse, Record kinds, Follow-ups, Documents, Briefs,
- * Visits, Tests). Not the full Chat page, Help, or Sign in.
+ * Whether the page has the chat bar: the pages where you read your health.
+ * Not the chat's page (it has its own box), Help or Sign in.
  */
-const hasSplit = (pathname: string) =>
+const hasBar = (pathname: string) =>
   pathname === "/" ||
   isBrowsePage(pathname) ||
   recordKind(pathname) !== undefined ||
@@ -168,11 +159,10 @@ export function Frame() {
   const kind = recordKind(pathname);
   const settingsGroup = useSettingsGroup();
   const settingsOpen = settingsGroup !== undefined;
-  const splitOpen = usePanel((state) => state.open);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const splitAvailable =
-    person !== undefined && connection !== "ended" && hasSplit(pathname);
+  const bar =
+    person !== undefined && connection !== "ended" && hasBar(pathname);
   const streaming = welcomed && connection !== "ended" ? person?.id : undefined;
 
   useEffect(
@@ -180,9 +170,10 @@ export function Frame() {
     [streaming],
   );
 
-  // Sync split pane state when changing pages (closes on full Chat, honours openNext).
+  // Another page, or another person's: the panel closes, and forgets where
+  // focus was.
   useEffect(() => {
-    syncPanelRoute(isChatPage(pathname));
+    resetPanel();
   }, [pathname]);
 
   // Global ⌘K / Ctrl+K toggles the quick Search dialog.
@@ -209,19 +200,6 @@ export function Frame() {
   useEffect(() => {
     if (elsewhere) void navigate({ to: "/", replace: true });
   }, [elsewhere, navigate]);
-
-  const toggleSplit = () => {
-    if (!person) return;
-    if (usePanel.getState().open) {
-      closePanel();
-      return;
-    }
-    if (isSmall()) {
-      void navigate(chatPage(person.id));
-      return;
-    }
-    openPanel();
-  };
 
   if (!welcomed) {
     return (
@@ -258,9 +236,9 @@ export function Frame() {
           )}
           {person ? (
             <SettingsLink
-              group="profile"
+              group="general"
               className={`min-w-0 truncate rounded-md px-1 py-0.5 font-semibold hover:bg-surface/60 ${
-                settingsGroup === "profile"
+                settingsGroup === "general"
                   ? "bg-accent-soft text-accent-ink"
                   : ""
               }`}
@@ -335,7 +313,7 @@ export function Frame() {
             <SyncStatus personId={person.id} />
           )}
           <SettingsLink
-            group="sign-in"
+            group="general"
             className={`flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink ${
               settingsOpen ? "bg-accent-soft font-semibold text-accent-ink" : ""
             }`}
@@ -351,39 +329,29 @@ export function Frame() {
       </aside>
 
       <div data-pane="" className="flex min-w-0 flex-1 flex-col bg-page">
-        <header
-          data-toolbar=""
-          className={`flex h-10 shrink-0 items-center gap-2 px-5 ${
-            showTopTitle ? "border-b border-line bg-page/85 backdrop-blur" : ""
-          }`}
-        >
-          {showTopTitle && (
-            <h1 className="truncate text-[0.875rem] font-semibold">
-              {titleOf(pathname)}
-            </h1>
-          )}
-          <div className="ml-auto flex items-center gap-1.5">
-            {showReminders && <RemindersMenu personId={pagePerson.id} />}
-            {splitAvailable && (
-              <button
-                type="button"
-                aria-pressed={splitOpen}
-                onClick={toggleSplit}
-                title="Toggle right Chat pane (⌘J)"
-                className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[0.75rem] font-semibold transition-colors ${
-                  splitOpen
-                    ? "border-transparent bg-accent-soft text-accent-ink"
-                    : "border-line bg-surface text-muted hover:text-ink"
-                }`}
-              >
-                <PanelRight size={13} aria-hidden />
-                <span>⌘J Chat Split</span>
-              </button>
+        {(showTopTitle || showReminders) && (
+          <header
+            data-toolbar=""
+            className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-5 backdrop-blur"
+          >
+            {showTopTitle && (
+              <h1 className="truncate text-[0.875rem] font-semibold">
+                {titleOf(pathname)}
+              </h1>
             )}
-          </div>
-        </header>
+            {showReminders && (
+              <div className="ml-auto">
+                <RemindersMenu personId={pagePerson.id} />
+              </div>
+            )}
+          </header>
+        )}
         <Offline shown={connection === "offline"} />
-        <main className="min-h-0 flex-1 overflow-auto">
+        {/* With the bar, the page ends above the room it floats in, so it
+            never covers a row or a button. */}
+        <main
+          className={`min-h-0 flex-1 overflow-auto ${bar ? "pb-[76px]" : ""}`}
+        >
           {connection === "ended" ? (
             <Ended alone={false} />
           ) : (
@@ -394,7 +362,7 @@ export function Frame() {
         </main>
       </div>
 
-      {splitAvailable && <ChatSplitPane person={person} />}
+      {bar && <ChatDock person={person} />}
 
       {person && connection !== "ended" && (
         <SearchDialog
