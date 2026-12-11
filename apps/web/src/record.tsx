@@ -44,20 +44,7 @@ import {
   TOUCH_LINK,
 } from "./ui.tsx";
 
-/** The pages, in the sidebar's order, by their title: results have two. */
-export const KIND_TITLES: Record<PageKind, string> = {
-  lab_result: "Lab results",
-  measurement: "Measurements",
-  medicine_use: "Medicines",
-  visit: "Visits",
-  condition: "Conditions",
-  allergy: "Allergies",
-  symptom: "Symptoms",
-  care_event: "Care events",
-};
-
-export const isPageKind = (kind: string): kind is PageKind =>
-  Object.hasOwn(KIND_TITLES, kind);
+export { pageOf } from "./record-kinds.ts";
 
 const NOUNS: Record<RecordRow["kind"], string> = {
   result: "Result",
@@ -255,14 +242,6 @@ export const nounOf = (row: RecordRow) =>
       ? "Measurement"
       : "Lab result"
     : NOUNS[row.kind];
-
-/** The page a row shows on: a result's by its category. */
-export const pageOf = (row: RecordRow): PageKind | undefined => {
-  if (row.kind === "result") {
-    return row.category === "measurement" ? "measurement" : "lab_result";
-  }
-  return isPageKind(row.kind) ? row.kind : undefined;
-};
 
 /** A row as a chip in the chat box. */
 export const chipOf = (row: RecordRow): BoxChip => ({

@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import type { Person } from "@rufi/contracts";
 import { RemindersMenu } from "./reminders.tsx";
-import { type ReactNode, useEffect } from "react";
+import { lazy, Suspense, type ReactNode, useEffect } from "react";
 import { useConnection } from "./api.ts";
 import { Dog } from "./dog.tsx";
 import { useAppearance } from "./appearance.tsx";
@@ -36,13 +36,18 @@ import { CHAT_TITLE, ChatDock } from "./chat.tsx";
 import { ReadingSheet } from "./reading.tsx";
 import { AgentSheet } from "./agents.tsx";
 import { QuestionSheet } from "./question.tsx";
-import { FirstRun } from "./first-run.tsx";
 import { retain } from "./live.ts";
 import { resetPanel } from "./panel.ts";
 import { SidebarDog } from "./sidebar-dog.tsx";
-import { isPageKind, KIND_TITLES } from "./record.tsx";
-import { SettingsDialog } from "./settings.tsx";
+import { isPageKind, KIND_TITLES } from "./record-kinds.ts";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
+
+const FirstRun = lazy(() =>
+  import("./first-run.tsx").then((m) => ({ default: m.FirstRun })),
+);
+const SettingsDialog = lazy(() =>
+  import("./settings.tsx").then((m) => ({ default: m.SettingsDialog })),
+);
 import { useFirstRun, useOverview, usePeople, useStatus } from "./reads.ts";
 import { ICON, type Icon } from "./ui.tsx";
 
@@ -156,7 +161,13 @@ export function Frame() {
       <div className="flex h-full flex-col bg-page">
         <Offline shown={connection === "offline"} />
         <main className="flex-1 overflow-auto">
-          {connection === "ended" ? <Ended alone /> : <FirstRun />}
+          {connection === "ended" ? (
+            <Ended alone />
+          ) : (
+            <Suspense fallback={null}>
+              <FirstRun />
+            </Suspense>
+          )}
         </main>
       </div>
     );
@@ -252,11 +263,21 @@ export function Frame() {
         <main
           className={`min-h-0 flex-1 overflow-auto ${bar ? "pb-[76px]" : ""}`}
         >
-          {connection === "ended" ? <Ended alone={false} /> : <Outlet />}
+          {connection === "ended" ? (
+            <Ended alone={false} />
+          ) : (
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
+          )}
         </main>
       </div>
       {bar && <ChatDock person={person} />}
-      <SettingsDialog />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog />
+        </Suspense>
+      )}
       <ReadingSheet />
       <AgentSheet />
       <QuestionSheet />

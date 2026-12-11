@@ -11,22 +11,47 @@ import {
 } from "@tanstack/react-router";
 import type { PageKind } from "@rufi/contracts/record";
 import { House } from "lucide-react";
-import type { ReactNode } from "react";
-import { BriefPage } from "./brief.tsx";
+import { lazy, type ReactNode } from "react";
 import { ChatPage } from "./chat.tsx";
-import { DocumentPage } from "./document-page.tsx";
-import { DocumentsPage } from "./documents.tsx";
-import { FollowUpsPage } from "./follow-ups.tsx";
 import { Frame } from "./frame.tsx";
-import { HelpPage } from "./help-page.tsx";
-import { OverviewPage } from "./overview.tsx";
-import { isPageKind, pageOf, RecordPage } from "./record.tsx";
+import { isPageKind, pageOf } from "./record-kinds.ts";
 import { usePeople, useRecordDetail } from "./reads.ts";
 import { settingsSearch } from "./settings-link.tsx";
-import { SignIn } from "./signin.tsx";
-import { LabResultsPage, TestPage } from "./tests.tsx";
-import { VisitPage } from "./visit.tsx";
 import { buttonLook, ICON, Problem } from "./ui.tsx";
+
+const BriefPage = lazy(() =>
+  import("./brief.tsx").then((m) => ({ default: m.BriefPage })),
+);
+const DocumentPage = lazy(() =>
+  import("./document-page.tsx").then((m) => ({ default: m.DocumentPage })),
+);
+const DocumentsPage = lazy(() =>
+  import("./documents.tsx").then((m) => ({ default: m.DocumentsPage })),
+);
+const FollowUpsPage = lazy(() =>
+  import("./follow-ups.tsx").then((m) => ({ default: m.FollowUpsPage })),
+);
+const HelpPage = lazy(() =>
+  import("./help-page.tsx").then((m) => ({ default: m.HelpPage })),
+);
+const OverviewPage = lazy(() =>
+  import("./overview.tsx").then((m) => ({ default: m.OverviewPage })),
+);
+const RecordPage = lazy(() =>
+  import("./record.tsx").then((m) => ({ default: m.RecordPage })),
+);
+const SignIn = lazy(() =>
+  import("./signin.tsx").then((m) => ({ default: m.SignIn })),
+);
+const LabResultsPage = lazy(() =>
+  import("./tests.tsx").then((m) => ({ default: m.LabResultsPage })),
+);
+const TestPage = lazy(() =>
+  import("./tests.tsx").then((m) => ({ default: m.TestPage })),
+);
+const VisitPage = lazy(() =>
+  import("./visit.tsx").then((m) => ({ default: m.VisitPage })),
+);
 
 // `?settings=<group>`, on any page: Settings open over it (settings-link.tsx).
 const root = createRootRoute({

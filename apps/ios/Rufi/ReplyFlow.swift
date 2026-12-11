@@ -1,5 +1,3 @@
-import cmark_gfm
-import cmark_gfm_extensions
 import Foundation
 
 /// How a reply shows while it is written, as Settings › Chat on the Mac
@@ -11,46 +9,258 @@ import Foundation
 enum ReplyFlow: String {
     case paragraphs, words, whole
 
+    /// Top-level Markdown blocks split into immutable completed blocks and the
+    /// single live trailing block so streaming only re-parses the trailing block.
+    struct SplitBlocks: Equatable, Sendable {
+        let completed: [String]
+        let live: String
+    }
+
+    /// Splits `text` into completed top-level Markdown blocks and the trailing
+    /// live block using direct UTF-8 byte scanning (no grapheme clustering or
+    /// `cmark_gfm` parse). Falls back to a single block when a Markdown link
+    /// reference definition (`[label]: url`) is present so cross-block
+    /// references resolve identically.
+    static func splitBlocks(_ text: String) -> SplitBlocks {
+        guard !text.isEmpty else { return SplitBlocks(completed: [], live: "") }
+        if hasReferenceDefinition(text) {
+            return SplitBlocks(completed: [], live: text)
+        }
+
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var completed: [String] = []
+        var blockStart = utf8.startIndex
+        var blockEnd = utf8.startIndex
+        var hasBlock = false
+        var inListOrQuote = false
+        var wasAtxHeading = false
+        var sawBlank = false
+        var openFence: (mark: UInt8, count: Int)?
+
+        var cursor = utf8.startIndex
+        while cursor < end {
+            let lineStart = cursor
+            var rawEnd = cursor
+            while rawEnd < end, utf8[rawEnd] != 0x0A { // '\n'
+                rawEnd = utf8.index(after: rawEnd)
+            }
+            let hasNewline = rawEnd < end
+            let lineEnd: String.Index
+            if rawEnd > lineStart {
+                let before = utf8.index(before: rawEnd)
+                lineEnd = utf8[before] == 0x0D ? before : rawEnd // '\r'
+            } else {
+                lineEnd = rawEnd
+            }
+            cursor = hasNewline ? utf8.index(after: rawEnd) : end
+
+            // Count leading spaces
+            var rest = lineStart
+            var indent = 0
+            while rest < lineEnd, utf8[rest] == 0x20 { // ' '
+                indent += 1
+                rest = utf8.index(after: rest)
+            }
+            // Check blank line
+            var scanBlank = rest
+            while scanBlank < lineEnd, utf8[scanBlank] == 0x20 || utf8[scanBlank] == 0x09 {
+                scanBlank = utf8.index(after: scanBlank)
+            }
+            let blank = scanBlank == lineEnd
+
+            if let fence = openFence {
+                blockEnd = lineEnd
+                if indent <= 3 {
+                    var p = rest
+                    var run = 0
+                    while p < lineEnd, utf8[p] == fence.mark {
+                        run += 1
+                        p = utf8.index(after: p)
+                    }
+                    if run >= fence.count, hasNewline {
+                        while p < lineEnd, utf8[p] == 0x20 || utf8[p] == 0x09 {
+                            p = utf8.index(after: p)
+                        }
+                        if p == lineEnd {
+                            completed.append(String(text[blockStart..<lineEnd]))
+                            hasBlock = false
+                            openFence = nil
+                            sawBlank = false
+                            inListOrQuote = false
+                            wasAtxHeading = false
+                        }
+                    }
+                }
+                continue
+            }
+
+            if blank {
+                if hasBlock { sawBlank = true }
+                continue
+            }
+
+            // Opening fenced code block (``` 0x60 or ~~~ 0x7E)
+            if indent <= 3, rest < lineEnd {
+                let mark = utf8[rest]
+                if mark == 0x60 || mark == 0x7E {
+                    var p = rest
+                    var run = 0
+                    while p < lineEnd, utf8[p] == mark {
+                        run += 1
+                        p = utf8.index(after: p)
+                    }
+                    if run >= 3 {
+                        var hasBacktickInInfo = false
+                        if mark == 0x60 {
+                            var q = p
+                            while q < lineEnd {
+                                if utf8[q] == 0x60 { hasBacktickInInfo = true; break }
+                                q = utf8.index(after: q)
+                            }
+                        }
+                        if !hasBacktickInInfo {
+                            if hasBlock {
+                                completed.append(String(text[blockStart..<blockEnd]))
+                            }
+                            blockStart = lineStart
+                            blockEnd = lineEnd
+                            hasBlock = true
+                            openFence = (mark, run)
+                            sawBlank = false
+                            inListOrQuote = false
+                            wasAtxHeading = false
+                            continue
+                        }
+                    }
+                }
+            }
+
+            let isAtxHeading = indent <= 3 && Self.isAtxHeading(utf8, from: rest, to: lineEnd)
+
+            if hasBlock, sawBlank || wasAtxHeading || isAtxHeading {
+                let staysInLooseBlock = sawBlank && !wasAtxHeading && inListOrQuote
+                    && (indent >= 2 || (lineStart < lineEnd && utf8[lineStart] == 0x09)
+                        || isListOrQuoteStart(utf8, from: rest, to: lineEnd))
+                if !staysInLooseBlock {
+                    completed.append(String(text[blockStart..<blockEnd]))
+                    hasBlock = false
+                    sawBlank = false
+                    inListOrQuote = false
+                    wasAtxHeading = false
+                }
+            }
+
+            if !hasBlock {
+                blockStart = lineStart
+                hasBlock = true
+                sawBlank = false
+                inListOrQuote = indent <= 3 && isListOrQuoteStart(utf8, from: rest, to: lineEnd)
+                wasAtxHeading = isAtxHeading
+            } else {
+                sawBlank = false
+                wasAtxHeading = false
+            }
+            blockEnd = lineEnd
+        }
+
+        let live = hasBlock ? String(text[blockStart..<blockEnd]) : ""
+        return SplitBlocks(completed: completed, live: live)
+    }
+
+    private static func isAtxHeading(_ utf8: String.UTF8View, from start: String.Index, to end: String.Index) -> Bool {
+        var p = start
+        var hashes = 0
+        while p < end, utf8[p] == 0x23 { // '#'
+            hashes += 1
+            p = utf8.index(after: p)
+            if hashes > 6 { return false }
+        }
+        guard hashes >= 1 else { return false }
+        return p == end || utf8[p] == 0x20 || utf8[p] == 0x09
+    }
+
+    private static func isListOrQuoteStart(_ utf8: String.UTF8View, from start: String.Index, to end: String.Index) -> Bool {
+        guard start < end else { return false }
+        let first = utf8[start]
+        if first == 0x3E { return true } // '>'
+        if first == 0x2D || first == 0x2A || first == 0x2B { // '-', '*', '+'
+            let next = utf8.index(after: start)
+            return next == end || utf8[next] == 0x20 || utf8[next] == 0x09
+        }
+        if first >= 0x30 && first <= 0x39 { // '0'...'9'
+            var p = start
+            var digits = 0
+            while p < end, utf8[p] >= 0x30 && utf8[p] <= 0x39 {
+                digits += 1
+                if digits > 9 { return false }
+                p = utf8.index(after: p)
+            }
+            guard p < end, utf8[p] == 0x2E || utf8[p] == 0x29 else { return false } // '.' or ')'
+            let afterPunct = utf8.index(after: p)
+            return afterPunct == end || utf8[afterPunct] == 0x20 || utf8[afterPunct] == 0x09
+        }
+        return false
+    }
+
+    /// Fast UTF-8 scan for `[label]: url` reference link definitions at line start.
+    private static func hasReferenceDefinition(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var cursor = utf8.startIndex
+        while cursor < end {
+            var p = cursor
+            var spaces = 0
+            while p < end, utf8[p] == 0x20, spaces < 3 {
+                spaces += 1
+                p = utf8.index(after: p)
+            }
+            if p < end, utf8[p] == 0x5B { // '['
+                p = utf8.index(after: p)
+                var hasLabel = false
+                while p < end, utf8[p] != 0x0A, utf8[p] != 0x5D {
+                    hasLabel = true
+                    p = utf8.index(after: p)
+                }
+                if hasLabel, p < end, utf8[p] == 0x5D {
+                    let afterClose = utf8.index(after: p)
+                    if afterClose < end, utf8[afterClose] == 0x3A { // ':'
+                        return true
+                    }
+                }
+            }
+            while cursor < end, utf8[cursor] != 0x0A {
+                cursor = utf8.index(after: cursor)
+            }
+            if cursor < end { cursor = utf8.index(after: cursor) }
+        }
+        return false
+    }
+
     /// The reply's blocks that are whole: every top-level block but the
     /// last, which may still grow. "" while the first is being written.
     static func finishedBlocks(_ text: String) -> String {
-        cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return "" }
-        defer { cmark_parser_free(parser) }
-        // The extensions MarkdownUI reads a reply with.
-        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
-            if let syntax = cmark_find_syntax_extension(name) {
-                cmark_parser_attach_syntax_extension(parser, syntax)
-            }
-        }
-        cmark_parser_feed(parser, text, text.utf8.count)
-        guard let document = cmark_parser_finish(parser) else { return "" }
-        defer { cmark_node_free(document) }
-        guard let last = cmark_node_last_child(document) else { return "" }
-        // A top-level block starts a line: the text before that line.
-        let start = Int(cmark_node_get_start_line(last))
-        var line = 1
-        var cut = text.startIndex
-        while line < start, let newline = text[cut...].firstIndex(of: "\n") {
-            line += 1
-            cut = text.index(after: newline)
-        }
-        var finished = text[..<cut]
-        while finished.last?.isWhitespace == true { finished.removeLast() }
-        return String(finished)
+        let split = splitBlocks(text)
+        guard !split.completed.isEmpty else { return "" }
+        return split.completed.joined(separator: "\n\n")
     }
 
     /// Where the last whole word up to `upTo` (in UTF-16) ends: just before
-    /// a space that follows it. 0 when none has. A word at the end waits for
-    /// what follows it, so a word, a bold mark or a fence's opening line
-    /// shows only whole.
+    /// a space that follows it. 0 when none has. Scans `text.utf16` directly
+    /// with zero heap allocation or buffer copy.
     static func wordsEnd(_ text: String, upTo: Int) -> Int {
-        let units = Array(text.utf16)
+        let utf16 = text.utf16
+        let count = utf16.count
+        guard count > 1, upTo > 0 else { return 0 }
+        let target = min(upTo, count - 1)
+        var offset = target
+        var idx = utf16.index(utf16.startIndex, offsetBy: target)
         let space: (UInt16) -> Bool = { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 || $0 == 0x0D }
-        var at = min(upTo, units.count - 1)
-        while at > 0 {
-            if space(units[at]) && !space(units[at - 1]) { return at }
-            at -= 1
+        while offset > 0 {
+            let prev = utf16.index(before: idx)
+            if space(utf16[idx]) && !space(utf16[prev]) { return offset }
+            idx = prev
+            offset -= 1
         }
         return 0
     }
@@ -70,7 +280,14 @@ enum ReplyFlow: String {
 
     /// The first `count` UTF-16 units of `text`, which end at a space.
     static func prefix(_ text: String, _ count: Int) -> String {
-        String(decoding: text.utf16.prefix(count), as: UTF16.self)
+        let utf16 = text.utf16
+        guard count > 0 else { return "" }
+        guard count < utf16.count else { return text }
+        let end = utf16.index(utf16.startIndex, offsetBy: count)
+        if let scalarEnd = end.samePosition(in: text) {
+            return String(text[..<scalarEnd])
+        }
+        return String(decoding: utf16.prefix(count), as: UTF16.self)
     }
 }
 

@@ -45,14 +45,15 @@ struct ReplyView: View {
         while true {
             let words = pace.step(text, at: .now)
             if words != shown { shown = words }
-            guard !pace.caughtUp(text), (try? await Task.sleep(for: .milliseconds(16))) != nil else { return }
+            guard !pace.caughtUp(text), (try? await Task.sleep(for: .milliseconds(33))) != nil else { return }
         }
     }
 }
 
-/// A reply's text, as shown. While it is still open (word by word), a
-/// visual waits as an empty card until its block is whole; its code never
-/// shows.
+/// A reply's text, split into completed top-level Markdown blocks plus the
+/// single live trailing block so streaming only re-parses the trailing block.
+/// While a visual block is still open (word by word), it waits as an empty card
+/// until its closing fence arrives; its code never shows.
 private struct ReplyText: View {
     let text: String
     let incomplete: Bool
@@ -60,7 +61,57 @@ private struct ReplyText: View {
     let chat: ChatModel
 
     var body: some View {
-        let visuals = Visuals.scan(text)
+        let split = ReplyFlow.splitBlocks(text)
+        let blocks = split.live.isEmpty ? split.completed : split.completed + [split.live]
+        let offsets = Self.visualOffsets(for: blocks)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.indices), id: \.self) { index in
+                let isLive = index == blocks.count - 1 && !split.live.isEmpty
+                MarkdownBlockView(
+                    text: blocks[index],
+                    incomplete: incomplete && isLive,
+                    id: id,
+                    visualOffset: offsets[index],
+                    chat: chat
+                )
+                .equatable()
+            }
+        }
+    }
+
+    private static func visualOffsets(for blocks: [String]) -> [Int] {
+        var offsets: [Int] = []
+        offsets.reserveCapacity(blocks.count)
+        var seen = 0
+        for block in blocks {
+            offsets.append(seen)
+            if block.contains("rufi-visual") {
+                seen += Visuals.scan(block).count
+            }
+        }
+        return offsets
+    }
+}
+
+/// One memoized top-level Markdown block: completed blocks stay equal across
+/// streaming ticks so SwiftUI skips re-parsing them.
+private struct MarkdownBlockView: View, Equatable {
+    let text: String
+    let incomplete: Bool
+    let id: String
+    let visualOffset: Int
+    let chat: ChatModel
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text
+            && lhs.incomplete == rhs.incomplete
+            && lhs.id == rhs.id
+            && lhs.visualOffset == rhs.visualOffset
+            && lhs.chat === rhs.chat
+    }
+
+    var body: some View {
+        let visuals = text.contains("rufi-visual") ? Visuals.scan(text) : []
         RufiMarkdown(text: text) { configuration in
             if Visuals.isVisual(configuration.language) {
                 let html = configuration.content
@@ -70,7 +121,7 @@ private struct ReplyText: View {
                         .frame(height: VisualCard.waiting)
                         .padding(.bottom, 8)
                 } else {
-                    VisualCard(html: html, key: "\(id):\(place ?? 0)", chat: chat)
+                    VisualCard(html: html, key: "\(id):\(visualOffset + (place ?? 0))", chat: chat)
                 }
             } else {
                 CodeBlock(configuration: configuration)
@@ -280,12 +331,15 @@ enum ReplyLink: Equatable {
         return .page(target)
     }
 
-    /// Builds `MarkdownContent` directly from `cmark_gfm`'s parsed AST without
-    /// re-serializing to CommonMark: any link that `ReplyLink.of` rejects (or
-    /// every link when `links` is `false`, as on visit briefs) passes its
-    /// children through as plain non-link content, while clickable links,
-    /// formatting, tables, and visual code blocks stay untouched.
+    /// Builds `MarkdownContent` in a single `cmark_gfm` pass: when no link
+    /// syntax can exist in `markdown`, hands straight to `MarkdownContent`;
+    /// otherwise parses once with `cmark_gfm` and constructs `MarkdownContent`
+    /// directly from the AST so unsupported links unwrap to plain text without
+    /// ever double-parsing.
     static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
+        if !mayContainLink(markdown) {
+            return MarkdownContent(markdown)
+        }
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }
@@ -297,25 +351,60 @@ enum ReplyLink: Equatable {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
-        guard hasUnsupportedLink(in: document, links: links) else { return MarkdownContent(markdown) }
         return blocks(of: document, links: links)
     }
 
-    private typealias Node = UnsafeMutablePointer<cmark_node>
-
-    private static func hasUnsupportedLink(in document: Node, links: Bool) -> Bool {
-        guard let iter = cmark_iter_new(document) else { return false }
-        defer { cmark_iter_free(iter) }
-        while true {
-            let event = cmark_iter_next(iter)
-            if event == CMARK_EVENT_DONE { return false }
-            guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
-                  cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
-            if !links { return true }
-            let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
-            guard let url = URL(string: destination), of(url, person: "_") != .nothing else { return true }
+    /// Zero-allocation O(N) scan for any syntax that can produce a
+    /// `CMARK_NODE_LINK` under CommonMark + GFM autolink (`[`, `@`, `://`,
+    /// `www.`, `mailto:`, or `<scheme:...>`).
+    private static func mayContainLink(_ markdown: String) -> Bool {
+        let utf8 = markdown.utf8
+        var i = utf8.startIndex
+        let end = utf8.endIndex
+        while i < end {
+            let b = utf8[i]
+            if b == 0x5B || b == 0x40 { return true } // '[' or '@'
+            if b == 0x3A { // ':'
+                let n1 = utf8.index(after: i)
+                if n1 < end, utf8[n1] == 0x2F {
+                    let n2 = utf8.index(after: n1)
+                    if n2 < end, utf8[n2] == 0x2F { return true } // "://"
+                }
+                if utf8.distance(from: utf8.startIndex, to: i) >= 6 {
+                    let start = utf8.index(i, offsetBy: -6)
+                    if markdown[start..<i].lowercased() == "mailto" { return true }
+                }
+            }
+            if b == 0x77 || b == 0x57 { // 'w'/'W' -> "www."
+                let n1 = utf8.index(after: i)
+                if n1 < end, utf8[n1] == 0x77 || utf8[n1] == 0x57 {
+                    let n2 = utf8.index(after: n1)
+                    if n2 < end, utf8[n2] == 0x77 || utf8[n2] == 0x57 {
+                        let n3 = utf8.index(after: n2)
+                        if n3 < end, utf8[n3] == 0x2E { return true }
+                    }
+                }
+            }
+            if b == 0x3C { // '<' -> "<scheme:"
+                var j = utf8.index(after: i)
+                if j < end, (utf8[j] >= 0x41 && utf8[j] <= 0x5A) || (utf8[j] >= 0x61 && utf8[j] <= 0x7A) {
+                    j = utf8.index(after: j)
+                    while j < end {
+                        let c = utf8[j]
+                        if c == 0x3A { return true }
+                        let valid = (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+                            || (c >= 0x30 && c <= 0x39) || c == 0x2B || c == 0x2D || c == 0x2E
+                        if !valid { break }
+                        j = utf8.index(after: j)
+                    }
+                }
+            }
+            i = utf8.index(after: i)
         }
+        return false
     }
+
+    private typealias Node = UnsafeMutablePointer<cmark_node>
 
     private static func children(of node: Node) -> [Node] {
         var result: [Node] = []
