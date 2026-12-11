@@ -701,12 +701,12 @@ export function personRoutes(
     const connection = c.env.outgoing;
     c.header("Content-Type", "application/x-ndjson; charset=utf-8");
     return stream(c, async (out) => {
-      const waiting: StreamLine[] = [];
+      const waiting: Array<{ line: StreamLine; ephemeral?: true }> = [];
       let wake: (() => void) | undefined;
       const state = { open: true };
-      const push = (line: StreamLine) => {
+      const push = (line: StreamLine, ephemeral?: true) => {
         if (!state.open) return;
-        waiting.push(line);
+        waiting.push(ephemeral ? { line, ephemeral } : { line });
         if (waiting.length > (deps.behindMax ?? BEHIND_MAX)) {
           // A screen this far behind isn't reading: its connection ends, and
           // it starts again from a new snapshot.
@@ -718,13 +718,34 @@ export function personRoutes(
       };
       // Listen first, then read the snapshot: nothing falls in between.
       const unsubscribe = transcripts.subscribe(found.id, (change: Change) => {
-        push({
-          type: "update",
-          revision: change.revision,
-          entries: change.entries,
-          turns: change.turns,
-          ...(change.chat && { chat: change.chat }),
-        });
+        if (
+          change.delta &&
+          change.entries.length === 0 &&
+          change.turns.length === 0 &&
+          !change.chat
+        ) {
+          push({
+            type: "delta",
+            revision: change.revision,
+            entryId: change.delta.entryId,
+            text: change.delta.text,
+            updatedAt: change.delta.updatedAt,
+            ...(change.delta.status !== undefined && {
+              status: change.delta.status,
+            }),
+          });
+          return;
+        }
+        push(
+          {
+            type: "update",
+            revision: change.revision,
+            entries: change.entries,
+            turns: change.turns,
+            ...(change.chat && { chat: change.chat }),
+          },
+          change.ephemeral,
+        );
       });
       const unwatch = chat.queue.subscribe(found.id, () => {
         push({ type: "queue" });
@@ -748,10 +769,16 @@ export function personRoutes(
           `${JSON.stringify({ type: "snapshot", ...snapshot })}\n`,
         );
         while (state.open) {
-          const line = waiting.shift();
-          if (line) {
-            // Changes already in the snapshot are left out.
-            if (line.type !== "update" || line.revision > snapshot.revision) {
+          const item = waiting.shift();
+          if (item) {
+            const { line, ephemeral } = item;
+            // Changes already in the snapshot are left out; ephemeral live
+            // steps don't bump the DB revision and are always forwarded.
+            const skip =
+              !ephemeral &&
+              (line.type === "update" || line.type === "delta") &&
+              line.revision <= snapshot.revision;
+            if (!skip) {
               await out.write(`${JSON.stringify(line)}\n`);
             }
             continue;

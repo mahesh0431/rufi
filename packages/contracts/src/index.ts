@@ -480,6 +480,17 @@ export const StreamLine = Schema.Union([
     /** The chat, when its model, effort or context used changed. */
     chat: Schema.optionalKey(Chat),
   }),
+  /** Compact incremental text appended to an existing streaming reply entry. */
+  Schema.Struct({
+    type: Schema.Literal("delta"),
+    revision: Schema.Int,
+    entryId: Schema.String,
+    text: Schema.String,
+    updatedAt: Schema.String,
+    status: Schema.optionalKey(
+      Schema.NullOr(Schema.Literals(["running", "done", "failed", "stopped"])),
+    ),
+  }),
   /** The queue changed; read it again. */
   Schema.Struct({ type: Schema.Literal("queue") }),
   /** The person's documents or their readings changed; read them again. */

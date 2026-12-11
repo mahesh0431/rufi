@@ -15,6 +15,7 @@ import type {
 import { dayOf } from "./dates.ts";
 
 export interface Transcript {
+  revision: number;
   chat: Chat | null;
   entries: Readonly<Record<string, Entry>>;
   /** Entry ids in transcript order. */
@@ -32,6 +33,7 @@ export interface Transcript {
 }
 
 export const emptyTranscript: Transcript = {
+  revision: 0,
   chat: null,
   entries: {},
   order: [],
@@ -43,13 +45,15 @@ export const emptyTranscript: Transcript = {
 
 /**
  * A stream line applied to the transcript. A snapshot replaces it with the
- * latest page; an update replaces entries and turns by id. Entries it
- * doesn't change stay the same objects, and the order stays the same array
- * unless an entry was added.
+ * latest page; an update replaces entries and turns by id; a delta appends
+ * streamed reply text to an existing entry. Entries it doesn't change stay
+ * the same objects, and the order stays the same array unless an entry was
+ * added.
  */
 export function apply(state: Transcript, line: StreamLine): Transcript {
   if (line.type === "snapshot") {
     return {
+      revision: line.revision,
       chat: line.chat,
       entries: byId(line.entries),
       order: inOrder(line.entries),
@@ -59,9 +63,30 @@ export function apply(state: Transcript, line: StreamLine): Transcript {
       window: state.window + 1,
     };
   }
+  if (line.type === "delta") {
+    const revision = Math.max(state.revision, line.revision);
+    const existing = state.entries[line.entryId];
+    if (!existing || (state.seen[line.entryId] ?? -1) >= line.revision) {
+      return revision === state.revision ? state : { ...state, revision };
+    }
+    const updated: Entry = {
+      ...existing,
+      text: existing.text + line.text,
+      updatedAt: line.updatedAt,
+      ...(line.status !== undefined && { status: line.status }),
+    };
+    return {
+      ...state,
+      revision,
+      entries: { ...state.entries, [line.entryId]: updated },
+      seen: { ...state.seen, [line.entryId]: line.revision },
+    };
+  }
   if (line.type !== "update") return state;
   const merged = merge(state, line.entries, line.turns, line.revision);
-  return line.chat ? { ...merged, chat: line.chat } : merged;
+  const revision = Math.max(merged.revision, line.revision);
+  const next = revision === merged.revision ? merged : { ...merged, revision };
+  return line.chat ? { ...next, chat: line.chat } : next;
 }
 
 /**
@@ -76,6 +101,7 @@ export function addOlder(
   if (window !== state.window) return state;
   return {
     ...merge(state, page.entries, page.turns, page.revision),
+    revision: Math.max(state.revision, page.revision),
     before: page.before,
   };
 }

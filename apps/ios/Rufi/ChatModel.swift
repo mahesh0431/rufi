@@ -304,6 +304,9 @@ final class ChatModel {
             for turn in turns where turn.status == "completed" {
                 providers.confirmWorking(Words.provider(of: turn.model))
             }
+        case .delta:
+            transcript.apply(line)
+            if status == .open { saveCache(now: transcript.running == nil) }
         case .queue:
             Task { await readQueue() }
         case .agents:

@@ -138,7 +138,7 @@ export function chat(deps: ChatDeps) {
   }
 
   const host: RufiAiHost = {
-    saved: () => saving,
+    saved: () => saving.then(() => transcripts.flush()).then(() => undefined),
     opening: (chat, agent) => openingOf(chat, agent),
     version: async (agent) => rulesOf(await toldNow(), agent).version,
     // Rufi's queue decides: the row's words as they are now, or that it
@@ -208,6 +208,7 @@ export function chat(deps: ChatDeps) {
     // What the agent did before the call is stored first: the user's
     // message a save rests on, and the turn its receipt belongs to.
     await saving;
+    await transcripts.flush(scope.chat.id);
     let caller = callers.get(scope.agent);
     if (caller?.turn !== scope.turn) {
       caller = {
@@ -784,6 +785,7 @@ export function chat(deps: ChatDeps) {
       await agent.close();
       await Promise.allSettled(lanes.values());
       await saving;
+      await transcripts.flush();
     },
   };
 

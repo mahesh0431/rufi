@@ -125,13 +125,13 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     let turnId: String?
     /// message, steer, activity, reply, reasoning, receipt, event, brief, agent or question.
     let kind: String
-    let text: String
+    var text: String
     let activity: String?
     let detail: String?
     /// running, done, failed or stopped.
-    let status: String?
+    var status: String?
     let createdAt: String
-    let updatedAt: String
+    var updatedAt: String
     let refs: [Chip]?
     let link: Link?
     let agent: String?
@@ -201,12 +201,15 @@ nonisolated struct ChatPage: Codable, Equatable, Sendable {
 nonisolated enum StreamLine: Decodable, Equatable, Sendable {
     case snapshot(ChatPage)
     case update(revision: Int, entries: [Entry], turns: [Turn], chat: ChatInfo?)
+    case delta(revision: Int, entryId: String, text: String, updatedAt: String, status: String?)
     /// The queue, the documents, the sub-agents or the dose log changed.
     case queue, documents, agents, doses, ping
     /// A line this app doesn't know: a newer Mac's.
     case other
 
-    private enum Keys: String, CodingKey { case type, revision, entries, turns, chat }
+    private enum Keys: String, CodingKey {
+        case type, revision, entries, turns, chat, entryId, text, updatedAt, status
+    }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -217,6 +220,12 @@ nonisolated enum StreamLine: Decodable, Equatable, Sendable {
                            entries: try container.decode([Entry].self, forKey: .entries),
                            turns: try container.decode([Turn].self, forKey: .turns),
                            chat: try container.decodeIfPresent(ChatInfo.self, forKey: .chat))
+        case "delta":
+            self = .delta(revision: try container.decode(Int.self, forKey: .revision),
+                          entryId: try container.decode(String.self, forKey: .entryId),
+                          text: try container.decode(String.self, forKey: .text),
+                          updatedAt: try container.decode(String.self, forKey: .updatedAt),
+                          status: try container.decodeIfPresent(String.self, forKey: .status))
         case "queue": self = .queue
         case "documents": self = .documents
         case "agents": self = .agents
@@ -336,6 +345,14 @@ nonisolated struct Transcript: Equatable, Sendable {
             self.revision = max(self.revision, revision)
             merge(entries, turns, revision)
             if let chat { self.chat = chat }
+        case let .delta(revision, entryId, text, updatedAt, status):
+            self.revision = max(self.revision, revision)
+            guard (seen[entryId] ?? -1) < revision, var entry = entries[entryId] else { return }
+            entry.text += text
+            entry.updatedAt = updatedAt
+            if let status { entry.status = status }
+            entries[entryId] = entry
+            seen[entryId] = revision
         default:
             break
         }

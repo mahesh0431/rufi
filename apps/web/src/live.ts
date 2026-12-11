@@ -161,6 +161,8 @@ function open(personId: string): Opened {
       recordChanged();
       void dosesChanged(personId);
       void queries.invalidateQueries({ queryKey: ["agents", personId] });
+    } else if (line.type === "delta") {
+      store.setState({ ...next, status: "open" });
     } else {
       store.setState({ ...next, status: "open" });
       if (line.entries.some((entry) => entry.kind === "receipt")) {
@@ -168,7 +170,10 @@ function open(personId: string): Opened {
       }
     }
     // A reply that ended for the sign-in: the sidebar says so.
-    if (line.turns.some((turn) => turn.endReason === "sign_in")) {
+    if (
+      line.type !== "delta" &&
+      line.turns.some((turn) => turn.endReason === "sign_in")
+    ) {
       void queries.invalidateQueries({ queryKey: ["status"] });
     }
   };

@@ -61,14 +61,26 @@ export interface ChatRow extends Chat {
   threadTools: string | null;
 }
 
+/** Incremental text appended to an existing reply entry, for the live stream. */
+export interface TextDelta {
+  entryId: string;
+  text: string;
+  updatedAt: string;
+  status?: Entry["status"];
+}
+
 /** What one write changed, for the live stream. */
 export interface Change {
   chatId: string;
   revision: number;
   entries: Entry[];
   turns: Turn[];
+  /** Compact incremental text delta for an existing reply entry. */
+  delta?: TextDelta;
   /** The chat, when its model, effort or context used changed. */
   chat?: Chat;
+  /** True for unstored live steps broadcast without bumping DB revision. */
+  ephemeral?: true;
 }
 
 export interface TurnEnding {
@@ -497,21 +509,46 @@ async function turnsOut(trx: Db, rows: TurnRow[]): Promise<Turn[]> {
 
 export type Transcripts = ReturnType<typeof transcripts>;
 
+/** Window for coalescing rapid streaming reply deltas before writing to SQLite. */
+const REPLY_FLUSH_MS = 50;
+
+interface BufferedReply {
+  chat: ChatRow;
+  agentTurnId: string;
+  itemId: string;
+  text: string;
+  done: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
 export function transcripts(
   store: Store,
   now: () => string = () => new Date().toISOString(),
 ) {
   const db = store.query;
   const listeners = new Map<string, Set<(change: Change) => void>>();
+  /** Buffered streaming reply text awaiting coalesced write, by chat id. */
+  const buffered = new Map<string, BufferedReply>();
+  /** In-flight flush write per chat id, so flushes never overlap. */
+  const flushing = new Map<string, Promise<Change | undefined>>();
+  /** Deferred error from a timer-driven flush, surfaced on next write/flush. */
+  const flushErrors = new Map<string, Error>();
   /** Where the agent system keeps replies' steps, once it says. */
   let steps: Steps | undefined;
 
+  function emit(chatId: string, changed: Change): void {
+    for (const listener of listeners.get(chatId) ?? []) {
+      listener(changed);
+    }
+  }
+
   /**
-   * One write to a chat: `write` gets the new revision and returns
-   * the ids of the entries and turns it changed. Listeners hear of it after
-   * the commit; undefined when nothing changed.
+   * One write to a chat (without flushing buffered replies first): `write`
+   * gets the new revision and returns the ids of the entries and turns it
+   * changed (or a compact `delta`). Listeners hear of it after the commit;
+   * undefined when nothing changed.
    */
-  async function change(
+  async function changeRaw(
     chatId: string,
     write: (
       trx: Transaction<Tables>,
@@ -521,6 +558,8 @@ export function transcripts(
           entries: string[];
           turns: string[];
           chat?: true;
+          /** Compact incremental text delta for an existing reply entry. */
+          delta?: TextDelta;
           /** Steps shown as they are, stored elsewhere. */
           shown?: Entry[];
         }
@@ -573,17 +612,128 @@ export function transcripts(
         revision,
         entries: [...(await entriesOut(trx, entries)), ...(ids.shown ?? [])],
         turns: await turnsOut(trx, turns),
+        ...(ids.delta && { delta: ids.delta }),
         ...(chat && {
           chat: shown(toChat(chat)),
         }),
       };
     });
-    if (changed) {
-      for (const listener of listeners.get(chatId) ?? []) {
-        listener(changed);
+    if (changed) emit(chatId, changed);
+    return changed;
+  }
+
+  /** Persists one coalesced reply append and emits a full entry or compact delta. */
+  const writeAppendReply = (
+    chat: ChatRow,
+    agentTurnId: string,
+    itemId: string,
+    text: string,
+    done: boolean,
+  ) =>
+    changeRaw(chat.id, async (trx, revision) => {
+      const turn = await turnOf(trx, chat.id, agentTurnId);
+      if (turn?.status !== "running" || (text === "" && !done)) {
+        return undefined;
+      }
+      const reply = await itemOf(trx, turn, itemId, "reply");
+      if (!reply) {
+        if (text === "") return undefined;
+        const id = await insertEntry(trx, chat, revision, {
+          turnId: turn.id,
+          kind: "reply",
+          text,
+          status: done ? "done" : "running",
+          agentItemId: itemId,
+        });
+        return { entries: [id], turns: [] };
+      }
+      const at = now();
+      await trx
+        .updateTable("transcript_entries")
+        .set({
+          text: sql<string>`text || ${text}`,
+          ...(done && { status: "done" }),
+          revision,
+          updated_at: at,
+        })
+        .where("id", "=", reply.id)
+        .execute();
+      if (reply.questions === null) {
+        return {
+          entries: [],
+          turns: [],
+          delta: {
+            entryId: reply.id,
+            text,
+            updatedAt: at,
+            ...(done && { status: "done" as const }),
+          },
+        };
+      }
+      return { entries: [reply.id], turns: [] };
+    });
+
+  /** Flushes any buffered reply text for one chat (or all chats when omitted). */
+  async function flush(chatId?: string): Promise<Change | undefined> {
+    if (chatId === undefined) {
+      const ids = new Set([
+        ...buffered.keys(),
+        ...flushing.keys(),
+        ...flushErrors.keys(),
+      ]);
+      for (const id of ids) await flush(id);
+      return undefined;
+    }
+    let last: Change | undefined;
+    while (
+      flushing.has(chatId) ||
+      buffered.has(chatId) ||
+      flushErrors.has(chatId)
+    ) {
+      const prev = flushing.get(chatId);
+      if (prev) {
+        await prev.catch(() => undefined);
+        continue;
+      }
+      const pendingError = flushErrors.get(chatId);
+      if (pendingError !== undefined) {
+        flushErrors.delete(chatId);
+        throw pendingError;
+      }
+      const item = buffered.get(chatId);
+      if (!item) break;
+      buffered.delete(chatId);
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer);
+        item.timer = undefined;
+      }
+      const run = writeAppendReply(
+        item.chat,
+        item.agentTurnId,
+        item.itemId,
+        item.text,
+        item.done,
+      );
+      flushing.set(chatId, run);
+      try {
+        last = await run;
+      } finally {
+        if (flushing.get(chatId) === run) flushing.delete(chatId);
       }
     }
-    return changed;
+    return last;
+  }
+
+  /**
+   * One write to a chat: flushes any buffered streaming reply first so writes
+   * stay strictly ordered, then runs `write` in one transaction.
+   */
+  async function change(
+    chatId: string,
+    write: Parameters<typeof changeRaw>[1],
+  ): Promise<Change | undefined> {
+    await flush(chatId);
+    return changeRaw(chatId, write);
   }
 
   const nextSeq = async (trx: Db, chatId: string) =>
@@ -1204,8 +1354,11 @@ export function transcripts(
      * anything. Its `before` is where the next older page ends; null: it
      * starts the chat.
      */
-    page: (chat: ChatRow, before?: number): Promise<Page> =>
-      db.transaction().execute(async (trx) => {
+    flush,
+
+    page: async (chat: ChatRow, before?: number): Promise<Page> => {
+      await flush(chat.id);
+      return db.transaction().execute(async (trx) => {
         // As stored now: its model may have changed since it was read.
         const row = await trx
           .selectFrom("chats")
@@ -1324,7 +1477,8 @@ export function transcripts(
           ),
           before: older ? (low ?? null) : null,
         };
-      }),
+      });
+    },
 
     /** The agent system says where it keeps replies' steps. */
     readSteps: (source: Steps) => {
@@ -1334,28 +1488,48 @@ export function transcripts(
     /**
      * Steps of a reply as the agent reports them, shown on the screens and
      * stored only where the agent system keeps them; without `shown`, all
-     * it kept of the reply, as they end with it. They move the chat's
-     * revision on like any change.
+     * it kept of the reply, as they end with it. Broadcast directly in memory
+     * without opening a SQLite write transaction.
      */
-    show: (chat: ChatRow, agentTurnId: string, shown?: readonly Step[]) =>
-      change(chat.id, async (trx) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (!turn) return undefined;
-        let entries: Entry[];
-        if (shown === undefined) {
-          entries = (await stepsOf(trx, chat, [turn])).entries;
-        } else {
-          const anchor = await anchorOf(trx, turn);
-          const replies = await repliesOf(trx, turn);
-          entries = shown
-            .filter(
-              (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
-            )
-            .map((step) => stepEntry(turn, step, anchor));
-        }
-        if (entries.length === 0) return undefined;
-        return { entries: [], turns: [], shown: entries };
-      }),
+    show: async (
+      chat: ChatRow,
+      agentTurnId: string,
+      shown?: readonly Step[],
+    ) => {
+      await flush(chat.id);
+      if (shown !== undefined && shown.length === 0) return undefined;
+      if (shown === undefined && !steps) return undefined;
+      const turn = await turnOf(db, chat.id, agentTurnId);
+      if (!turn) return undefined;
+      let entries: Entry[];
+      if (shown === undefined) {
+        entries = (await stepsOf(db, chat, [turn])).entries;
+      } else {
+        const anchor = await anchorOf(db, turn);
+        const replies = await repliesOf(db, turn);
+        entries = shown
+          .filter(
+            (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
+          )
+          .map((step) => stepEntry(turn, step, anchor));
+      }
+      if (entries.length === 0) return undefined;
+      const row = await db
+        .selectFrom("chats")
+        .select("revision")
+        .where("id", "=", chat.id)
+        .executeTakeFirst();
+      if (!row) return undefined;
+      const changed: Change = {
+        chatId: chat.id,
+        revision: row.revision,
+        entries,
+        turns: [],
+        ephemeral: true,
+      };
+      emit(chat.id, changed);
+      return changed;
+    },
 
     /**
      * A reply the agent started, with the thread and model it runs on. Once
@@ -1460,7 +1634,8 @@ export function transcripts(
           .select("id")
           .where("person_id", "=", turn.person_id)
           .where("turn_id", "=", turn.id)
-          .where("kind", "in", ["reply", "reasoning"])
+          .where("kind", "=", "reasoning")
+          .where("details", "is", null)
           .execute();
         return {
           entries: [...stopped, ...entries].map((row) => row.id),
@@ -1744,44 +1919,65 @@ export function transcripts(
     /**
      * More of a reply's text; the reply is created by its first part. It
      * runs until `done`, when the agent gave it whole; one still running
-     * when its turn ends was cut.
+     * when its turn ends was cut. Rapid streaming chunks coalesce over a
+     * short window and flush immediately on completion, fence close, or
+     * any boundary write/read on the chat.
      */
-    appendReply: (
+    appendReply: async (
       chat: ChatRow,
       agentTurnId: string,
       itemId: string,
       text: string,
       done = false,
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running" || (text === "" && !done)) {
-          return undefined;
-        }
-        const reply = await itemOf(trx, turn, itemId, "reply");
-        if (!reply) {
-          if (text === "") return undefined;
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "reply",
-            text,
-            status: done ? "done" : "running",
-            agentItemId: itemId,
+    ) => {
+      const pendingError = flushErrors.get(chat.id);
+      if (pendingError !== undefined) {
+        flushErrors.delete(chat.id);
+        throw pendingError;
+      }
+      if (text === "" && !done) return undefined;
+      const current = buffered.get(chat.id);
+      if (
+        current &&
+        (current.agentTurnId !== agentTurnId || current.itemId !== itemId)
+      ) {
+        await flush(chat.id);
+      }
+      const existing = buffered.get(chat.id);
+      if (existing) {
+        existing.text += text;
+        if (done) existing.done = true;
+      } else {
+        buffered.set(chat.id, {
+          chat,
+          agentTurnId,
+          itemId,
+          text,
+          done,
+          timer: undefined,
+        });
+      }
+      const item = buffered.get(chat.id);
+      if (!item) return undefined;
+      const closesFence =
+        text.includes("`") &&
+        /(?:^|\n)[ \t]*`{3,}[ \t]*(?:\n|$)/.test(item.text);
+      if (done || closesFence) {
+        return flush(chat.id);
+      }
+      if (item.timer === undefined) {
+        item.timer = setTimeout(() => {
+          flush(chat.id).catch((error: unknown) => {
+            flushErrors.set(
+              chat.id,
+              error instanceof Error ? error : new Error(String(error)),
+            );
           });
-          return { entries: [id], turns: [] };
-        }
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: sql<string>`text || ${text}`,
-            ...(done && { status: "done" }),
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", reply.id)
-          .execute();
-        return { entries: [reply.id], turns: [] };
-      }),
+        }, REPLY_FLUSH_MS);
+        item.timer.unref();
+      }
+      return undefined;
+    },
 
     /**
      * A question the AI asks in its reply, kept apart from the answer's
@@ -2232,6 +2428,7 @@ export function transcripts(
      * its notes. Commands and thinking are left out.
      */
     lastMessages: async (chat: ChatRow, count: number) => {
+      await flush(chat.id);
       const rows = await db
         .selectFrom("transcript_entries as e")
         .leftJoin("turns as t", (join) =>
