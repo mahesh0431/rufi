@@ -8,7 +8,7 @@ import UserNotifications
 final class AppModel {
     enum Stage {
         case pairing
-        /// Just paired: whose record it opens, then the lock's setup.
+        /// Just paired: whose record it opens, then the reminders' setup.
         case paired(Pairing)
         case open(Shell)
         /// The Mac unpaired this iPhone.
@@ -16,8 +16,7 @@ final class AppModel {
     }
 
     private(set) var stage: Stage = .pairing
-    let lock: Lock
-    /// The Mac's colour theme, as the pages last drew it.
+    /// The app's light and dark colour tokens.
     let theme = Theme()
     /// Dose logs not on the Mac yet; kept through unpairing.
     let outbox: Outbox
@@ -32,11 +31,8 @@ final class AppModel {
     private var stopping: Task<Void, Never>?
     /// Rufi's scene is active.
     var active = true
-    /// Rufi is on screen and unlocked: what it shows can be seen.
-    var seen: Bool { active && !lock.locked }
 
-    init(lock: Lock = Lock(), outbox: Outbox = Outbox()) {
-        self.lock = lock
+    init(outbox: Outbox = Outbox()) {
         self.outbox = outbox
         // A first launch after installing: a key left from before is removed.
         if !UserDefaults.standard.bool(forKey: "installed") {
@@ -53,7 +49,7 @@ final class AppModel {
                 theme.bind(app: pairing.app)
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
-                // Paired, but the lock's offer wasn't answered: it comes again.
+                // Paired, but the reminders' offer wasn't answered: it comes again.
                 stage = UserDefaults.standard.bool(forKey: "setup.done") ? .open(shell(pairing, key)) : .paired(pairing)
             }
         } else {
@@ -98,8 +94,7 @@ final class AppModel {
         }
     }
 
-    /// After the setup, with the lock and the reminders answered: Rufi
-    /// opens, and its reminders are set.
+    /// After the setup, with reminders answered: Rufi opens, and its reminders are set.
     func finishSetup() {
         guard case let .paired(pairing) = stage, let key = Keychain.key() else { return }
         UserDefaults.standard.set(true, forKey: "setup.done")
@@ -148,12 +143,12 @@ final class AppModel {
         do {
             try await outbox.send(to: pairing, door.log)
         } catch {
-            // Only `unpaired` comes here: the logs stay, behind the lock.
+            // Only `unpaired` comes here: the logs stay for a future pairing.
             wasUnpaired(for: pairing.app)
         }
     }
 
-    /// A reminder was tapped: Medicines, after the lock.
+    /// A reminder was tapped: opens Medicines.
     func openMedicines() {
         if case let .open(shell) = stage { Task { await shell.show(.medicines) } }
     }
@@ -196,7 +191,7 @@ final class AppModel {
 
     private func shell(_ pairing: Pairing, _ key: String) -> Shell {
         Shell(pairing: pairing, key: key, theme: theme, pending: pending, outbox: outbox,
-              seen: { [weak self] in self?.seen ?? false }) { [weak self] in
+              seen: { [weak self] in self?.active ?? false }) { [weak self] in
             Task { await self?.refresh() }
         } unpaired: { [weak self] in
             self?.wasUnpaired(for: pairing.app)
@@ -241,8 +236,6 @@ final class AppModel {
         Keychain.forget()
         Pairing.forget()
         UserDefaults.standard.removeObject(forKey: "setup.done")
-        // Logs still waiting are shown only behind the lock: it stays.
-        if outbox.logs.isEmpty { lock.forget() }
         // The chat of the pairing that ends stops first: nothing of it sends after.
         if case let .open(shell) = stage { shell.chat.end() }
         ChatCache.shared.clear()

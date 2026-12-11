@@ -43,7 +43,7 @@ Rufi then makes a tunnel of its own in your Cloudflare account, and a record tha
 3. Rufi sets up the way you chose (Tailscale, Tailscale Funnel, or starts its Cloudflare tunnel), and checks that it can reach itself through it. Then it shows a QR code and **Copy link**.
 4. On the iPhone, open Rufi and tap **Scan Code** to scan it, or copy the link on the Mac and tap **Paste**. The code works once, for 10 minutes. When the phone has paired, Settings says **Paired: Asha's iPhone, for Asha**.
 5. The iPhone says which Mac it paired with and whose record it opens. Tap **Continue**.
-6. It offers **Lock Rufi** (below), then **Turn On Reminders** (you can log each dose from a reminder), which asks iOS to let Rufi send notifications. **Not Now** skips either; both are in **This iPhone** later.
+6. It offers **Turn On Reminders** (you can log each dose from a reminder), which asks iOS to let Rufi send notifications. **Not Now** skips it; it is in **This iPhone** later.
 
 **Close** before a phone pairs ends the code. Each paired iPhone has its own line: its name, whose record, when it paired, and when Rufi last saw it.
 
@@ -51,15 +51,13 @@ A paired iPhone opens only that person's record, for good. To open another perso
 
 Pairing that person's first iPhone makes their medicine reminders ring on it, and no longer on the Mac. To have them on both, choose **Both** under **Reminders** (see [Medicine reminders on the iPhone](#medicine-reminders-on-the-iphone)). Pairing another iPhone for them keeps what they chose.
 
-## Lock Rufi
+## Locking Rufi
 
-After pairing, the iPhone offers **Lock Rufi**: Rufi then asks for Face ID, or your iPhone's passcode, when you open it and after more than a minute away. While Rufi isn't on screen, the app switcher shows a blank page instead of your record. Turn it on or off in the **This iPhone** tab. It needs a passcode on the iPhone: without one, the switch is off and says so.
-
-iOS can also lock any app (touch and hold its icon, then **Require Face ID**). If you use that for Rufi, turn **Lock Rufi** off, so you aren't asked twice.
+iOS can lock any app with Face ID or your passcode: touch and hold Rufi's icon on the Home Screen, then choose **Require Face ID**.
 
 ## On the iPhone
 
-Rufi has four tabs at the bottom: **Chat**, **Today**, **Browse**, and **This iPhone**. Each tab keeps its own place as you switch between them; tap the active tab again to return to its top. **Today** shows your medicine doses for today, Apple Health metrics when connected, **Needs you**, your latest lab, and recent changes. **Browse** lists your health record's pages with how many each has, **Follow-ups**, **Documents**, and **Apple Health**. **This iPhone** holds your pairing, AI provider status, appearance, **Lock Rufi**, reminders, and **Apple Health**. Settings and Help are on the Mac only.
+Rufi has four tabs at the bottom: **Chat**, **Today**, **Browse**, and **This iPhone**. Each tab keeps its own place as you switch between them; tap the active tab again to return to its top. **Today** shows your medicine doses for today, Apple Health metrics when connected, **Needs you**, your latest lab, and recent changes. **Browse** lists your health record's pages with how many each has, **Follow-ups**, **Documents**, and **Apple Health**. **This iPhone** holds your pairing, AI provider status, appearance, reminders, and **Apple Health**. Settings and Help are on the Mac only.
 
 The chat, **Today**, **Browse**, your health record's pages, **Follow-ups** and **Documents** are drawn by the iPhone itself, from your record on the Mac as it is now, and so are a test's page, a visit's page, a document and a visit brief. Either way, what you do on the phone is done on the Mac. On a record page, tap a row to open it on top: what it says, its **Sources** (a document's page opens that document) and its **History**, every save to it. On **Labs** (Lab results), a test opens its page: its chart, as on the Mac (see [A test](record.md#a-test)), then each of its values, newest first, where each came from, then the test's own sources and history; a value opens as a row. **Vitals** (Measurements) come by the day they were taken. A medicine opened shows its directions, times, days, until when and its reminders, then its **Doses** in the last 14 days. A visit opens its page: the doctor's words, what was saved from it, its sources and history. A follow-up opened also says what it is about, which opens that record. **Documents** lists each document with its status, newest first; **Kind** (top right) shows one kind. Touch and hold a document for **Retry**, **View reading** and **Ask Rufi**. A document opens its page: what it is, **View original**, **View reading**, its pages as Rufi AI saw them (the arrows go from page to page), what the reader read from each page, what waits to be saved, and **Delete**, which first shows what goes and what stays (see [Delete a document](documents.md#delete-a-document)). Tap an item to see its page. **Save in chat**, **Retry**, and **Ask Rufi** on a document or an item put it in the chat's box, and the page stays: the box's line at the bottom of the page shows it, and lights up. Above it shows what the box says, such as why a message came back to it, or **Not saved** with **Retry**. Touch and hold a row of a record page, a test or a value on **Labs**, a follow-up, or a **Needs you** line on **Today** for **Ask Rufi** too. Collect what you want to ask about while you read, then tap the line to switch to **Chat**, write, and send; nothing happens until you send. To fix an item, ask Rufi about it. Pull down on a page the iPhone draws to read it again. A link to another page opens it on top, with its own name at the top (for example **HbA1c**) and **Back** (or a swipe from the left edge) to return; a link in a reply opens the result over the chat, with Back to the chat. A link to one of your health record's places opens it cleanly, with Back to return. Web links open in Safari.
 
@@ -84,7 +82,7 @@ When that person's reminders ring on the **iPhone** or **Both**, Rufi on the iPh
 - **Where reminders ring:** **iPhone**, **Mac** or **Both**, in the same place. With **Mac**, the iPhone has no medicine notices.
 - **Times are where you are.** A medicine at 08:00 rings at 08:00 on the iPhone's clock, also when you travel.
 - They are **Time Sensitive**, so a Focus doesn't hold them back. To change that, open Settings › Notifications › Rufi on the iPhone (Rufi Dev for a testing build).
-- Tap a notice to open Rufi at **Medicines**, after Lock Rufi.
+- Tap a notice to open Rufi at **Medicines**.
 
 ### Log a dose on Today
 
@@ -92,13 +90,13 @@ On the **Today** tab and at the top of **Medicines**, today's doses list each do
 
 ### Log a dose from a reminder
 
-Touch and hold a reminder, then tap **Taken** or **Skipped**. It needs the iPhone unlocked, not Lock Rufi, and works with Rufi closed. A paired Apple Watch shows the same.
+Touch and hold a reminder, then tap **Taken** or **Skipped**. It needs the iPhone unlocked and works with Rufi closed. A paired Apple Watch shows the same.
 
 - **Taken** or **Skipped** logs every medicine on that reminder. To log only one, tap the reminder: Rufi opens at **Medicines**, where **Today** logs each on its own.
 - The log goes to your Mac at once and shows on its **Today** as, for example, **Taken 21:02 · iPhone**. If the Mac can't be reached, the iPhone keeps it and sends it the next time Rufi reaches the Mac (when you open it, or in the background). It is never counted twice, even when it is sent again.
 - To change a log, use **Undo** on Today.
 
-**Not on your Mac yet.** Doses you logged that your Mac doesn't have yet are listed in **This iPhone**. Swipe one left to **Discard** it: it is never sent. If your Mac refuses one, it says so there and isn't sent again. They stay if the iPhone is unpaired: they are sent only when you pair again for the same person with Rufi on the same Mac, and never to another pairing. Until then they show on the unpaired screen, and Lock Rufi stays on while any wait. Deleting the app deletes them.
+**Not on your Mac yet.** Doses you logged that your Mac doesn't have yet are listed in **This iPhone**. Swipe one left to **Discard** it: it is never sent. If your Mac refuses one, it says so there and isn't sent again. They stay if the iPhone is unpaired: they are sent only when you pair again for the same person with Rufi on the same Mac, and never to another pairing. Until then they show on the unpaired screen. Deleting the app deletes them.
 
 **Set until.** The iPhone gets its reminders from your Mac for the next week, and the next time after it (so a medicine you take once a month still rings), and keeps them when it can't reach the Mac. **This iPhone** shows until when they are set, for example "Set until Thu 5 Nov, 21:00". The iPhone gets them again each time you open Rufi, when you leave it, and now and then in the background when iOS allows. If you don't open Rufi for a week, a last notice, **Open Rufi to keep your reminders coming**, rings a minute after the last one set.
 
@@ -113,7 +111,7 @@ In **This iPhone** › **Apple Health** or **Browse** › **Apple Health**, conn
 ## What the iPhone keeps
 
 - Its key, in the iPhone's keychain, on this iPhone only.
-- Which Mac it paired with and whose record it opens, whether Lock Rufi is on, and its Appearance (System, Light or Dark).
+- Which Mac it paired with and whose record it opens, and its Appearance (System, Light or Dark).
 - Its medicine reminders for the next week, as iOS notices: the times and the medicines, whatever a notice shows.
 - Doses you logged that aren't on your Mac yet: each medicine's name and strength, the dose's time, taken or skipped, and which Mac and person it is for. They aren't in the iPhone's backups.
 - Messages you sent, until your Mac has them (a moment, or until Rufi can be reached again): their words and what you added to them. They aren't in the iPhone's backups, and unpairing removes them.
@@ -124,7 +122,7 @@ Rufi also keeps the last synced chat page (and the pages its visuals draw in), o
 
 ## Rufi and Rufi Dev
 
-Testing builds of the iPhone app are named **Rufi Dev**. Rufi and Rufi Dev are separate apps and can both be on one iPhone. Each one pairs on its own, with its own line in Settings › iPhone, and keeps what it keeps on its own: its key, Lock Rufi, reminders, Apple Health bookmarks and doses not on your Mac yet. Nothing moves from one to the other. When both are paired for the same person, both ring that person's reminders; unpair the one you don't use. Where this page says Rufi on the iPhone, it means whichever of the two you opened, also in the iPhone's own Settings.
+Testing builds of the iPhone app are named **Rufi Dev**. Rufi and Rufi Dev are separate apps and can both be on one iPhone. Each one pairs on its own, with its own line in Settings › iPhone, and keeps what it keeps on its own: its key, reminders, Apple Health bookmarks and doses not on your Mac yet. Nothing moves from one to the other. When both are paired for the same person, both ring that person's reminders; unpair the one you don't use. Where this page says Rufi on the iPhone, it means whichever of the two you opened, also in the iPhone's own Settings.
 
 ## When your Mac can't be reached
 

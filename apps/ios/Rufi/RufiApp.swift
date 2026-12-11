@@ -6,7 +6,6 @@ import UserNotifications
 @main
 struct RufiApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var shield = Shield()
     @AppStorage(Appearance.stored) private var appearance = Appearance.system
     @Environment(\.scenePhase) private var phase
 
@@ -21,8 +20,6 @@ struct RufiApp: App {
                 .preferredColorScheme(appearance.scheme)
                 .onChange(of: phase, initial: true) { _, now in
                     app.active = now == .active
-                    app.lock.phase(now)
-                    shield.show(now != .active || app.lock.locked, app: app)
                     if now == .background { refreshAway() }
                     if now == .active {
                         Task {
@@ -31,10 +28,6 @@ struct RufiApp: App {
                         }
                     }
                 }
-                .onChange(of: app.lock.locked) { _, locked in
-                    shield.show(phase != .active || locked, app: app)
-                }
-                .onChange(of: appearance) { shield.appearance($1) }
         }
         // When iOS allows, Rufi refreshes its reminders in the background.
         .backgroundTask(.appRefresh(Reminders.task)) {
@@ -86,7 +79,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         [.banner, .list, .sound]
     }
 
-    /// A reminder tapped: Rufi opens at Medicines, after the lock. Taken or
+    /// A reminder tapped: Rufi opens at Medicines. Taken or
     /// Skipped on it: logged, with Rufi closed too.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
@@ -124,8 +117,6 @@ struct RootView: View {
         case .unpaired:
             UnpairedView(app: app)
         case let .open(shell):
-            // The screens stay in memory behind the lock (Shield.swift), so
-            // a half-typed message is still there after unlocking.
             ShellView(shell: shell, app: app)
         }
     }

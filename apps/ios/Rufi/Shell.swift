@@ -92,9 +92,9 @@ final class Shell {
     }
     /// An original is being fetched.
     private(set) var fetching = false
-    /// Fetched while Rufi was hidden or locked: it shows once Rufi is seen again.
+    /// Fetched while Rufi was hidden: it shows once Rufi is active again.
     private var waiting = false
-    /// Rufi is on screen and unlocked.
+    /// Rufi is active on screen.
     private let seen: () -> Bool
     /// Why the original couldn't be shown, in one line.
     var originalProblem: String?
@@ -530,7 +530,7 @@ final class Shell {
         if seen() { original = copies.first } else { waiting = true }
     }
 
-    /// Rufi is on screen and unlocked again: an original fetched meanwhile shows.
+    /// Rufi is active on screen again: an original fetched meanwhile shows.
     func appeared() {
         guard waiting else { return }
         waiting = false
@@ -684,10 +684,8 @@ struct ShellView: View {
                 signingIn = false
             }
         }
-        .onChange(of: app.seen) { _, seen in
-            if seen { shell.appeared() }
-        }
         .onChange(of: app.active) { _, active in
+            if active { shell.appeared() }
             shell.activeChanged(active)
         }
         .task {
