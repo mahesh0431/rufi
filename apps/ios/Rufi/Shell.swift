@@ -581,22 +581,23 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
             } else {
-                ZStack {
-                    ForEach(Tab.allCases) { tab in
-                        let active = shell.tab == tab
-                        NavigationStack(path: stack(for: tab)) {
-                            page(shell.navigator.root(for: tab), tab: tab)
-                                .navigationDestination(for: Screen.self) { screen in
-                                    page(screen, tab: tab)
-                                }
+                VStack(spacing: 0) {
+                    ZStack {
+                        ForEach(Tab.allCases) { tab in
+                            let active = shell.tab == tab
+                            NavigationStack(path: stack(for: tab)) {
+                                page(shell.navigator.root(for: tab), tab: tab)
+                                    .navigationDestination(for: Screen.self) { screen in
+                                        page(screen, tab: tab)
+                                    }
+                            }
+                            .opacity(active ? 1 : 0)
+                            .allowsHitTesting(active)
+                            .accessibilityHidden(!active)
+                            .zIndex(active ? 1 : 0)
                         }
-                        .opacity(active ? 1 : 0)
-                        .allowsHitTesting(active)
-                        .accessibilityHidden(!active)
-                        .zIndex(active ? 1 : 0)
                     }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if !hideTabBar {
                         BottomTabBar(selected: shell.tab, theme: shell.theme) { chosen in
                             shell.select(chosen)

@@ -155,6 +155,7 @@ struct ThisIPhoneView: View {
                 if provider == "codex" {
                     LabeledContent(name) {
                         Button("Sign in", systemImage: "key") { signingIn = true }
+                            .buttonStyle(.borderless)
                             .disabled(shell.away)
                     }
                 } else {
