@@ -1518,4 +1518,42 @@ describe("remote door", () => {
     );
     expect(forbidden.status).toBe(404);
   });
+
+  it("infers mobile device on remote door messages and desktop on local messages when omitted", async () => {
+    const core = await start(undefined, { scenario: {} });
+    const api = await settings(core);
+    const { port, key } = await paired(api, "asha");
+
+    const remoteId = randomUUID();
+    const remoteRes = await door(
+      port,
+      "POST",
+      "/api/people/asha/chat/messages",
+      { key },
+      { id: remoteId, text: "From phone" },
+    );
+    expect(remoteRes.status).toBe(202);
+
+    const localId = randomUUID();
+    const localRes = await api("POST", "/api/people/asha/chat/messages", {
+      id: localId,
+      text: "From Mac",
+    });
+    expect(localRes.status).toBe(202);
+
+    const db = new DatabaseSync(databasePath(home), { readOnly: true });
+    try {
+      const rows = db
+        .prepare("SELECT id, device FROM chat_queue WHERE id IN (?, ?)")
+        .all(remoteId, localId) as { id: string; device: string | null }[];
+      expect(new Map(rows.map((r) => [r.id, r.device]))).toEqual(
+        new Map([
+          [remoteId, "mobile"],
+          [localId, "desktop"],
+        ]),
+      );
+    } finally {
+      db.close();
+    }
+  });
 });

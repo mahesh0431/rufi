@@ -860,6 +860,10 @@ const Message = Schema.String.check(
 /** A waiting message, edited. */
 export const MessageText = Schema.Struct({ text: Message });
 
+/** Which kind of device sent a message, so the AI can size visuals to fit. */
+export const DeviceKind = Schema.Literals(["mobile", "desktop"]);
+export type DeviceKind = typeof DeviceKind.Type;
+
 /**
  * A message from the box, sent into the queue, from where it goes into the
  * running reply or in its turn. `id` is the send's own: the same send again (a retry) finds the
@@ -881,6 +885,8 @@ export const SendMessage = Schema.Struct({
    * while the Mac was out of reach. The box's draft stays.
    */
   draft: Schema.optionalKey(Schema.Literal("keep")),
+  /** Which kind of device sent the message, when known. */
+  device: Schema.optionalKey(DeviceKind),
 });
 
 /** The box's text and chips, saved over the draft unless a send holds it. */

@@ -13,6 +13,7 @@ import {
   modelOf,
   signedOutMessage,
   type Chip,
+  type DeviceKind,
   type Effort,
   type ModelId,
   type Pointer,
@@ -584,9 +585,10 @@ export function chat(deps: ChatDeps) {
     refs: readonly Pointer[],
     kind: "steer" | "queue",
     keepDraft: boolean,
+    device?: DeviceKind,
   ): Promise<void> {
     try {
-      await queue.accept(chat, id, text, refs, kind, keepDraft);
+      await queue.accept(chat, id, text, refs, kind, keepDraft, device);
     } catch (error) {
       if (error instanceof QueueRefusal) throw new ChatRefusal(error.message);
       throw error;
@@ -641,9 +643,10 @@ export function chat(deps: ChatDeps) {
       refs: readonly Pointer[] = [],
       kind: "steer" | "queue" = "steer",
       keepDraft = false,
+      device?: DeviceKind,
     ) => {
       await mustBeSignedIn(chat);
-      await accept(chat, id, text, refs, kind, keepDraft);
+      await accept(chat, id, text, refs, kind, keepDraft, device);
       return { id };
     },
 
@@ -873,19 +876,30 @@ function inputOf(handOver: HandOver): string[] {
     ...(notes.length === 0 ? [] : [`${NOTES_HEAD}\n\n${notes.join("\n\n")}`]),
     ...(handOver.text === undefined
       ? []
-      : [withRefs(handOver.text, handOver.refs)]),
+      : [withRefs(handOver.text, handOver.refs, handOver.device)]),
   ];
 }
 
 /**
  * A message as the AI gets it: the quote of each question card it answers,
- * the person's words, then their references.
+ * the person's words, then their references and sender device note.
  */
-function withRefs(text: string, chips: readonly Chip[]): string {
+function withRefs(
+  text: string,
+  chips: readonly Chip[],
+  device?: DeviceKind,
+): string {
   const said = quoted(text, chips);
   const list = refsForAi(chips);
-  if (list === undefined) return said;
-  return said === "" ? list : `${said}\n\n${list}`;
+  const tag =
+    device === "mobile"
+      ? "[Device: iPhone]"
+      : device === "desktop"
+        ? "[Device: Mac]"
+        : undefined;
+  return [said, list, tag]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join("\n\n");
 }
 
 const WHO = {

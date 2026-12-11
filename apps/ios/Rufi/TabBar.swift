@@ -17,7 +17,7 @@ struct BottomTabBar: View {
                     Image(systemName: tab.symbol(selected: isSelected))
                         .font(.system(size: 20, weight: isSelected ? .semibold : .regular))
                         .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(isSelected ? Color(.label) : Color(.secondaryLabel))
+                        .foregroundStyle(isSelected ? theme.ink : theme.muted)
                         .frame(width: 58, height: 36)
                         .background {
                             if isSelected {

@@ -606,3 +606,37 @@ test("a visual's chart JSON reaches neither the network nor Rufi's page: nothing
     await new Promise((resolve) => outside.close(resolve));
   }
 });
+
+test("expanding a visual opens a wide sandboxed dialog and Escape dismisses it", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  const card = await sendVisual(
+    page,
+    '<div class="rufi-card"><p>Blood pressure trend</p></div>',
+    "Blood pressure trend",
+  );
+
+  const wrapper = card.locator("..");
+  await wrapper.hover();
+  const expand = wrapper.getByRole("button", {
+    name: "Expand visual",
+  });
+  await expect(expand).toBeVisible();
+  await expand.click();
+
+  const dialog = page.getByRole("dialog", { name: "Visual" });
+  await expect(dialog).toBeVisible();
+  const expandedFrame = dialog.locator("iframe[title='Expanded visual']");
+  await expect(expandedFrame).toHaveAttribute("sandbox", "allow-scripts");
+  const expandedText = expandedFrame
+    .contentFrame()
+    .getByText("Blood pressure trend");
+  await expect(expandedText).toBeVisible({ timeout: 15_000 });
+
+  // Focus inside the opaque iframe and verify Escape still closes the dialog.
+  await expandedText.click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

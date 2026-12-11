@@ -613,7 +613,7 @@ export function personRoutes(
   // finds the message it made.
   app.post(`${one}/messages`, async (c) => {
     const found = await chatOf(c);
-    const { id, text, refs, kind, draft } = await body(
+    const { id, text, refs, kind, draft, device } = await body(
       c,
       SendMessage,
       SEND_REFUSAL,
@@ -621,8 +621,10 @@ export function personRoutes(
     if (text === "" && (refs?.length ?? 0) === 0) {
       throw new HttpError(400, SEND_REFUSAL);
     }
+    const inferredDevice =
+      device ?? (asking(c).startsWith("app:") ? "mobile" : "desktop");
     await acting(() =>
-      chat.send(found, id, text, refs, kind, draft === "keep"),
+      chat.send(found, id, text, refs, kind, draft === "keep", inferredDevice),
     );
     return c.json({ id, draft: await drafts.read(found) }, 202);
   });

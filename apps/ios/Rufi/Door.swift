@@ -274,6 +274,7 @@ nonisolated struct Door: Sendable {
             let refs: [Pointer]
             let kind: String?
             let draft = "keep"
+            let device = "mobile"
         }
         struct Nothing: Decodable {}
         let _: Nothing = try await Self.call(

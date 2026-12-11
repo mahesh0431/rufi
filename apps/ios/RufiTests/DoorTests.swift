@@ -193,6 +193,27 @@ struct DoorTests {
         #expect(seen.count == 2)
         #expect(seen.allSatisfy { $0.1 == "Bearer secret-key" })
     }
+
+    @Test func sendMessageIncludesMobileDevice() async throws {
+        let host = "send-device-\(UUID().uuidString.lowercased()).test"
+        let lock = NSLock()
+        nonisolated(unsafe) var sawBody: [String: Any]?
+        StandInDoor.register(host: host) { request in
+            let parsed = StandInDoor.body(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            lock.withLock { sawBody = parsed }
+            return (202, #"{"id":"019a0000-0000-7000-8000-000000000001","draft":{"text":"","refs":[]}}"#)
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let door = Door(origin: URL(string: "https://\(host)")!, key: "a-key")
+        let pending = PendingMessage(id: "019a0000-0000-7000-8000-000000000001", text: "How is my sleep?", refs: [], kind: "steer")
+        try await door.send(pending, for: "asha")
+
+        let payload = try #require(lock.withLock { sawBody })
+        #expect(payload["device"] as? String == "mobile")
+        #expect(payload["draft"] as? String == "keep")
+        #expect(payload["text"] as? String == "How is my sleep?")
+    }
 }
 
 /// Answers each call as the door would refuse it; unpair succeeds with a body

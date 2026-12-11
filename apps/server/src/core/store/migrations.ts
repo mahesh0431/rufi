@@ -57,6 +57,7 @@ export const MIGRATIONS: readonly string[] = [
   read("migrations/0036-a-question-card.sql"),
   read("migrations/0037-a-question-cards-answers-are-objects.sql"),
   read("migrations/0038-device-data-v2.sql"),
+  read("migrations/0039-chat-queue-device.sql"),
 ];
 
 /** What a database file is, read without changing it. */

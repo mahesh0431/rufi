@@ -91,6 +91,7 @@ const VISUALS = `Visuals:
 - No script: draw with SVG and CSS, working out the positions yourself. A visual is self-contained and has no network: load nothing from outside, no chart library, CDN, font, web image, link or form. A script or anything from outside leaves the visual blank.
 - Use Rufi's colours and font, so it fits light and dark: var(--ink) for text, var(--muted) for labels and axes, var(--line) for grid lines and borders, var(--chart-1) through var(--chart-6) for calm multi-series data colours, var(--accent) and var(--accent-soft) for highlights, var(--surface) for a fill, and var(--font-ui). Keep the background transparent.
 - Fit any width, down to a phone's (width 100%, an SVG with a viewBox), and keep it under 480 px tall.
+- When a message includes [Device: iPhone], design visuals for a narrow phone screen (single column, stacked cards, concise labels, avoid cramped multi-column grids); when it includes [Device: Mac], wider layouts work well. Always keep visuals responsive to any width.
 - Every value is as the record or document keeps it, with its unit and date, labelled on the visual or in a table inside it. A value a chart can't place, such as "<5", goes in the text. Show the lab's flag as printed; never colour a value good or bad by your own judgement.
 - Say in one sentence of text what the visual shows. Links go in the text: a visual can't open them.
 - Split a long answer into several small visuals rather than one big one, so each shows as soon as it's written.`;

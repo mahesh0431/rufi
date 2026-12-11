@@ -23,6 +23,16 @@ type Json = Record<string, unknown>;
 
 /** A chart's text size, in pixels, at the screens' default text size. */
 const DEFAULT_SIZE = 11;
+/** Narrow phone viewport threshold, in CSS pixels. */
+const NARROW_VIEWPORT_PX = 480;
+/** Default chart aspect ratio on narrow phones vs desktop. */
+const MOBILE_ASPECT_RATIO = 1.35;
+const DESKTOP_ASPECT_RATIO = 2;
+
+const isNarrowViewport = (viewportWidth: number | undefined): boolean =>
+  viewportWidth !== undefined &&
+  viewportWidth > 0 &&
+  viewportWidth <= NARROW_VIEWPORT_PX;
 
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -63,6 +73,9 @@ const callbacks = {
 export function prepareChartConfig(
   given: unknown,
   theme: ChartTheme,
+  viewportWidth: number | undefined = typeof window !== "undefined"
+    ? window.innerWidth
+    : undefined,
 ): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
@@ -77,12 +90,29 @@ export function prepareChartConfig(
   options["responsive"] = true;
   options["maintainAspectRatio"] = true;
   options["animation"] = false;
-  // A chart's shape (the AI's, else Chart.js's 2:1) at the default text
-  // size; a larger text makes it taller by as much, so its labels never
-  // squash the plot.
+  // A chart's shape (the AI's, else 1.35:1 on narrow phones or Chart.js's
+  // 2:1 on desktop) at the default text size; a larger text makes it taller
+  // by as much, so its labels never squash the plot.
+  const narrow = isNarrowViewport(viewportWidth);
+  const effectiveSize = narrow
+    ? Math.max(DEFAULT_SIZE, theme.size)
+    : theme.size;
   const shape =
-    typeof options["aspectRatio"] === "number" ? options["aspectRatio"] : 2;
-  options["aspectRatio"] = shape * Math.min(1, DEFAULT_SIZE / theme.size);
+    typeof options["aspectRatio"] === "number"
+      ? options["aspectRatio"]
+      : narrow
+        ? MOBILE_ASPECT_RATIO
+        : DESKTOP_ASPECT_RATIO;
+  options["aspectRatio"] = shape * Math.min(1, DEFAULT_SIZE / effectiveSize);
+  if (narrow) {
+    const font = isObject(options["font"]) ? options["font"] : {};
+    const existingSize =
+      typeof font["size"] === "number" ? font["size"] : undefined;
+    options["font"] = {
+      ...font,
+      size: Math.max(DEFAULT_SIZE, existingSize ?? effectiveSize),
+    };
+  }
   const plugins = isObject(options["plugins"]) ? options["plugins"] : {};
   options["plugins"] = plugins;
   const legend = isObject(plugins["legend"]) ? plugins["legend"] : {};
@@ -177,11 +207,19 @@ export function prepareChartConfig(
 }
 
 /** One chart, from its canvas's JSON. */
-function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
+function chartOn(
+  canvas: HTMLCanvasElement,
+  theme: ChartTheme,
+  viewportWidth: number | undefined,
+): void {
   const given: unknown = JSON.parse(
     canvas.getAttribute("data-rufi-chart") ?? "",
   );
-  const { type, data, options } = prepareChartConfig(given, theme);
+  const { type, data, options } = prepareChartConfig(
+    given,
+    theme,
+    viewportWidth,
+  );
   const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   if (!canvas.hasAttribute("aria-label")) {
     const names = datasets.flatMap((dataset: unknown) =>
@@ -199,14 +237,19 @@ function chartOn(canvas: HTMLCanvasElement, theme: ChartTheme): void {
  * the body (the frame's page calls it), and again on a new theme.
  */
 export function draw(): void {
-  const theme = themeAt(document.body);
+  const viewportWidth =
+    typeof window !== "undefined" ? window.innerWidth : undefined;
+  const rawTheme = themeAt(document.body);
+  const theme = isNarrowViewport(viewportWidth)
+    ? { ...rawTheme, size: Math.max(DEFAULT_SIZE, rawTheme.size) }
+    : rawTheme;
   themeCharts(theme);
   for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
     "canvas[data-rufi-chart]",
   )) {
     try {
       Chart.getChart(canvas)?.destroy();
-      chartOn(canvas, theme);
+      chartOn(canvas, theme, viewportWidth);
     } catch (error) {
       reportError(error);
     }
@@ -229,4 +272,12 @@ if (typeof addEventListener === "function") {
     }
     draw();
   });
+  if (typeof matchMedia === "function") {
+    matchMedia(`(max-width: ${String(NARROW_VIEWPORT_PX)}px)`).addEventListener(
+      "change",
+      () => {
+        draw();
+      },
+    );
+  }
 }

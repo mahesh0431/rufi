@@ -66,6 +66,43 @@ struct VisualPagesTests {
         #expect(!VisualCard.loads(at("data:text/html,hi"), mainFrame: false))
     }
 
+    @Test func interactiveCardEnablesZoomWhileInlineCardStaysFixed() throws {
+        let pages = try Self.pages()
+        let inlineCard = CardView(html: "<p>Inline</p>", theme: Card.light, pages: pages) { _ in } broke: {} ended: {}
+        let inlineView = CardView.made(inlineCard.makeCoordinator())
+        #expect(!inlineView.scrollView.isScrollEnabled)
+
+        let expandedCard = CardView(html: "<p>Expanded</p>", theme: Card.light, pages: pages, interactive: true) { _ in } broke: {} ended: {}
+        let expandedView = CardView.made(expandedCard.makeCoordinator())
+        #expect(expandedView.scrollView.isScrollEnabled)
+        #expect(expandedView.scrollView.minimumZoomScale == 1.0)
+        #expect(expandedView.scrollView.maximumZoomScale == 3.0)
+    }
+
+    @Test func iosFramedThemeSuppressesRufiCardBorderAndRadius() async throws {
+        let html = #"<div id="card" class="rufi-card" style="height:80px">Single layer</div>"#
+        let framedTheme: [String: Any] = [
+            "scheme": "light",
+            "fontSize": "17px",
+            "framed": "ios",
+            "variables": ["--ink": "#222226", "--muted": "#5e5e66", "--line": "#e5e7eb"],
+        ]
+        let card = try await Card(pages: Self.pages(), html: html, theme: framedTheme)
+        try await card.until("its height") { !card.heights.isEmpty }
+        let style = try #require(try await card.inFrame("""
+            const el = document.getElementById("card");
+            const cs = getComputedStyle(el);
+            return {
+                framed: document.documentElement.dataset.framed ?? "",
+                borderWidth: cs.borderTopWidth,
+                radius: cs.borderTopLeftRadius
+            };
+            """) as? [String: String])
+        #expect(style["framed"] == "ios")
+        #expect(style["borderWidth"] == "0px")
+        #expect(style["radius"] == "0px")
+    }
+
     @Test func offlineFallbackServesCachedPagesWhenFetchIsUnreachable() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "visual-cache-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -183,9 +220,9 @@ private final class Card: NSObject {
     /// The visual's frame, as its page told the test's own world.
     private var frame: WKFrameInfo?
 
-    init(pages: VisualPages) async throws {
+    init(pages: VisualPages, html: String = Card.visual, theme: [String: Any] = Card.light) async throws {
         super.init()
-        coordinator = card(pages: pages, theme: Self.light).makeCoordinator()
+        coordinator = card(pages: pages, html: html, theme: theme).makeCoordinator()
         view = CardView.made(coordinator)
         let world = WKContentWorld.world(name: "gate")
         view.configuration.userContentController.add(Told(self), contentWorld: world, name: "gate")
@@ -207,8 +244,8 @@ private final class Card: NSObject {
         window?.isHidden = true
     }
 
-    private func card(pages: VisualPages, theme: [String: Any]) -> CardView {
-        CardView(html: Self.visual, theme: theme, pages: pages) { [weak self] in
+    private func card(pages: VisualPages, html: String, theme: [String: Any]) -> CardView {
+        CardView(html: html, theme: theme, pages: pages) { [weak self] in
             self?.heights.append($0)
         } broke: { [weak self] in
             self?.broken = true

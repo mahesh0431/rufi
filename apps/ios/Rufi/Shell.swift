@@ -687,6 +687,7 @@ struct ShellView: View {
             shell.syncActive(app.active)
             await shell.start()
         }
+        .foregroundStyle(shell.theme.ink)
     }
 
     private var addProblemShown: Binding<Bool> {
@@ -772,7 +773,7 @@ struct ReachPill: View {
                         Text("Can't reach Rufi")
                     }
                     // The label colour: secondary is too faint on the glass.
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(shell.theme.ink)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .contentShape(.capsule)
@@ -791,7 +792,7 @@ struct ReachPill: View {
                     ProgressView().controlSize(.mini)
                     Text("Connecting…")
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(shell.theme.ink)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .glassEffect(in: .capsule)

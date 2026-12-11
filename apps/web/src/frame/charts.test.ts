@@ -4,8 +4,8 @@ import type { ChartTheme } from "../charts.ts";
 import { prepareChartConfig } from "./charts.ts";
 
 const LIGHT_THEME: ChartTheme = {
-  ink: "#222222",
-  muted: "#5f5f5f",
+  ink: "#222226",
+  muted: "#5e5e66",
   line: "#e5e7eb",
   accent: "#1f7a8c",
   accentSoft: "#e4f3f6",
@@ -106,5 +106,47 @@ describe("visual frame chart defaults", () => {
     expect(lineDatasets[0]?.["borderColor"]).toBe("#c24a32");
     expect(lineDatasets[0]?.["borderWidth"]).toBe(2);
     expect(lineDatasets[0]?.["tension"]).toBe(0.25);
+  });
+
+  it("uses 1.35 aspect ratio and at least 11px font on narrow phone viewports while preserving desktop 2:1 and explicit ratios", () => {
+    const sample = () => ({
+      type: "line",
+      data: {
+        labels: ["Aug", "Sep"],
+        datasets: [{ label: "HbA1c", data: [6.4, 6.1] }],
+      },
+    });
+
+    const mobile = prepareChartConfig(
+      sample(),
+      { ...LIGHT_THEME, size: 9 },
+      390,
+    );
+    expect(mobile.options["aspectRatio"]).toBe(1.35);
+    expect((mobile.options["font"] as Record<string, unknown>)["size"]).toBe(
+      11,
+    );
+
+    const mobileLargerText = prepareChartConfig(
+      sample(),
+      { ...LIGHT_THEME, size: 14 },
+      480,
+    );
+    expect(mobileLargerText.options["aspectRatio"]).toBeCloseTo(
+      1.35 * (11 / 14),
+    );
+    expect(
+      (mobileLargerText.options["font"] as Record<string, unknown>)["size"],
+    ).toBe(14);
+
+    const desktop = prepareChartConfig(sample(), LIGHT_THEME, 900);
+    expect(desktop.options["aspectRatio"]).toBe(2);
+
+    const explicit = prepareChartConfig(
+      { ...sample(), options: { aspectRatio: 1.6 } },
+      LIGHT_THEME,
+      390,
+    );
+    expect(explicit.options["aspectRatio"]).toBe(1.6);
   });
 });

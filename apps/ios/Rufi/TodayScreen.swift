@@ -85,7 +85,7 @@ struct TodayScreen: View {
         HStack(alignment: .firstTextBaseline) {
             Text("Today")
                 .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(theme.ink)
             Spacer()
             Text(Words.shortToday(now))
                 .font(.subheadline.weight(.medium))
@@ -134,7 +134,7 @@ struct TodayScreen: View {
                     IconBadge(symbol: "moon.fill", tint: .teal)
                     Text("Sleep")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -146,7 +146,7 @@ struct TodayScreen: View {
                     Text("\(mins)").font(.system(size: 28, weight: .bold).monospacedDigit())
                     Text("m").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(theme.ink)
                 Text("Last night")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -168,14 +168,14 @@ struct TodayScreen: View {
                     IconBadge(symbol: "heart.fill", tint: .pink)
                     Text("Resting HR")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(value)
                         .font(.system(size: 28, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                     Text("bpm")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -197,13 +197,13 @@ struct TodayScreen: View {
                     IconBadge(symbol: "figure.walk", tint: .blue)
                     Text("Steps")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Text(Int(steps.rounded()).formatted())
                     .font(.system(size: 28, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(theme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text("Today")
@@ -225,7 +225,7 @@ struct TodayScreen: View {
                     IconBadge(symbol: "pills.fill", tint: .green)
                     Text("Medicines")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -234,7 +234,7 @@ struct TodayScreen: View {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text("\(stats.taken)")
                                 .font(.system(size: 28, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(theme.ink)
                             Text("/ \(stats.total)")
                                 .font(.title3.weight(.medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
@@ -250,7 +250,7 @@ struct TodayScreen: View {
                 } else {
                     Text("\(activeCount)")
                         .font(.system(size: 28, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                     Text(activeCount == 1 ? "1 active" : "\(activeCount) active")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -274,13 +274,13 @@ struct TodayScreen: View {
                     IconBadge(symbol: "heart.fill", tint: .pink)
                     Text("Apple Health")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Text(status)
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(theme.ink)
                     .lineLimit(1)
                 Text(caption)
                     .font(.caption)
@@ -364,7 +364,7 @@ struct TodayScreen: View {
                     if index > 0 { Divider().padding(.vertical, 8) }
                     Opens { go("/people/\(person)/documents/\(document.id)") } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(document.name).fontWeight(.semibold).foregroundStyle(.primary)
+                            Text(document.name).fontWeight(.semibold).foregroundStyle(theme.ink)
                             Text(Words.waiting(document)).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -377,7 +377,7 @@ struct TodayScreen: View {
                     if index > 0 { Divider().padding(.vertical, 8) }
                     Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(.primary)
+                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
                             Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -404,7 +404,7 @@ struct TodayScreen: View {
                 IconBadge(symbol: "flask.fill", tint: .purple)
                 Text("Latest Lab")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(theme.ink)
                 Spacer()
                 Button {
                     Task {
@@ -432,7 +432,7 @@ struct TodayScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(latest.label)
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.subheadline)
@@ -580,7 +580,7 @@ private struct TodayDoseRow: View {
                 Text([medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "))
                     .fontWeight(.semibold)
             }
-            .foregroundStyle(dose.past ? .secondary : .primary)
+            .foregroundStyle(dose.past ? shell.theme.muted : shell.theme.ink)
             if !detail.isEmpty {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -629,6 +629,7 @@ private struct TodayDoseRow: View {
 private struct TodayRecentRow: View {
     let change: Overview.Change
     let now: Date
+    @Environment(Theme.self) private var theme
     @State private var open = false
 
     var body: some View {
@@ -640,7 +641,7 @@ private struct TodayRecentRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Words.summary(change.receipt))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(theme.ink)
                             .lineLimit(2)
                         Text(Words.savedAt(change.at, now: now))
                             .font(.caption)
@@ -655,7 +656,7 @@ private struct TodayRecentRow: View {
                 if open {
                     Text(Words.markdown(change.receipt))
                         .font(.subheadline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(theme.ink)
                 }
             }
             .contentShape(.rect)
