@@ -116,4 +116,47 @@ struct ShellTests {
         #expect(afterPaths.contains("/api/people/asha/chat/draft"))
         #expect(afterPaths.contains("/api/people/asha/chat/messages"))
     }
+
+    @Test func fourTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
+        var nav = Navigator(person: "asha", at: .chat)
+        #expect(nav.tab == .chat)
+        #expect(nav.stack(for: .chat).isEmpty)
+
+        // Push a document onto Chat, switch to Today, push a test onto Today.
+        let doc = nav.go("/people/asha/documents/doc-1")
+        #expect(nav.tab == .chat)
+        #expect(nav.stack(for: .chat) == [doc])
+
+        nav.select(.today)
+        #expect(nav.tab == .today)
+        let test = nav.go("/people/asha/tests/tst-hba1c")
+        #expect(nav.stack(for: .today) == [test])
+        // Chat's stack stayed warm while on Today.
+        #expect(nav.stack(for: .chat) == [doc])
+
+        // Choosing Medicines (e.g. tapping a reminder) switches to Browse with Medicines pushed on top.
+        let meds = nav.choose(.medicines)
+        #expect(nav.tab == .browse)
+        #expect(nav.stack(for: .browse) == [meds])
+        #expect(nav.page(meds)?.path == Place.medicines.path("asha"))
+        #expect(nav.page(meds)?.title == "Medicines")
+
+        // Tapping the active tab pops its stack to root and prunes removed pages.
+        nav.select(.browse)
+        #expect(nav.tab == .browse)
+        #expect(nav.stack(for: .browse).isEmpty)
+        #expect(nav.page(meds) == nil)
+
+        // Switching to Profile keeps Today and Chat stacks warm.
+        nav.select(.profile)
+        #expect(nav.tab == .profile)
+        #expect(nav.stack(for: .chat) == [doc])
+        #expect(nav.stack(for: .today) == [test])
+
+        // Choosing Chat returns straight to Chat root.
+        let chatRoot = nav.choose(.chat)
+        #expect(nav.tab == .chat)
+        #expect(chatRoot == nav.root(for: .chat))
+        #expect(nav.stack(for: .chat).isEmpty)
+    }
 }

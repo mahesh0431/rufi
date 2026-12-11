@@ -126,26 +126,29 @@ final class Theme {
         defaults.set(name, forKey: colourKey(for: app))
     }
 
-    var page: Color { colour(\.page, or: .systemBackground) }
-    var side: Color { colour(\.side, or: .systemGroupedBackground) }
-    /// The iPhone's sidebar: in light, halfway from the theme's sidebar grey
-    /// to its surface white, a very light off-white, so the page beside it
-    /// stands out less; in dark, the sidebar's colour.
-    var sidebar: Color {
-        let side = uiColour(\.side, or: .systemGroupedBackground)
-        let surface = uiColour(\.surface, or: .secondarySystemGroupedBackground)
-        return Color(uiColor: UIColor { @Sendable traits in
-            let grey = side.resolvedColor(with: traits)
-            guard traits.userInterfaceStyle != .dark else { return grey }
-            let white = surface.resolvedColor(with: traits)
-            var (r1, g1, b1, r2, g2, b2, a): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) =
-                (0, 0, 0, 0, 0, 0, 0)
-            grey.getRed(&r1, green: &g1, blue: &b1, alpha: &a)
-            white.getRed(&r2, green: &g2, blue: &b2, alpha: &a)
-            return UIColor(red: (r1 + r2) / 2, green: (g1 + g2) / 2, blue: (b1 + b2) / 2, alpha: 1)
+    var page: Color { colour(\.page, light: "#fafafa", dark: "#0e0e10") }
+    var side: Color { colour(\.side, light: "#f5f6f8", dark: "#0e0e10") }
+    var surface: Color { colour(\.surface, light: "#ffffff", dark: "#1a1a1e") }
+    /// The grouped canvas behind Bento cards, Browse groups, and This iPhone.
+    var canvas: Color { side }
+    /// Elevated card fill over `canvas`.
+    var card: Color { surface }
+    /// Crisp subtle border around cards and visual frames.
+    var hairline: Color {
+        Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.09)
+                : UIColor.black.withAlphaComponent(0.06)
         })
     }
-    var surface: Color { colour(\.surface, or: .secondarySystemGroupedBackground) }
+    /// Soft translucent capsule behind the active bottom-bar icon.
+    var tabPill: Color {
+        Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.12)
+                : UIColor.black.withAlphaComponent(0.07)
+        })
+    }
     // Not iOS's tint: that is this colour, once the app takes it.
     var accent: Color { colour(\.accent, or: UIColor(named: "AccentColor") ?? .systemBlue) }
     var accentSoft: Color { colour(\.accentSoft, or: .tertiarySystemFill) }
@@ -154,6 +157,16 @@ final class Theme {
 
     private func colour(_ key: (Colours) -> String?, or fallback: UIColor) -> Color {
         Color(uiColor: uiColour(key, or: fallback))
+    }
+
+    private func colour(_ key: (Colours) -> String?, light fallbackLight: String, dark fallbackDark: String) -> Color {
+        let lightDefault = UIColor(hex: fallbackLight) ?? .systemBackground
+        let darkDefault = UIColor(hex: fallbackDark) ?? .systemBackground
+        let light = light.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
+        let dark = dark.flatMap { key($0) }.flatMap { UIColor(hex: $0) }
+        return Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark ? (dark ?? darkDefault) : (light ?? lightDefault)
+        })
     }
 
     private func uiColour(_ key: (Colours) -> String?, or fallback: UIColor) -> UIColor {

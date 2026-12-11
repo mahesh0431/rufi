@@ -1,8 +1,9 @@
 import QuickLook
 import SwiftUI
+import UIKit
 
-/// The place shown and the pages on top of it, with the sidebar under them to
-/// go to another place.
+/// The app's navigation shell across four persistent warm tabs (`Chat`, `Today`, `Browse`, `Profile`),
+/// reachability state, outbox logging, document scanning/upload, and Quick Look previews.
 @Observable
 final class Shell {
     /// Whether Rufi can be reached: a pill over the box says when it can't,
@@ -22,17 +23,16 @@ final class Shell {
     let providers: ProviderStatusStore
     /// The person's chat: its transcript, stream and box.
     let chat: ChatModel
-    /// The chat is open over the page on top, as a sheet.
-    var chatShown = false
     private let unpaired: () -> Void
 
     /// Why Rufi can't open (for example, an older Mac speaking another API version).
     private(set) var problem: String?
     /// Whether `GET /api/me` has confirmed a matching API version on the Mac.
     private(set) var compatible = false
-    /// The home indicator's area under the pages, which the bars at the
-    /// bottom float into (`floating`).
+    /// The home indicator's area under the pages.
     var indicator: CGFloat = 0
+    /// Whether the chat composer or question answer field currently has keyboard focus.
+    var composerFocused = false
     private(set) var reach = Reach.reachable {
         didSet { chat.away = away }
     }
@@ -48,14 +48,12 @@ final class Shell {
     @ObservationIgnored private var recheck = false
     /// Whether the app's scene is active; live chat only runs while active.
     @ObservationIgnored private var isActive = true
-    /// Where the person is: what the sidebar marks, the title and Back.
+    /// Persistent four-tab navigator.
     private(set) var navigator: Navigator
-    /// The page is slid aside, showing the sidebar.
-    var sidebar = false {
-        didSet { if sidebar, !oldValue { Task { await count() } } }
-    }
-    /// The sidebar's counts, as last read.
+    /// Record and follow-up counts, as last read.
     private(set) var counts: Door.Counts?
+    /// Document count for the Browse hub, as last read.
+    private(set) var documentCount: Int?
     /// Goes up when the pages drawn here should read again: Rufi is back.
     private(set) var fresh = 0
     /// The last read of each page drawn here, by its route, while Rufi is
@@ -65,11 +63,13 @@ final class Shell {
     /// Today's reads, which may overlap: only the newest answer is applied.
     @ObservationIgnored let todayReads = NewestRead()
 
-    /// The document camera is up.
+    /// The document scanner camera is up.
     var scanning = false
-    /// Files from the box are being added.
+    /// The still photo camera is up.
+    var photographing = false
+    /// Files from `+` are being added.
     private(set) var adding = false
-    /// Why files from the box couldn't be added, in one line.
+    /// Why files couldn't be added, in one line.
     var addProblem: String?
 
     /// The copies of the original Quick Look shows, and the one on screen;
@@ -119,9 +119,12 @@ final class Shell {
             // dose log and the record.
             fresh += 1
             if change != .documents { refresh() }
+            Task { await self.count() }
         }
         chat.onColour = { [weak self] colour in self?.applyColour(colour) }
     }
+
+    var tab: Tab { navigator.tab }
 
     private func applyColour(_ colour: String) {
         guard theme.owner == pairing.app else { return }
@@ -151,7 +154,7 @@ final class Shell {
     }
 
     /// The chat's own page is on top.
-    var onChat: Bool { native(navigator.top) == .chat }
+    var onChat: Bool { tab == .chat && native(navigator.top) == .chat }
 
     /// A page drawn here named itself: the title shows it.
     func titled(_ screen: Screen, _ title: String) {
@@ -213,12 +216,6 @@ final class Shell {
         }
     }
 
-    /// Whether the page on top is Medicines' own, which has the bell, a row
-    /// of it open or not.
-    var onMedicines: Bool {
-        navigator.stack.isEmpty && navigator.current == .medicines
-    }
-
     /// Records the scene's current active state before startup.
     func syncActive(_ active: Bool) {
         isActive = active
@@ -237,7 +234,7 @@ final class Shell {
     }
 
     /// Checks pairing and API version on launch, then opens live chat and
-    /// syncs settings, provider status, and sidebar counts in parallel.
+    /// syncs settings, provider status, and Browse counts in parallel.
     func start() async {
         guard await probe() else { return }
         connected()
@@ -299,8 +296,7 @@ final class Shell {
 
     private func stopLive() {
         chat.close()
-        chatShown = false
-        sidebar = false
+        composerFocused = false
     }
 
     private func stopRetrying() {
@@ -376,22 +372,35 @@ final class Shell {
         return nil
     }
 
-    /// Reads the sidebar's counts; when they can't be read, the last stay.
+    /// Reads Browse's record & document counts; when they can't be read, the last stay.
     func count() async {
-        if let counts = try? await door.counts(for: pairing.person.id) { self.counts = counts }
+        async let overviewCounts: Door.Counts? = try? await door.counts(for: pairing.person.id)
+        async let docs: DocumentList? = try? await door.read("documents", for: pairing.person.id)
+        if let overviewCounts = await overviewCounts { self.counts = overviewCounts }
+        if let docs = await docs { self.documentCount = docs.documents.count }
     }
 
-    /// Camera, in the box's paperclip: the document camera, where the iPhone has one.
+    /// Scan Document: VisionKit document camera, where the iPhone has one.
     func scan() {
         guard !adding else { return }
         if DocumentCamera.available {
             scanning = true
         } else {
-            addProblem = "This iPhone can't scan documents. Add a photo from Photos instead."
+            addProblem = "This iPhone can't scan documents. Add a photo from Photo Library instead."
         }
     }
 
-    /// The camera's pages: added together as one document.
+    /// Take Photo: system camera, where the iPhone has one.
+    func takePhoto() {
+        guard !adding else { return }
+        if PhotoCamera.available {
+            photographing = true
+        } else {
+            addProblem = "This iPhone can't take photos. Add a photo from Photo Library instead."
+        }
+    }
+
+    /// The document camera's pages: added together as one document.
     func scanned(_ scan: DocumentCamera.Scan) async {
         scanning = false
         switch scan {
@@ -404,9 +413,19 @@ final class Shell {
         }
     }
 
-    /// Files from the box's paperclip: added with the key, as one document or
-    /// each its own, and their chips go in the box. They are only in memory
-    /// meanwhile.
+    /// The still photo camera's capture: added as one document.
+    func photographed(_ result: PhotoCamera.Result) async {
+        photographing = false
+        switch result {
+        case .cancelled: return
+        case .failed: addProblem = "The camera couldn't take that photo. Try again."
+        case let .photo(data):
+            await attach([Door.Upload(name: "Photo.jpg", type: "image/jpeg", data: data)], together: true)
+        }
+    }
+
+    /// Files from `+`: added with the key, as one document or each its own, and
+    /// their chips go in the box. When added from another tab, opens Chat cleanly.
     func attach(_ files: [Door.Upload], together: Bool) async {
         guard !adding, !files.isEmpty else { return }
         adding = true
@@ -416,8 +435,7 @@ final class Shell {
             guard let added = try? JSONDecoder().decode(Added.self, from: answer) else { throw Door.Problem.mismatch }
             chat.added(added)
             fresh += 1
-            // Added from a page (Documents): the chat opens over it, with their chips.
-            if !onChat { chatShown = true }
+            if !onChat { openChat() }
         } catch .unpaired {
             unpaired()
         } catch .unreachable {
@@ -430,18 +448,15 @@ final class Shell {
     }
 
     /// From a page drawn here: chips, and text after what is typed, go in
-    /// the chat's box, as Ask Rufi does on the Mac's pages, and the page
-    /// stays: its bar shows them, and lights. When the box can't take them
-    /// now, the bar's line says why.
+    /// the chat's box, as Ask Rufi does on the Mac's pages.
     func ask(_ chips: [Chip], text: String = "") async {
         chat.append(text, chips)
     }
 
-    /// A link in the chat to a page of the person's: it opens on top. From
-    /// the chat over a page, the chat closes first, and Back opens it again.
-    func follow(_ path: String, fromSheet: Bool) async {
-        if fromSheet { chatShown = false }
-        await go(path, chat: fromSheet)
+    /// A link in the chat to a page of the person's: opens on top.
+    func follow(_ path: String, fromSheet: Bool = false) async {
+        _ = fromSheet
+        await go(path)
     }
 
     /// View original: fetches the document's files with the key and shows
@@ -496,39 +511,58 @@ final class Shell {
         original = originals.first
     }
 
-    /// The person tapped a link to `path` in the page, or in the chat open
-    /// over it (`chat`), which opens again on Back.
-    func go(_ path: String, chat: Bool = false) async {
-        _ = navigator.go(path, chat: chat)
+    /// Selects a tab in the bottom bar (or pops that tab to root if already active).
+    func select(_ next: Tab) {
+        if next != tab, composerFocused {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            composerFocused = false
+        }
+        navigator.select(next)
+        if next == .browse, counts == nil {
+            Task { await count() }
+        }
     }
 
-    /// A place chosen in the sidebar: the sidebar closes on its page.
+    /// Switches straight to the Chat tab root.
+    func openChat() {
+        _ = navigator.choose(.chat)
+    }
+
+    /// Pushes `path` onto the active tab's stack (or switches to a root tab if matching).
+    func go(_ path: String) async {
+        _ = navigator.go(path)
+    }
+
+    /// Jumps to a named `Place` cleanly on its tab.
     func choose(_ place: Place) async {
-        sidebar = false
         _ = navigator.choose(place)
     }
 
-    /// Shows `place` at its page: a notice was tapped.
+    /// Shows `place`: for example, tapping a medicine reminder opens Medicines.
     func show(_ place: Place) async {
-        await go(place.path(pairing.person.id))
+        _ = navigator.choose(place)
     }
 
-    /// The stack changed: Back, or the edge swipe, finished.
-    func popped(to stack: [Screen]) {
-        navigator.popped(to: stack)
-        let top = navigator.top
-        // Its chat was open over it when a link in the chat covered it.
-        if navigator.page(top)?.chat == true, !onChat { chatShown = true }
+    /// A tab's navigation stack changed (Back or edge swipe).
+    func popped(_ tab: Tab, to stack: [Screen]) {
+        navigator.popped(tab, to: stack)
     }
 }
 
-/// The stack of Rufi's pages with Apple's bars, and the sidebar under it.
+/// Four persistent warm tab stacks above the slim 4-icon bottom bar.
 struct ShellView: View {
     @Bindable var shell: Shell
-    @State private var settings = false
     @State private var reminding = false
     @State private var signingIn = false
     let app: AppModel
+
+    private var hideTabBar: Bool {
+        shell.tab == .chat && shell.composerFocused
+    }
+
+    private var tabBarBackground: Color {
+        shell.tab == .chat ? shell.theme.page : shell.theme.canvas
+    }
 
     var body: some View {
         Group {
@@ -547,46 +581,36 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
             } else {
-                Drawer(open: $shell.sidebar, enabled: shell.navigator.stack.isEmpty, side: shell.theme.sidebar) {
-                    NavigationStack(path: stack) {
-                        page(shell.navigator.root, root: true)
-                            .navigationDestination(for: Screen.self) { page($0, root: false) }
-                    }
-                    // Another place: a stack of its own.
-                    .id(shell.navigator.root.id)
-                } sidebar: {
-                    SidebarView(name: shell.pairing.person.name, current: shell.navigator.current,
-                                counts: shell.counts, theme: shell.theme) { place in
-                        Task { await shell.choose(place) }
-                    } thisIPhone: {
-                        shell.sidebar = false
-                        settings = true
+                ZStack {
+                    ForEach(Tab.allCases) { tab in
+                        let active = shell.tab == tab
+                        NavigationStack(path: stack(for: tab)) {
+                            page(shell.navigator.root(for: tab), tab: tab)
+                                .navigationDestination(for: Screen.self) { screen in
+                                    page(screen, tab: tab)
+                                }
+                        }
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                        .zIndex(active ? 1 : 0)
                     }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !hideTabBar {
+                        BottomTabBar(selected: shell.tab, theme: shell.theme) { chosen in
+                            shell.select(chosen)
+                        }
+                        .background(tabBarBackground.ignoresSafeArea(edges: .bottom))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: hideTabBar)
             }
         }
         .background {
             Color.clear.ignoresSafeArea(.keyboard)
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { shell.indicator = $0 }
-        }
-        .sheet(isPresented: $shell.chatShown) {
-            NavigationStack {
-                ChatView(shell: shell, chat: shell.chat, sheet: true)
-                    .navigationTitle(Place.chat.title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Open as Page", systemImage: "arrow.up.left.and.arrow.down.right") {
-                                shell.chatShown = false
-                                Task { await shell.choose(.chat) }
-                            }
-                        }
-                    }
-            }
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $settings) {
-            ThisIPhoneView(app: app, shell: shell)
         }
         .sheet(isPresented: $signingIn) {
             SignInSheet(shell: shell) {
@@ -598,6 +622,10 @@ struct ShellView: View {
         }
         .fullScreenCover(isPresented: $shell.scanning) {
             DocumentCamera { scan in Task { await shell.scanned(scan) } }
+                .ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $shell.photographing) {
+            PhotoCamera { result in Task { await shell.photographed(result) } }
                 .ignoresSafeArea()
         }
         .alert("Rufi Couldn't Add That", isPresented: addProblemShown) {
@@ -616,7 +644,6 @@ struct ShellView: View {
         }
         .onChange(of: shell.problem != nil) { _, blocked in
             if blocked {
-                settings = false
                 reminding = false
                 signingIn = false
             }
@@ -641,43 +668,42 @@ struct ShellView: View {
         Binding { shell.originalProblem != nil } set: { if !$0 { shell.originalProblem = nil } }
     }
 
-    private var stack: Binding<[Screen]> {
+    private func stack(for tab: Tab) -> Binding<[Screen]> {
         Binding {
-            shell.navigator.stack
+            shell.navigator.stack(for: tab)
         } set: { screens in
-            shell.popped(to: screens)
+            shell.popped(tab, to: screens)
         }
     }
 
     @ViewBuilder
-    private func page(_ screen: Screen, root: Bool) -> some View {
-        ScreenView(shell: shell, screen: screen)
-            // On the page itself, so its last row scrolls above the bar.
+    private func page(_ screen: Screen, tab: Tab) -> some View {
+        let native = shell.native(screen)
+        ScreenView(app: app, shell: shell, screen: screen)
+            // On the page itself, so its last row scrolls cleanly above the floating bar.
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                let page = shell.native(screen)
-                if page == .missing {
-                    ReachPill(shell: shell).floating(shell)
-                } else if page != .chat {
-                    // The chat's own page has its box, and the pill over it.
+                if tab == .profile {
+                    if shell.away || shell.reach == .back {
+                        ReachPill(shell: shell)
+                            .padding(.bottom, 8)
+                    }
+                } else if native == .missing {
+                    ReachPill(shell: shell)
+                        .padding(.bottom, 8)
+                } else if native != .chat {
                     VStack(spacing: 8) {
                         ReachPill(shell: shell)
-                        AskBar(name: shell.pairing.person.name, theme: shell.theme, chat: shell.chat,
-                               away: shell.away, signIn: { signingIn = true }) {
-                            shell.chatShown = true
+                        AskBar(shell: shell, signIn: { signingIn = true }) {
+                            shell.openChat()
                         }
                     }
-                    .floating(shell)
+                    .padding(.bottom, 8)
                 }
             }
             .navigationTitle(shell.title(screen))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if root {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Show Sidebar", systemImage: "sidebar.left") { shell.sidebar = true }
-                    }
-                }
-                if root, shell.onMedicines {
+                if native == .list("medicine_use") {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Reminders", systemImage: "bell") { reminding = true }
                     }
@@ -688,11 +714,12 @@ struct ShellView: View {
 
 /// One screen, always rendered natively.
 struct ScreenView: View {
+    let app: AppModel
     let shell: Shell
     let screen: Screen
 
     var body: some View {
-        NativePageView(shell: shell, screen: screen, page: shell.native(screen))
+        NativePageView(app: app, shell: shell, screen: screen, page: shell.native(screen))
     }
 }
 
@@ -762,15 +789,5 @@ struct ReachPill: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityShowsLargeContentViewer()
         .animation(.snappy, value: shown)
-    }
-}
-
-extension View {
-    /// A bar at the bottom of the screen, floating as the iPhone's own tab
-    /// bar does: into the home indicator's area, 21 points over the screen's
-    /// edge (as Apple's Health app has it); with the keyboard up, just over
-    /// it. The page still ends at the bar's top, so its last row shows whole.
-    func floating(_ shell: Shell, keyboard: Bool = false) -> some View {
-        padding(.bottom, keyboard ? 6 : -max(0, shell.indicator - 21))
     }
 }
