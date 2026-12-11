@@ -840,7 +840,8 @@ nonisolated struct HealthHistory: Equatable, Sendable {
     }
 
     /// Computes overlap-merged total asleep minutes and stage minutes (`Deep`, `REM`, `Core`, `Awake`)
-    /// from sleep intervals belonging to one sleep episode.
+    /// from sleep intervals belonging to one sleep episode. Conflicting multi-source stage labels
+    /// on the same time span are left unspecified rather than double-counted across two stages.
     static func sleepBreakdown(from intervals: [SleepInterval]) -> SleepBreakdown? {
         let valid = intervals.filter { $0.end > $0.start }
         guard !valid.isEmpty else { return nil }
@@ -851,15 +852,46 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         let totalMinutes = totalMinutesOf(allAsleep)
         guard totalMinutes > 0 else { return nil }
 
-        let deepMinutes = totalMinutesOf(
-            HealthReader.mergeOverlapping(valid.filter { $0.stage == .deep }.map { ($0.start, $0.end) })
-        )
-        let remMinutes = totalMinutesOf(
-            HealthReader.mergeOverlapping(valid.filter { $0.stage == .rem }.map { ($0.start, $0.end) })
-        )
-        let coreMinutes = totalMinutesOf(
-            HealthReader.mergeOverlapping(valid.filter { $0.stage == .core }.map { ($0.start, $0.end) })
-        )
+        let asleepOnly = valid.filter { $0.stage.isAsleep }
+        var boundaries: Set<Date> = []
+        boundaries.reserveCapacity(asleepOnly.count * 2)
+        for span in asleepOnly {
+            boundaries.insert(span.start)
+            boundaries.insert(span.end)
+        }
+        let sorted = boundaries.sorted()
+        var deepSec = 0.0
+        var remSec = 0.0
+        var coreSec = 0.0
+        if sorted.count >= 2 {
+            for idx in 0..<(sorted.count - 1) {
+                let lo = sorted[idx]
+                let hi = sorted[idx + 1]
+                let dur = hi.timeIntervalSince(lo)
+                guard dur > 0 else { continue }
+                var hasDeep = false
+                var hasRem = false
+                var hasCore = false
+                for span in asleepOnly where span.start < hi && span.end > lo {
+                    switch span.stage {
+                    case .deep: hasDeep = true
+                    case .rem: hasRem = true
+                    case .core: hasCore = true
+                    default: break
+                    }
+                }
+                let specificCount = (hasDeep ? 1 : 0) + (hasRem ? 1 : 0) + (hasCore ? 1 : 0)
+                if specificCount == 1 {
+                    if hasDeep { deepSec += dur }
+                    else if hasRem { remSec += dur }
+                    else if hasCore { coreSec += dur }
+                }
+            }
+        }
+
+        let deepMinutes = Int((deepSec / 60.0).rounded())
+        let remMinutes = Int((remSec / 60.0).rounded())
+        let coreMinutes = Int((coreSec / 60.0).rounded())
         let awakeMinutes = totalMinutesOf(
             HealthReader.mergeOverlapping(valid.filter { $0.stage == .awake }.map { ($0.start, $0.end) })
         )
@@ -1006,7 +1038,9 @@ nonisolated struct HealthHistory: Equatable, Sendable {
             )
             days.append(day)
             daysByDate[local] = day
-            guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+            guard let rawNext = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+            let next = cal.startOfDay(for: rawNext)
+            guard next > cursor else { break }
             cursor = next
         }
 
@@ -1191,6 +1225,38 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         }
     }
 
+    /// Builds chronological hourly slots across `[dayStart, dayEnd)` keyed by real bucket start
+    /// instants so fall-back DST repeated hours stay distinct and spring-forward days stay exact.
+    static func buildHourlySlots(
+        prefix: String,
+        dayStart: Date,
+        dayEnd: Date,
+        valuesByStart: [Date: Double],
+        zone: TimeZone
+    ) -> [ChartSlot] {
+        let cal = HealthDates.gregorian(in: zone)
+        var slots: [ChartSlot] = []
+        var seenHourCount: [Int: Int] = [:]
+        var cursor = dayStart
+        var idx = 0
+        while cursor < dayEnd && idx < 26 {
+            let hour = cal.component(.hour, from: cursor)
+            let occurrence = (seenHourCount[hour] ?? 0) + 1
+            seenHourCount[hour] = occurrence
+            let suffix = occurrence > 1 ? " (\(occurrence))" : ""
+            slots.append(ChartSlot(
+                id: "\(prefix)-\(idx)",
+                index: idx,
+                label: compactHourLabel(hour) + suffix,
+                detailLabel: fullHourLabel(hour) + suffix,
+                value: valuesByStart[cursor]
+            ))
+            cursor = cursor.addingTimeInterval(3600)
+            idx += 1
+        }
+        return slots
+    }
+
     // MARK: - Date Formatting Helpers (Deterministic, Gregorian)
 
     private static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -1304,24 +1370,31 @@ extension HealthReader {
             return .empty(for: localDate)
         }
         let cal = HealthDates.gregorian(in: zone)
-        guard let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) else {
+        guard let rawNextDay = cal.date(byAdding: .day, value: 1, to: dayStart) else {
             return .empty(for: localDate)
         }
+        let dayEnd = cal.startOfDay(for: rawNextDay)
         let sleepStart = dayStart.addingTimeInterval(-18 * 3600)
+        // Extend sleep query past dayEnd so evening sleep that continues after midnight
+        // is classified onto the next morning's wake date rather than truncated at midnight.
+        let sleepEnd = dayEnd.addingTimeInterval(18 * 3600)
 
         async let stepsMap = hourlySumMap(for: .steps, dayStart: dayStart, dayEnd: dayEnd, zone: zone)
         async let energyMap = hourlySumMap(for: .activeEnergy, dayStart: dayStart, dayEnd: dayEnd, zone: zone)
         async let hrResult = hourlyHeartRate(dayStart: dayStart, dayEnd: dayEnd, zone: zone)
-        async let sleepSamples = sleepIntervals(from: sleepStart, to: dayEnd)
+        async let sleepSamples = sleepIntervals(from: sleepStart, to: sleepEnd)
 
         let (steps, energy, hr, intervals) = await (stepsMap, energyMap, hrResult, sleepSamples)
         let sleepSeries = HealthHistory.sleepHourlySlots(for: localDate, from: intervals, zone: zone)
 
         return DayIntradayData(
             localDate: localDate,
-            hourlySteps: HealthHistory.buildHourlySlots(prefix: "steps", valuesByHour: steps),
-            hourlyActiveEnergy: HealthHistory.buildHourlySlots(prefix: "energy", valuesByHour: energy),
-            hourlyHeartRate: HealthHistory.buildHourlySlots(prefix: "hr", valuesByHour: hr.hourlyAverage),
+            hourlySteps: HealthHistory.buildHourlySlots(
+                prefix: "steps", dayStart: dayStart, dayEnd: dayEnd, valuesByStart: steps, zone: zone),
+            hourlyActiveEnergy: HealthHistory.buildHourlySlots(
+                prefix: "energy", dayStart: dayStart, dayEnd: dayEnd, valuesByStart: energy, zone: zone),
+            hourlyHeartRate: HealthHistory.buildHourlySlots(
+                prefix: "hr", dayStart: dayStart, dayEnd: dayEnd, valuesByStart: hr.hourlyAverage, zone: zone),
             minHeartRate: hr.minBpm,
             maxHeartRate: hr.maxBpm,
             sleepHourlyMinutes: sleepSeries.slots,
@@ -1402,8 +1475,7 @@ extension HealthReader {
         dayStart: Date,
         dayEnd: Date,
         zone: TimeZone
-    ) async -> [Int: Double] {
-        let cal = HealthDates.gregorian(in: zone)
+    ) async -> [Date: Double] {
         let predicate = HKSamplePredicate.quantitySample(
             type: metric.quantityType,
             predicate: HKQuery.predicateForSamples(withStart: dayStart, end: dayEnd, options: [])
@@ -1415,15 +1487,14 @@ extension HealthReader {
             intervalComponents: DateComponents(hour: 1)
         )
         guard let collection = try? await descriptor.result(for: Self.store) else { return [:] }
-        var map: [Int: Double] = [:]
+        var map: [Date: Double] = [:]
         let enumEnd = dayEnd.addingTimeInterval(-0.001)
         guard enumEnd >= dayStart else { return [:] }
         collection.enumerateStatistics(from: dayStart, to: enumEnd) { stat, _ in
             guard let qty = stat.sumQuantity() else { return }
             let val = qty.doubleValue(for: metric.hkUnit) * metric.scale
             guard val.isFinite, val >= 0 else { return }
-            let hour = cal.component(.hour, from: stat.startDate)
-            map[hour] = val
+            map[stat.startDate] = val
         }
         return map
     }
@@ -1433,8 +1504,7 @@ extension HealthReader {
         dayStart: Date,
         dayEnd: Date,
         zone: TimeZone
-    ) async -> (hourlyAverage: [Int: Double], minBpm: Double?, maxBpm: Double?) {
-        let cal = HealthDates.gregorian(in: zone)
+    ) async -> (hourlyAverage: [Date: Double], minBpm: Double?, maxBpm: Double?) {
         let predicate = HKSamplePredicate.quantitySample(
             type: SummaryMetric.heartRate.quantityType,
             predicate: HKQuery.predicateForSamples(withStart: dayStart, end: dayEnd, options: [])
@@ -1448,15 +1518,14 @@ extension HealthReader {
         guard let collection = try? await descriptor.result(for: Self.store) else {
             return ([:], nil, nil)
         }
-        var map: [Int: Double] = [:]
+        var map: [Date: Double] = [:]
         var overallMin: Double?
         var overallMax: Double?
         let enumEnd = dayEnd.addingTimeInterval(-0.001)
         guard enumEnd >= dayStart else { return ([:], nil, nil) }
         collection.enumerateStatistics(from: dayStart, to: enumEnd) { stat, _ in
             if let avg = stat.averageQuantity()?.doubleValue(for: Self.perMinute), avg.isFinite, avg > 0 {
-                let hour = cal.component(.hour, from: stat.startDate)
-                map[hour] = avg
+                map[stat.startDate] = avg
             }
             if let lo = stat.minimumQuantity()?.doubleValue(for: Self.perMinute), lo.isFinite, lo > 0 {
                 overallMin = overallMin.map { min($0, lo) } ?? lo

@@ -981,6 +981,7 @@ struct TodayScreen: View {
         let wasLatestWeek = selectedWeekId.isEmpty || selectedWeekId == history.weeks.last?.id
         let wasLatestMonth = selectedMonthId.isEmpty || selectedMonthId == history.months.last?.id
 
+        now = .now
         let loaded = await reader.loadHistory(now: now)
         history = loaded
 

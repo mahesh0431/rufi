@@ -320,4 +320,62 @@ struct HealthHistoryTests {
         #expect(light[HealthBentoMetric.restingHR.chartColorIndex] == "#c24a32")
         #expect(light[HealthBentoMetric.activeEnergy.chartColorIndex] == "#a66810")
     }
+
+    @Test func midnightDSTTransitionPreservesTodayInHistory() throws {
+        let santiago = try #require(TimeZone(identifier: "America/Santiago"))
+        let cal = HealthDates.gregorian(in: santiago)
+        let now = try #require(cal.date(from: DateComponents(year: 2026, month: 9, day: 12, hour: 12)))
+        let history = HealthHistory.build(
+            now: now,
+            zone: santiago,
+            stepsByDate: ["2026-09-12": 5432],
+            activeEnergyByDate: [:],
+            restingHRByDate: [:],
+            distanceMetersByDate: [:],
+            sleepIntervals: [],
+            workouts: [],
+            monthCount: 2,
+            weekCount: 4
+        )
+        #expect(history.todayLocalDate == "2026-09-12")
+        #expect(history.days.last?.localDate == "2026-09-12")
+        #expect(history.daysByDate["2026-09-12"]?.steps == 5432)
+    }
+
+    @Test func fallBackRepeatedHourPreservesBothBuckets() throws {
+        let ny = try #require(TimeZone(identifier: "America/New_York"))
+        let dayStart = try #require(HealthDates.startOfLocalDate("2026-11-01", in: ny))
+        let cal = HealthDates.gregorian(in: ny)
+        let dayEnd = cal.startOfDay(for: try #require(cal.date(byAdding: .day, value: 1, to: dayStart)))
+        let first1AM = dayStart.addingTimeInterval(3600)
+        let second1AM = dayStart.addingTimeInterval(7200)
+
+        let slots = HealthHistory.buildHourlySlots(
+            prefix: "steps",
+            dayStart: dayStart,
+            dayEnd: dayEnd,
+            valuesByStart: [first1AM: 310, second1AM: 420],
+            zone: ny
+        )
+        #expect(slots.count == 25)
+        #expect(slots[1].value == 310)
+        #expect(slots[2].value == 420)
+        #expect(slots[1].label == "1a")
+        #expect(slots[2].label == "1a (2)")
+    }
+
+    @Test func conflictingMultiSourceSleepStagesNeverDoubleCount() throws {
+        // Watch reports 7h Core; ring overlaps 90m as Deep. Total is 420m,
+        // non-conflicting Core is 330m, conflicting 90m stays unspecified (not counted in both).
+        let intervals = [
+            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 6, 0), stage: .core),
+            SleepInterval(start: date(2026, 12, 12, 0, 0), end: date(2026, 12, 12, 1, 30), stage: .deep),
+        ]
+        let breakdown = try #require(HealthHistory.sleepBreakdown(from: intervals))
+        #expect(breakdown.totalMinutes == 420)
+        #expect(breakdown.coreMinutes == 330)
+        #expect(breakdown.deepMinutes == 0)
+        #expect(breakdown.unspecifiedMinutes == 90)
+        #expect(breakdown.deepMinutes + breakdown.remMinutes + breakdown.coreMinutes <= breakdown.totalMinutes)
+    }
 }
