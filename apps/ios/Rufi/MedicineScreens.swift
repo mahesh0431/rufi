@@ -115,6 +115,7 @@ private struct DoseLine: View {
     let day: String
     let log: (UnsentLog.State) async -> Void
     @State private var sending = false
+    @State private var loggedHaptic = 0
 
     var body: some View {
         let medicine = dose.medicine
@@ -134,6 +135,7 @@ private struct DoseLine: View {
         .foregroundStyle(dose.past ? .secondary : .primary)
         // The separator starts at the row's edge, not at a button's label.
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .sensoryFeedback(.success, trigger: loggedHaptic)
     }
 
     /// Waiting on the iPhone, logged, or not yet.
@@ -160,6 +162,7 @@ private struct DoseLine: View {
 
     private func action(_ title: String, _ symbol: String, _ state: UnsentLog.State) -> some View {
         Button(title, systemImage: symbol) {
+            if state == .taken || state == .skipped { loggedHaptic += 1 }
             sending = true
             Task {
                 await log(state)

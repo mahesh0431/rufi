@@ -567,6 +567,7 @@ private struct TodayDoseRow: View {
     let day: String
     let log: (UnsentLog.State) async -> Void
     @State private var sending = false
+    @State private var loggedHaptic = 0
 
     var body: some View {
         let medicine = dose.medicine
@@ -606,10 +607,12 @@ private struct TodayDoseRow: View {
                 }
             }
         }
+        .sensoryFeedback(.success, trigger: loggedHaptic)
     }
 
     private func doseButton(_ title: String, _ symbol: String, _ state: UnsentLog.State) -> some View {
         Button(title, systemImage: symbol) {
+            if state == .taken || state == .skipped { loggedHaptic += 1 }
             sending = true
             Task {
                 await log(state)

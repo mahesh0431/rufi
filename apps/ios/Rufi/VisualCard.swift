@@ -47,7 +47,7 @@ struct VisualCard: View {
                 CardView(html: html, theme: theme.visual(dark: scheme == .dark, fontSize: fontSize), pages: chat.pages) {
                     let drawn = Self.height($0)
                     height = drawn
-                    chat.heights[key] = drawn
+                    chat.rememberHeight(drawn, for: key)
                 } broke: {
                     broken = true
                 } ended: {

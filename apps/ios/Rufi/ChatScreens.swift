@@ -12,8 +12,12 @@ struct ChatView: View {
     /// The view follows the end as the chat grows: until the person
     /// scrolls up from it, and again when they come back to it or send.
     @State private var pinned = true
+    /// The person is actively dragging or coasting through the transcript.
+    @State private var userScrolling = false
     /// How far the end is below what shows.
     @State private var below: CGFloat = 0
+    /// Guards against auto-scrolling when older history prepends at the top.
+    @State private var skipNextGrowth = false
     /// A step opened: its details.
     @State private var opened: Step?
     /// A waiting message opened to edit: here, so it stays open if the
@@ -41,25 +45,55 @@ struct ChatView: View {
                 if chat.clock?.key == "starting" { ThinkingLine(since: chat.clock?.since ?? .now) }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, sheet ? 12 : 16)
+            .padding(.bottom, 12)
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY } action: { below = $1 }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY } action: { _, now in
+            below = now
+            if now >= 40 { pinned = false }
+        }
         .onScrollPhaseChange { _, phase in
-            if phase == .idle { pinned = below < 40 }
+            userScrolling = phase == .interacting || phase == .decelerating
+            if phase == .interacting {
+                pinned = false
+            } else if phase == .idle {
+                pinned = below < 40
+            }
+        }
+        .onChange(of: lines.first) { old, now in
+            if let old, let now, old != now {
+                skipNextGrowth = true
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { was, now in
-            if pinned, now > was { position.scrollTo(edge: .bottom) }
+            guard now > was else { return }
+            if skipNextGrowth {
+                skipNextGrowth = false
+                return
+            }
+            if pinned, !userScrolling, chat.older != .loading {
+                position.scrollTo(edge: .bottom)
+            }
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .top) {
+            if !sheet {
+                TopBlurVeil(pageColor: shell.theme.page)
+            }
+        }
         .overlay {
             switch chat.status {
             case .missing:
                 ContentUnavailableView("There is no chat here.", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             case .open where lines.isEmpty && outgoing.isEmpty && chat.clock == nil:
-                Image("Dog").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
+                VStack(spacing: 14) {
+                    Image("Dog").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
+                    Disclaimer()
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .padding(.horizontal, 28)
+                }
             case .loading where lines.isEmpty && outgoing.isEmpty:
                 if shell.away {
                     Image("Resting").resizable().scaledToFit().frame(width: 72).accessibilityLabel("Rufi, resting")
@@ -90,6 +124,7 @@ struct ChatView: View {
         }
         .onChange(of: chat.sends) {
             pinned = true
+            skipNextGrowth = false
             position.scrollTo(edge: .bottom)
         }
         .environment(\.openURL, OpenURLAction { url in
@@ -141,6 +176,42 @@ struct ChatView: View {
         .frame(maxWidth: .infinity)
     }
 
+}
+
+/// Soft progressive top blur + canvas fade so scrolling messages dissolve smoothly
+/// beneath the status bar / Dynamic Island with no hard navigation bar boundary.
+private struct TopBlurVeil: View {
+    let pageColor: Color
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black.opacity(0.85), location: 0.5),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            LinearGradient(
+                stops: [
+                    .init(color: pageColor.opacity(0.85), location: 0),
+                    .init(color: pageColor.opacity(0.4), location: 0.55),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: 88)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
 }
 
 /// One line of the transcript.

@@ -630,10 +630,10 @@ struct ShellView: View {
                             shell.select(chosen)
                         }
                         .background(tabBarBackground.ignoresSafeArea(edges: .bottom))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.opacity)
                     }
                 }
-                .animation(.snappy(duration: 0.2), value: hideTabBar)
+                .animation(.easeInOut(duration: 0.2), value: hideTabBar)
             }
         }
         .background {
@@ -726,8 +726,9 @@ struct ShellView: View {
                     .padding(.bottom, 8)
                 }
             }
-            .navigationTitle(shell.title(screen))
+            .navigationTitle(native == .chat ? "" : shell.title(screen))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(native == .chat ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if native == .list("medicine_use") {
                     ToolbarItem(placement: .topBarTrailing) {

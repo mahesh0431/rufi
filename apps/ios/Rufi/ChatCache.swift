@@ -19,6 +19,7 @@ nonisolated struct ChatCache: Sendable {
 
     let folder: URL
     private var file: URL { folder.appending(path: "chat.json") }
+    private var heightsFile: URL { folder.appending(path: "visual-heights.json") }
 
     init(folder: URL) {
         self.folder = folder
@@ -46,7 +47,17 @@ nonisolated struct ChatCache: Sendable {
         save(page, to: folder.appending(path: name), for: pairing)
     }
 
-    /// Removes the whole cache folder, including kept visual pages.
+    /// Reads persisted visual card heights scoped to `pairing`.
+    func loadHeights(for pairing: Pairing) -> [String: Double] {
+        load([String: Double].self, from: heightsFile, for: pairing) ?? [:]
+    }
+
+    /// Persists measured visual card heights scoped to `pairing`.
+    func saveHeights(_ heights: [String: Double], for pairing: Pairing) {
+        save(heights, to: heightsFile, for: pairing)
+    }
+
+    /// Removes the whole cache folder, including kept visual pages and heights.
     func clear() {
         try? FileManager.default.removeItem(at: folder)
     }

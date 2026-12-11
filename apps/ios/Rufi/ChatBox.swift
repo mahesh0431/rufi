@@ -14,6 +14,7 @@ struct ChatBoxView: View {
     @State private var meter = false
     /// Where `+` adds documents from now.
     @State private var adding: AddFrom?
+    @State private var sendHaptic = 0
 
     var body: some View {
         let expanded = focused || !chat.text.isEmpty || !chat.chips.isEmpty
@@ -37,7 +38,7 @@ struct ChatBoxView: View {
 
                 ComposerLayout(expanded: expanded) {
                     AttachButton(disabled: !shell.canAddDocuments) { adding = $0 }
-                    TextField("Ask or tell Rufi about \(shell.pairing.person.name)…",
+                    TextField("Ask Rufi",
                               text: Binding { chat.text } set: { chat.typed($0) }, axis: .vertical)
                         .lineLimit(expanded ? 1...5 : 1...1)
                         .focused($focused)
@@ -64,12 +65,10 @@ struct ChatBoxView: View {
                         .strokeBorder(theme.accent, lineWidth: 2)
                 }
             }
-            // Not with the keyboard up. At the accessibility sizes, as at
-            // the largest other size: never more than two lines.
-            if !focused { Disclaimer().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, focused ? 6 : 2)
+        .padding(.bottom, 6)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: sendHaptic)
         .animation(.snappy(duration: 0.2), value: expanded)
         .onChange(of: focused) { _, isFocused in
             shell.composerFocused = isFocused
@@ -104,6 +103,7 @@ struct ChatBoxView: View {
         let button = chat.working && !shell.away && !chat.readOnly ? (chat.hasText ? chat.whileReplying : "stop") : "send"
         let can = !chat.readOnly && (button == "stop" || (chat.loaded && chat.hasText))
         Button {
+            sendHaptic += 1
             if button == "stop" { Task { await chat.stop() } } else { chat.send() }
         } label: {
             Image(systemName: Self.symbol(button))
