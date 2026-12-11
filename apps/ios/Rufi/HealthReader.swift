@@ -81,7 +81,7 @@ nonisolated protocol HealthReading: Sendable {
 /// workouts, and the compact snapshot shown in `HealthView`.
 nonisolated final class HealthReader: HealthReading, Sendable {
     /// One per app, as Apple recommends.
-    private static let store = HKHealthStore()
+    static let store = HKHealthStore()
     static let perMinute = HKUnit.count().unitDivided(by: .minute())
     static let mgPerDl = HKUnit.gramUnit(with: .milli).unitDivided(by: .literUnit(with: .deci))
 
@@ -409,15 +409,11 @@ nonisolated final class HealthReader: HealthReading, Sendable {
         return Self.latestSleepEpisodeMinutes(from: intervals)
     }
 
-    /// Clusters asleep intervals by a 90-minute gap, picks the latest episode,
-    /// and merges overlapping spans so multiple sources never double-count.
-    static func latestSleepEpisodeMinutes(from asleepIntervals: [(start: Date, end: Date)]) -> Int? {
-        let sorted = asleepIntervals
+    /// Merges overlapping or touching time spans so multiple HealthKit sources never double-count.
+    static func mergeOverlapping(_ intervals: [(start: Date, end: Date)]) -> [(start: Date, end: Date)] {
+        let sorted = intervals
             .filter { $0.end > $0.start }
             .sorted { $0.start < $1.start }
-        guard !sorted.isEmpty else { return nil }
-
-        // Merge overlapping / touching intervals first.
         var merged: [(start: Date, end: Date)] = []
         for span in sorted {
             if let last = merged.last, span.start <= last.end {
@@ -426,17 +422,30 @@ nonisolated final class HealthReader: HealthReading, Sendable {
                 merged.append(span)
             }
         }
+        return merged
+    }
 
-        // Split into episodes on > 90-minute gaps and take the most recent episode.
+    /// Merges overlapping asleep spans and splits them into sleep episodes separated by `gapSeconds`.
+    static func sleepEpisodes(
+        from asleepIntervals: [(start: Date, end: Date)],
+        gapSeconds: TimeInterval = 90 * 60
+    ) -> [[(start: Date, end: Date)]] {
+        let merged = mergeOverlapping(asleepIntervals)
         var episodes: [[(start: Date, end: Date)]] = []
         for span in merged {
-            if let lastEnd = episodes.last?.last?.end, span.start.timeIntervalSince(lastEnd) <= 90 * 60 {
+            if let lastEnd = episodes.last?.last?.end, span.start.timeIntervalSince(lastEnd) <= gapSeconds {
                 episodes[episodes.count - 1].append(span)
             } else {
                 episodes.append([span])
             }
         }
-        guard let latest = episodes.last else { return nil }
+        return episodes
+    }
+
+    /// Clusters asleep intervals by a 90-minute gap, picks the latest episode,
+    /// and merges overlapping spans so multiple sources never double-count.
+    static func latestSleepEpisodeMinutes(from asleepIntervals: [(start: Date, end: Date)]) -> Int? {
+        guard let latest = sleepEpisodes(from: asleepIntervals).last else { return nil }
         let seconds = latest.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
         let minutes = Int((seconds / 60.0).rounded())
         return minutes > 0 ? minutes : nil

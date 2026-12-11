@@ -1,0 +1,615 @@
+import Charts
+import SwiftUI
+
+/// Native Swift Charts drill-down for a Living Today health metric (Sleep, Resting HR,
+/// Steps, or Active Energy) across Day, Week, and Month views with live touch scrubbing.
+struct MetricDetailView: View {
+    let metric: HealthBentoMetric
+    let history: HealthHistory
+    let reader: HealthReader
+    let shell: Shell
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var grain: HealthPeriod
+    @State private var dayIndex: Int
+    @State private var weekIndex: Int
+    @State private var monthIndex: Int
+    @State private var selectedSlotIndex: Int?
+    @State private var intradayCache: [String: DayIntradayData] = [:]
+    @State private var loadingIntraday = false
+    @State private var stepHaptic = 0
+
+    private var theme: Theme { shell.theme }
+    private var metricColor: Color { metric.color(dark: colorScheme == .dark) }
+
+    init(
+        metric: HealthBentoMetric,
+        initialGrain: HealthPeriod,
+        initialDayLocalDate: String,
+        initialWeekId: String,
+        initialMonthId: String,
+        history: HealthHistory,
+        reader: HealthReader,
+        shell: Shell
+    ) {
+        self.metric = metric
+        self.history = history
+        self.reader = reader
+        self.shell = shell
+
+        let resolvedDay = history.days.firstIndex(where: { $0.localDate == initialDayLocalDate })
+            ?? max(0, history.days.count - 1)
+        let resolvedWeek = history.weeks.firstIndex(where: { $0.id == initialWeekId })
+            ?? max(0, history.weeks.count - 1)
+        let resolvedMonth = history.months.firstIndex(where: { $0.id == initialMonthId })
+            ?? max(0, history.months.count - 1)
+
+        _grain = State(initialValue: initialGrain)
+        _dayIndex = State(initialValue: resolvedDay)
+        _weekIndex = State(initialValue: resolvedWeek)
+        _monthIndex = State(initialValue: resolvedMonth)
+    }
+
+    // MARK: - Active Period Resolution
+
+    private var currentDay: DaySummary? {
+        guard !history.days.isEmpty else { return nil }
+        return history.days[max(0, min(dayIndex, history.days.count - 1))]
+    }
+
+    private var currentWeek: WeekSummary? {
+        guard !history.weeks.isEmpty else { return nil }
+        return history.weeks[max(0, min(weekIndex, history.weeks.count - 1))]
+    }
+
+    private var currentMonth: MonthSummary? {
+        guard !history.months.isEmpty else { return nil }
+        return history.months[max(0, min(monthIndex, history.months.count - 1))]
+    }
+
+    private var currentIntraday: DayIntradayData {
+        guard let day = currentDay else { return .empty(for: "") }
+        return intradayCache[day.localDate] ?? .empty(for: day.localDate)
+    }
+
+    private var canStepBackward: Bool {
+        switch grain {
+        case .day: dayIndex > 0
+        case .week: weekIndex > 0
+        case .month: monthIndex > 0
+        }
+    }
+
+    private var canStepForward: Bool {
+        switch grain {
+        case .day: dayIndex < history.days.count - 1
+        case .week: weekIndex < history.weeks.count - 1
+        case .month: monthIndex < history.months.count - 1
+        }
+    }
+
+    private var periodLabel: String {
+        switch grain {
+        case .day:
+            currentDay.map { history.dayCaption(for: $0) } ?? "Today"
+        case .week:
+            currentWeek?.label ?? "This week"
+        case .month:
+            currentMonth?.fullLabel ?? "This month"
+        }
+    }
+
+    private var slots: [ChartSlot] {
+        switch grain {
+        case .day:
+            switch metric {
+            case .sleep: currentIntraday.sleepHourlyMinutes
+            case .restingHR: currentIntraday.hourlyHeartRate
+            case .steps: currentIntraday.hourlySteps
+            case .activeEnergy: currentIntraday.hourlyActiveEnergy
+            }
+        case .week:
+            currentWeek.map { history.weekChartSlots(for: metric, week: $0) } ?? []
+        case .month:
+            currentMonth.map { history.monthChartSlots(for: metric, month: $0) } ?? []
+        }
+    }
+
+    private var hasPlottableData: Bool {
+        slots.contains { ($0.value ?? 0) > 0 }
+    }
+
+    private var selectedSlot: ChartSlot? {
+        guard let idx = selectedSlotIndex else { return nil }
+        return slots.first { $0.index == idx }
+    }
+
+    private var defaultHeadlineValue: String {
+        switch grain {
+        case .day:
+            guard let day = currentDay, let val = day.value(for: metric) else { return "–" }
+            return HealthHistory.formatMetricValue(val, metric: metric, includeUnit: true)
+        case .week:
+            guard let week = currentWeek else { return "–" }
+            let val: Double? = switch metric {
+            case .sleep: week.avgSleepMinutes.map { Double($0) / 60.0 }
+            case .restingHR: week.avgRestingHR
+            case .steps: week.avgSteps
+            case .activeEnergy: week.avgActiveEnergyKcal
+            }
+            return val.map { HealthHistory.formatMetricValue($0, metric: metric, includeUnit: true) } ?? "–"
+        case .month:
+            guard let month = currentMonth else { return "–" }
+            let val: Double? = switch metric {
+            case .sleep: month.avgSleepMinutes.map { Double($0) / 60.0 }
+            case .restingHR: month.avgRestingHR
+            case .steps: month.avgSteps
+            case .activeEnergy: month.avgActiveEnergyKcal
+            }
+            return val.map { HealthHistory.formatMetricValue($0, metric: metric, includeUnit: true) } ?? "–"
+        }
+    }
+
+    private var defaultSubtitle: String {
+        switch grain {
+        case .day:
+            let suffix: String = switch metric {
+            case .sleep: "Sleep duration"
+            case .restingHR: "Hourly heart rate"
+            case .steps: "Hourly steps"
+            case .activeEnergy: "Hourly active burn"
+            }
+            return "\(periodLabel) · \(suffix)"
+        case .week:
+            return "Week · \(periodLabel)"
+        case .month:
+            return periodLabel
+        }
+    }
+
+    private var shownHeadlineValue: String {
+        if let slot = selectedSlot {
+            if let value = slot.value, value > 0 {
+                return HealthHistory.formatSlotValue(value, metric: metric, grain: grain)
+            }
+            return "–"
+        }
+        return defaultHeadlineValue
+    }
+
+    private var shownSubtitle: String {
+        if let slot = selectedSlot {
+            return slot.detailLabel
+        }
+        return defaultSubtitle
+    }
+
+    private var statsItems: [MetricStatItem] {
+        switch grain {
+        case .day:
+            guard let day = currentDay else {
+                return HealthHistory.periodStats(for: metric, days: [])
+            }
+            return HealthHistory.dayStats(for: metric, day: day, intraday: currentIntraday)
+        case .week:
+            return HealthHistory.periodStats(for: metric, days: currentWeek?.days ?? [])
+        case .month:
+            return HealthHistory.periodStats(for: metric, days: currentMonth?.days ?? [])
+        }
+    }
+
+    private var askRufiPrompt: String {
+        let rangeForPrompt: String = switch grain {
+        case .day:
+            currentDay.map { HealthHistory.formatDayMonth($0.date, zone: history.zone) } ?? periodLabel
+        case .week, .month:
+            periodLabel
+        }
+        return HealthHistory.askPrompt(metric: metric, grain: grain, periodLabel: rangeForPrompt)
+    }
+
+    // MARK: - Body
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                PeriodSegmentedPicker(selection: $grain, theme: theme)
+                    .sensoryFeedback(.selection, trigger: grain)
+
+                periodStepBar
+
+                headlineBlock
+
+                chartCard
+
+                statsRow
+
+                Text("From Apple Health")
+                    .font(.footnote)
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 20)
+        }
+        .background(theme.canvas)
+        .navigationTitle(metric.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    let question = askRufiPrompt
+                    Task {
+                        await shell.ask([], text: question)
+                        shell.openChat()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Ask Rufi")
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(theme.accentSoft, in: .capsule)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .onChange(of: grain) { _, _ in
+            selectedSlotIndex = nil
+            Task { await ensureIntradayLoaded() }
+        }
+        .onChange(of: dayIndex) { _, _ in
+            selectedSlotIndex = nil
+            Task { await ensureIntradayLoaded() }
+        }
+        .onChange(of: weekIndex) { _, _ in
+            selectedSlotIndex = nil
+        }
+        .onChange(of: monthIndex) { _, _ in
+            selectedSlotIndex = nil
+        }
+        .task {
+            await ensureIntradayLoaded()
+        }
+    }
+
+    // MARK: - Subviews
+
+    private var periodStepBar: some View {
+        HStack {
+            Button {
+                stepPeriod(by: -1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(canStepBackward ? theme.ink : theme.muted.opacity(0.35))
+                    .frame(width: 34, height: 32)
+                    .background(theme.card, in: .rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+            .buttonStyle(.plain)
+            .disabled(!canStepBackward)
+            .accessibilityLabel("Previous \(grain.title.lowercased())")
+
+            Spacer()
+
+            Text(periodLabel)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+
+            Spacer()
+
+            Button {
+                stepPeriod(by: 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(canStepForward ? theme.ink : theme.muted.opacity(0.35))
+                    .frame(width: 34, height: 32)
+                    .background(theme.card, in: .rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+            .buttonStyle(.plain)
+            .disabled(!canStepForward)
+            .accessibilityLabel("Next \(grain.title.lowercased())")
+        }
+        .sensoryFeedback(.selection, trigger: stepHaptic)
+    }
+
+    private var headlineBlock: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(metric.title.uppercased()) · \(grain.kicker)")
+                .font(.caption.weight(.semibold))
+                .tracking(0.5)
+                .foregroundStyle(theme.muted)
+
+            Text(shownHeadlineValue)
+                .font(.system(size: 32, weight: .bold).monospacedDigit())
+                .foregroundStyle(theme.ink)
+                .contentTransition(.numericText())
+
+            Text(shownSubtitle)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(theme.muted)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var chartCard: some View {
+        VStack(spacing: 8) {
+            if grain == .day && loadingIntraday && !hasPlottableData {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 210)
+            } else if hasPlottableData {
+                nativeChart
+                    .frame(height: 210)
+            } else {
+                Text("No \(metric.promptName) readings for this period")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 210)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    @ViewBuilder
+    private var nativeChart: some View {
+        let nonNilValues = slots.compactMap(\.value).filter { $0 > 0 }
+        let yDomain = yAxisDomain(values: nonNilValues)
+        let xTicks = xAxisTickIndices()
+
+        Chart {
+            if metric.usesLineChart {
+                let points = slots.compactMap { slot -> (slot: ChartSlot, value: Double)? in
+                    guard let v = slot.value, v > 0 else { return nil }
+                    return (slot, v)
+                }
+                ForEach(points, id: \.slot.id) { item in
+                    AreaMark(
+                        x: .value("Slot", item.slot.index),
+                        yStart: .value("Baseline", yDomain.lowerBound),
+                        yEnd: .value(metric.title, item.value)
+                    )
+                    .interpolationMethod(points.count >= 3 ? .catmullRom : .linear)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [metricColor.opacity(0.22), metricColor.opacity(0.01)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                    LineMark(
+                        x: .value("Slot", item.slot.index),
+                        y: .value(metric.title, item.value)
+                    )
+                    .interpolationMethod(points.count >= 3 ? .catmullRom : .linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(metricColor)
+
+                    PointMark(
+                        x: .value("Slot", item.slot.index),
+                        y: .value(metric.title, item.value)
+                    )
+                    .symbolSize(selectedSlotIndex == item.slot.index ? 64 : 28)
+                    .foregroundStyle(metricColor)
+                }
+            } else {
+                ForEach(slots) { slot in
+                    let val = max(0, slot.value ?? 0)
+                    let isSelected = selectedSlotIndex == slot.index
+                    let opacity: Double = {
+                        if let sel = selectedSlotIndex {
+                            return sel == slot.index ? 1.0 : 0.34
+                        }
+                        return slot.index == slots.lastIndex(where: { ($0.value ?? 0) > 0 }) ? 0.96 : 0.74
+                    }()
+
+                    BarMark(
+                        x: .value("Slot", slot.index),
+                        y: .value(metric.title, val),
+                        width: barMarkWidth
+                    )
+                    .cornerRadius(6)
+                    .foregroundStyle(metricColor.opacity(isSelected ? 1.0 : opacity))
+                }
+            }
+
+            if let selected = selectedSlot {
+                RuleMark(x: .value("Selected", selected.index))
+                    .lineStyle(StrokeStyle(lineWidth: 1.25, dash: [4, 3]))
+                    .foregroundStyle(theme.muted.opacity(0.5))
+            }
+        }
+        .chartXScale(domain: -0.5...(Double(max(1, slots.count)) - 0.5))
+        .chartYScale(domain: yDomain)
+        .chartXSelection(value: $selectedSlotIndex)
+        .sensoryFeedback(.selection, trigger: selectedSlotIndex)
+        .chartXAxis {
+            AxisMarks(values: xTicks) { value in
+                if let idx = value.as(Int.self), let slot = slots.first(where: { $0.index == idx }) {
+                    AxisValueLabel {
+                        Text(slot.label)
+                            .font(.caption2.weight(selectedSlotIndex == idx ? .bold : .medium))
+                            .foregroundStyle(selectedSlotIndex == idx ? metricColor : theme.muted)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+                    .foregroundStyle(theme.hairline)
+                if let num = value.as(Double.self) {
+                    AxisValueLabel {
+                        Text(formatYAxisValue(num))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    private var statsRow: some View {
+        HStack(spacing: 8) {
+            ForEach(statsItems) { stat in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stat.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                    Text(stat.value)
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .background(theme.card, in: .rect(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+        }
+    }
+
+    // MARK: - Chart Geometry & Formatting Helpers
+
+    private var barMarkWidth: MarkDimension {
+        if slots.count >= 20 { return .ratio(0.62) }
+        if slots.count >= 7 { return .ratio(0.56) }
+        return .fixed(32)
+    }
+
+    private func xAxisTickIndices() -> [Int] {
+        guard !slots.isEmpty else { return [] }
+        if slots.count == 24 {
+            return [0, 6, 12, 18, 23]
+        }
+        if slots.count > 10 {
+            return stride(from: 0, to: slots.count, by: 2).map { slots[$0].index }
+        }
+        return slots.map(\.index)
+    }
+
+    private func yAxisDomain(values: [Double]) -> ClosedRange<Double> {
+        guard let lo = values.min(), let hi = values.max() else {
+            return 0...10
+        }
+        if metric.usesLineChart {
+            let lower = max(0, floor(lo - 4))
+            let upper = ceil(max(hi + 4, lower + 10))
+            return lower...upper
+        }
+        let upper = max(1, hi * 1.15)
+        return 0...upper
+    }
+
+    private func formatYAxisValue(_ val: Double) -> String {
+        switch metric {
+        case .sleep:
+            if grain == .day {
+                return "\(Int(val.rounded()))m"
+            }
+            return "\(Int(val.rounded()))h"
+        case .restingHR:
+            return "\(Int(val.rounded()))"
+        case .steps:
+            if val >= 1000 {
+                let k = val / 1000.0
+                return k.truncatingRemainder(dividingBy: 1) == 0
+                    ? "\(Int(k))k"
+                    : String(format: "%.1fk", k)
+            }
+            return "\(Int(val.rounded()))"
+        case .activeEnergy:
+            return "\(Int(val.rounded()))"
+        }
+    }
+
+    // MARK: - Actions & Loading
+
+    private func stepPeriod(by delta: Int) {
+        switch grain {
+        case .day:
+            let next = max(0, min(history.days.count - 1, dayIndex + delta))
+            guard next != dayIndex else { return }
+            dayIndex = next
+        case .week:
+            let next = max(0, min(history.weeks.count - 1, weekIndex + delta))
+            guard next != weekIndex else { return }
+            weekIndex = next
+        case .month:
+            let next = max(0, min(history.months.count - 1, monthIndex + delta))
+            guard next != monthIndex else { return }
+            monthIndex = next
+        }
+        stepHaptic += 1
+    }
+
+    private func ensureIntradayLoaded() async {
+        guard grain == .day, let day = currentDay else { return }
+        if intradayCache[day.localDate] != nil { return }
+        loadingIntraday = true
+        let fetched = await reader.loadDayIntraday(for: day.localDate, zone: history.zone)
+        intradayCache[day.localDate] = fetched
+        loadingIntraday = false
+    }
+}
+
+/// Calm 3-way `Day · Week · Month` segmented switcher shared by `TodayScreen` and `MetricDetailView`.
+struct PeriodSegmentedPicker: View {
+    @Binding var selection: HealthPeriod
+    let theme: Theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var trackColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(HealthPeriod.allCases) { period in
+                let active = selection == period
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        selection = period
+                    }
+                } label: {
+                    Text(period.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(active ? theme.ink : theme.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .fill(theme.card)
+                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 2, y: 1)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(trackColor, in: .rect(cornerRadius: 12))
+    }
+}

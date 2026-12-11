@@ -1,13 +1,12 @@
 import SwiftUI
 import UserNotifications
 
-/// This iPhone: whose record and which Mac, light or dark, whether iOS
-/// lets Rufi ring and until when reminders are set, Apple Health, and Unpair.
-/// Rendered inline as Tab 4 inside its own NavigationStack.
+/// Profile (Tab 4): whose record and paired Mac connection state, Apple Health &
+/// Reminders links, Appearance, AI provider status, and Unpair.
 struct ThisIPhoneView: View {
     let app: AppModel
     let shell: Shell
-    @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(Theme.self) private var theme
     @State private var unpairing = false
     @State private var signingIn = false
@@ -17,23 +16,47 @@ struct ThisIPhoneView: View {
 
     private var pairing: Pairing { shell.pairing }
 
+    private var statusGreen: Color {
+        let hex = Theme.chartHex(dark: colorScheme == .dark)[3]
+        return Color(uiColor: UIColor(hex: hex) ?? .systemGreen)
+    }
+
     var body: some View {
         Form {
             Group {
                 Section {
-                    HStack(spacing: 14) {
-                        Initials(name: pairing.person.name, size: 52)
-                        VStack(alignment: .leading) {
-                            Text(pairing.person.name).font(.headline)
-                            Text("Paired with Rufi on \(pairing.mac)").foregroundStyle(.secondary)
+                    HStack(spacing: 13) {
+                        Initials(name: pairing.person.name, size: 48)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(pairing.person.name)
+                                .font(.headline)
+                                .foregroundStyle(theme.ink)
+                            connectionLine
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                Section("AI") {
-                    aiRow(name: "ChatGPT", provider: "codex")
-                    aiRow(name: "Claude", provider: "claude")
-                    aiRow(name: "Antigravity", provider: "antigravity")
+
+                Section {
+                    if let health = app.health {
+                        NavigationLink {
+                            HealthView(health: health, person: pairing.person.name)
+                        } label: {
+                            LabeledContent("Apple Health", value: health.compactStatusText)
+                        }
+                    }
+                    NavigationLink {
+                        ProfileRemindersDetailView(
+                            app: app,
+                            pairing: pairing,
+                            notifications: $notifications,
+                            readNotifications: readNotifications
+                        )
+                    } label: {
+                        LabeledContent("Reminders", value: remindersStatusSummary)
+                    }
                 }
+
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.name).tag($0) }
@@ -41,50 +64,13 @@ struct ThisIPhoneView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                Section {
-                    LabeledContent("Notifications", value: notifications == nil ? "" : allowed ? "On" : "Off")
-                    if notifications == .notDetermined {
-                        Button("Turn On Reminders", systemImage: "bell") {
-                            Task {
-                                await app.allowNotifications()
-                                await readNotifications()
-                                await app.refresh()
-                            }
-                        }
-                    } else if notifications == .denied,
-                              let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        Button("Turn On in Settings", systemImage: "gear") { openURL(settings) }
-                    }
-                    if let until = app.reminders?.until {
-                        LabeledContent("Set until", value: until.reminderWords)
-                    } else if app.reminders?.ring == .mac {
-                        LabeledContent("Reminders ring on", value: "Your Mac")
-                    } else {
-                        LabeledContent("Set until", value: "Nothing set")
-                    }
-                    if !app.outbox.logs.isEmpty {
-                        NavigationLink {
-                            List { UnsentSection(outbox: app.outbox, pairing: pairing) }
-                                .navigationTitle("Not on Your Mac Yet")
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            LabeledContent("Not on your Mac yet", value: "\(app.outbox.logs.count)")
-                        }
-                    }
-                } header: {
-                    Text("Reminders")
-                } footer: {
-                    Text("What a reminder shows and where it rings: the bell on Medicines.")
+
+                Section("AI") {
+                    aiRow(name: "ChatGPT", provider: "codex")
+                    aiRow(name: "Claude", provider: "claude")
+                    aiRow(name: "Antigravity", provider: "antigravity")
                 }
-                if let health = app.health {
-                    Section {
-                        NavigationLink {
-                            HealthView(health: health, person: pairing.person.name)
-                        } label: {
-                            LabeledContent("Apple Health", value: health.compactStatusText)
-                        }
-                    }
-                }
+
                 Section {
                     Button("Unpair This iPhone", role: .destructive) { unpairing = true }
                         .confirmationDialog("Unpair This iPhone?", isPresented: $unpairing, titleVisibility: .hidden) {
@@ -116,12 +102,44 @@ struct ThisIPhoneView: View {
                 Task { await shell.chat.readStatus(confirmed: ["codex"]) }
             }
         }
-        .navigationTitle("This iPhone")
+        .navigationTitle("Profile")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var connectionLine: some View {
+        let statusText = shell.away ? "Offline" : "Connected"
+        let statusColor = shell.away ? theme.muted : statusGreen
+        return (
+            Text("Paired with \(pairing.mac) · ")
+                .foregroundStyle(theme.muted)
+            + Text(statusText)
+                .fontWeight(.semibold)
+                .foregroundStyle(statusColor)
+        )
+        .font(.subheadline)
+        .lineLimit(2)
     }
 
     private var allowed: Bool {
         notifications == .authorized || notifications == .provisional || notifications == .ephemeral
+    }
+
+    private var remindersStatusSummary: String {
+        guard notifications != nil else { return "" }
+        let base: String
+        if !allowed {
+            base = "Off"
+        } else if let until = app.reminders?.until {
+            base = "On · \(until.reminderWords)"
+        } else if app.reminders?.ring == .mac {
+            base = "On · Mac"
+        } else {
+            base = "On"
+        }
+        if !app.outbox.logs.isEmpty {
+            return "\(base) · \(app.outbox.logs.count) pending"
+        }
+        return base
     }
 
     private func readNotifications() async {
@@ -141,9 +159,31 @@ struct ThisIPhoneView: View {
             switch status.state {
             case "signed_in":
                 if provider == "codex", let account = status.account, !account.isEmpty {
-                    LabeledContent(name, value: account)
+                    LabeledContent(name) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(statusGreen)
+                                .frame(width: 7, height: 7)
+                            Text(account)
+                                .foregroundStyle(theme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
                 } else {
-                    LabeledContent(name, value: "Signed in")
+                    LabeledContent(name) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(statusGreen)
+                                .frame(width: 6.5, height: 6.5)
+                            Text("Signed in")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(statusGreen)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(statusGreen.opacity(0.12), in: .capsule)
+                    }
                 }
             case "signed_out":
                 if provider == "codex" {
@@ -168,6 +208,63 @@ struct ThisIPhoneView: View {
     private var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+}
+
+/// Pushed from Profile › Reminders: notification permission controls, schedule status,
+/// and any unsent dose logs waiting for the Mac.
+private struct ProfileRemindersDetailView: View {
+    let app: AppModel
+    let pairing: Pairing
+    @Binding var notifications: UNAuthorizationStatus?
+    let readNotifications: () async -> Void
+    @Environment(\.openURL) private var openURL
+    @Environment(Theme.self) private var theme
+
+    private var allowed: Bool {
+        notifications == .authorized || notifications == .provisional || notifications == .ephemeral
+    }
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    LabeledContent("Notifications", value: notifications == nil ? "" : allowed ? "On" : "Off")
+                    if notifications == .notDetermined {
+                        Button("Turn On Reminders", systemImage: "bell") {
+                            Task {
+                                await app.allowNotifications()
+                                await readNotifications()
+                                await app.refresh()
+                            }
+                        }
+                    } else if notifications == .denied,
+                              let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        Button("Turn On in Settings", systemImage: "gear") { openURL(settings) }
+                    }
+                    if let until = app.reminders?.until {
+                        LabeledContent("Set until", value: until.reminderWords)
+                    } else if app.reminders?.ring == .mac {
+                        LabeledContent("Reminders ring on", value: "Your Mac")
+                    } else {
+                        LabeledContent("Set until", value: "Nothing set")
+                    }
+                } footer: {
+                    Text("What a reminder shows and where it rings: the bell on Medicines.")
+                }
+
+                if !app.outbox.logs.isEmpty {
+                    UnsentSection(outbox: app.outbox, pairing: pairing)
+                }
+            }
+            .listRowBackground(theme.surface)
+        }
+        .themed(theme)
+        .navigationTitle("Reminders")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await readNotifications()
+        }
     }
 }
 
