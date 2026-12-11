@@ -346,4 +346,66 @@ struct ShellTests {
         shell.openChat()
         #expect(!shell.composerFocused)
     }
+
+    @Test func browseSearchFetchesPersonScopedItemsAndValidatesPaths() async throws {
+        let host = "shell-search-\(UUID().uuidString.lowercased()).test"
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-search-test-\(UUID())")
+        defer {
+            StandInDoor.unregister(host: host)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let lock = NSLock()
+        nonisolated(unsafe) var capturedURL: URL?
+        StandInDoor.register(host: host) { request in
+            lock.withLock { capturedURL = request.url }
+            return (200, """
+            {
+              "items": [
+                {
+                  "id": "med-a1",
+                  "kind": "medicine_use",
+                  "title": "Metformin 500 mg",
+                  "subtitle": "twice a day · current",
+                  "path": "/people/asha/record/medicine_use?open=med-a1"
+                },
+                {
+                  "id": "doc-r1",
+                  "kind": "document",
+                  "title": "Ravi lipid panel.pdf",
+                  "path": "/people/ravi/documents/doc-r1"
+                }
+              ]
+            }
+            """)
+        }
+
+        let pairing = Pairing(
+            origin: URL(string: "https://\(host)")!,
+            app: "app-search-test",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Mac",
+            folder: "folder-1"
+        )
+        let shell = Shell(
+            pairing: pairing,
+            key: "secret-key",
+            theme: Theme(),
+            pending: Pending(file: folder.appending(path: "pending.json")),
+            outbox: Outbox(file: folder.appending(path: "outbox.json")),
+            cache: nil,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let items = try await shell.search("Metformin")
+        let requested = try #require(lock.withLock { capturedURL })
+        #expect(requested.path() == "/api/people/asha/search")
+        #expect(URLComponents(url: requested, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "q" })?.value == "Metformin")
+        #expect(items.count == 2)
+        #expect(NativePage.of(items[0].path, person: "asha") == .row(kind: "medicine_use", id: "med-a1"))
+        #expect(NativePage.of(items[1].path, person: "asha") == nil)
+    }
 }

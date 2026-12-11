@@ -49,6 +49,7 @@ import { daysWords, dosesOn, laterDose, timingOf } from "../timing/doses.ts";
 import { localTime } from "./dates.ts";
 import { classify, dueSpan } from "./due.ts";
 import { changed, fieldsOf, isCurrent } from "./read.ts";
+import { searchRecord } from "./search.ts";
 
 /** Groups on one page: reports and days are big, other kinds' groups are one row. */
 const GROUPS_PER_PAGE = { result: 10, other: 30 };
@@ -1027,6 +1028,8 @@ export function recordViews(store: Store, now: () => Date = () => new Date()) {
       read((db) => testPage(db, personId, testId)),
     detail: (personId: string, kind: string, id: string) =>
       read((db) => detail(db, personId, kind, id)),
+    search: (personId: string, query: string | undefined) =>
+      read((db) => searchRecord(db, personId, query)),
   };
 }
 

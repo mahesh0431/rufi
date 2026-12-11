@@ -1464,4 +1464,58 @@ describe("remote door", () => {
         .status,
     ).toBe(409);
   });
+
+  it("serves person-scoped search over the door and refuses another person with 404", async () => {
+    const store = openWritable(databasePath(home));
+    store.db.exec(`
+      INSERT INTO medicine_uses (id, person_id, name, strength, status) VALUES
+        ('med-a1', 'asha', 'Metformin', '500 mg', 'current'),
+        ('med-r1', 'ravi', 'Atorvastatin', '10 mg', 'current');
+    `);
+    store.close();
+
+    const core = await start();
+    const api = await settings(core);
+    const { port, key } = await paired(api, "asha");
+
+    const empty = await door(port, "GET", "/api/people/asha/search?q=", {
+      key,
+    });
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual({ items: [] });
+
+    const matched = await door(
+      port,
+      "GET",
+      "/api/people/asha/search?q=Metformin",
+      { key },
+    );
+    expect(matched.status).toBe(200);
+    expect(matched.body["items"]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "med-a1",
+          kind: "medicine_use",
+          path: "/people/asha/record/medicine_use?open=med-a1",
+        }),
+      ]),
+    );
+
+    const isolated = await door(
+      port,
+      "GET",
+      "/api/people/asha/search?q=Atorvastatin",
+      { key },
+    );
+    expect(isolated.status).toBe(200);
+    expect(isolated.body).toEqual({ items: [] });
+
+    const forbidden = await door(
+      port,
+      "GET",
+      "/api/people/ravi/search?q=Atorvastatin",
+      { key },
+    );
+    expect(forbidden.status).toBe(404);
+  });
 });

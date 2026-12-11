@@ -94,6 +94,19 @@ nonisolated struct Door: Sendable {
         let replyFlow: String
     }
 
+    /// One health record or document match from `GET /api/people/:personId/search`.
+    struct SearchItem: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        let kind: String
+        let title: String
+        let subtitle: String?
+        let path: String
+    }
+
+    struct SearchResults: Decodable, Equatable, Sendable {
+        let items: [SearchItem]
+    }
+
     /// Reads the Mac's settings (`GET /api/settings`) with the paired app's key.
     func settings() async throws(Problem) -> Settings {
         try await Self.call(origin: origin, key: key, method: "GET", path: "/api/settings", body: nil)

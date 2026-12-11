@@ -193,6 +193,12 @@ final class Shell {
         }
     }
 
+    /// Searches the paired person's active health records and documents.
+    func search(_ query: String) async throws(Door.Problem) -> [Door.SearchItem] {
+        let answer: Door.SearchResults = try await read("search", query: ["q": query])
+        return answer.items
+    }
+
     /// Posts for a page drawn here: a delete. Out of reach or unpaired, as a read.
     func post<Answer: Decodable>(_ path: String, body: [String: String]) async throws(Door.Problem) -> Answer {
         do {
@@ -466,9 +472,11 @@ final class Shell {
     }
 
     /// From a page drawn here: chips, and text after what is typed, go in
-    /// the chat's box, as Ask Rufi does on the Mac's pages.
+    /// the chat's box and switch straight to Chat when triggered off-Chat.
     func ask(_ chips: [Chip], text: String = "") async {
-        chat.append(text, chips)
+        if chat.append(text, chips), !onChat {
+            openChat()
+        }
     }
 
     /// A link in the chat to a page of the person's: opens on top.
@@ -580,7 +588,6 @@ final class Shell {
 struct ShellView: View {
     @Bindable var shell: Shell
     @State private var reminding = false
-    @State private var signingIn = false
     let app: AppModel
 
     private var hideTabBar: Bool {
@@ -640,11 +647,6 @@ struct ShellView: View {
             Color.clear.ignoresSafeArea(.keyboard)
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { shell.indicator = $0 }
         }
-        .sheet(isPresented: $signingIn) {
-            SignInSheet(shell: shell) {
-                Task { await shell.chat.readStatus(confirmed: ["codex"]) }
-            }
-        }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
         }
@@ -673,7 +675,6 @@ struct ShellView: View {
         .onChange(of: shell.problem != nil) { _, blocked in
             if blocked {
                 reminding = false
-                signingIn = false
             }
         }
         .onChange(of: app.active) { _, active in
@@ -708,22 +709,9 @@ struct ShellView: View {
         ScreenView(app: app, shell: shell, screen: screen)
             // On the page itself, so its last row scrolls cleanly above the floating bar.
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                if tab == .profile {
-                    if shell.away || shell.reach == .back {
-                        ReachPill(shell: shell)
-                            .padding(.bottom, 8)
-                    }
-                } else if native == .missing {
+                if native != .chat, shell.away || shell.reach == .back {
                     ReachPill(shell: shell)
                         .padding(.bottom, 8)
-                } else if native != .chat {
-                    VStack(spacing: 8) {
-                        ReachPill(shell: shell)
-                        AskBar(shell: shell, signIn: { signingIn = true }) {
-                            shell.openChat()
-                        }
-                    }
-                    .padding(.bottom, 8)
                 }
             }
             .navigationTitle(native == .chat ? "" : shell.title(screen))
