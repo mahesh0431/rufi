@@ -695,18 +695,27 @@ export function personRoutes(
     }
   });
 
-  // The live stream: a snapshot, then every stored change after it.
+  // The live stream: a snapshot (or incremental catch-up when `?since=rev` is
+  // provided and valid), then every stored change after it. Clients opt into
+  // compact incremental reply deltas with `?deltas=1`; older clients without
+  // `deltas=1` continue receiving full `update` entries.
   app.get(`${one}/stream`, async (c) => {
     const found = await chatOf(c);
+    const sinceParam = c.req.query("since");
+    const sinceRev =
+      sinceParam !== undefined && /^[1-9]\d{0,15}$/.test(sinceParam)
+        ? Number(sinceParam)
+        : undefined;
+    const wantsDeltas = c.req.query("deltas") === "1";
     const connection = c.env.outgoing;
     c.header("Content-Type", "application/x-ndjson; charset=utf-8");
     return stream(c, async (out) => {
-      const waiting: StreamLine[] = [];
+      const waiting: Array<{ line: StreamLine; ephemeral?: true }> = [];
       let wake: (() => void) | undefined;
       const state = { open: true };
-      const push = (line: StreamLine) => {
+      const push = (line: StreamLine, ephemeral?: true) => {
         if (!state.open) return;
-        waiting.push(line);
+        waiting.push(ephemeral ? { line, ephemeral } : { line });
         if (waiting.length > (deps.behindMax ?? BEHIND_MAX)) {
           // A screen this far behind isn't reading: its connection ends, and
           // it starts again from a new snapshot.
@@ -716,15 +725,36 @@ export function personRoutes(
         }
         wake?.();
       };
-      // Listen first, then read the snapshot: nothing falls in between.
+      // Listen first, then read the snapshot or catch-up: nothing falls in between.
       const unsubscribe = transcripts.subscribe(found.id, (change: Change) => {
-        push({
-          type: "update",
-          revision: change.revision,
-          entries: change.entries,
-          turns: change.turns,
-          ...(change.chat && { chat: change.chat }),
-        });
+        if (
+          wantsDeltas &&
+          change.delta &&
+          change.turns.length === 0 &&
+          !change.chat
+        ) {
+          push({
+            type: "delta",
+            revision: change.revision,
+            entryId: change.delta.entryId,
+            text: change.delta.text,
+            updatedAt: change.delta.updatedAt,
+            ...(change.delta.status !== undefined && {
+              status: change.delta.status,
+            }),
+          });
+          return;
+        }
+        push(
+          {
+            type: "update",
+            revision: change.revision,
+            entries: change.entries,
+            turns: change.turns,
+            ...(change.chat && { chat: change.chat }),
+          },
+          change.ephemeral,
+        );
       });
       const unwatch = chat.queue.subscribe(found.id, () => {
         push({ type: "queue" });
@@ -743,15 +773,46 @@ export function personRoutes(
         wake?.();
       });
       try {
-        const snapshot = await transcripts.page(found);
-        await out.write(
-          `${JSON.stringify({ type: "snapshot", ...snapshot })}\n`,
-        );
+        let baseRevision: number;
+        const resumed =
+          sinceRev !== undefined
+            ? await transcripts.since(found, sinceRev)
+            : undefined;
+        if (resumed?.kind === "caught_up") {
+          baseRevision = resumed.revision;
+          await out.write(
+            `${JSON.stringify({ type: "caught_up", revision: resumed.revision })}\n`,
+          );
+        } else if (resumed?.kind === "update") {
+          baseRevision = resumed.revision;
+          await out.write(
+            `${JSON.stringify({
+              type: "update",
+              revision: resumed.revision,
+              entries: resumed.entries,
+              turns: resumed.turns,
+              chat: resumed.chat,
+            })}\n`,
+          );
+        } else {
+          const snapshot = await transcripts.page(found);
+          baseRevision = snapshot.revision;
+          await out.write(
+            `${JSON.stringify({ type: "snapshot", ...snapshot })}\n`,
+          );
+        }
         while (state.open) {
-          const line = waiting.shift();
-          if (line) {
-            // Changes already in the snapshot are left out.
-            if (line.type !== "update" || line.revision > snapshot.revision) {
+          const item = waiting.shift();
+          if (item) {
+            const { line, ephemeral } = item;
+            // Changes already covered by the initial snapshot/catch-up are
+            // left out; ephemeral live steps don't bump the DB revision and
+            // are always forwarded.
+            const skip =
+              !ephemeral &&
+              (line.type === "update" || line.type === "delta") &&
+              line.revision <= baseRevision;
+            if (!skip) {
               await out.write(`${JSON.stringify(line)}\n`);
             }
             continue;

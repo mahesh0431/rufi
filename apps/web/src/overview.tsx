@@ -12,7 +12,7 @@ import { AskRufi } from "./ask.tsx";
 import { dayLine, greeting, printedDate, printedTime, today } from "./dates.ts";
 import { whenDue } from "./follow-ups.tsx";
 import { askRufi } from "./panel.ts";
-import { KIND_TITLES } from "./record.tsx";
+import { KIND_TITLES } from "./record-kinds.ts";
 import { useOverview } from "./reads.ts";
 import { Receipt } from "./transcript.tsx";
 import { buttonLook, ICON, Problem, TOUCH_LINK } from "./ui.tsx";

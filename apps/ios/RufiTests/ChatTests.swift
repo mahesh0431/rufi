@@ -481,6 +481,127 @@ struct ChatTests {
         #expect(chat.chips.contains { $0.ref == quote.ref })
     }
 
+    @Test func olderPageDoesNotAdvanceStreamRevisionCursor() {
+        var transcript = Transcript()
+        let chat = ChatInfo(model: "gpt-6-astra", effort: "medium", context: nil)
+        let latest = ChatPage(
+            revision: 20,
+            chat: chat,
+            entries: [Self.entry(id: "e-2", seq: 2, kind: "reply", text: "Hello")],
+            turns: [],
+            before: 2
+        )
+        transcript.apply(.snapshot(latest))
+        #expect(transcript.streamRevision == 20)
+
+        let older = ChatPage(
+            revision: 21,
+            chat: chat,
+            entries: [Self.entry(id: "e-1", seq: 1, kind: "message", text: "Earlier")],
+            turns: [],
+            before: nil
+        )
+        transcript.addOlder(older, window: transcript.window)
+        #expect(transcript.streamRevision == 20)
+        #expect(transcript.page()?.revision == 20)
+
+        transcript.apply(.delta(revision: 21, entryId: "e-2", text: " world", updatedAt: "2026-10-10T09:00:02Z", status: "done"))
+        #expect(transcript.streamRevision == 21)
+        #expect(transcript.entries["e-2"]?.text == "Hello world")
+        #expect(transcript.entries["e-2"]?.status == "done")
+    }
+
+    @Test func characterReferenceEmailAutolinkRespectsAllowlistAndDisabledLinks() {
+        let input = "Contact nurse&#64;example.com"
+        let withLinks = ReplyLink.markdownContent(for: input, links: true).renderHTML()
+        let withoutLinks = ReplyLink.markdownContent(for: input, links: false).renderHTML()
+        #expect(!withLinks.contains("<a "))
+        #expect(!withLinks.contains("mailto:"))
+        #expect(withLinks.contains("nurse@example.com"))
+        #expect(!withoutLinks.contains("<a "))
+        #expect(!withoutLinks.contains("mailto:"))
+        #expect(withoutLinks.contains("nurse@example.com"))
+    }
+
+    @Test func splitBlocksPreservesNestedVisualsIndentedCodeBlocksAndMultilineRefs() {
+        let nestedVisual = """
+        - Item one
+
+          ```rufi-visual
+          <div>chart</div>
+          ```
+
+        After list.
+        """
+        let nestedSplit = ReplyFlow.splitBlocks(nestedVisual)
+        #expect(nestedSplit.completed.count == 1)
+        #expect(nestedSplit.completed[0].contains("- Item one"))
+        #expect(nestedSplit.completed[0].contains("```rufi-visual"))
+        #expect(nestedSplit.live == "After list.")
+
+        let indentedCode = """
+            line one
+
+            line two
+
+        After code.
+        """
+        let codeSplit = ReplyFlow.splitBlocks(indentedCode)
+        #expect(codeSplit.completed.count == 1)
+        #expect(codeSplit.completed[0].contains("line one"))
+        #expect(codeSplit.completed[0].contains("line two"))
+        #expect(codeSplit.live == "After code.")
+
+        let multilineRef = """
+        See [the
+        link].
+
+        [the
+        link]: https://example.com
+        """
+        let refSplit = ReplyFlow.splitBlocks(multilineRef)
+        #expect(refSplit.completed.isEmpty)
+        #expect(refSplit.live == multilineRef)
+    }
+
+    @Test func finishedBlocksShowsClosedVisualImmediatelyAndHandlesCRLFAndBareCR() {
+        let closedVisual = """
+        Summary first.
+
+        ```rufi-visual
+        <div>chart</div>
+        ```
+        """
+        #expect(ReplyFlow.finishedBlocks(closedVisual) == closedVisual)
+        let closedSplit = ReplyFlow.splitBlocks(closedVisual)
+        #expect(closedSplit.completed.count == 2)
+        #expect(closedSplit.live.isEmpty)
+
+        let onlyClosedVisual = "```rufi-visual\n<div>solo</div>\n```"
+        #expect(ReplyFlow.finishedBlocks(onlyClosedVisual) == onlyClosedVisual)
+
+        let openVisual = "Summary first.\n\n```rufi-visual\n<div>still streaming"
+        #expect(ReplyFlow.finishedBlocks(openVisual) == "Summary first.")
+        let openSplit = ReplyFlow.splitBlocks(openVisual)
+        #expect(openSplit.completed == ["Summary first."])
+        #expect(openSplit.live == "```rufi-visual\n<div>still streaming")
+
+        let crlf = "First paragraph.\r\n\r\nSecond in progress"
+        #expect(ReplyFlow.finishedBlocks(crlf) == "First paragraph.")
+        let crlfSplit = ReplyFlow.splitBlocks(crlf)
+        #expect(crlfSplit.completed == ["First paragraph."])
+        #expect(crlfSplit.live == "Second in progress")
+
+        let crlfVisual = "```rufi-visual\r\n<div>crlf chart</div>\r\n```"
+        #expect(ReplyFlow.finishedBlocks(crlfVisual) == crlfVisual)
+
+        let bareCR = "First paragraph.\r\rSecond paragraph."
+        #expect(ReplyFlow.finishedBlocks(bareCR) == "First paragraph.")
+        let crSplit = ReplyFlow.splitBlocks(bareCR)
+        #expect(crSplit.completed == ["First paragraph."])
+        #expect(crSplit.live == "Second paragraph.")
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

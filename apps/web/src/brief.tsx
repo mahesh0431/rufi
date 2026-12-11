@@ -13,7 +13,7 @@ import { Copy, FileText, Info } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilePopup, FileShown } from "./documents.tsx";
 import { useBrief } from "./reads.ts";
-import { isPageKind } from "./record.tsx";
+import { isPageKind } from "./record-kinds.ts";
 import { SettingsLink } from "./settings-link.tsx";
 import { Marked } from "./transcript.tsx";
 import { Button, Problem } from "./ui.tsx";

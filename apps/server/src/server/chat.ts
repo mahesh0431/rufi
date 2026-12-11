@@ -138,7 +138,7 @@ export function chat(deps: ChatDeps) {
   }
 
   const host: RufiAiHost = {
-    saved: () => saving,
+    saved: () => saving.then(() => transcripts.flush()).then(() => undefined),
     opening: (chat, agent) => openingOf(chat, agent),
     version: async (agent) => rulesOf(await toldNow(), agent).version,
     // Rufi's queue decides: the row's words as they are now, or that it
@@ -208,6 +208,7 @@ export function chat(deps: ChatDeps) {
     // What the agent did before the call is stored first: the user's
     // message a save rests on, and the turn its receipt belongs to.
     await saving;
+    await transcripts.flush(scope.chat.id);
     let caller = callers.get(scope.agent);
     if (caller?.turn !== scope.turn) {
       caller = {
@@ -270,12 +271,12 @@ export function chat(deps: ChatDeps) {
     if (unsaved.has(event.turnId)) {
       // What was saved stays as it is; nothing more of this reply is added.
       if (event.type !== "turnEnded") return;
-      unsaved.delete(event.turnId);
       await transcripts.endTurn(chat, event.turnId, {
         status: "failed",
         reason: "save_failed",
         text: "Rufi couldn't save all of this reply, so it stopped it.",
       });
+      unsaved.delete(event.turnId);
       next(chat);
       return;
     }
@@ -370,12 +371,11 @@ export function chat(deps: ChatDeps) {
         return;
       case "turnEnded":
         await transcripts.endTurn(chat, event.turnId, event.end);
-        // Its steps as the agent database keeps them now it ended.
         for (const key of streaming.keys()) {
           if (key.startsWith(`${event.turnId}/`)) streaming.delete(key);
         }
-        await transcripts.show(chat, event.turnId);
-        // The turn and its writes have ended: the next rows may go.
+        // The turn and its writes (including final settled steps) have ended:
+        // the next rows may go.
         next(chat);
         return;
     }
@@ -784,6 +784,7 @@ export function chat(deps: ChatDeps) {
       await agent.close();
       await Promise.allSettled(lanes.values());
       await saving;
+      await transcripts.flush();
     },
   };
 

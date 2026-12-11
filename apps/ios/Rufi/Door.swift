@@ -368,11 +368,18 @@ nonisolated struct Door: Sendable {
         try await Self.call(origin: origin, key: key, method: "GET", path: path, body: nil)
     }
 
-    /// `person`'s chat as it goes: a page, then a line at each change. None
-    /// when the person has no chat. It ends when nothing comes for 45
-    /// seconds (the Mac says something every 15).
-    func chat(for person: String) async throws(Problem) -> URLSession.AsyncBytes? {
-        var request = URLRequest(url: origin.appending(path: "\(Self.people)/\(person)/chat/stream"), timeoutInterval: 45)
+    /// `person`'s chat as it goes: a page (or incremental catch-up when
+    /// `since` is provided), then a line at each change. None when the person
+    /// has no chat. It ends when nothing comes for 45 seconds (the Mac says
+    /// something every 15).
+    func chat(for person: String, since: Int? = nil) async throws(Problem) -> URLSession.AsyncBytes? {
+        var url = origin.appending(path: "\(Self.people)/\(person)/chat/stream")
+        var queryItems = [URLQueryItem(name: "deltas", value: "1")]
+        if let since, since > 0 {
+            queryItems.append(URLQueryItem(name: "since", value: String(since)))
+        }
+        url.append(queryItems: queryItems)
+        var request = URLRequest(url: url, timeoutInterval: 45)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let bytes: URLSession.AsyncBytes
         let response: URLResponse

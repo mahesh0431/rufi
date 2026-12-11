@@ -61,14 +61,26 @@ export interface ChatRow extends Chat {
   threadTools: string | null;
 }
 
+/** Incremental text appended to an existing reply entry, for the live stream. */
+export interface TextDelta {
+  entryId: string;
+  text: string;
+  updatedAt: string;
+  status?: Entry["status"];
+}
+
 /** What one write changed, for the live stream. */
 export interface Change {
   chatId: string;
   revision: number;
   entries: Entry[];
   turns: Turn[];
+  /** Compact incremental text delta for an existing reply entry. */
+  delta?: TextDelta;
   /** The chat, when its model, effort or context used changed. */
   chat?: Chat;
+  /** True for unstored live steps broadcast without bumping DB revision. */
+  ephemeral?: true;
 }
 
 export interface TurnEnding {
@@ -497,21 +509,69 @@ async function turnsOut(trx: Db, rows: TurnRow[]): Promise<Turn[]> {
 
 export type Transcripts = ReturnType<typeof transcripts>;
 
+/** Window for coalescing rapid streaming reply deltas before writing to SQLite. */
+const REPLY_FLUSH_MS = 50;
+/** Maximum revision gap served incrementally via `?since=rev` before falling back to snapshot. */
+const SINCE_MAX_REV_GAP = 100;
+
+interface BufferedReply {
+  chat: ChatRow;
+  agentTurnId: string;
+  itemId: string;
+  text: string;
+  done: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** True while a snapshot of this batch's prefix is actively committing. */
+  inFlight: boolean;
+  /** Set when a background timer flush failed; retained until committed or dropped. */
+  failed?: Error;
+}
+
 export function transcripts(
   store: Store,
   now: () => string = () => new Date().toISOString(),
 ) {
   const db = store.query;
   const listeners = new Map<string, Set<(change: Change) => void>>();
+  /** Per-chat FIFO queue of buffered streaming reply batches awaiting SQLite commit. */
+  const queues = new Map<string, BufferedReply[]>();
+  /** In-flight flush write per chat id, so flushes never overlap. */
+  const flushing = new Map<string, Promise<Change | undefined>>();
   /** Where the agent system keeps replies' steps, once it says. */
   let steps: Steps | undefined;
 
+  function emit(chatId: string, changed: Change): void {
+    for (const listener of listeners.get(chatId) ?? []) {
+      listener(changed);
+    }
+  }
+
+  /** Discards any uncommitted buffered reply batches for a failed turn. */
+  function dropTurnBuffer(chatId: string, agentTurnId: string): void {
+    const queue = queues.get(chatId);
+    if (!queue) return;
+    const kept: BufferedReply[] = [];
+    for (const item of queue) {
+      if (item.agentTurnId === agentTurnId && !item.inFlight) {
+        if (item.timer !== undefined) {
+          clearTimeout(item.timer);
+          item.timer = undefined;
+        }
+      } else {
+        kept.push(item);
+      }
+    }
+    if (kept.length === 0) queues.delete(chatId);
+    else queues.set(chatId, kept);
+  }
+
   /**
-   * One write to a chat: `write` gets the new revision and returns
-   * the ids of the entries and turns it changed. Listeners hear of it after
-   * the commit; undefined when nothing changed.
+   * One write to a chat (without flushing buffered replies first): `write`
+   * gets the new revision and returns the ids of the entries and turns it
+   * changed (or a compact `delta`). Listeners hear of it after the commit;
+   * undefined when nothing changed.
    */
-  async function change(
+  async function changeRaw(
     chatId: string,
     write: (
       trx: Transaction<Tables>,
@@ -521,6 +581,8 @@ export function transcripts(
           entries: string[];
           turns: string[];
           chat?: true;
+          /** Compact incremental text delta for an existing reply entry. */
+          delta?: TextDelta;
           /** Steps shown as they are, stored elsewhere. */
           shown?: Entry[];
         }
@@ -573,17 +635,152 @@ export function transcripts(
         revision,
         entries: [...(await entriesOut(trx, entries)), ...(ids.shown ?? [])],
         turns: await turnsOut(trx, turns),
+        ...(ids.delta && { delta: ids.delta }),
         ...(chat && {
           chat: shown(toChat(chat)),
         }),
       };
     });
-    if (changed) {
-      for (const listener of listeners.get(chatId) ?? []) {
-        listener(changed);
+    if (changed) emit(chatId, changed);
+    return changed;
+  }
+
+  /** Persists one coalesced reply append and emits a full entry or compact delta. */
+  const writeAppendReply = (
+    chat: ChatRow,
+    agentTurnId: string,
+    itemId: string,
+    text: string,
+    done: boolean,
+  ) =>
+    changeRaw(chat.id, async (trx, revision) => {
+      const turn = await turnOf(trx, chat.id, agentTurnId);
+      if (turn?.status !== "running" || (text === "" && !done)) {
+        return undefined;
+      }
+      const reply = await itemOf(trx, turn, itemId, "reply");
+      if (!reply) {
+        if (text === "") return undefined;
+        const id = await insertEntry(trx, chat, revision, {
+          turnId: turn.id,
+          kind: "reply",
+          text,
+          status: done ? "done" : "running",
+          agentItemId: itemId,
+        });
+        return { entries: [id], turns: [] };
+      }
+      const at = now();
+      await trx
+        .updateTable("transcript_entries")
+        .set({
+          text: sql<string>`text || ${text}`,
+          ...(done && { status: "done" }),
+          revision,
+          updated_at: at,
+        })
+        .where("id", "=", reply.id)
+        .execute();
+      const updatedRow: EntryRow = {
+        ...reply,
+        text: reply.text + text,
+        status: done ? "done" : reply.status,
+        revision,
+        updated_at: at,
+      };
+      return {
+        entries: [],
+        turns: [],
+        shown: [toEntry(updatedRow, turn.status)],
+        ...(reply.questions === null && {
+          delta: {
+            entryId: reply.id,
+            text,
+            updatedAt: at,
+            ...(done && { status: "done" as const }),
+          },
+        }),
+      };
+    });
+
+  /**
+   * Flushes buffered reply batches in strict FIFO order for one chat (or all
+   * chats when omitted). Each batch stays in the queue until its SQLite
+   * transaction commits, so a failed flush never drops buffered text. Readers
+   * (`reader: true`) never consume or clear a failed batch's error.
+   */
+  async function flush(
+    chatId?: string,
+    options?: { reader?: boolean },
+  ): Promise<Change | undefined> {
+    if (chatId === undefined) {
+      const ids = new Set([...queues.keys(), ...flushing.keys()]);
+      for (const id of ids) await flush(id, options);
+      return undefined;
+    }
+    const reader = options?.reader === true;
+    let last: Change | undefined;
+    while (flushing.has(chatId) || (queues.get(chatId)?.length ?? 0) > 0) {
+      const prev = flushing.get(chatId);
+      if (prev) {
+        await prev.catch(() => undefined);
+        continue;
+      }
+      const queue = queues.get(chatId);
+      const item = queue?.[0];
+      if (!item) break;
+      if (reader && item.failed !== undefined) {
+        // Leave the failed batch intact for the reply's writer / recovery path.
+        break;
+      }
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer);
+        item.timer = undefined;
+      }
+      const attemptText = item.text;
+      const attemptDone = item.done;
+      item.inFlight = true;
+      const run = writeAppendReply(
+        item.chat,
+        item.agentTurnId,
+        item.itemId,
+        attemptText,
+        attemptDone,
+      );
+      flushing.set(chatId, run);
+      try {
+        last = await run;
+        item.inFlight = false;
+        item.failed = undefined;
+        // Consume only the committed prefix; any text appended while in flight stays queued.
+        item.text = item.text.slice(attemptText.length);
+        if (item.text === "" && (!item.done || attemptDone)) {
+          queue.shift();
+          if (queue.length === 0) queues.delete(chatId);
+        }
+      } catch (error) {
+        item.inFlight = false;
+        const err = error instanceof Error ? error : new Error(String(error));
+        item.failed = err;
+        if (reader) break;
+        throw err;
+      } finally {
+        if (flushing.get(chatId) === run) flushing.delete(chatId);
       }
     }
-    return changed;
+    return last;
+  }
+
+  /**
+   * One write to a chat: flushes any buffered streaming reply first so writes
+   * stay strictly ordered, then runs `write` in one transaction.
+   */
+  async function change(
+    chatId: string,
+    write: Parameters<typeof changeRaw>[1],
+  ): Promise<Change | undefined> {
+    await flush(chatId);
+    return changeRaw(chatId, write);
   }
 
   const nextSeq = async (trx: Db, chatId: string) =>
@@ -742,6 +939,25 @@ export function transcripts(
       out.push(...shown.map((step) => stepEntry(turn, step, anchor)));
     }
     return { entries: out, gone };
+  }
+
+  /** Agent-backed steps of `turn`, settled with its ended status for turn-end commits. */
+  async function settledSteps(
+    trx: Db,
+    chat: ChatRow,
+    turn: TurnRow,
+    end: TurnEnding,
+    endedAt: string,
+  ): Promise<Entry[]> {
+    const endedTurn: TurnRow = {
+      ...turn,
+      status: end.status,
+      end_reason: end.reason ?? null,
+      end_text: end.text ?? null,
+      resets_at: end.resetsAt ?? null,
+      ended_at: endedAt,
+    };
+    return (await stepsOf(trx, chat, [endedTurn])).entries;
   }
 
   async function insertEntry(
@@ -1204,8 +1420,138 @@ export function transcripts(
      * anything. Its `before` is where the next older page ends; null: it
      * starts the chat.
      */
-    page: (chat: ChatRow, before?: number): Promise<Page> =>
-      db.transaction().execute(async (trx) => {
+    flush,
+
+    /**
+     * Incremental catch-up for a client resuming the stream at `sinceRev`.
+     * Returns `caught_up` when nothing changed and no turn is running, an
+     * incremental `update` for small gaps, or `undefined` when the caller
+     * should fall back to a full `page()` snapshot.
+     */
+    since: async (
+      chat: ChatRow,
+      sinceRev: number,
+    ): Promise<
+      | { kind: "caught_up"; revision: number }
+      | {
+          kind: "update";
+          revision: number;
+          entries: Entry[];
+          turns: Turn[];
+          chat: Chat;
+        }
+      | undefined
+    > => {
+      if (!Number.isInteger(sinceRev) || sinceRev <= 0) return undefined;
+      await flush(chat.id, { reader: true });
+      return db.transaction().execute(async (trx) => {
+        const row = await trx
+          .selectFrom("chats")
+          .selectAll()
+          .where("id", "=", chat.id)
+          .executeTakeFirstOrThrow();
+        if (
+          sinceRev > row.revision ||
+          row.revision - sinceRev > SINCE_MAX_REV_GAP
+        ) {
+          return undefined;
+        }
+        const runningTurns = await trx
+          .selectFrom("turns")
+          .selectAll()
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("status", "=", "running")
+          .orderBy("started_at")
+          .orderBy("id")
+          .execute();
+        if (sinceRev === row.revision) {
+          if (runningTurns.length === 0) {
+            return { kind: "caught_up" as const, revision: row.revision };
+          }
+          const kept = await stepsOf(trx, chat, runningTurns);
+          return {
+            kind: "update" as const,
+            revision: row.revision,
+            entries: kept.entries.toSorted((a, b) => a.seq - b.seq),
+            turns: (await turnsOut(trx, runningTurns)).map((turn) =>
+              kept.gone.has(turn.id)
+                ? { ...turn, stepsGone: true as const }
+                : turn,
+            ),
+            chat: shown(toChat(row)),
+          };
+        }
+        const entries = await trx
+          .selectFrom("transcript_entries")
+          .selectAll()
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("revision", ">", sinceRev)
+          .orderBy("seq")
+          .limit(PAGE_ROWS + 1)
+          .execute();
+        if (entries.length > PAGE_ROWS) return undefined;
+        const { last } = await trx
+          .selectFrom("transcript_entries")
+          .select((eb) => eb.fn.max<string | null>("updated_at").as("last"))
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("revision", "<=", sinceRev)
+          .executeTakeFirstOrThrow();
+        const recentTurns = await trx
+          .selectFrom("turns")
+          .select("id")
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .$if(last !== null, (q) =>
+            q.where((eb) =>
+              eb.or([
+                eb("started_at", ">=", last as string),
+                eb("ended_at", ">=", last as string),
+              ]),
+            ),
+          )
+          .execute();
+        const turnIds = [
+          ...new Set([
+            ...entries.flatMap((entry) => entry.turn_id ?? []),
+            ...runningTurns.map((turn) => turn.id),
+            ...recentTurns.map((turn) => turn.id),
+          ]),
+        ];
+        const turns =
+          turnIds.length === 0
+            ? []
+            : await trx
+                .selectFrom("turns")
+                .selectAll()
+                .where("person_id", "=", chat.personId)
+                .where("id", "in", turnIds)
+                .orderBy("started_at")
+                .orderBy("id")
+                .execute();
+        const kept = await stepsOf(trx, chat, turns);
+        return {
+          kind: "update" as const,
+          revision: row.revision,
+          entries: [
+            ...(await entriesOut(trx, entries)),
+            ...kept.entries,
+          ].toSorted((a, b) => a.seq - b.seq),
+          turns: (await turnsOut(trx, turns)).map((turn) =>
+            kept.gone.has(turn.id)
+              ? { ...turn, stepsGone: true as const }
+              : turn,
+          ),
+          chat: shown(toChat(row)),
+        };
+      });
+    },
+
+    page: async (chat: ChatRow, before?: number): Promise<Page> => {
+      await flush(chat.id, { reader: true });
+      return db.transaction().execute(async (trx) => {
         // As stored now: its model may have changed since it was read.
         const row = await trx
           .selectFrom("chats")
@@ -1324,7 +1670,8 @@ export function transcripts(
           ),
           before: older ? (low ?? null) : null,
         };
-      }),
+      });
+    },
 
     /** The agent system says where it keeps replies' steps. */
     readSteps: (source: Steps) => {
@@ -1334,28 +1681,48 @@ export function transcripts(
     /**
      * Steps of a reply as the agent reports them, shown on the screens and
      * stored only where the agent system keeps them; without `shown`, all
-     * it kept of the reply, as they end with it. They move the chat's
-     * revision on like any change.
+     * it kept of the reply, as they end with it. Broadcast directly in memory
+     * without opening a SQLite write transaction.
      */
-    show: (chat: ChatRow, agentTurnId: string, shown?: readonly Step[]) =>
-      change(chat.id, async (trx) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (!turn) return undefined;
-        let entries: Entry[];
-        if (shown === undefined) {
-          entries = (await stepsOf(trx, chat, [turn])).entries;
-        } else {
-          const anchor = await anchorOf(trx, turn);
-          const replies = await repliesOf(trx, turn);
-          entries = shown
-            .filter(
-              (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
-            )
-            .map((step) => stepEntry(turn, step, anchor));
-        }
-        if (entries.length === 0) return undefined;
-        return { entries: [], turns: [], shown: entries };
-      }),
+    show: async (
+      chat: ChatRow,
+      agentTurnId: string,
+      shown?: readonly Step[],
+    ) => {
+      await flush(chat.id, { reader: true });
+      if (shown !== undefined && shown.length === 0) return undefined;
+      if (shown === undefined && !steps) return undefined;
+      const turn = await turnOf(db, chat.id, agentTurnId);
+      if (!turn) return undefined;
+      let entries: Entry[];
+      if (shown === undefined) {
+        entries = (await stepsOf(db, chat, [turn])).entries;
+      } else {
+        const anchor = await anchorOf(db, turn);
+        const replies = await repliesOf(db, turn);
+        entries = shown
+          .filter(
+            (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
+          )
+          .map((step) => stepEntry(turn, step, anchor));
+      }
+      if (entries.length === 0) return undefined;
+      const row = await db
+        .selectFrom("chats")
+        .select("revision")
+        .where("id", "=", chat.id)
+        .executeTakeFirst();
+      if (!row) return undefined;
+      const changed: Change = {
+        chatId: chat.id,
+        revision: row.revision,
+        entries,
+        turns: [],
+        ephemeral: true,
+      };
+      emit(chat.id, changed);
+      return changed;
+    },
 
     /**
      * A reply the agent started, with the thread and model it runs on. Once
@@ -1429,13 +1796,18 @@ export function transcripts(
 
     /**
      * A reply ended: final from now on. Its unfinished activity and answers
-     * are stopped, and its replies and reasoning are sent again by the ended
-     * turn's state.
+     * are stopped, and its final settled agent steps are included atomically
+     * at the turn-end revision so a client reconnecting at this revision never
+     * retains a stale running step.
      */
-    endTurn: (chat: ChatRow, agentTurnId: string, end: TurnEnding) =>
-      change(chat.id, async (trx, revision) => {
+    endTurn: async (chat: ChatRow, agentTurnId: string, end: TurnEnding) => {
+      const saveFailed =
+        end.status === "failed" && end.reason === "save_failed";
+      const run = saveFailed ? changeRaw : change;
+      const result = await run(chat.id, async (trx, revision) => {
         const turn = await turnOf(trx, chat.id, agentTurnId);
         if (turn?.status !== "running") return undefined;
+        const endedAt = now();
         await trx
           .updateTable("turns")
           .set({
@@ -1443,13 +1815,13 @@ export function transcripts(
             end_reason: end.reason ?? null,
             end_text: end.text ?? null,
             resets_at: end.resetsAt ?? null,
-            ended_at: now(),
+            ended_at: endedAt,
           })
           .where("id", "=", turn.id)
           .execute();
         const stopped = await trx
           .updateTable("transcript_entries")
-          .set({ status: "stopped", revision, updated_at: now() })
+          .set({ status: "stopped", revision, updated_at: endedAt })
           .where("person_id", "=", turn.person_id)
           .where("turn_id", "=", turn.id)
           .where("status", "=", "running")
@@ -1460,13 +1832,20 @@ export function transcripts(
           .select("id")
           .where("person_id", "=", turn.person_id)
           .where("turn_id", "=", turn.id)
-          .where("kind", "in", ["reply", "reasoning"])
+          .where("kind", "=", "reasoning")
+          .where("details", "is", null)
           .execute();
+        const shown = await settledSteps(trx, chat, turn, end, endedAt);
         return {
           entries: [...stopped, ...entries].map((row) => row.id),
           turns: [turn.id],
+          ...(shown.length > 0 && { shown }),
         };
-      }),
+      });
+      // Discard the broken turn's buffered suffix only AFTER `save_failed` commits.
+      if (saveFailed) dropTurnBuffer(chat.id, agentTurnId);
+      return result;
+    },
 
     /**
      * A turn's start as the agent database keeps it (server/rufi-ai.ts),
@@ -1700,9 +2079,11 @@ export function transcripts(
           .where("status", "=", "running")
           .returning("id")
           .execute();
+        const shown = await settledSteps(trx, chat, turn, end, at);
         return {
           entries: [...entries, ...stopped.map((row) => row.id)],
           turns: [turn.id],
+          ...(shown.length > 0 && { shown }),
         };
       }),
 
@@ -1744,44 +2125,63 @@ export function transcripts(
     /**
      * More of a reply's text; the reply is created by its first part. It
      * runs until `done`, when the agent gave it whole; one still running
-     * when its turn ends was cut.
+     * when its turn ends was cut. Rapid streaming chunks coalesce over a
+     * short window and flush immediately on completion, fence close, or
+     * any boundary write/read on the chat.
      */
-    appendReply: (
+    appendReply: async (
       chat: ChatRow,
       agentTurnId: string,
       itemId: string,
       text: string,
       done = false,
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running" || (text === "" && !done)) {
-          return undefined;
-        }
-        const reply = await itemOf(trx, turn, itemId, "reply");
-        if (!reply) {
-          if (text === "") return undefined;
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "reply",
-            text,
-            status: done ? "done" : "running",
-            agentItemId: itemId,
-          });
-          return { entries: [id], turns: [] };
-        }
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: sql<string>`text || ${text}`,
-            ...(done && { status: "done" }),
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", reply.id)
-          .execute();
-        return { entries: [reply.id], turns: [] };
-      }),
+    ) => {
+      if (text === "" && !done) return undefined;
+      let queue = queues.get(chat.id);
+      if (!queue) {
+        queue = [];
+        queues.set(chat.id, queue);
+      }
+      const tail = queue[queue.length - 1];
+      let item: BufferedReply;
+      let switchedItem = false;
+      if (
+        tail &&
+        !tail.inFlight &&
+        tail.agentTurnId === agentTurnId &&
+        tail.itemId === itemId
+      ) {
+        tail.text += text;
+        if (done) tail.done = true;
+        item = tail;
+      } else {
+        switchedItem = queue.length > 0;
+        item = {
+          chat,
+          agentTurnId,
+          itemId,
+          text,
+          done,
+          timer: undefined,
+          inFlight: false,
+        };
+        queue.push(item);
+      }
+      const closesFence =
+        (text.includes("`") || text.includes("~")) &&
+        /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:\n|$)/.test(item.text);
+      const hasFailed = queue.some((entry) => entry.failed !== undefined);
+      if (done || closesFence || switchedItem || hasFailed) {
+        return flush(chat.id);
+      }
+      if (item.timer === undefined) {
+        item.timer = setTimeout(() => {
+          flush(chat.id).catch(() => undefined);
+        }, REPLY_FLUSH_MS);
+        item.timer.unref();
+      }
+      return undefined;
+    },
 
     /**
      * A question the AI asks in its reply, kept apart from the answer's
@@ -2232,6 +2632,7 @@ export function transcripts(
      * its notes. Commands and thinking are left out.
      */
     lastMessages: async (chat: ChatRow, count: number) => {
+      await flush(chat.id, { reader: true });
       const rows = await db
         .selectFrom("transcript_entries as e")
         .leftJoin("turns as t", (join) =>

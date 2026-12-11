@@ -3,12 +3,55 @@
 // A listener puts its own checks of where a request comes from and who
 // sends it (`guard`) between the headers and the limits, so a refused
 // request still carries the headers.
+import { promisify } from "node:util";
+import { gzip as gzipCallback } from "node:zlib";
 import type { HttpBindings } from "@hono/node-server";
 import { Result, Schema } from "effect";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { errorCode, type Log } from "../platform/logs.ts";
+
+const gzip = promisify(gzipCallback);
+
+/** Minimum response body size in bytes before applying gzip compression. */
+const GZIP_MIN_BYTES = 1024;
+/** Compressible text/JSON/JS/CSS/SVG types; excludes streams and pre-compressed binaries. */
+const COMPRESSIBLE =
+  /^(?:text\/(?!event-stream\b)|application\/(?:json|javascript|xml)\b|image\/svg\+xml\b)/i;
+
+/** Whether `Accept-Encoding` permits gzip per RFC 9110 (respecting q=0). */
+export function acceptsGzip(header: string | undefined): boolean {
+  if (!header) return false;
+  let gzipQ: number | undefined;
+  let wildcardQ: number | undefined;
+  for (const part of header.split(",")) {
+    const [rawCoding = "", ...params] = part.split(";");
+    const coding = rawCoding.trim().toLowerCase();
+    if (coding !== "gzip" && coding !== "x-gzip" && coding !== "*") continue;
+    let q = 1;
+    for (const param of params) {
+      const [k, v] = param.split("=");
+      if (k?.trim().toLowerCase() === "q" && v !== undefined) {
+        const parsed = Number(v.trim());
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) q = parsed;
+      }
+    }
+    if (coding === "*") wildcardQ = q;
+    else gzipQ = q;
+  }
+  if (gzipQ !== undefined) return gzipQ > 0;
+  return wildcardQ !== undefined && wildcardQ > 0;
+}
+
+/** Merges `token` into a `Vary` header without clobbering existing tokens. */
+function mergedVary(existing: string | null, token: string): string {
+  if (!existing) return token;
+  const parts = existing.split(",").map((part) => part.trim().toLowerCase());
+  return parts.includes(token.toLowerCase())
+    ? existing
+    : `${existing}, ${token}`;
+}
 
 /** A listener of Rufi's API. */
 export type App = Hono<{ Bindings: HttpBindings }>;
@@ -70,7 +113,8 @@ export function shared(
   });
   app.notFound((c) => c.json({ error: "Not found." }, 404));
 
-  // Every response: no framing, no sniffing, no referrer, no caching of API data.
+  // Every response: no framing, no sniffing, no referrer, no caching of API data,
+  // and gzip compression for compressible responses >= 1 KB.
   app.use("*", async (c, next) => {
     c.header("Content-Security-Policy", APP_CSP);
     c.header("X-Content-Type-Options", "nosniff");
@@ -78,6 +122,54 @@ export function shared(
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
     await next();
+    const res = c.res;
+    if (
+      res.status < 200 ||
+      res.status === 204 ||
+      res.status === 304 ||
+      res.headers.has("content-encoding")
+    ) {
+      return;
+    }
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!COMPRESSIBLE.test(contentType)) return;
+    if (c.req.method === "HEAD") {
+      const vary = mergedVary(res.headers.get("Vary"), "Accept-Encoding");
+      res.headers.set("Vary", vary);
+      return;
+    }
+    if (!res.body) return;
+    const raw = new Uint8Array(await res.arrayBuffer());
+    const vary = mergedVary(res.headers.get("Vary"), "Accept-Encoding");
+    if (
+      raw.byteLength < GZIP_MIN_BYTES ||
+      !acceptsGzip(c.req.header("accept-encoding"))
+    ) {
+      const headers = new Headers(res.headers);
+      if (raw.byteLength >= GZIP_MIN_BYTES) headers.set("Vary", vary);
+      c.res = new Response(raw, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+      if (raw.byteLength >= GZIP_MIN_BYTES) c.res.headers.set("Vary", vary);
+      return;
+    }
+    const compressed = new Uint8Array(await gzip(raw));
+    const headers = new Headers(res.headers);
+    headers.set("Content-Encoding", "gzip");
+    headers.set("Content-Length", String(compressed.byteLength));
+    headers.set("Vary", vary);
+    c.res = new Response(compressed, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+    // Hono's `c.res` setter copies earlier response headers onto the replacement;
+    // enforce the final compressed representation headers afterward.
+    c.res.headers.set("Content-Encoding", "gzip");
+    c.res.headers.set("Content-Length", String(compressed.byteLength));
+    c.res.headers.set("Vary", vary);
   });
   app.use("*", guard);
 

@@ -15,6 +15,8 @@ import type {
 import { dayOf } from "./dates.ts";
 
 export interface Transcript {
+  /** Last revision received on the live stream (never advanced by older pages). */
+  streamRevision: number;
   chat: Chat | null;
   entries: Readonly<Record<string, Entry>>;
   /** Entry ids in transcript order. */
@@ -32,6 +34,7 @@ export interface Transcript {
 }
 
 export const emptyTranscript: Transcript = {
+  streamRevision: 0,
   chat: null,
   entries: {},
   order: [],
@@ -43,13 +46,15 @@ export const emptyTranscript: Transcript = {
 
 /**
  * A stream line applied to the transcript. A snapshot replaces it with the
- * latest page; an update replaces entries and turns by id. Entries it
- * doesn't change stay the same objects, and the order stays the same array
- * unless an entry was added.
+ * latest page; an update replaces entries and turns by id; a delta appends
+ * streamed reply text to an existing entry. Entries it doesn't change stay
+ * the same objects, and the order stays the same array unless an entry was
+ * added.
  */
 export function apply(state: Transcript, line: StreamLine): Transcript {
   if (line.type === "snapshot") {
     return {
+      streamRevision: line.revision,
       chat: line.chat,
       entries: byId(line.entries),
       order: inOrder(line.entries),
@@ -59,14 +64,47 @@ export function apply(state: Transcript, line: StreamLine): Transcript {
       window: state.window + 1,
     };
   }
+  if (line.type === "caught_up") {
+    const streamRevision = Math.max(state.streamRevision, line.revision);
+    return streamRevision === state.streamRevision
+      ? state
+      : { ...state, streamRevision };
+  }
+  if (line.type === "delta") {
+    const streamRevision = Math.max(state.streamRevision, line.revision);
+    const existing = state.entries[line.entryId];
+    if (!existing || (state.seen[line.entryId] ?? -1) >= line.revision) {
+      return streamRevision === state.streamRevision
+        ? state
+        : { ...state, streamRevision };
+    }
+    const updated: Entry = {
+      ...existing,
+      text: existing.text + line.text,
+      updatedAt: line.updatedAt,
+      ...(line.status !== undefined && { status: line.status }),
+    };
+    return {
+      ...state,
+      streamRevision,
+      entries: { ...state.entries, [line.entryId]: updated },
+      seen: { ...state.seen, [line.entryId]: line.revision },
+    };
+  }
   if (line.type !== "update") return state;
   const merged = merge(state, line.entries, line.turns, line.revision);
-  return line.chat ? { ...merged, chat: line.chat } : merged;
+  const streamRevision = Math.max(merged.streamRevision, line.revision);
+  const next =
+    streamRevision === merged.streamRevision
+      ? merged
+      : { ...merged, streamRevision };
+  return line.chat ? { ...next, chat: line.chat } : next;
 }
 
 /**
  * An older page, asked for in `window`: what it holds is added, unless a
- * newer read already shows it. After a reconnect it changes nothing.
+ * newer read already shows it. Never advances `streamRevision`, so a reconnect
+ * still replays live changes newer than the last stream event.
  */
 export function addOlder(
   state: Transcript,

@@ -45,14 +45,15 @@ struct ReplyView: View {
         while true {
             let words = pace.step(text, at: .now)
             if words != shown { shown = words }
-            guard !pace.caughtUp(text), (try? await Task.sleep(for: .milliseconds(16))) != nil else { return }
+            guard !pace.caughtUp(text), (try? await Task.sleep(for: .milliseconds(33))) != nil else { return }
         }
     }
 }
 
-/// A reply's text, as shown. While it is still open (word by word), a
-/// visual waits as an empty card until its block is whole; its code never
-/// shows.
+/// A reply's text. Completed replies render as a single whole Markdown document
+/// so all CommonMark/GFM structure stays untouched; streaming replies split on
+/// `cmark_gfm`'s top-level AST boundaries so completed blocks stay memoized and
+/// only the live trailing block re-renders.
 private struct ReplyText: View {
     let text: String
     let incomplete: Bool
@@ -60,7 +61,68 @@ private struct ReplyText: View {
     let chat: ChatModel
 
     var body: some View {
-        let visuals = Visuals.scan(text)
+        if !incomplete {
+            MarkdownBlockView(
+                text: text,
+                incomplete: false,
+                id: id,
+                visualOffset: 0,
+                chat: chat
+            )
+            .equatable()
+        } else {
+            let split = ReplyFlow.splitBlocks(text)
+            let blocks = split.live.isEmpty ? split.completed : split.completed + [split.live]
+            let offsets = Self.visualOffsets(for: blocks)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(blocks.indices), id: \.self) { index in
+                    let isLive = index == blocks.count - 1 && !split.live.isEmpty
+                    MarkdownBlockView(
+                        text: blocks[index],
+                        incomplete: isLive,
+                        id: id,
+                        visualOffset: offsets[index],
+                        chat: chat
+                    )
+                    .equatable()
+                }
+            }
+        }
+    }
+
+    private static func visualOffsets(for blocks: [String]) -> [Int] {
+        var offsets: [Int] = []
+        offsets.reserveCapacity(blocks.count)
+        var seen = 0
+        for block in blocks {
+            offsets.append(seen)
+            if block.contains("rufi-visual") {
+                seen += Visuals.scan(block).count
+            }
+        }
+        return offsets
+    }
+}
+
+/// One memoized top-level Markdown block: completed blocks stay equal across
+/// streaming ticks so SwiftUI skips re-parsing them.
+private struct MarkdownBlockView: View, Equatable {
+    let text: String
+    let incomplete: Bool
+    let id: String
+    let visualOffset: Int
+    let chat: ChatModel
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text
+            && lhs.incomplete == rhs.incomplete
+            && lhs.id == rhs.id
+            && lhs.visualOffset == rhs.visualOffset
+            && lhs.chat === rhs.chat
+    }
+
+    var body: some View {
+        let visuals = text.contains("rufi-visual") ? Visuals.scan(text) : []
         RufiMarkdown(text: text) { configuration in
             if Visuals.isVisual(configuration.language) {
                 let html = configuration.content
@@ -70,7 +132,7 @@ private struct ReplyText: View {
                         .frame(height: VisualCard.waiting)
                         .padding(.bottom, 8)
                 } else {
-                    VisualCard(html: html, key: "\(id):\(place ?? 0)", chat: chat)
+                    VisualCard(html: html, key: "\(id):\(visualOffset + (place ?? 0))", chat: chat)
                 }
             } else {
                 CodeBlock(configuration: configuration)
@@ -228,7 +290,7 @@ enum Visuals {
     static func scan(_ text: String) -> [Block] {
         var blocks: [Block] = []
         var open: (mark: Character, count: Int, indent: Int, visual: Bool, lines: [Substring])?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in ReplyFlow.lines(of: text) {
             let indent = line.prefix { $0 == " " }.count
             let rest = line.dropFirst(indent)
             if let fence = open {
@@ -280,11 +342,10 @@ enum ReplyLink: Equatable {
         return .page(target)
     }
 
-    /// Builds `MarkdownContent` directly from `cmark_gfm`'s parsed AST without
-    /// re-serializing to CommonMark: any link that `ReplyLink.of` rejects (or
-    /// every link when `links` is `false`, as on visit briefs) passes its
-    /// children through as plain non-link content, while clickable links,
-    /// formatting, tables, and visual code blocks stay untouched.
+    /// Builds `MarkdownContent` in a single `cmark_gfm` pass directly from the
+    /// parsed AST so every emitted link (including GFM autolinks decoded from
+    /// HTML character references such as `nurse&#64;example.com`) passes through
+    /// `ReplyLink.of` and `links` without ever double-parsing.
     static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
@@ -297,25 +358,10 @@ enum ReplyLink: Equatable {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
-        guard hasUnsupportedLink(in: document, links: links) else { return MarkdownContent(markdown) }
         return blocks(of: document, links: links)
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>
-
-    private static func hasUnsupportedLink(in document: Node, links: Bool) -> Bool {
-        guard let iter = cmark_iter_new(document) else { return false }
-        defer { cmark_iter_free(iter) }
-        while true {
-            let event = cmark_iter_next(iter)
-            if event == CMARK_EVENT_DONE { return false }
-            guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iter),
-                  cmark_node_get_type(node) == CMARK_NODE_LINK else { continue }
-            if !links { return true }
-            let destination = cmark_node_get_url(node).map(String.init(cString:)) ?? ""
-            guard let url = URL(string: destination), of(url, person: "_") != .nothing else { return true }
-        }
-    }
 
     private static func children(of node: Node) -> [Node] {
         var result: [Node] = []

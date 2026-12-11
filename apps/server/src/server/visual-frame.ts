@@ -15,9 +15,10 @@
 // and whether part of it didn't load. Every screen that draws a visual uses
 // this page (ADR 0034).
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { App } from "./http.ts";
+import { gzipSync } from "node:zlib";
+import { acceptsGzip, type App } from "./http.ts";
 
 /** Where the page is, on either listener. */
 const VISUAL_FRAME_PATH = "/visual-frame.html";
@@ -184,14 +185,42 @@ const policyOf = (host: string, kit: string) =>
   ].join("; ");
 const NO_SCRIPT_FILES = "script-src 'unsafe-inline'";
 
+/** Cached visual.js contents keyed by path + file mtime. */
+const kitCache = new Map<string, { mtimeMs: number; kit: string }>();
+
+/** Cached compiled visual-frame HTML + CSP + pre-gzipped bytes keyed by kit text. */
+const frameCache = new Map<
+  string,
+  { page: string; policy: string; gzipped: Uint8Array<ArrayBuffer> }
+>();
+
+const gzipBytes = (text: string): Uint8Array<ArrayBuffer> => {
+  const buf = gzipSync(Buffer.from(text, "utf8"));
+  const out = new Uint8Array(new ArrayBuffer(buf.byteLength));
+  out.set(buf);
+  return out;
+};
+
 /**
  * The visual's own script, as the screens' build made it
- * (apps/web/vite.config.ts): read once, when the core starts. With no
- * screens (tests that only use the API), none.
+ * (apps/web/vite.config.ts): read and cached by file mtime so both Mac and
+ * remote listeners reuse it without re-reading disk. With no screens (tests
+ * that only use the API), none.
  */
 export function visualKit(screens: string | undefined): string {
   if (screens === undefined) return "";
   const path = join(screens, "frame", "visual.js");
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(path).mtimeMs;
+  } catch (cause) {
+    throw new Error(
+      `The screens have no script for visuals (${path}): build them with pnpm --filter @rufi/web build.`,
+      { cause },
+    );
+  }
+  const cached = kitCache.get(path);
+  if (cached?.mtimeMs === mtimeMs) return cached.kit;
   let kit: string;
   try {
     kit = readFileSync(path, "utf8");
@@ -207,21 +236,37 @@ export function visualKit(screens: string | undefined): string {
       `The script for visuals can't end its own element (${path}).`,
     );
   }
+  kitCache.set(path, { mtimeMs, kit });
   return kit;
 }
 
 /** Serves the page a visual draws in, with its own policy and `kit`. */
 export function visualFrameRoute(app: App, kit: string): void {
-  const host = hostOf(kit);
-  const page = pageOf(host);
-  const policy = policyOf(host, kit);
+  let compiled = frameCache.get(kit);
+  if (!compiled) {
+    const host = hostOf(kit);
+    const page = pageOf(host);
+    const policy = `${policyOf(host, kit)}, ${NO_SCRIPT_FILES}`;
+    compiled = { page, policy, gzipped: gzipBytes(page) };
+    frameCache.set(kit, compiled);
+  }
+  const { page, policy, gzipped } = compiled;
   app.get(VISUAL_FRAME_PATH, (c) => {
     // Two policies, by a comma: each holds on its own.
-    c.header("Content-Security-Policy", `${policy}, ${NO_SCRIPT_FILES}`);
+    c.header("Content-Security-Policy", policy);
     // A link's DNS lookup is no request a policy sees.
     c.header("X-DNS-Prefetch-Control", "off");
     c.header("Cache-Control", "no-store");
     c.header("Content-Type", "text/html; charset=utf-8");
+    if (
+      c.req.method !== "HEAD" &&
+      acceptsGzip(c.req.header("accept-encoding"))
+    ) {
+      c.header("Content-Encoding", "gzip");
+      c.header("Content-Length", String(gzipped.byteLength));
+      c.header("Vary", "Accept-Encoding");
+      return c.body(gzipped);
+    }
     return c.body(page);
   });
 }
@@ -284,6 +329,8 @@ const CARD_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+const CARD_PAGE_GZIPPED = gzipBytes(CARD_PAGE);
+
 /**
  * Serves the page the iPhone's native chat loads a visual's card in: it
  * frames the visual's page, from the door's own origin as that page asks,
@@ -295,6 +342,15 @@ export function visualCardRoute(app: App): void {
     c.header("X-DNS-Prefetch-Control", "off");
     c.header("Cache-Control", "no-store");
     c.header("Content-Type", "text/html; charset=utf-8");
+    if (
+      c.req.method !== "HEAD" &&
+      acceptsGzip(c.req.header("accept-encoding"))
+    ) {
+      c.header("Content-Encoding", "gzip");
+      c.header("Content-Length", String(CARD_PAGE_GZIPPED.byteLength));
+      c.header("Vary", "Accept-Encoding");
+      return c.body(CARD_PAGE_GZIPPED);
+    }
     return c.body(CARD_PAGE);
   });
 }
