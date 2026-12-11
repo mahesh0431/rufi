@@ -7,6 +7,7 @@ import SwiftUI
 
 /// A page drawn here, in the theme.
 struct NativePageView: View {
+    let app: AppModel
     let shell: Shell
     let screen: Screen
     let page: NativePage
@@ -15,7 +16,17 @@ struct NativePageView: View {
         Group {
             switch page {
             case .chat: ChatView(shell: shell, chat: shell.chat)
-            case .overview: OverviewView(shell: shell)
+            case .overview: TodayScreen(shell: shell, health: app.health)
+            case .browse: BrowseScreen(shell: shell, health: app.health)
+            case .health:
+                if let health = app.health {
+                    HealthView(health: health, person: shell.pairing.person.name)
+                } else {
+                    List {}.overlay {
+                        ContentUnavailableView("Apple Health is unavailable.", systemImage: "heart.slash")
+                    }
+                }
+            case .profile: ThisIPhoneView(app: app, shell: shell)
             case let .list(kind): RecordListView(shell: shell, kind: kind)
             case .labResults: LabResultsView(shell: shell)
             case let .test(id): TestView(shell: shell, screen: screen, id: id)
@@ -31,7 +42,7 @@ struct NativePageView: View {
                 }
             }
         }
-        // Inset grouped, as This iPhone's sheets: the sidebar's colour
+        // Inset grouped, as This iPhone's sheets: the canvas colour
         // behind, the rows on the surface's.
         .listStyle(.insetGrouped)
         // Sections close together, as little space as iOS allows.
@@ -130,21 +141,24 @@ struct Resting: View {
     }
 }
 
-/// The chat's box on a page drawn here: one line that opens the chat.
+/// Floating Liquid Glass composer bar on Today & Browse tabs:
+/// circular `+` attaches straight into Chat; tapping the pill switches straight to Chat.
 struct AskBar: View {
-    let name: String
-    let theme: Theme
-    let chat: ChatModel
-    /// Rufi can't be reached: the page says so, as the box does.
-    let away: Bool
+    let shell: Shell
     var signIn: (() -> Void)?
     let ask: () -> Void
     @State private var lit = false
+    @State private var adding: AddFrom?
+
+    private var name: String { shell.pairing.person.name }
+    private var theme: Theme { shell.theme }
+    private var chat: ChatModel { shell.chat }
+    private var away: Bool { shell.away }
 
     var body: some View {
         // While Rufi AI's question is open, the bar is its line.
         if let card = chat.openQuestion?.question {
-            QuestionLine(key: card.key, open: ask).padding(.horizontal)
+            QuestionLine(key: card.key, open: ask).padding(.horizontal, 14)
         } else {
             bar
         }
@@ -152,48 +166,46 @@ struct AskBar: View {
 
     private var bar: some View {
         VStack(spacing: 4) {
-            // The box's line, as the box shows it.
             if !away { BoxLine(chat: chat, signIn: signIn) }
-            Button(action: ask) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // What Ask Rufi put in the box, collected while reading.
-                    if !chat.chips.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(chat.chips, id: \.ref.key) { ChipLabel(chip: $0) }
-                            }
+            VStack(alignment: .leading, spacing: 6) {
+                if !chat.chips.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(chat.chips, id: \.ref.key) { ChipLabel(chip: $0) }
                         }
-                        .scrollDisabled(true)
-                        .padding(.top, 4)
                     }
-                    HStack(spacing: 8) {
-                        Text(chat.text.isEmpty ? "Ask or tell Rufi about \(name)…" : chat.text)
-                            // As Apple's own fields: the placeholder lighter,
-                            // what was typed in the label colour.
-                            .foregroundStyle(chat.text.isEmpty ? .secondary : .primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        // Fixed, as the chat box's: it fits its circle at every text size.
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(theme.onAccent)
-                            .frame(width: 32, height: 32)
-                            .background(theme.accent, in: .circle)
+                    .scrollDisabled(true)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    AttachButton(disabled: away || !chat.loaded || chat.readOnly) { adding = $0 }
+                    Button(action: ask) {
+                        HStack(spacing: 8) {
+                            Text(chat.text.isEmpty ? "Ask or tell Rufi about \(name)…" : chat.text)
+                                .foregroundStyle(chat.text.isEmpty ? .secondary : .primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(theme.onAccent)
+                                .frame(width: 34, height: 34)
+                                .background(theme.accent, in: .circle)
+                        }
+                        .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Chat with Rufi")
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 5)
-                .padding(.vertical, 5)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-                .overlay {
-                    if lit { RoundedRectangle(cornerRadius: 22).strokeBorder(theme.accent, lineWidth: 2) }
-                }
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Chat with Rufi")
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+            .overlay {
+                if lit { RoundedRectangle(cornerRadius: 26).strokeBorder(theme.accent, lineWidth: 2) }
+            }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 14)
         .animation(.snappy(duration: 0.2), value: chat.chips.count)
         .onChange(of: chat.asked) {
             lit = true
@@ -202,6 +214,7 @@ struct AskBar: View {
                 lit = false
             }
         }
+        .addingDocuments(shell: shell, from: $adding)
     }
 }
 
@@ -268,140 +281,9 @@ struct AskRufiButton: View {
 
 // MARK: Overview
 
-/// The home: what needs the person, their record as one row per page with
-/// something in it, and the latest saves, each opening to its receipt.
-struct OverviewView: View {
-    let shell: Shell
-
-    var body: some View {
-        Reading(shell: shell, path: "overview") { (read: OverviewRead, at: Date) in
-            OverviewList(shell: shell, overview: read.overview, at: at)
-        }
-    }
-}
-
 /// The overview route's answer.
 nonisolated struct OverviewRead: Decodable, Sendable {
     let overview: Overview
-}
-
-private struct OverviewList: View {
-    let shell: Shell
-    let overview: Overview
-    let at: Date
-    // The greeting and date as the page opened.
-    @State private var now = Date.now
-
-    private var person: String { shell.pairing.person.id }
-    private var surface: Color { shell.theme.surface }
-
-    var body: some View {
-        let shown = overview.tiles.filter(Words.hasTile)
-        let empty = overview.tiles.filter { !Words.hasTile($0) }
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Words.today(now)).foregroundStyle(.secondary)
-                    Text("\(Words.greeting(now)), \(shell.pairing.person.name)")
-                        .font(.title2.bold())
-                }
-                .listRowBackground(Color.clear)
-            }
-            if !overview.needsYou.documents.isEmpty || !overview.needsYou.followUps.isEmpty {
-                Section("Needs you") {
-                    ForEach(overview.needsYou.documents) { document in
-                        Opens { go("/people/\(person)/documents/\(document.id)") } label: {
-                            needs(document.name, Words.waiting(document))
-                        }
-                        .asks(shell, Chip(type: "document", id: document.id, label: document.name))
-                    }
-                    ForEach(overview.needsYou.followUps, id: \.followUp.id) { need in
-                        Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
-                            needs(need.followUp.title ?? "", Words.need(need, now: at))
-                        }
-                        .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
-                    }
-                }
-                .listRowBackground(surface)
-            }
-            Section {
-                ForEach(shown, id: \.kind) { tile in
-                    Opens { go(Place(rawValue: tile.kind)?.path(person) ?? "/") } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(Words.titles[tile.kind] ?? tile.kind).fontWeight(.semibold)
-                                Spacer()
-                                Text(tile.count, format: .number).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                            ForEach(Words.tileLines(tile), id: \.self) { line in
-                                Text(line).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-                .listRowBackground(surface)
-            } header: {
-                Text("Health record")
-            } footer: {
-                if !empty.isEmpty {
-                    Text("Nothing yet: \(empty.map { Words.titles[$0.kind] ?? $0.kind }.joined(separator: ", "))")
-                }
-            }
-            if !overview.recent.isEmpty {
-                Section("Recent changes") {
-                    ForEach(overview.recent) { change in
-                        RecentLine(change: change, now: now)
-                    }
-                }
-                .listRowBackground(surface)
-            }
-        }
-    }
-
-    private func needs(_ name: String, _ words: String) -> some View {
-        Text("\(Text(name).fontWeight(.semibold)) \(Text("· \(words)").foregroundStyle(.secondary))")
-            .padding(.vertical, 2)
-    }
-
-    private func go(_ path: String) {
-        Task { await shell.go(path) }
-    }
-}
-
-/// One of the latest saves: its first change and when, opening in place to
-/// its receipt. Its chevron is every row's, turned down while open.
-private struct RecentLine: View {
-    let change: Overview.Change
-    let now: Date
-    @State private var open = false
-
-    var body: some View {
-        Button {
-            withAnimation(.snappy) { open.toggle() }
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Words.summary(change.receipt)).lineLimit(2)
-                        Text(Words.savedAt(change.at, now: now)).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                if open { Text(receipt).font(.subheadline) }
-            }
-            .padding(.vertical, 2)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(open ? "Hides what was saved" : "Shows what was saved")
-    }
-
-    private var receipt: AttributedString { Words.markdown(change.receipt) }
 }
 
 // MARK: Record pages
