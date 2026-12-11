@@ -146,6 +146,10 @@ final class ChatModel {
     @ObservationIgnored private var ended = false
     /// Waiting to write the cache while a reply streams.
     @ObservationIgnored private var cacheSave: Task<Void, Never>?
+    /// Brief background grace timer before closing the live stream.
+    @ObservationIgnored private var closeTask: Task<Void, Never>?
+    /// True once the initial open has synced queue/agents/stream in this session.
+    @ObservationIgnored private var initialSyncDone = false
 
     static let maxText = 10_000
     static let maxChips = 100
@@ -172,8 +176,10 @@ final class ChatModel {
 
     // MARK: - The stream
 
-    /// Opens the stream, and reads the box and the settings, unless open.
+    /// Opens the stream, and reads the box (and queue/agents on initial open),
+    /// unless already open. Settings and provider status are coordinated by `Shell`.
     func open() {
+        cancelScheduledClose()
         guard stream == nil, !ended else { return }
         stream = Task { await run() }
         if !loaded, loading == nil {
@@ -182,7 +188,30 @@ final class ChatModel {
                 if !Task.isCancelled { loading = nil }
             }
         }
-        Task { await readSettings() }
+        if !initialSyncDone {
+            Task { await readQueue() }
+            Task { await readAgents() }
+        }
+    }
+
+    /// Schedules closing the stream after a brief background grace period so
+    /// quick app switches don't tear down and rebuild the stream.
+    func scheduleClose(after delay: Duration = .seconds(5)) {
+        guard !ended else { return }
+        if status == .open { saveCache(now: true) }
+        closeTask?.cancel()
+        closeTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            closeTask = nil
+            close()
+        }
+    }
+
+    /// Cancels a pending background grace close when returning to foreground.
+    func cancelScheduledClose() {
+        closeTask?.cancel()
+        closeTask = nil
     }
 
     /// Its pairing ended: the stream, the draft's read and the saves stop,
@@ -203,8 +232,9 @@ final class ChatModel {
         changed = { _ in }
     }
 
-    /// Closes the stream: Rufi went to the background, hit a door problem, or unpaired.
+    /// Closes the stream immediately: background grace elapsed, door problem, or unpaired.
     func close() {
+        cancelScheduledClose()
         if !ended, status == .open { saveCache(now: true) }
         stream?.cancel()
         stream = nil
@@ -213,14 +243,14 @@ final class ChatModel {
         connected = false
     }
 
-    /// Connects again now, unless the stream is open: Rufi is back.
+    /// Connects again now, unless the stream is still open: Rufi is back.
     func reconnect() {
         guard !ended else { return }
+        cancelScheduledClose()
         if !connected {
             close()
             open()
         }
-        Task { await readStatus() }
     }
 
     /// Reads the stream until it ends, then connects again after a wait
@@ -229,7 +259,8 @@ final class ChatModel {
         var wait = 0.5
         while !Task.isCancelled {
             do {
-                guard let bytes = try await door.chat(for: person) else {
+                let since = transcript.revision > 0 ? transcript.revision : nil
+                guard let bytes = try await door.chat(for: person, since: since) else {
                     transcript = Transcript()
                     status = .missing
                     cached = false
@@ -261,13 +292,22 @@ final class ChatModel {
         }
     }
 
-    /// Takes each line as it comes; a page first (`opened`). Ends with the stream.
+    /// Takes each line as it comes; the initial snapshot or catch-up calls `opened`.
     private func read(_ bytes: URLSession.AsyncBytes, opened: () -> Void) async throws(Door.Problem) {
         do {
+            var hasOpened = false
             for try await line in bytes.lines {
                 guard let data = line.data(using: .utf8), !data.isEmpty,
                       let line = try? JSONDecoder().decode(StreamLine.self, from: data) else { continue }
-                if case .snapshot = line { opened() }
+                if !hasOpened {
+                    switch line {
+                    case .snapshot, .caughtUp, .update:
+                        hasOpened = true
+                        opened()
+                    default:
+                        break
+                    }
+                }
                 take(line)
             }
         } catch {
@@ -280,21 +320,43 @@ final class ChatModel {
         switch line {
         case .snapshot:
             transcript.apply(line)
+            let wasSynced = initialSyncDone
+            initialSyncDone = true
             status = .open
             cached = false
             older = .idle
             pages.resetFallbacks()
             saveCache(now: true)
-            Task { await readQueue() }
-            Task { await readAgents() }
-            Task { await readStatus() }
-            changed(.saved)
+            if wasSynced {
+                Task { await readQueue() }
+                Task { await readAgents() }
+                changed(.saved)
+            }
             // Rufi is there again: what it couldn't keep, it keeps now.
+            if failed { save() }
+        case .caughtUp:
+            transcript.apply(line)
+            initialSyncDone = true
+            if status != .open {
+                status = .open
+                cached = false
+                older = .idle
+                pages.resetFallbacks()
+            }
             if failed { save() }
         case let .update(_, entries, turns, _):
             transcript.apply(line)
+            let wasOpening = status != .open
+            if wasOpening {
+                initialSyncDone = true
+                status = .open
+                cached = false
+                older = .idle
+                pages.resetFallbacks()
+            }
             if status == .open { saveCache(now: transcript.running == nil) }
             if entries.contains(where: { $0.kind == "receipt" }) { changed(.saved) }
+            if wasOpening, failed { save() }
             let signedOutTurns = turns.filter { $0.endReason == "sign_in" }
             if !signedOutTurns.isEmpty {
                 for turn in signedOutTurns {
@@ -440,14 +502,6 @@ final class ChatModel {
         activity = settings.activity
         whileReplying = settings.whileReplying
         replyFlow = ReplyFlow(rawValue: settings.replyFlow) ?? .paragraphs
-    }
-
-    private func readSettings() async {
-        if let settings = try? await door.settings() {
-            apply(settings)
-            onColour(settings.colour)
-        }
-        await readStatus()
     }
 
     func readStatus(confirmed: Set<String> = []) async {

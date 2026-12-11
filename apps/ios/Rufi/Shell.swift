@@ -224,26 +224,29 @@ final class Shell {
         isActive = active
     }
 
-    /// Scene activity changed: pause live chat in the background, and verify
-    /// the door before resuming live chat when returning to the foreground.
+    /// Scene activity changed: keep live chat briefly in the background so quick
+    /// app switches stay seamless, and verify the door when returning foreground.
     func activeChanged(_ active: Bool) {
         isActive = active
         if active {
+            chat.cancelScheduledClose()
             Task { await check() }
         } else {
-            chat.close()
+            chat.scheduleClose()
         }
     }
 
-    /// Checks pairing and API version on launch, then opens live chat, syncs
-    /// theme/settings, delivers waiting messages and reads sidebar counts.
+    /// Checks pairing and API version on launch, then opens live chat and
+    /// syncs settings, provider status, and sidebar counts in parallel.
     func start() async {
         guard await probe() else { return }
         connected()
         if isActive { chat.open() }
-        await readSettings()
+        async let settings: Void = readSettings()
+        async let status: Void = chat.readStatus()
+        async let counts: Void = count()
+        _ = await (settings, status, counts)
         await chat.deliver()
-        await count()
     }
 
     /// Asks whether Rufi can be reached and speaks the same API version: when
@@ -341,9 +344,11 @@ final class Shell {
         // Dose logs made meanwhile go now.
         refresh()
         if isActive { chat.reconnect() }
+        async let settings: Void = readSettings()
+        async let status: Void = chat.readStatus()
+        async let counts: Void = count()
+        _ = await (settings, status, counts)
         await chat.deliver()
-        await readSettings()
-        await count()
     }
 
     /// Taken, Skipped or Undo on Today: kept in the outbox first, as a

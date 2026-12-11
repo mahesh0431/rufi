@@ -511,6 +511,8 @@ export type Transcripts = ReturnType<typeof transcripts>;
 
 /** Window for coalescing rapid streaming reply deltas before writing to SQLite. */
 const REPLY_FLUSH_MS = 50;
+/** Maximum revision gap served incrementally via `?since=rev` before falling back to snapshot. */
+const SINCE_MAX_REV_GAP = 100;
 
 interface BufferedReply {
   chat: ChatRow;
@@ -1355,6 +1357,133 @@ export function transcripts(
      * starts the chat.
      */
     flush,
+
+    /**
+     * Incremental catch-up for a client resuming the stream at `sinceRev`.
+     * Returns `caught_up` when nothing changed and no turn is running, an
+     * incremental `update` for small gaps, or `undefined` when the caller
+     * should fall back to a full `page()` snapshot.
+     */
+    since: async (
+      chat: ChatRow,
+      sinceRev: number,
+    ): Promise<
+      | { kind: "caught_up"; revision: number }
+      | {
+          kind: "update";
+          revision: number;
+          entries: Entry[];
+          turns: Turn[];
+          chat: Chat;
+        }
+      | undefined
+    > => {
+      if (!Number.isInteger(sinceRev) || sinceRev <= 0) return undefined;
+      await flush(chat.id);
+      return db.transaction().execute(async (trx) => {
+        const row = await trx
+          .selectFrom("chats")
+          .selectAll()
+          .where("id", "=", chat.id)
+          .executeTakeFirstOrThrow();
+        if (
+          sinceRev > row.revision ||
+          row.revision - sinceRev > SINCE_MAX_REV_GAP
+        ) {
+          return undefined;
+        }
+        const runningTurns = await trx
+          .selectFrom("turns")
+          .selectAll()
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("status", "=", "running")
+          .orderBy("started_at")
+          .orderBy("id")
+          .execute();
+        if (sinceRev === row.revision) {
+          if (runningTurns.length === 0) {
+            return { kind: "caught_up" as const, revision: row.revision };
+          }
+          const kept = await stepsOf(trx, chat, runningTurns);
+          return {
+            kind: "update" as const,
+            revision: row.revision,
+            entries: kept.entries.toSorted((a, b) => a.seq - b.seq),
+            turns: (await turnsOut(trx, runningTurns)).map((turn) =>
+              kept.gone.has(turn.id)
+                ? { ...turn, stepsGone: true as const }
+                : turn,
+            ),
+            chat: shown(toChat(row)),
+          };
+        }
+        const entries = await trx
+          .selectFrom("transcript_entries")
+          .selectAll()
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("revision", ">", sinceRev)
+          .orderBy("seq")
+          .limit(PAGE_ROWS + 1)
+          .execute();
+        if (entries.length > PAGE_ROWS) return undefined;
+        const { last } = await trx
+          .selectFrom("transcript_entries")
+          .select((eb) => eb.fn.max<string | null>("updated_at").as("last"))
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("revision", "<=", sinceRev)
+          .executeTakeFirstOrThrow();
+        const recentTurns = await trx
+          .selectFrom("turns")
+          .select("id")
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .$if(last !== null, (q) =>
+            q.where((eb) =>
+              eb.or([
+                eb("started_at", ">=", last as string),
+                eb("ended_at", ">=", last as string),
+              ]),
+            ),
+          )
+          .execute();
+        const turnIds = [
+          ...new Set([
+            ...entries.flatMap((entry) => entry.turn_id ?? []),
+            ...runningTurns.map((turn) => turn.id),
+            ...recentTurns.map((turn) => turn.id),
+          ]),
+        ];
+        const turns =
+          turnIds.length === 0
+            ? []
+            : await trx
+                .selectFrom("turns")
+                .selectAll()
+                .where("person_id", "=", chat.personId)
+                .where("id", "in", turnIds)
+                .orderBy("started_at")
+                .orderBy("id")
+                .execute();
+        const kept = await stepsOf(trx, chat, turns);
+        return {
+          kind: "update" as const,
+          revision: row.revision,
+          entries: [
+            ...(await entriesOut(trx, entries)),
+            ...kept.entries,
+          ].toSorted((a, b) => a.seq - b.seq),
+          turns: (await turnsOut(trx, turns)).map((turn) =>
+            kept.gone.has(turn.id)
+              ? { ...turn, stepsGone: true as const }
+              : turn,
+          ),
+          chat: shown(toChat(row)),
+        };
+      });
+    },
 
     page: async (chat: ChatRow, before?: number): Promise<Page> => {
       await flush(chat.id);

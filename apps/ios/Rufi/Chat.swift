@@ -202,6 +202,7 @@ nonisolated enum StreamLine: Decodable, Equatable, Sendable {
     case snapshot(ChatPage)
     case update(revision: Int, entries: [Entry], turns: [Turn], chat: ChatInfo?)
     case delta(revision: Int, entryId: String, text: String, updatedAt: String, status: String?)
+    case caughtUp(revision: Int)
     /// The queue, the documents, the sub-agents or the dose log changed.
     case queue, documents, agents, doses, ping
     /// A line this app doesn't know: a newer Mac's.
@@ -226,6 +227,8 @@ nonisolated enum StreamLine: Decodable, Equatable, Sendable {
                           text: try container.decode(String.self, forKey: .text),
                           updatedAt: try container.decode(String.self, forKey: .updatedAt),
                           status: try container.decodeIfPresent(String.self, forKey: .status))
+        case "caught_up":
+            self = .caughtUp(revision: try container.decode(Int.self, forKey: .revision))
         case "queue": self = .queue
         case "documents": self = .documents
         case "agents": self = .agents
@@ -353,6 +356,8 @@ nonisolated struct Transcript: Equatable, Sendable {
             if let status { entry.status = status }
             entries[entryId] = entry
             seen[entryId] = revision
+        case let .caughtUp(revision):
+            self.revision = max(self.revision, revision)
         default:
             break
         }

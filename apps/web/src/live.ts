@@ -134,6 +134,12 @@ function open(personId: string): Opened {
   const onLine = (raw: unknown) => {
     const line = Schema.decodeUnknownSync(StreamLine)(raw);
     if (line.type === "ping") return;
+    if (line.type === "caught_up") {
+      if (store.getState().status !== "open") {
+        store.setState({ status: "open" });
+      }
+      return;
+    }
     if (line.type === "queue") {
       void readQueue();
       return;
@@ -201,7 +207,12 @@ function open(personId: string): Opened {
     let wait = RETRY_MS;
     while (!stopped()) {
       try {
-        await stream(`${path}/stream`, onLine, stop.signal);
+        const current = store.getState();
+        const streamPath =
+          current.status === "open" && current.revision > 0
+            ? `${path}/stream?since=${String(current.revision)}`
+            : `${path}/stream`;
+        await stream(streamPath, onLine, stop.signal);
         wait = RETRY_MS;
       } catch (error) {
         if (stopped()) return;

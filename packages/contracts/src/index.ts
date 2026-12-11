@@ -491,6 +491,11 @@ export const StreamLine = Schema.Union([
       Schema.NullOr(Schema.Literals(["running", "done", "failed", "stopped"])),
     ),
   }),
+  /** Reconnected with `?since=rev` and no transcript changes occurred. */
+  Schema.Struct({
+    type: Schema.Literal("caught_up"),
+    revision: Schema.Int,
+  }),
   /** The queue changed; read it again. */
   Schema.Struct({ type: Schema.Literal("queue") }),
   /** The person's documents or their readings changed; read them again. */

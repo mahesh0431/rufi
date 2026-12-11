@@ -3,12 +3,22 @@
 // A listener puts its own checks of where a request comes from and who
 // sends it (`guard`) between the headers and the limits, so a refused
 // request still carries the headers.
+import { promisify } from "node:util";
+import { gzip as gzipCallback } from "node:zlib";
 import type { HttpBindings } from "@hono/node-server";
 import { Result, Schema } from "effect";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { errorCode, type Log } from "../platform/logs.ts";
+
+const gzip = promisify(gzipCallback);
+
+/** Minimum response body size in bytes before applying gzip compression. */
+const GZIP_MIN_BYTES = 1024;
+/** Compressible text/JSON/JS/CSS/SVG types; excludes streams and pre-compressed binaries. */
+const COMPRESSIBLE =
+  /^(?:text\/(?!event-stream\b)|application\/(?:json|javascript|xml)\b|image\/svg\+xml\b)/i;
 
 /** A listener of Rufi's API. */
 export type App = Hono<{ Bindings: HttpBindings }>;
@@ -70,7 +80,8 @@ export function shared(
   });
   app.notFound((c) => c.json({ error: "Not found." }, 404));
 
-  // Every response: no framing, no sniffing, no referrer, no caching of API data.
+  // Every response: no framing, no sniffing, no referrer, no caching of API data,
+  // and gzip compression for compressible responses >= 1 KB.
   app.use("*", async (c, next) => {
     c.header("Content-Security-Policy", APP_CSP);
     c.header("X-Content-Type-Options", "nosniff");
@@ -78,6 +89,44 @@ export function shared(
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
     await next();
+    if (c.req.method === "HEAD") return;
+    if (!/\bgzip\b/i.test(c.req.header("accept-encoding") ?? "")) return;
+    const res = c.res;
+    if (
+      res.status < 200 ||
+      res.status === 204 ||
+      res.status === 304 ||
+      res.headers.has("content-encoding") ||
+      !res.body
+    ) {
+      return;
+    }
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!COMPRESSIBLE.test(contentType)) return;
+    const raw = new Uint8Array(await res.arrayBuffer());
+    if (raw.byteLength < GZIP_MIN_BYTES) {
+      c.res = new Response(raw, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
+      return;
+    }
+    const compressed = new Uint8Array(await gzip(raw));
+    const headers = new Headers(res.headers);
+    headers.set("Content-Encoding", "gzip");
+    headers.set("Content-Length", String(compressed.byteLength));
+    const vary = headers.get("Vary");
+    if (!vary) {
+      headers.set("Vary", "Accept-Encoding");
+    } else if (!/\baccept-encoding\b/i.test(vary)) {
+      headers.set("Vary", `${vary}, Accept-Encoding`);
+    }
+    c.res = new Response(compressed, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
   });
   app.use("*", guard);
 
