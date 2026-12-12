@@ -1,6 +1,6 @@
 # 0037 · A visual is styled with Tailwind, and its charts drawn by Chart.js, in Rufi's theme
 
-**Date:** 15 Nov 2026 · **Status:** accepted · Adds to [ADR 0034](0034-a-replys-visual-is-an-html-block-in-a-locked-frame.md)
+**Date:** 15 Nov 2026 · **Amended:** 12 Dec 2026 · **Status:** accepted · Adds to [ADR 0034](0034-a-replys-visual-is-an-html-block-in-a-locked-frame.md)
 
 Rufi AI wrote each visual's look from nothing: its own `<style>`, its own sizes and corners, so no two looked alike. Mahesh chose on 14 and 15 Nov 2026 that a visual is styled with Tailwind, the CSS the Mac's screens use, in Rufi's own theme, light or dark, at the person's text size, and that its charts are drawn by Rufi with Chart.js. ADR 0034 said a visual uses no framework or chart library and that the AI works out positions itself; this changes both. Its two rules hold as they are: no script of the AI's runs in a visual, and nothing in it reaches the network. Only Rufi's own scripts run, by their hashes.
 
@@ -39,6 +39,14 @@ The AI drew a chart in SVG, working out every point's position itself: a point c
 ## Stored visuals
 
 A reply is stored as written. Old visuals still draw, and their content stays readable: Preflight makes headings, lists and paragraphs with no style of their own plainer, every box measures `border-box`, and an `svg` is a block; text sized in `rem` grows by about a quarter. Before dogfood, Tailwind and Chart.js are upgraded freely. After it, upgrading either is a decision, since stored visuals keep Tailwind's class names and Chart.js's config keys.
+
+## Amendment · 12 Dec 2026
+
+Visuals now keep Tailwind's full default colour and shadow scales alongside Rufi's semantic tokens:
+
+- **Tailwind palette and shadows restored in visuals only.** The five `--color-*:initial` and `--*-shadow-*:initial` resets were removed from the visual frame's `<style type="text/tailwindcss">`, while keeping `@custom-variant dark` (driven by Rufi's `data-theme`), all Rufi semantic aliases (`bg-surface`, `text-ink`, `bg-chart-1`–`bg-chart-6`, `--font-sans`), Preflight, and base table cell padding. Rufi's own screens (`apps/web/src/themes.css`) remain strictly tokenized, and clinical colour neutrality stays enforced in Rufi AI's instructions.
+- **Chart colour resolution and multi-series defaults.** Before Chart.js draws on `<canvas>`, Rufi resolves CSS custom property references (`var(--chart-1)`–`var(--chart-6)`, `var(--accent)`, `var(--ink)`, `var(--line)`, etc., including fallbacks and arrays) in colour options from the live theme, falling back to Rufi's curated 6-colour chart palette when an unknown token has no fallback. Data points, labels, and printed text are left untouched.
+- **ADR 0034 guarantees preserved.** Visuals remain zero-network and run no arbitrary AI-authored JavaScript — only Rufi's hashed scripts run. Lightweight interaction (such as expandable detail rows) uses native HTML `<details>`/`<summary>` with the frame's existing `ResizeObserver` height bridge (which validates finite non-negative numeric heights and bounds expanded frames). Enabling any future executable visual script requires a separate ADR.
 
 ## Considered
 
