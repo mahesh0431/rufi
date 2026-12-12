@@ -640,3 +640,181 @@ test("expanding a visual opens a wide sandboxed dialog and Escape dismisses it",
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
+
+test("a visual supports standard Tailwind palette colours and shadows alongside Rufi semantic tokens and dark mode", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page.evaluate(() => {
+    document.documentElement.dataset["appearance"] = "light";
+  });
+  const card = await sendVisual(
+    page,
+    [
+      '<div class="space-y-2 p-2">',
+      '  <div id="tw-palette" class="rounded-lg bg-sky-500 text-slate-700 dark:bg-slate-800 shadow-md p-3">Palette check</div>',
+      '  <div id="rufi-tokens" class="rounded-lg border border-line bg-surface text-ink p-3">',
+      '    <span id="chart-swatch" class="inline-block size-3 bg-chart-1"></span> Semantic check',
+      "  </div>",
+      "</div>",
+    ].join("\n"),
+    "Palette check",
+  );
+
+  const frame = await frameOf(card);
+  const readStyles = () =>
+    frame.evaluate(() => {
+      const palette = getComputedStyle(
+        document.getElementById("tw-palette") as Element,
+      );
+      const semantic = getComputedStyle(
+        document.getElementById("rufi-tokens") as Element,
+      );
+      const swatch = getComputedStyle(
+        document.getElementById("chart-swatch") as Element,
+      );
+      return {
+        theme: document.documentElement.dataset["theme"],
+        paletteBg: palette.backgroundColor,
+        paletteColor: palette.color,
+        paletteShadow: palette.boxShadow,
+        semanticBg: semantic.backgroundColor,
+        semanticColor: semantic.color,
+        swatchBg: swatch.backgroundColor,
+      };
+    });
+
+  await expect
+    .poll(async () => {
+      const s = await readStyles();
+      return (
+        s.paletteBg !== "rgba(0, 0, 0, 0)" &&
+        s.paletteBg !== "transparent" &&
+        s.paletteShadow !== "none" &&
+        s.semanticBg !== "rgba(0, 0, 0, 0)" &&
+        s.swatchBg !== "rgba(0, 0, 0, 0)"
+      );
+    })
+    .toBe(true);
+
+  const light = await readStyles();
+  expect(light.theme).toBe("light");
+  expect(light.paletteColor).not.toBe("rgba(0, 0, 0, 0)");
+  expect(light.semanticColor).not.toBe("rgba(0, 0, 0, 0)");
+
+  await page.evaluate(() => {
+    document.documentElement.dataset["appearance"] = "dark";
+  });
+
+  await expect
+    .poll(async () => {
+      const dark = await readStyles();
+      return (
+        dark.theme === "dark" &&
+        dark.paletteBg !== light.paletteBg &&
+        dark.semanticBg !== light.semanticBg &&
+        dark.swatchBg !== light.swatchBg
+      );
+    })
+    .toBe(true);
+});
+
+test("a native details disclosure inside a visual opens on click and grows the frame height alongside a Chart.js JSON chart", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page.evaluate(() => {
+    document.documentElement.dataset["appearance"] = "light";
+  });
+  const html = [
+    '<div class="rufi-card space-y-3">',
+    '  <p class="text-sm font-semibold text-ink">CRP trend</p>',
+    chartBlock({
+      type: "line",
+      data: {
+        datasets: [
+          {
+            label: "CRP",
+            borderColor: "var(--chart-1)",
+            backgroundColor: "var(--chart-1)",
+            data: [
+              { x: "2026-01", y: 8.2, text: "8.2 mg/L" },
+              { x: "2026-02", y: 6.1, text: "6.1 mg/L" },
+            ],
+          },
+        ],
+      },
+      options: {
+        scales: { x: { type: "time" } },
+      },
+    }),
+    '  <details id="rows" class="rounded-lg border border-line bg-side p-2">',
+    '    <summary class="cursor-pointer font-medium text-ink">Results</summary>',
+    '    <div class="mt-3 space-y-2 text-ink">',
+    "      <p>Mar 2026: &lt;5 mg/L</p>",
+    "      <p>Feb 2026: 6.1 mg/L</p>",
+    "      <p>Jan 2026: 8.2 mg/L</p>",
+    "      <p>Dec 2025: 9.0 mg/L</p>",
+    "    </div>",
+    "  </details>",
+    "</div>",
+  ].join("\n");
+
+  const card = await sendVisual(page, html, "CRP trend");
+  const inside = card.contentFrame();
+  const canvas = inside.locator("canvas[aria-label]");
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await expect(
+    card.locator("..").getByText("Part of this visual didn't load"),
+  ).toHaveCount(0);
+
+  const frame = await frameOf(card);
+  // Confirm var(--chart-1) resolved to the themed teal colour on the canvas instead of black.
+  await expect
+    .poll(() =>
+      frame.evaluate(() => {
+        const el = document.querySelector("canvas[data-rufi-chart]");
+        if (!(el instanceof HTMLCanvasElement)) return false;
+        const ctx = el.getContext("2d");
+        if (!ctx || el.width === 0 || el.height === 0) return false;
+        const { data } = ctx.getImageData(0, 0, el.width, el.height);
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i] ?? 0;
+          const g = data[i + 1] ?? 0;
+          const b = data[i + 2] ?? 0;
+          const a = data[i + 3] ?? 0;
+          if (a > 180 && b > r + 40 && g > r + 40) return true;
+        }
+        return false;
+      }),
+    )
+    .toBe(true);
+
+  const heights = async () => {
+    const box = await card.boundingBox();
+    const bodyHeight = await frame.evaluate(() =>
+      Math.ceil(document.body.getBoundingClientRect().height),
+    );
+    return { frameHeight: box?.height ?? 0, bodyHeight };
+  };
+
+  await expect
+    .poll(async () => {
+      const { frameHeight, bodyHeight } = await heights();
+      return frameHeight > 0 && frameHeight >= bodyHeight;
+    })
+    .toBe(true);
+  const before = await heights();
+
+  await inside.locator("summary").click();
+  await expect(inside.getByText("Mar 2026: <5 mg/L")).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const { frameHeight, bodyHeight } = await heights();
+      return frameHeight > before.frameHeight + 40 && frameHeight >= bodyHeight;
+    })
+    .toBe(true);
+});

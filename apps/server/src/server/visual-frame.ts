@@ -28,10 +28,9 @@ const VISUAL_FRAME_PATH = "/visual-frame.html";
 const THEME_ID = "rufi-theme";
 
 /**
- * Rufi's theme for Tailwind in a visual, as the screens name it
- * (apps/web/src/themes.css): Tailwind's own colours and shadows are off, and
- * the colours are the theme's variables under the screens' names (bg-surface,
- * text-ink, …), so a class means in a visual what it means on a screen.
+ * Tailwind in a visual: keeps Tailwind's default colours and shadows so
+ * visuals can use standard utility classes alongside Rufi's semantic theme
+ * aliases (bg-surface, text-ink, bg-chart-1, …) from apps/web/src/themes.css.
  * `dark:` follows Rufi's theme, not the system's (the card script's
  * data-theme). Tailwind's base (Preflight) comes with it, as Tailwind always
  * has it; the card script's base and the visual's own style come after it.
@@ -40,7 +39,7 @@ const THEME_ID = "rufi-theme";
  * a little, under any class or style of the visual's.
  */
 const TAILWIND =
-  '@import "tailwindcss";@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));@theme inline{--color-*:initial;--shadow-*:initial;--inset-shadow-*:initial;--drop-shadow-*:initial;--text-shadow-*:initial;--color-page:var(--page);--color-side:var(--side);--color-surface:var(--surface);--color-line:var(--line);--color-ink:var(--ink);--color-muted:var(--muted);--color-accent:var(--accent);--color-accent-soft:var(--accent-soft);--color-accent-ink:var(--accent-ink);--color-on-accent:var(--on-accent);--color-chart-1:var(--chart-1);--color-chart-2:var(--chart-2);--color-chart-3:var(--chart-3);--color-chart-4:var(--chart-4);--color-chart-5:var(--chart-5);--color-chart-6:var(--chart-6);--font-sans:var(--font-ui)}@layer base{th,td{padding:0.25rem 0.5rem}}';
+  '@import "tailwindcss";@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));@theme inline{--color-page:var(--page);--color-side:var(--side);--color-surface:var(--surface);--color-line:var(--line);--color-ink:var(--ink);--color-muted:var(--muted);--color-accent:var(--accent);--color-accent-soft:var(--accent-soft);--color-accent-ink:var(--accent-ink);--color-on-accent:var(--on-accent);--color-chart-1:var(--chart-1);--color-chart-2:var(--chart-2);--color-chart-3:var(--chart-3);--color-chart-4:var(--chart-4);--color-chart-5:var(--chart-5);--color-chart-6:var(--chart-6);--font-sans:var(--font-ui)}@layer base{th,td{padding:0.25rem 0.5rem}}';
 
 /**
  * The visual's own document runs this first. Rufi's theme as CSS variables,
@@ -338,8 +337,12 @@ const CARD_HOST = `(() => {
   addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== frame.contentWindow || !data) return;
-    if (data.type === "rufi-visual-height" || data.type === "rufi-visual-broken") {
-      window.webkit?.messageHandlers?.card?.postMessage({ type: data.type, height: Number(data.height) || 0 });
+    if (data.type === "rufi-visual-height") {
+      if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) {
+        window.webkit?.messageHandlers?.card?.postMessage({ type: data.type, height: data.height });
+      }
+    } else if (data.type === "rufi-visual-broken") {
+      window.webkit?.messageHandlers?.card?.postMessage({ type: data.type, height: 0 });
     }
   });
 })();`;
