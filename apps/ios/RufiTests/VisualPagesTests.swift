@@ -165,17 +165,18 @@ struct VisualPagesTests {
         #expect(c1Again === c1)
         #expect(c1.webView.scrollView.isScrollEnabled == false)
 
-        // Prefer evicting detached offscreen views before attached visible views.
+        // Prefer evicting detached offscreen views before attached visible views,
+        // recycling the idle same-pairing controller in-place without allocating a new WKWebView.
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 358, height: 200))
         host.addSubview(c2.webView)
-        _ = pool.acquire(key: k4, html: "<div>four</div>", theme: Card.light, pages: pages)
+        let c4 = pool.acquire(key: k4, html: "<div>four</div>", theme: Card.light, pages: pages)
+        #expect(c4 === c3)
         #expect(pool.count == 3)
         #expect(pool.contains(k1))
         #expect(pool.contains(k2))
         #expect(!pool.contains(k3))
         #expect(pool.contains(k4))
         c2.webView.removeFromSuperview()
-        _ = c3
 
         // Complete wipe on clear() guarantees pairing isolation and removes views.
         pool.clear()
@@ -864,6 +865,140 @@ struct VisualPagesTests {
         await #expect(throws: Door.Problem.unreachable) {
             _ = try await replacement.page("/visual-card.html")
         }
+    }
+
+    @Test func samePairingLRUEvictionRecyclesControllerInPlaceWhileCrossPairingTearsDown() async throws {
+        let pages = try Self.pages()
+        let pool = LiveVisualPool(capacity: 2)
+        defer { pool.clear() }
+
+        let asha = ChatTests.pairing(person: "asha", folder: "recycle-asha-\(UUID().uuidString)")
+        let ravi = ChatTests.pairing(person: "ravi", folder: "recycle-ravi-\(UUID().uuidString)")
+        let ashaKey = LiveVisualPool.pairingKey(for: asha)
+        let raviKey = LiveVisualPool.pairingKey(for: ravi)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        let html1 = #"<div style="height:140px">Visual One</div>"#
+        let html2 = #"<div style="height:220px">Visual Two</div>"#
+        let html3 = #"<div style="height:310px">Visual Three</div>"#
+
+        let k1 = LiveVisualPool.key(pairing: asha, visualKey: "e-r1:0", html: html1)
+        let k2 = LiveVisualPool.key(pairing: asha, visualKey: "e-r2:0", html: html2)
+        let k3 = LiveVisualPool.key(pairing: asha, visualKey: "e-r3:0", html: html3)
+
+        let c1 = pool.acquire(key: k1, html: html1, theme: Card.light, pages: pages)
+        c1.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        window.addSubview(c1.webView)
+        let load1Deadline = ContinuousClock.now + .seconds(15)
+        while c1.measuredHeight == nil || !c1.cardLoaded, ContinuousClock.now < load1Deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect((c1.measuredHeight ?? 0) >= 135)
+
+        let c2 = pool.acquire(key: k2, html: html2, theme: Card.light, pages: pages)
+        c2.webView.frame = CGRect(x: 0, y: 200, width: 358, height: 220)
+        window.addSubview(c2.webView)
+        #expect(pool.count == 2)
+
+        // Detach c1 so it is the oldest idle LRU candidate while c2 remains attached.
+        c1.webView.removeFromSuperview()
+        let c1ID = ObjectIdentifier(c1)
+        let c1WebViewID = ObjectIdentifier(c1.webView)
+        let createdAtCapacity = LiveVisualController.createdCountByPairing[ashaKey, default: 0]
+
+        // Acquiring a 3rd visual for the same pairing recycles c1 in-place with zero extra allocations.
+        let c3 = pool.acquire(key: k3, html: html3, theme: Card.light, pages: pages)
+        #expect(ObjectIdentifier(c3) == c1ID)
+        #expect(ObjectIdentifier(c3.webView) == c1WebViewID)
+        #expect(LiveVisualController.createdCountByPairing[ashaKey, default: 0] == createdAtCapacity)
+        #expect(c3.key == k3)
+        #expect(c3.measuredHeight == nil)
+        #expect(!c3.isBroken)
+        #expect(!c3.hasFailed)
+        #expect(c3.recycleCount == 1)
+        #expect(!pool.contains(k1))
+        #expect(pool.contains(k2))
+        #expect(pool.contains(k3))
+
+        c3.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 320)
+        window.addSubview(c3.webView)
+        let load3Deadline = ContinuousClock.now + .seconds(15)
+        while c3.measuredHeight == nil, ContinuousClock.now < load3Deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect((c3.measuredHeight ?? 0) >= 305)
+
+        // Cross-pairing eviction NEVER recycles another pairing's controller: it tears down and allocates fresh.
+        c2.webView.removeFromSuperview()
+        c3.webView.removeFromSuperview()
+        let raviBefore = LiveVisualController.createdCountByPairing[raviKey, default: 0]
+        let raviK1 = LiveVisualPool.key(pairing: ravi, visualKey: "e-ravi:0", html: html1)
+        let raviCtrl = pool.acquire(key: raviK1, html: html1, theme: Card.light, pages: pages)
+        #expect(ObjectIdentifier(raviCtrl) != ObjectIdentifier(c2))
+        #expect(ObjectIdentifier(raviCtrl) != ObjectIdentifier(c3))
+        #expect(c2.isTornDown)
+        #expect(!raviCtrl.isTornDown)
+        #expect(LiveVisualController.createdCountByPairing[raviKey, default: 0] == raviBefore + 1)
+    }
+
+    @Test func standbyPrewarmIsClaimedByFirstVisualAndWipedOnClearAndMemoryWarning() async throws {
+        let pages = try Self.pages()
+        let pool = LiveVisualPool(capacity: 4)
+        defer { pool.clear() }
+
+        let asha = ChatTests.pairing(person: "asha", folder: "standby-asha-\(UUID().uuidString)")
+        let ravi = ChatTests.pairing(person: "ravi", folder: "standby-ravi-\(UUID().uuidString)")
+        let ashaKey = LiveVisualPool.pairingKey(for: asha)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        #expect(pool.prewarmStandby(pairing: asha, pages: pages))
+        #expect(!pool.prewarmStandby(pairing: asha, pages: pages))
+        #expect(pool.hasStandby(for: asha))
+        #expect(pool.count == 0)
+
+        let createdAfterStandby = LiveVisualController.createdCountByPairing[ashaKey, default: 0]
+        let html = #"<div style="height:180px">First Visual</div>"#
+        let k1 = LiveVisualPool.key(pairing: asha, visualKey: "e-first:0", html: html)
+        let claimed = pool.acquire(key: k1, html: html, theme: Card.light, pages: pages)
+
+        // Claiming the standby incurs zero cold WKWebView creation at visual-close time.
+        #expect(LiveVisualController.createdCountByPairing[ashaKey, default: 0] == createdAfterStandby)
+        #expect(!pool.hasStandby(for: asha))
+        #expect(!claimed.isStandby)
+        #expect(claimed.recycleCount == 1)
+        #expect(pool.count == 1)
+
+        claimed.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 200)
+        window.addSubview(claimed.webView)
+        let loadDeadline = ContinuousClock.now + .seconds(15)
+        while claimed.measuredHeight == nil, ContinuousClock.now < loadDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect((claimed.measuredHeight ?? 0) >= 175)
+        claimed.webView.removeFromSuperview()
+
+        // Pairing-scoped clear wipes only that pairing's standby; memory warning wipes all standbys.
+        #expect(pool.prewarmStandby(pairing: asha, pages: pages))
+        #expect(pool.prewarmStandby(pairing: ravi, pages: pages))
+        #expect(pool.hasStandby(for: asha))
+        #expect(pool.hasStandby(for: ravi))
+
+        pool.clear(pairing: asha)
+        #expect(!pool.hasStandby(for: asha))
+        #expect(pool.hasStandby(for: ravi))
+
+        pool.evictDetached()
+        #expect(!pool.hasStandby(for: ravi))
     }
 }
 
