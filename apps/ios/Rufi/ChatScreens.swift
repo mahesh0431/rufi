@@ -869,10 +869,9 @@ struct ThinkingLine: View {
     }
 }
 
-/// A reply's Activity: its thinking, notes and steps, folded as the Mac's
-/// setting says (open while it works, unless hidden), or as tapped until
-/// the reply ends.
-private struct ActivityView: View {
+/// A reply's Activity: its thinking, notes and steps, folded to one calm line
+/// by default (unless the Mac's setting is `shown` or the user taps to peek).
+struct ActivityView: View {
     let turn: Turn
     let steps: [Entry]
     let running: Bool
@@ -885,9 +884,13 @@ private struct ActivityView: View {
     @State private var tapped: (running: Bool, open: Bool)?
     @Environment(\.isMeasuringRow) private var isMeasuringRow
 
+    static func defaultUnfolded(shown: String) -> Bool {
+        shown == "shown"
+    }
+
     var body: some View {
         let unfolded = tapped.flatMap { $0.running == running ? $0.open : nil }
-            ?? (running ? shown != "hidden" : shown == "shown")
+            ?? Self.defaultUnfolded(shown: shown)
         if running, steps.isEmpty {
             ThinkingLine(since: since ?? Words.instant(turn.startedAt) ?? .now)
         } else if steps.isEmpty {
@@ -921,18 +924,27 @@ private struct ActivityView: View {
     }
 
     private func header(unfolded: Bool, now: Date) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             if running {
                 Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
             } else {
                 Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
                     .font(.caption.weight(.semibold))
             }
-            Text(label(running: running, open: unfolded, now: now)).lineLimit(1)
+            Text(label(running: running, open: unfolded, now: now))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             if running, !unfolded, let newest = steps.last {
-                Text(newest.kind == "reasoning" ? Words.heading(newest.text) : Words.friendlyStep(newest))
-                    .lineLimit(1).truncationMode(.tail)
-                    .font(.subheadline)
+                let current = newest.kind == "reasoning" ? Words.heading(newest.text) : Words.friendlyStep(newest)
+                if !current.isEmpty {
+                    Text("· \(current)")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if running {
+                Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
+                    .font(.caption2.weight(.semibold))
             }
         }
     }
@@ -940,8 +952,12 @@ private struct ActivityView: View {
     private func label(running: Bool, open: Bool, now: Date) -> String {
         guard running else { return Words.activity(turn, steps: steps) }
         let start = since ?? Words.instant(turn.startedAt) ?? now
-        return [open ? "Activity · working" : "Working", Words.steps(steps.count), Words.clock(now.timeIntervalSince(start))]
-            .joined(separator: " · ")
+        if open {
+            return ["Activity · working", Words.steps(steps.count), Words.clock(now.timeIntervalSince(start))]
+                .joined(separator: " · ")
+        }
+        let elapsed = now.timeIntervalSince(start)
+        return elapsed >= 1 ? "Working · \(Words.clock(elapsed))" : "Working"
     }
 }
 

@@ -423,19 +423,21 @@ nonisolated struct Transcript: Equatable, Sendable {
         case ending(String)
     }
 
-    /// What it shows, in order: a turn's Activity takes the place of its
-    /// first step while it runs, or comes after its last line before it has
-    /// a step (its working line), and sits under its answer once it ended.
+    /// What it shows, in order: a turn's Activity always sits above its work
+    /// (never jumping below the reply when the turn ends), or right after its
+    /// last line before any work has started while running.
     func lines(calendar: Calendar = .current) -> [Line] {
         var first: [String: String] = [:]
         var last: [String: String] = [:]
-        var lastReply: [String: String] = [:]
+        var firstWork: [String: String] = [:]
         var firstStep: [String: String] = [:]
         for id in order {
             guard let entry = entries[id], let turn = entry.turnId else { continue }
             if first[turn] == nil { first[turn] = id }
             last[turn] = id
-            if entry.kind == "reply" { lastReply[turn] = id }
+            if firstWork[turn] == nil, entry.kind != "message", entry.kind != "steer" {
+                firstWork[turn] = id
+            }
             if entry.inActivity, firstStep[turn] == nil { firstStep[turn] = id }
         }
         var before: [String: [Line]] = [:]
@@ -451,13 +453,13 @@ nonisolated struct Transcript: Equatable, Sendable {
                 continue
             }
             if turn.modelChanged { before[opens, default: []].append(.model(turn.id)) }
-            let step = firstStep[turn.id]
-            if !turn.running, let answer = lastReply[turn.id] {
-                if step != nil || turn.stepsGone == true { after[answer, default: []].append(.activity(turn.id)) }
-            } else if let step {
-                before[step, default: []].append(.activity(turn.id))
-            } else if turn.running {
-                after[closes, default: []].append(.activity(turn.id))
+            let hasActivity = firstStep[turn.id] != nil || turn.stepsGone == true || turn.running
+            if hasActivity {
+                if let work = firstWork[turn.id] {
+                    before[work, default: []].append(.activity(turn.id))
+                } else if turn.running {
+                    after[closes, default: []].append(.activity(turn.id))
+                }
             }
             if turn.cut { after[closes, default: []].append(.ending(turn.id)) }
         }

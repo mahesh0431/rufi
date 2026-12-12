@@ -849,7 +849,7 @@ struct ChatTests {
             )
         }
 
-        // (a) No-step running turn: `.activity` is last while the streaming reply above it grows.
+        // (a) No-step running turn: `.activity` stays pinned above the streaming reply while the reply grows.
         let filler = String(repeating: "Long steady clinical summary paragraph covering recent trends. ", count: 6)
         let initialEntries = [
             Self.entry(id: "m-1", seq: 1, kind: "message", text: filler),
@@ -863,7 +863,9 @@ struct ChatTests {
         ]
         shell.chat.take(.snapshot(Self.page(entries: initialEntries, turns: [Self.turn(id: "t-1", status: "running")], before: nil)))
         let lines1 = shell.chat.transcript.lines()
-        #expect(lines1.last == .activity("t-1"))
+        let activityIdx1 = try #require(lines1.firstIndex(of: .activity("t-1")))
+        let replyIdx1 = try #require(lines1.firstIndex(of: .entry("r-1")))
+        #expect(activityIdx1 < replyIdx1)
         let rows1 = ChatView.collectionRows(
             transcript: shell.chat.transcript, lines: lines1, outgoing: [],
             canLoadOlder: false, olderStatus: .idle, startingSince: nil,
@@ -882,7 +884,7 @@ struct ChatTests {
         let maxOffsetBefore = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
         #expect(abs(collectionView.contentOffset.y - maxOffsetBefore) <= 1)
 
-        // Grow the streaming reply by several paragraphs while `.activity("t-1")` remains last with 0 steps.
+        // Grow the streaming reply by several paragraphs while `.activity("t-1")` remains pinned above it.
         let longStreamingReply = Array(repeating: filler, count: 4).joined(separator: "\n\n")
         shell.chat.take(.update(
             revision: 2,
@@ -902,7 +904,7 @@ struct ChatTests {
             away: false, live: true, activitySetting: "working", clockKey: "t-1"
         )
         let key2 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines2, outgoing: [], starting: false)
-        #expect(key2 == key1)
+        #expect(key2 != key1)
         coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows2, bottomKey: key2))
 
         let maxOffsetAfterStream = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
@@ -2082,6 +2084,73 @@ struct ChatTests {
         let finalControllerIDs = Set(mountedVisualControllers(in: window))
         #expect(initialControllerIDs.isSubset(of: finalControllerIDs))
         #expect(finalControllerIDs.count == 4)
+    }
+
+    @Test func activityStaysPinnedAboveReplyAndDefaultsCollapsed() throws {
+        // Default collapsed for working/hidden; only expanded by default when the Mac setting is "shown".
+        #expect(!ActivityView.defaultUnfolded(shown: "working"))
+        #expect(!ActivityView.defaultUnfolded(shown: "hidden"))
+        #expect(ActivityView.defaultUnfolded(shown: "shown"))
+
+        var transcript = Transcript()
+        let userMsg = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Check my sleep",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let step = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let replyRunning = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your sleep averaged 7h 15m.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+
+        // 1) Running with only the user message: Activity sits right after the user message.
+        transcript.apply(.snapshot(Self.page(entries: [userMsg], turns: [Self.turn(id: "t-1", status: "running")], before: nil)))
+        #expect(transcript.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1")])
+
+        // 2) Step + streaming reply arrive: Activity sits between user message and reply.
+        transcript.apply(.update(revision: 2, entries: [step, replyRunning], turns: [Self.turn(id: "t-1", status: "running")], chat: nil))
+        #expect(transcript.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1")])
+
+        // 3) Turn finishes: Activity stays in the exact same position above the reply (never jumps below).
+        let replyDone = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your sleep averaged 7h 15m.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.update(revision: 3, entries: [replyDone], turns: [Self.turn(id: "t-1", status: "completed")], chat: nil))
+        #expect(transcript.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1")])
+
+        // 4) Pruned steps (`stepsGone == true`) also stay pinned above the reply.
+        var pruned = Transcript()
+        let goneTurn = Turn(
+            id: "t-gone", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
+            endReason: nil, endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
+            endedAt: "2026-10-10T09:00:05Z", stepsGone: true
+        )
+        let goneUser = Entry(
+            id: "u-g", seq: 1, turnId: "t-gone", kind: "message", text: "Older check",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let goneReply = Entry(
+            id: "r-g", seq: 2, turnId: "t-gone", kind: "reply", text: "Done.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        pruned.apply(.snapshot(Self.page(entries: [goneUser, goneReply], turns: [goneTurn], before: nil)))
+        #expect(pruned.lines() == [.day("u-g"), .entry("u-g"), .activity("t-gone"), .entry("r-g")])
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
