@@ -683,6 +683,50 @@ struct ChatTests {
         #expect(NativePage.of(Navigator.browsePath("ravi"), person: "asha") == nil)
     }
 
+    @Test func olderLoadAnchorSurvivesSameDayPrependAndRespectsSendOrScroll() {
+        var transcript = Transcript()
+        transcript.apply(.snapshot(Self.page(
+            entries: [Self.entry(id: "e-2", seq: 2, kind: "message", text: "Second")],
+            turns: [],
+            before: 2
+        )))
+        let before = transcript.lines()
+        let anchor = ChatView.olderLoadAnchor(in: before)
+        #expect(anchor == .entry("e-2"))
+
+        // Prepend an earlier entry from the same day: `.day("e-2")` disappears and becomes `.day("e-1")`.
+        transcript.addOlder(Self.page(
+            entries: [Self.entry(id: "e-1", seq: 1, kind: "message", text: "First")],
+            turns: [],
+            before: nil
+        ), window: transcript.window)
+        let after = transcript.lines()
+        #expect(before.first == .day("e-2"))
+        #expect(after.first == .day("e-1"))
+        #expect(ChatView.shouldRestoreOlderAnchor(
+            before: before, after: after, anchor: .entry("e-2"),
+            pinned: false, sendsBefore: 0, sendsAfter: 0, topOffset: 12
+        ))
+        // Sending a message, returning to the bottom, interacting, or scrolling far away skips top restoration.
+        #expect(!ChatView.shouldRestoreOlderAnchor(
+            before: before, after: after, anchor: .entry("e-2"),
+            pinned: false, sendsBefore: 0, sendsAfter: 1, topOffset: 12
+        ))
+        #expect(!ChatView.shouldRestoreOlderAnchor(
+            before: before, after: after, anchor: .entry("e-2"),
+            pinned: true, sendsBefore: 0, sendsAfter: 0, topOffset: 12
+        ))
+        #expect(!ChatView.shouldRestoreOlderAnchor(
+            before: before, after: after, anchor: .entry("e-2"),
+            pinned: false, sendsBefore: 0, sendsAfter: 0,
+            interactionsBefore: 0, interactionsAfter: 1, topOffset: 12
+        ))
+        #expect(!ChatView.shouldRestoreOlderAnchor(
+            before: before, after: after, anchor: .entry("e-2"),
+            pinned: false, sendsBefore: 0, sendsAfter: 0, topOffset: 360
+        ))
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

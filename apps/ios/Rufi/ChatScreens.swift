@@ -12,6 +12,7 @@ struct ChatView: View {
     private struct ScrollMetrics: Equatable {
         let contentHeight: CGFloat
         let visibleMaxY: CGFloat
+        let topOffset: CGFloat
 
         var below: CGFloat { contentHeight - visibleMaxY }
     }
@@ -30,6 +31,8 @@ struct ChatView: View {
     /// invalidates `ChatView.body`.
     private final class ScrollTracker {
         var below: CGFloat = 0
+        var topOffset: CGFloat = 0
+        var interactions = 0
     }
 
     /// The view follows the end as the chat grows: until the person
@@ -91,9 +94,14 @@ struct ChatView: View {
             }
         }
         .onScrollGeometryChange(for: ScrollMetrics.self) {
-            ScrollMetrics(contentHeight: $0.contentSize.height, visibleMaxY: $0.visibleRect.maxY)
+            ScrollMetrics(
+                contentHeight: $0.contentSize.height,
+                visibleMaxY: $0.visibleRect.maxY,
+                topOffset: $0.contentOffset.y + $0.contentInsets.top
+            )
         } action: { was, now in
             scrollTracker.below = now.below
+            scrollTracker.topOffset = now.topOffset
             let grew = now.contentHeight > was.contentHeight
             if userScrolling {
                 if pinned { pinned = false }
@@ -118,6 +126,7 @@ struct ChatView: View {
             let scrolling = phase == .interacting || phase == .decelerating
             if userScrolling != scrolling { userScrolling = scrolling }
             if phase == .interacting {
+                scrollTracker.interactions += 1
                 if pinned { pinned = false }
                 if pendingBottomScroll { pendingBottomScroll = false }
             } else if phase == .idle {
@@ -245,16 +254,64 @@ struct ChatView: View {
     }
 
     private func loadEarlier() async {
-        let anchor = chat.transcript.lines().first
+        let before = chat.transcript.lines()
+        let anchor = Self.olderLoadAnchor(in: before)
+        let sendsBefore = chat.sends
+        let interactionsBefore = scrollTracker.interactions
         await chat.loadOlder()
         guard let anchor else { return }
-        let updated = chat.transcript.lines()
-        guard updated.first != anchor, updated.contains(anchor) else { return }
+        let after = chat.transcript.lines()
+        guard Self.shouldRestoreOlderAnchor(
+            before: before,
+            after: after,
+            anchor: anchor,
+            pinned: pinned,
+            userScrolling: userScrolling,
+            sendsBefore: sendsBefore,
+            sendsAfter: chat.sends,
+            interactionsBefore: interactionsBefore,
+            interactionsAfter: scrollTracker.interactions,
+            topOffset: scrollTracker.topOffset
+        ) else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             position.scrollTo(id: anchor, anchor: .top)
         }
+    }
+
+    /// Picks the first non-divider content line so prepending older same-day
+    /// messages (which replaces the leading `.day` divider ID) preserves the anchor.
+    static func olderLoadAnchor(in lines: [Transcript.Line]) -> Transcript.Line? {
+        lines.first {
+            if case .day = $0 { return false }
+            return true
+        }
+    }
+
+    /// Restores the pre-load anchor only when older lines were prepended above it
+    /// and the reader stayed near the top without returning to bottom or sending.
+    static func shouldRestoreOlderAnchor(
+        before: [Transcript.Line],
+        after: [Transcript.Line],
+        anchor: Transcript.Line,
+        pinned: Bool,
+        userScrolling: Bool = false,
+        sendsBefore: Int,
+        sendsAfter: Int,
+        interactionsBefore: Int = 0,
+        interactionsAfter: Int = 0,
+        topOffset: CGFloat
+    ) -> Bool {
+        guard !pinned, !userScrolling,
+              sendsBefore == sendsAfter,
+              interactionsBefore == interactionsAfter,
+              topOffset <= 120
+        else { return false }
+        guard let oldIndex = before.firstIndex(of: anchor),
+              let newIndex = after.firstIndex(of: anchor)
+        else { return false }
+        return newIndex > oldIndex
     }
 
     private func armBottomScroll(for key: BottomKey) {
