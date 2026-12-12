@@ -298,6 +298,41 @@ body {
   border: 1px solid var(--line);
 }
 
+/* Seamless overlay-style scrollbars: transparent track with no boxed gutter
+   or border, and a slim pill thumb that stays invisible at rest and gently
+   tints on hover. */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+*::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  background-color: transparent;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--ink) 36%, transparent);
+}
+
+/* Subtle frosted top header bar: lets page and chat content glide underneath
+   while staying crisp in both light and dark modes. */
+[data-toolbar] {
+  background: color-mix(in srgb, var(--page) 78%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
 /* In the Rufi app on the Mac: the window's own sidebar material shows
    through the sidebar (a desktop exception to "glass only on floating
    parts"), the content stays opaque, the window buttons sit in the
@@ -312,7 +347,9 @@ body {
   -webkit-app-region: drag;
 }
 [data-app] [data-sidebar] > *,
-[data-app] [data-toolbar] :is(a, button, input, select, textarea) {
+[data-app]
+  [data-toolbar]
+  :is(a, button, input, select, textarea, [data-no-drag]) {
   -webkit-app-region: no-drag;
 }
 [data-app] [data-toolbar] {

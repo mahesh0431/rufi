@@ -1,8 +1,9 @@
 // Unified Calm Mac shell: slim 212px sidebar mirroring iPhone (Chat · Today ·
 // Browse + compact Health Record + Settings/Help), ⌘K quick search dialog,
-// sleek minimal top strip (no redundant 52px double-title toolbar), and Rufi's
+// frosted draggable top header bar with calm notifications, and Rufi's
 // floating ChatDock ("chat everywhere") on reading pages.
 // Holds the person's live stream on every page so saves show immediately.
+import { Popover } from "@base-ui/react/popover";
 import {
   Link,
   Outlet,
@@ -11,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import {
   Activity,
+  Bell,
   CalendarClock,
   CalendarDays,
   CircleHelp,
@@ -18,6 +20,7 @@ import {
   FlaskConical,
   HeartPulse,
   LayoutGrid,
+  LogIn,
   MessageCircle,
   Pill,
   Ruler,
@@ -26,11 +29,12 @@ import {
   ShieldAlert,
   Stethoscope,
   Syringe,
+  WifiOff,
 } from "lucide-react";
 import type { Person } from "@rufi/contracts";
 import type { PageKind } from "@rufi/contracts/record";
 import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
-import { useConnection } from "./api.ts";
+import { type Connection, useConnection } from "./api.ts";
 import { useAppearance } from "./appearance.tsx";
 import { CHAT_TITLE, ChatDock } from "./chat.tsx";
 import { Dog } from "./dog.tsx";
@@ -42,7 +46,6 @@ import { ReadingSheet } from "./reading.tsx";
 import {
   useDocuments,
   useFirstRun,
-  useHealthHistory,
   useOverview,
   usePeople,
   useStatus,
@@ -52,7 +55,7 @@ import { RemindersMenu } from "./reminders.tsx";
 import { SearchDialog } from "./search.tsx";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
 import { SidebarDog } from "./sidebar-dog.tsx";
-import { type Icon } from "./ui.tsx";
+import { buttonLook, ICON, type Icon } from "./ui.tsx";
 
 const FirstRun = lazy(() =>
   import("./first-run.tsx").then((m) => ({ default: m.FirstRun })),
@@ -221,6 +224,8 @@ export function Frame() {
   const showTopTitle = !ownsTitle(pathname);
   const showReminders =
     kind === "medicine_use" && pagePerson && connection !== "ended";
+  const chat = isChatPage(pathname);
+  const offline = connection === "offline";
 
   return (
     <div data-frame="" className="flex h-full">
@@ -309,9 +314,6 @@ export function Frame() {
         </nav>
 
         <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-2">
-          {person && connection !== "ended" && (
-            <SyncStatus personId={person.id} />
-          )}
           <SettingsLink
             group="general"
             className={`flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink ${
@@ -328,29 +330,36 @@ export function Frame() {
         </div>
       </aside>
 
-      <div data-pane="" className="flex min-w-0 flex-1 flex-col bg-page">
-        {(showTopTitle || showReminders) && (
-          <header
-            data-toolbar=""
-            className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-5 backdrop-blur"
-          >
-            {showTopTitle && (
-              <h1 className="truncate text-[0.875rem] font-semibold">
-                {titleOf(pathname)}
-              </h1>
+      <div
+        data-pane=""
+        className="relative flex min-w-0 flex-1 flex-col bg-page"
+      >
+        <header
+          data-toolbar=""
+          className="absolute inset-x-0 top-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 px-5"
+        >
+          {showTopTitle && (
+            <h1 className="truncate text-[0.875rem] font-semibold">
+              {titleOf(pathname)}
+            </h1>
+          )}
+          <div className="ml-auto flex items-center gap-1.5">
+            {showReminders && <RemindersMenu personId={pagePerson.id} />}
+            {connection !== "ended" && (
+              <NotificationsMenu
+                connection={connection}
+                personId={person?.id}
+              />
             )}
-            {showReminders && (
-              <div className="ml-auto">
-                <RemindersMenu personId={pagePerson.id} />
-              </div>
-            )}
-          </header>
-        )}
-        <Offline shown={connection === "offline"} />
+          </div>
+        </header>
+        <Offline shown={offline} inFrame />
         {/* With the bar, the page ends above the room it floats in, so it
-            never covers a row or a button. */}
+            never covers a row or a button. Standard pages pad below the
+            frosted header; Chat scrolls right underneath it via its inner
+            transcript padding. */}
         <main
-          className={`min-h-0 flex-1 overflow-auto ${bar ? "pb-[76px]" : ""}`}
+          className={`min-h-0 flex-1 overflow-auto ${!chat && !offline ? "scroll-pt-[56px] pt-[48px]" : ""} ${bar ? "pb-[76px]" : ""}`}
         >
           {connection === "ended" ? (
             <Ended alone={false} />
@@ -479,36 +488,213 @@ function HealthRecordNav({ person }: { person: Person }) {
   );
 }
 
-/** Formats how recently Apple Health synced, e.g. "2m", "3h", "2d". */
-function relativeSyncAge(iso: string): string {
-  const diffMs = Math.max(0, Date.now() - Date.parse(iso));
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${String(mins)}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${String(hours)}h`;
-  const days = Math.floor(hours / 24);
-  return `${String(days)}d`;
+/** Calm header notifications: renders nothing at rest, surfaces only actionable items. */
+function NotificationsMenu({
+  connection,
+  personId,
+}: {
+  connection: Connection;
+  personId: string | undefined;
+}) {
+  if (personId === undefined) {
+    return <NotificationsPopover connection={connection} openFollowUps={0} />;
+  }
+  return <PersonNotifications connection={connection} personId={personId} />;
 }
 
-/** Subtle green sync status indicator pinned above Settings when iPhone has synced. */
-function SyncStatus({ personId }: { personId: string }) {
-  const history = useHealthHistory(personId).data;
-  if (!history?.hasSource || history.lastSyncAt === null) return null;
+function PersonNotifications({
+  connection,
+  personId,
+}: {
+  connection: Connection;
+  personId: string;
+}) {
+  const openFollowUps = useOverview(personId).data?.openFollowUps ?? 0;
   return (
-    <div className="flex items-center gap-1.5 px-2 py-1 text-[0.6875rem] text-muted">
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-chart-4" />
-      <span className="truncate">
-        iPhone synced · {relativeSyncAge(history.lastSyncAt)}
-      </span>
-    </div>
+    <NotificationsPopover
+      connection={connection}
+      personId={personId}
+      openFollowUps={openFollowUps}
+    />
   );
 }
 
-function Offline({ shown }: { shown: boolean }) {
+type NotificationItem =
+  | {
+      id: string;
+      label: string;
+      icon: Icon;
+      to: "/sign-in";
+    }
+  | {
+      id: string;
+      label: string;
+      icon: Icon;
+      to: "/people/$personId/follow-ups";
+      params: { personId: string };
+    }
+  | {
+      id: string;
+      label: string;
+      icon: Icon;
+    };
+
+function NotificationsPopover({
+  connection,
+  personId,
+  openFollowUps,
+}: {
+  connection: Connection;
+  personId?: string;
+  openFollowUps: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = useStatus().data;
+  const items: NotificationItem[] = [];
+
+  if (connection === "offline") {
+    items.push({
+      id: "offline",
+      label: "Can't reach Rufi",
+      icon: WifiOff,
+    });
+  }
+
+  if (status !== undefined) {
+    const states = Object.values(status).map((provider) => provider.state);
+    if (!states.includes("signed_in")) {
+      items.push({
+        id: "ai-auth",
+        label: states.includes("signed_out")
+          ? "AI not signed in"
+          : "AI can't start",
+        icon: LogIn,
+        to: "/sign-in",
+      });
+    }
+  }
+
+  if (personId !== undefined && openFollowUps > 0) {
+    items.push({
+      id: "follow-ups",
+      label:
+        openFollowUps === 1
+          ? "1 open follow-up"
+          : `${String(openFollowUps)} open follow-ups`,
+      icon: CalendarClock,
+      to: "/people/$personId/follow-ups",
+      params: { personId },
+    });
+  }
+
+  if (items.length === 0) return null;
+
+  const label =
+    items.length === 1
+      ? "1 notification"
+      : `${String(items.length)} notifications`;
+
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        aria-label={label}
+        className={`${buttonLook({ look: "quiet", shape: "icon" })} relative`}
+      >
+        <Bell size={ICON} aria-hidden />
+        <span
+          aria-hidden
+          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+        />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          className="z-30"
+        >
+          <Popover.Popup className="z-30 w-72 rounded-xl bg-surface/95 p-1.5 shadow-menu backdrop-blur-xl outline-none">
+            <Popover.Title className="px-2 pt-1 pb-1 text-xs font-medium text-muted">
+              Notifications
+            </Popover.Title>
+            <ul className="flex flex-col gap-0.5">
+              {items.map((item) => {
+                const ItemIcon = item.icon;
+                const rowClass =
+                  "flex items-center gap-2 rounded-lg px-2 py-1.5 text-[0.8125rem] text-ink transition-colors hover:bg-side";
+                if ("to" in item) {
+                  return (
+                    <li key={item.id}>
+                      {item.to === "/sign-in" ? (
+                        <Link
+                          to="/sign-in"
+                          onClick={() => {
+                            setOpen(false);
+                          }}
+                          className={rowClass}
+                        >
+                          <ItemIcon
+                            size={15}
+                            className="shrink-0 text-muted"
+                            aria-hidden
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/people/$personId/follow-ups"
+                          params={item.params}
+                          onClick={() => {
+                            setOpen(false);
+                          }}
+                          className={rowClass}
+                        >
+                          <ItemIcon
+                            size={15}
+                            className="shrink-0 text-muted"
+                            aria-hidden
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      )}
+                    </li>
+                  );
+                }
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[0.8125rem] text-ink"
+                  >
+                    <ItemIcon
+                      size={15}
+                      className="shrink-0 text-muted"
+                      aria-hidden
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function Offline({
+  shown,
+  inFrame = false,
+}: {
+  shown: boolean;
+  inFrame?: boolean;
+}) {
   if (!shown) return null;
   return (
-    <p role="status" className="bg-accent-soft px-5 py-2 text-accent-ink">
+    <p
+      role="status"
+      className={`${inFrame ? "mt-[48px] shrink-0 " : ""}bg-accent-soft px-5 py-2 text-accent-ink`}
+    >
       Rufi can't be reached. If you stopped it, run{" "}
       <code className="font-mono">pnpm start</code> and use its new link.
     </p>
