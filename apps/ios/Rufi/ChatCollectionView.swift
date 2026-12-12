@@ -255,6 +255,50 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         return (oldMaxY, delta)
     }
 
+    /// Applies a batch of row height updates in a single forward frame shift
+    /// and a single `invalidateLayout()` call.
+    @discardableResult
+    func updateHeights(_ updates: [ChatCollectionRow.ID: CGFloat]) -> (oldMaxY: CGFloat, delta: CGFloat)? {
+        guard !updates.isEmpty, !frames.isEmpty else { return nil }
+        var earliestIndex = Int.max
+        var earliestOldMaxY: CGFloat = 0
+        var totalDelta: CGFloat = 0
+        var deltasByIndex: [Int: CGFloat] = [:]
+        deltasByIndex.reserveCapacity(updates.count)
+
+        for (id, newHeight) in updates {
+            guard let index = indexByID[id], index < frames.count else { continue }
+            let clamped = max(1, newHeight.rounded(.up))
+            let oldHeight = frames[index].height
+            guard abs(clamped - oldHeight) > 1 else { continue }
+            let delta = clamped - oldHeight
+            if index < earliestIndex {
+                earliestIndex = index
+                earliestOldMaxY = frames[index].maxY
+            }
+            heights[id] = clamped
+            frames[index].size.height = clamped
+            deltasByIndex[index] = delta
+            totalDelta += delta
+        }
+
+        guard !deltasByIndex.isEmpty, earliestIndex < frames.count else { return nil }
+
+        var runningShift: CGFloat = 0
+        for i in earliestIndex..<frames.count {
+            if runningShift != 0 {
+                frames[i].origin.y += runningShift
+            }
+            attributesCache[i].frame = frames[i]
+            if let delta = deltasByIndex[i] {
+                runningShift += delta
+            }
+        }
+        contentSize.height = max(0, contentSize.height + totalDelta)
+        invalidateLayout()
+        return (earliestOldMaxY, totalDelta)
+    }
+
     private func rebuildFrames() {
         let itemWidth = max(0, lastLayoutWidth - Self.horizontalPadding * 2)
         frames.removeAll(keepingCapacity: true)
@@ -379,7 +423,16 @@ struct ChatCollectionView: UIViewRepresentable {
 
         private var isUpdatingCollectionView = false
         private var pendingBoundsChange = false
+        private var pendingHeightChanges: [ChatCollectionRow.ID: PendingHeightChange] = [:]
+        private var heightFlushScheduled = false
+        private(set) var heightLayoutPassCount = 0
         private let hostSizer = UIHostingController(rootView: AnyView(EmptyView()))
+
+        private struct PendingHeightChange {
+            let signature: Int
+            let width: Int
+            let height: CGFloat
+        }
 
         private struct HostMeasureKey: Hashable {
             let id: ChatCollectionRow.ID
@@ -659,6 +712,15 @@ struct ChatCollectionView: UIViewRepresentable {
                 && collectionView.numberOfItems(inSection: 0) == oldIDs.count
 
             let nextSignatures = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
+            if !pendingHeightChanges.isEmpty {
+                if forceReloadAll {
+                    pendingHeightChanges.removeAll(keepingCapacity: true)
+                } else {
+                    pendingHeightChanges = pendingHeightChanges.filter { id, change in
+                        nextSignatures[id] == change.signature
+                    }
+                }
+            }
 
             if sameIDs {
                 rows = nextRows
@@ -823,32 +885,142 @@ struct ChatCollectionView: UIViewRepresentable {
             return max(16, fit.height.rounded(.up))
         }
 
+        /// Allocation-free O(log N) visible anchor lookup for height updates where `rows` is unchanged.
+        private func captureVisibleAnchor(
+            in rows: [ChatCollectionRow],
+            layout: ChatTranscriptLayout,
+            visibleTopY: CGFloat
+        ) -> (id: ChatCollectionRow.ID, minY: CGFloat)? {
+            let frames = layout.frames
+            let count = min(rows.count, frames.count)
+            guard count > 0 else { return nil }
+            var low = 0
+            var high = count
+            while low < high {
+                let mid = (low + high) / 2
+                if frames[mid].maxY < visibleTopY {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            if low < count {
+                for i in low..<count where rows[i].isContentAnchor {
+                    return (rows[i].id, frames[i].minY)
+                }
+                return (rows[low].id, frames[low].minY)
+            }
+            for i in stride(from: count - 1, through: 0, by: -1) where rows[i].isContentAnchor {
+                return (rows[i].id, frames[i].minY)
+            }
+            return nil
+        }
+
+        private func isNegligibleHeightChange(_ newHeight: CGFloat, currentHeight: CGFloat) -> Bool {
+            let clamped = max(1, newHeight.rounded(.up))
+            return abs(newHeight - currentHeight) <= 0.5 || abs(clamped - currentHeight) <= 1
+        }
+
+        /// Fast-rejects negligible/stale row height callbacks in O(1) and coalesces
+        /// same-tick bursts (e.g. multiple visuals settling together) into one layout pass.
+        func enqueueRowHeightChange(_ id: ChatCollectionRow.ID, signature: Int, width: Int, newHeight: CGFloat) {
+            guard let layout else { return }
+            let currentWidth = Int(layout.contentWidth.rounded())
+            guard signatureByID[id] == signature, currentWidth == width else { return }
+            guard let currentHeight = layout.frame(for: id)?.height else { return }
+            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else { return }
+
+            pendingHeightChanges[id] = PendingHeightChange(signature: signature, width: width, height: newHeight)
+            schedulePendingHeightFlush()
+        }
+
+        private func schedulePendingHeightFlush() {
+            guard !heightFlushScheduled else { return }
+            heightFlushScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.flushPendingHeightChanges()
+                }
+            }
+        }
+
+        func flushPendingHeightChanges() {
+            heightFlushScheduled = false
+            guard !pendingHeightChanges.isEmpty else { return }
+            if isUpdatingCollectionView {
+                schedulePendingHeightFlush()
+                return
+            }
+            let batch = pendingHeightChanges
+            pendingHeightChanges.removeAll(keepingCapacity: true)
+
+            guard let collectionView, let layout else { return }
+            let currentWidth = Int(layout.contentWidth.rounded())
+            var validUpdates: [ChatCollectionRow.ID: CGFloat] = [:]
+            validUpdates.reserveCapacity(batch.count)
+            for (id, change) in batch {
+                guard signatureByID[id] == change.signature,
+                      currentWidth == change.width,
+                      let currentHeight = layout.frame(for: id)?.height,
+                      !isNegligibleHeightChange(change.height, currentHeight: currentHeight) else { continue }
+                validUpdates[id] = change.height
+            }
+            guard !validUpdates.isEmpty else { return }
+
+            let currentOffsetY = collectionView.contentOffset.y
+            let anchor = captureVisibleAnchor(
+                in: rows,
+                layout: layout,
+                visibleTopY: currentOffsetY + lastTopInset
+            )
+            guard let change = layout.updateHeights(validUpdates) else { return }
+            applyRowHeightLayoutChange(
+                change,
+                anchor: anchor,
+                currentOffsetY: currentOffsetY,
+                in: collectionView,
+                layout: layout
+            )
+        }
+
         func handleRowHeightChange(_ id: ChatCollectionRow.ID, signature: Int, width: Int, newHeight: CGFloat) {
             if isUpdatingCollectionView {
-                DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated {
-                        self?.handleRowHeightChange(id, signature: signature, width: width, newHeight: newHeight)
-                    }
-                }
+                enqueueRowHeightChange(id, signature: signature, width: width, newHeight: newHeight)
                 return
             }
             guard let collectionView, let layout else { return }
             let currentWidth = Int(layout.contentWidth.rounded())
             guard signatureByID[id] == signature, currentWidth == width else { return }
+            guard let currentHeight = layout.frame(for: id)?.height else { return }
+            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else { return }
 
             let currentOffsetY = collectionView.contentOffset.y
-            let surviving = Set(rows.map(\.id))
             let anchor = captureVisibleAnchor(
                 in: rows,
-                surviving: surviving,
                 layout: layout,
                 visibleTopY: currentOffsetY + lastTopInset
             )
 
             guard let change = layout.updateHeight(newHeight, for: id) else { return }
+            applyRowHeightLayoutChange(
+                change,
+                anchor: anchor,
+                currentOffsetY: currentOffsetY,
+                in: collectionView,
+                layout: layout
+            )
+        }
 
+        private func applyRowHeightLayoutChange(
+            _ change: (oldMaxY: CGFloat, delta: CGFloat),
+            anchor: (id: ChatCollectionRow.ID, minY: CGFloat)?,
+            currentOffsetY: CGFloat,
+            in collectionView: ChatUICollectionView,
+            layout: ChatTranscriptLayout
+        ) {
             isUpdatingCollectionView = true
             defer { isUpdatingCollectionView = false }
+            heightLayoutPassCount += 1
 
             if hasInitialScrolled, isPinned, !isUserDragging {
                 scrollToBottom(animated: false)
@@ -981,7 +1153,7 @@ struct ChatCollectionView: UIViewRepresentable {
                         self?.parent.onExpandVisual(html)
                     },
                     onHeightChange: { [weak self] nextHeight in
-                        self?.handleRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: nextHeight)
+                        self?.enqueueRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: nextHeight)
                     }
                 )
 
@@ -995,7 +1167,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 let widthToken = Int(contentWidth.rounded())
                 hostedCell.configure(id: rowID, signature: rowSignature, width: widthToken) {
                     self.makeHostedSwiftUIView(for: row) { [weak self] measured in
-                        self?.handleRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: measured)
+                        self?.enqueueRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: measured)
                     }
                 }
             }
