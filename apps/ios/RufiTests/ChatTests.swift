@@ -1851,12 +1851,18 @@ struct ChatTests {
         }
 
         let entries = [
-            Self.entry(id: "m-1", seq: 1, kind: "message", text: "Show my table"),
             Entry(
-                id: "r-1", seq: 2, turnId: "t-1", kind: "reply",
-                text: "| Test | Value |\n| --- | --- |\n| HbA1c | 5.6 % |",
+                id: "m-1", seq: 1, turnId: nil, kind: "message", text: "Show my report",
+                activity: nil, detail: nil, status: nil,
+                createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+                refs: [Chip(type: "document", id: "doc-1", label: "Lab Report")],
+                link: nil, agent: nil, from: nil, card: nil, answer: nil
+            ),
+            Entry(
+                id: "rc-1", seq: 2, turnId: "t-1", kind: "receipt",
+                text: "**Saved** HbA1c 5.6%",
                 activity: nil, detail: nil, status: "done",
-                createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:05Z",
+                createdAt: "2026-10-10T09:00:05Z", updatedAt: "2026-10-10T09:00:05Z",
                 refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
             ),
         ]
@@ -3348,6 +3354,463 @@ struct ChatTests {
         coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
         coordinator.collectionView(collectionView, prefetchItemsAt: visualIndices)
         #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] == createdBeforeDragPrefetch + 1)
+    }
+
+    @Test func pureUIKitCellsRenderSizeAndToggleCollapsedActivity() throws {
+        let pairing = Self.pairing(person: "asha", folder: "uikit-cells-\(UUID().uuidString)")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message",
+            text: "How did my fictional weekly walk average compare to last month?",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let step = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_device_trends",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply",
+            text: "Your fictional weekly average was steady at **7,400 steps**.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:05Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(
+            entries: [user, step, reply],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )), first: false)
+
+        var toggles: [String: (running: Bool, open: Bool)] = [:]
+        func buildView(dark: Bool = false, category: UIContentSizeCategory = .large) -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: nil,
+                clockSince: nil,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(transcript: shell.chat.transcript, lines: proj.lines, outgoing: [], starting: false)
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: dark,
+                fontSize: 17,
+                contentSizeCategory: category,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in },
+                activityToggles: toggles,
+                onToggleActivity: { id, running, open in
+                    toggles[id] = (running: running, open: open)
+                }
+            )
+            return (view, rows)
+        }
+
+        let (initialView, initialRows) = buildView()
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        // All 4 rows are pure UIKit (zero hosted heights measured!).
+        #expect(coordinator.cachedHostedHeightCount == 0)
+
+        let dayIdx = try #require(initialRows.firstIndex { $0.id == .line(.day("u-1")) })
+        let msgIdx = try #require(initialRows.firstIndex { $0.id == .line(.entry("u-1")) })
+        let actIdx = try #require(initialRows.firstIndex { $0.id == .line(.activity("t-1")) })
+        let repIdx = try #require(initialRows.firstIndex { $0.id == .replyBlock(entryId: "r-1", blockIndex: 0) })
+
+        let dayCell = try #require(collectionView.cellForItem(at: IndexPath(item: dayIdx, section: 0)) as? DayDividerCell)
+        #expect(dayCell.label.text == Words.dayLine(user.createdAt))
+        #expect(layout.frame(for: .line(.day("u-1")))?.height == DayDividerCell.height(contentSizeCategory: .large))
+
+        let bubbleCell = try #require(collectionView.cellForItem(at: IndexPath(item: msgIdx, section: 0)) as? PlainMessageBubbleCell)
+        #expect(bubbleCell.textView.text == user.text)
+        let bubbleFrame = try #require(layout.frame(for: .line(.entry("u-1"))))
+        let fittedBubbleTextHeight = bubbleCell.textView.sizeThatFits(
+            CGSize(width: bubbleCell.textView.bounds.width, height: .greatestFiniteMagnitude)
+        ).height
+        #expect(bubbleFrame.height >= fittedBubbleTextHeight + PlainMessageBubbleCell.verticalPadding * 2 - 1)
+
+        let collapsedCell = try #require(collectionView.cellForItem(at: IndexPath(item: actIdx, section: 0)) as? CollapsedActivityCell)
+        #expect(collapsedCell.labelText?.contains("Activity") == true)
+        let collapsedFrame = try #require(layout.frame(for: .line(.activity("t-1"))))
+        #expect(collapsedFrame.height == CollapsedActivityCell.height(contentSizeCategory: .large))
+
+        #expect(collectionView.cellForItem(at: IndexPath(item: repIdx, section: 0)) is NativeMarkdownCell)
+
+        // Tapping CollapsedActivityCell flips it cleanly to expanded HostedRowCell.
+        collapsedCell.triggerTap()
+        #expect(toggles["t-1"]?.running == false)
+        #expect(toggles["t-1"]?.open == true)
+
+        let (expandedView, expandedRows) = buildView()
+        #expect(expandedRows[actIdx].payload.cellKind == .hosted)
+        coordinator.applyUpdate(expandedView)
+        collectionView.layoutIfNeeded()
+        #expect(collectionView.cellForItem(at: IndexPath(item: actIdx, section: 0)) is HostedRowCell)
+        let expandedFrame = try #require(layout.frame(for: .line(.activity("t-1"))))
+        #expect(expandedFrame.height > collapsedFrame.height + 10)
+
+        // Toggling back flips seamlessly to CollapsedActivityCell.
+        toggles["t-1"] = (running: false, open: false)
+        let (recollapsedView, recollapsedRows) = buildView()
+        #expect(recollapsedRows[actIdx].payload.cellKind == .collapsedActivity)
+        coordinator.applyUpdate(recollapsedView)
+        collectionView.layoutIfNeeded()
+        #expect(collectionView.cellForItem(at: IndexPath(item: actIdx, section: 0)) is CollapsedActivityCell)
+        #expect(layout.frame(for: .line(.activity("t-1")))?.height == collapsedFrame.height)
+    }
+
+    @Test func messagesWithChipsQuotesOrPendingCaptionStayOnHostedRowCell() throws {
+        let pairing = Self.pairing(person: "asha", folder: "hosted-routing-\(UUID().uuidString)")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let plainMsg = Entry(
+            id: "m-plain", seq: 1, turnId: nil, kind: "message", text: "Plain hello",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let plainSteer = Entry(
+            id: "m-steer", seq: 2, turnId: nil, kind: "steer", text: "Focus on sleep first",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:01:00Z", updatedAt: "2026-10-10T09:01:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let docChipMsg = Entry(
+            id: "m-chip", seq: 3, turnId: nil, kind: "message", text: "Read this lab report",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:02:00Z", updatedAt: "2026-10-10T09:02:00Z",
+            refs: [Chip(type: "document", id: "doc-1", label: "Lab Report")],
+            link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let quoteMsg = Entry(
+            id: "m-quote", seq: 4, turnId: nil, kind: "message", text: "Book",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:03:00Z", updatedAt: "2026-10-10T09:03:00Z",
+            refs: [Chip(type: "question", id: "q-1", label: "Next visit")],
+            link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+
+        shell.chat.take(.snapshot(Self.page(
+            entries: [plainMsg, plainSteer, docChipMsg, quoteMsg],
+            turns: [],
+            before: nil
+        )), first: false)
+
+        let pendingOutgoing = ChatModel.Outgoing(id: "out-pending", text: "Waiting offline", chips: [], state: .pending)
+        let plainOutgoing = ChatModel.Outgoing(id: "out-plain", text: "Sending now", chips: [], state: .sent)
+        let chippedOutgoing = ChatModel.Outgoing(
+            id: "out-chip",
+            text: "Attached file",
+            chips: [Chip(type: "document", id: "doc-2", label: "Scan")],
+            state: .sent
+        )
+
+        let proj = shell.chat.projection()
+        let rows = shell.chat.collectionRows(
+            projection: proj,
+            outgoing: [pendingOutgoing, plainOutgoing, chippedOutgoing],
+            canLoadOlder: false,
+            olderStatus: .idle,
+            startingSince: nil,
+            away: true,
+            live: false,
+            activitySetting: "working",
+            clockKey: nil,
+            clockSince: nil,
+            replyFlow: .paragraphs
+        )
+
+        func cellKind(for id: ChatCollectionRow.ID) throws -> ChatCollectionRow.Payload.CellKind {
+            try #require(rows.first { $0.id == id }).payload.cellKind
+        }
+
+        #expect(try cellKind(for: .line(.entry("m-plain"))) == .plainMessageBubble)
+        #expect(try cellKind(for: .line(.entry("m-steer"))) == .plainMessageBubble)
+        #expect(try cellKind(for: .line(.entry("m-chip"))) == .hosted)
+        #expect(try cellKind(for: .line(.entry("m-quote"))) == .hosted)
+        #expect(try cellKind(for: .outgoing("out-pending")) == .hosted)
+        #expect(try cellKind(for: .outgoing("out-plain")) == .plainMessageBubble)
+        #expect(try cellKind(for: .outgoing("out-chip")) == .hosted)
+    }
+
+    @Test func nativeMarkdownHeightCacheAndCellRedundantConfigureSkip() throws {
+        MarkdownAttributedRenderer.clearCache()
+        let theme = Rufi.Theme()
+        let width: CGFloat = 358
+        let samples = [
+            "Single fictional summary sentence.",
+            "### Weekly Overview\n\nFirst fictional paragraph with **bold**, *italic*, and `inline_code`.\n\n- Bullet one with [link](https://example.com)\n- Bullet two wrapping cleanly across lines to check TextKit parity.\n\n> Quoted fictional baseline note.",
+            "1. First ordered marker check\n2. Second ordered marker check\n3. Third ordered marker check",
+        ]
+
+        // Verify exact height parity between NSLayoutManager measurement and NativeMarkdownCell's UITextView,
+        // and verify height cache hits across light <-> dark toggles.
+        let cell = NativeMarkdownCell(frame: CGRect(x: 0, y: 0, width: width, height: 100))
+        for sample in samples {
+            let lightHeight = MarkdownAttributedRenderer.measureHeight(
+                text: sample,
+                width: width,
+                theme: theme,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                person: "asha"
+            )
+            let cacheCountAfterLight = MarkdownAttributedRenderer.cachedHeightCount
+            let darkHeight = MarkdownAttributedRenderer.measureHeight(
+                text: sample,
+                width: width,
+                theme: theme,
+                dark: true,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                person: "asha"
+            )
+            #expect(lightHeight == darkHeight)
+            #expect(MarkdownAttributedRenderer.cachedHeightCount == cacheCountAfterLight)
+
+            cell.configure(text: sample, theme: theme, dark: false, fontSize: 17, person: "asha", onFollowPath: { _ in })
+            let fitted = cell.textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up)
+            #expect(lightHeight >= fitted)
+            #expect(abs(lightHeight - fitted) <= 1)
+        }
+
+        // Verify NativeMarkdownCell skips redundant attributedText assignment when (text, dark, fontSize, person) match.
+        let repeatText = samples[1]
+        let repeatCell = NativeMarkdownCell(frame: CGRect(x: 0, y: 0, width: width, height: 100))
+        repeatCell.configure(text: repeatText, theme: theme, dark: false, fontSize: 17, person: "asha", onFollowPath: { _ in })
+        #expect(repeatCell.attributedTextAssignCount == 1)
+        repeatCell.configure(text: repeatText, theme: theme, dark: false, fontSize: 17, person: "asha", onFollowPath: { _ in })
+        #expect(repeatCell.attributedTextAssignCount == 1)
+        repeatCell.configure(text: repeatText, theme: theme, dark: true, fontSize: 17, person: "asha", onFollowPath: { _ in })
+        #expect(repeatCell.attributedTextAssignCount == 2)
+
+        // Verify standalone fenced code blocks and link-free GFM tables route natively and size cleanly,
+        // while tables containing clickable links stay on HostedRowCell.
+        let codeMarkdown = "```json\n{\n  \"steps\": 7400,\n  \"status\": \"steady\"\n}\n```"
+        let extractedCode = try #require(MarkdownAttributedRenderer.standaloneCodeBlock(from: codeMarkdown))
+        #expect(extractedCode.contains("\"steps\": 7400"))
+        let codeSize = CodeBlockCell.measureSize(code: extractedCode, fontSize: 17)
+        let codeCell = CodeBlockCell(frame: CGRect(x: 0, y: 0, width: width, height: codeSize.height))
+        codeCell.configure(code: extractedCode, contentSize: codeSize, theme: theme, dark: false, fontSize: 17)
+        codeCell.layoutIfNeeded()
+        let fittedCodeH = codeCell.textView.sizeThatFits(
+            CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        ).height
+        #expect(codeSize.height >= fittedCodeH + CodeBlockCell.padding * 2 - 1)
+
+        let plainTable = "| Metric | Value |\n|---|---:|\n| Resting | 60 |\n| Sleep | 7.5h |"
+        #expect(MarkdownAttributedRenderer.canRenderTableNatively(plainTable))
+        let tableLight = try #require(MarkdownAttributedRenderer.renderTable(
+            plainTable, theme: theme, dark: false, fontSize: 17, person: "asha"
+        ))
+        let tableDarkHeight = MarkdownAttributedRenderer.measureTableHeight(
+            plainTable, theme: theme, dark: true, fontSize: 17, person: "asha"
+        )
+        #expect(tableLight.rows.count == 3)
+        #expect(tableLight.alignments == [.left, .right])
+        #expect(tableLight.totalHeight == tableDarkHeight)
+
+        let linkedTable = "| Metric | Source |\n|---|---|\n| Labs | [Report](https://example.com) |"
+        #expect(!MarkdownAttributedRenderer.canRenderTableNatively(linkedTable))
+    }
+
+    @Test func prependPaginationWithPureUIKitCellsPreservesZeroAnchorDrift() async throws {
+        let host = "uikit-prepend-\(UUID().uuidString.lowercased()).test"
+        let pairing = Pairing(
+            origin: URL(string: "https://\(host)")!,
+            app: "app-asha",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Asha's Mac",
+            folder: "uikit-prepend-\(UUID().uuidString)"
+        )
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        func makeTurns(range: ClosedRange<Int>, dayPrefix: String) -> ([Entry], [Turn]) {
+            var entries: [Entry] = []
+            var turns: [Turn] = []
+            for t in range {
+                let tid = "t-\(t)"
+                let seq = Double((t - 1) * 3 + 1)
+                let minute = String(format: "%02d", t % 60)
+                let ts = "\(dayPrefix)T09:\(minute):00Z"
+                entries.append(Entry(
+                    id: "u-\(t)", seq: seq, turnId: tid, kind: "message",
+                    text: "Fictional message #\(t) checking weekly walking and hydration rhythm.",
+                    activity: nil, detail: nil, status: nil,
+                    createdAt: ts, updatedAt: ts,
+                    refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+                ))
+                entries.append(Entry(
+                    id: "s-\(t)", seq: seq + 1, turnId: tid, kind: "activity",
+                    text: "rufi.get_records turn_\(t)",
+                    activity: "tool", detail: nil, status: "done",
+                    createdAt: ts, updatedAt: ts,
+                    refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+                ))
+                entries.append(Entry(
+                    id: "r-\(t)", seq: seq + 2, turnId: tid, kind: "reply",
+                    text: "Fictional summary #\(t): steady cadence logged across the window.\n\nFollow-up observation #\(t) stays on track.",
+                    activity: nil, detail: nil, status: "done",
+                    createdAt: ts, updatedAt: ts,
+                    refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+                ))
+                turns.append(Self.turn(id: tid, status: "completed"))
+            }
+            return (entries, turns)
+        }
+
+        let (newerEntries, newerTurns) = makeTurns(range: 11...20, dayPrefix: "2026-10-12")
+        let (olderEntries, olderTurns) = makeTurns(range: 1...10, dayPrefix: "2026-10-11")
+        let olderPage = Self.page(entries: olderEntries, turns: olderTurns, before: nil)
+        let olderJSON = String(decoding: try JSONEncoder().encode(olderPage), as: UTF8.self)
+        StandInDoor.register(host: host) { _ in (200, olderJSON) }
+        defer { StandInDoor.unregister(host: host) }
+        shell.chat.take(.snapshot(Self.page(entries: newerEntries, turns: newerTurns, before: 31)), first: false)
+
+        func buildView(canLoadOlder: Bool) -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: canLoadOlder,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                clockKey: nil,
+                clockSince: nil,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(transcript: shell.chat.transcript, lines: proj.lines, outgoing: [], starting: false)
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: canLoadOlder,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+            return (view, rows)
+        }
+
+        let (initialView, initialRows) = buildView(canLoadOlder: true)
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        // Unpin in the middle of the newer page.
+        let midY = max(-59, (layout.contentSize.height - collectionView.bounds.height) * 0.5)
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(x: 0, y: midY)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        collectionView.layoutIfNeeded()
+        #expect(!coordinator.isPinned)
+
+        let visibleTopY = collectionView.contentOffset.y + 59
+        let anchorRow = try #require(initialRows.first { row in
+            guard row.isContentAnchor, let frame = layout.frame(for: row.id) else { return false }
+            return frame.maxY >= visibleTopY
+        })
+        let anchorFrameBefore = try #require(layout.frame(for: anchorRow.id))
+        let screenYBefore = anchorFrameBefore.minY - collectionView.contentOffset.y
+
+        // Prepend the older page through production ChatModel.loadOlder()
+        // (day divider + 10 plain messages + 10 collapsed activities + 10 replies).
+        await shell.chat.loadOlder()
+        #expect(shell.chat.transcript.entries.count == 60)
+
+        let (prependedView, prependedRows) = buildView(canLoadOlder: false)
+        coordinator.applyUpdate(prependedView)
+        collectionView.layoutIfNeeded()
+
+        // Confirm pure UIKit cell kinds across prepended rows and 0.00 px anchor drift.
+        #expect(prependedRows.contains { $0.payload.cellKind == .dayDivider })
+        #expect(prependedRows.contains { $0.payload.cellKind == .plainMessageBubble })
+        #expect(prependedRows.contains { $0.payload.cellKind == .collapsedActivity })
+        #expect(coordinator.cachedHostedHeightCount == 0)
+
+        let anchorFrameAfter = try #require(layout.frame(for: anchorRow.id))
+        let screenYAfter = anchorFrameAfter.minY - collectionView.contentOffset.y
+        let driftPx3x = abs(screenYAfter - screenYBefore) * 3.0
+        #expect(driftPx3x < 0.01)
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
