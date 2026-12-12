@@ -1,6 +1,7 @@
 import Foundation
 import MarkdownUI
 import Testing
+import UIKit
 @testable import Rufi
 
 /// Reply links stay within the paired person's pages, an unknown question card
@@ -683,131 +684,737 @@ struct ChatTests {
         #expect(NativePage.of(Navigator.browsePath("ravi"), person: "asha") == nil)
     }
 
-    @Test func olderLoadAnchorSurvivesSameDayPrependAndRespectsSendOrScroll() {
-        var transcript = Transcript()
-        transcript.apply(.snapshot(Self.page(
-            entries: [Self.entry(id: "e-2", seq: 2, kind: "message", text: "Second")],
-            turns: [],
-            before: 2
-        )))
-        let before = transcript.lines()
-        let anchor = ChatView.olderLoadAnchor(in: before)
-        #expect(anchor == .entry("e-2"))
+    @Test func unpinnedAnchorPreservesFinalOlderPageAndCoastingResizes() throws {
+        let asha = Self.pairing()
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
 
-        // Prepend an earlier entry from the same day: `.day("e-2")` disappears and becomes `.day("e-1")`.
-        transcript.addOlder(Self.page(
-            entries: [Self.entry(id: "e-1", seq: 1, kind: "message", text: "First")],
-            turns: [],
-            before: nil
-        ), window: transcript.window)
-        let after = transcript.lines()
-        #expect(before.first == .day("e-2"))
-        #expect(after.first == .day("e-1"))
-        #expect(ChatView.shouldRestoreOlderAnchor(
-            before: before, after: after, anchor: .entry("e-2"),
-            pinned: false, sendsBefore: 0, sendsAfter: 0, topOffset: 12
-        ))
-        // Sending a message, returning to the bottom, interacting, or scrolling far away skips top restoration.
-        #expect(!ChatView.shouldRestoreOlderAnchor(
-            before: before, after: after, anchor: .entry("e-2"),
-            pinned: false, sendsBefore: 0, sendsAfter: 1, topOffset: 12
-        ))
-        #expect(!ChatView.shouldRestoreOlderAnchor(
-            before: before, after: after, anchor: .entry("e-2"),
-            pinned: true, sendsBefore: 0, sendsAfter: 0, topOffset: 12
-        ))
-        #expect(!ChatView.shouldRestoreOlderAnchor(
-            before: before, after: after, anchor: .entry("e-2"),
-            pinned: false, sendsBefore: 0, sendsAfter: 0,
-            interactionsBefore: 0, interactionsAfter: 1, topOffset: 12
-        ))
-        #expect(!ChatView.shouldRestoreOlderAnchor(
-            before: before, after: after, anchor: .entry("e-2"),
-            pinned: false, sendsBefore: 0, sendsAfter: 0, topOffset: 360
-        ))
-    }
+        func makeRows(
+            includeEarlier: Bool,
+            dayId: String,
+            entries: [(id: String, text: String)]
+        ) -> [ChatCollectionRow] {
+            var rows: [ChatCollectionRow] = []
+            if includeEarlier {
+                rows.append(ChatCollectionRow(id: .earlier, signature: 1, payload: .earlier(.idle)))
+            }
+            rows.append(ChatCollectionRow(id: .line(.day(dayId)), signature: dayId.hashValue, payload: .line(.day(dayId))))
+            for item in entries {
+                rows.append(ChatCollectionRow(
+                    id: .replyBlock(entryId: item.id, blockIndex: 0),
+                    signature: item.text.hashValue,
+                    payload: .nativeMarkdown(entryId: item.id, blockIndex: 0, text: item.text)
+                ))
+            }
+            return rows
+        }
 
-    @Test func keyboardScrollDecisionShiftsContentUpAndDistinguishesStatusBarTap() {
-        func metrics(
-            contentHeight: CGFloat,
-            visibleMinY: CGFloat,
-            visibleHeight: CGFloat,
-            topInset: CGFloat = 59,
-            bottomInset: CGFloat = 120
-        ) -> ChatView.ScrollMetrics {
-            ChatView.ScrollMetrics(
-                contentHeight: contentHeight,
-                visibleMinY: visibleMinY,
-                visibleHeight: visibleHeight,
-                visibleMaxY: visibleMinY + visibleHeight,
-                contentOffsetY: visibleMinY - topInset,
-                topInset: topInset,
-                bottomInset: bottomInset,
-                topOffset: visibleMinY
+        func makeView(rows: [ChatCollectionRow], canLoadOlder: Bool) -> ChatCollectionView {
+            ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: ChatBottomKey(lastLine: nil, lastLineLength: 0, outgoingIDs: [], starting: false),
+                canLoadOlder: canLoadOlder,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
             )
         }
 
-        // 1) Keyboard opens while pinned at bottom: stays pinned and scrolls to bottom.
-        let pinnedBefore = metrics(contentHeight: 2000, visibleMinY: 1350, visibleHeight: 650)
-        let pinnedAfter = metrics(contentHeight: 2000, visibleMinY: 1350, visibleHeight: 350, bottomInset: 420)
-        #expect(ChatView.keyboardScrollDecision(
-            from: pinnedBefore, to: pinnedAfter, pinned: true, userScrolling: false, interactions: 1
-        ) == .scrollToBottom)
+        // (a) Final older page: [Earlier, Day(B), B, ...] -> [Day(A), A, B, ...] where B stays at index 2.
+        let fillerText = String(repeating: "Steady daily health notes across the week. ", count: 6)
+        let initialEntries = [
+            (id: "b", text: "Anchor message B that stays at index 2 after final older load."),
+            (id: "c", text: fillerText),
+            (id: "d", text: fillerText),
+            (id: "e", text: fillerText),
+            (id: "f", text: fillerText),
+        ]
+        let initialRows = makeRows(includeEarlier: true, dayId: "b", entries: initialEntries)
+        let firstView = makeView(rows: initialRows, canLoadOlder: true)
+        let coordinator = firstView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 420)
+        coordinator.applyUpdate(firstView)
+        let layout = try #require(coordinator.layout)
 
-        // 2) Keyboard opens while unpinned (reading earlier history): shifts UP by shrink delta.
-        let unpinnedBefore = metrics(contentHeight: 2000, visibleMinY: 400, visibleHeight: 650)
-        let unpinnedAfter = metrics(contentHeight: 2000, visibleMinY: 400, visibleHeight: 350, bottomInset: 420)
-        #expect(ChatView.keyboardScrollDecision(
-            from: unpinnedBefore, to: unpinnedAfter, pinned: false, userScrolling: false, interactions: 2
-        ) == .shiftToY(700))
+        // Unpin near the top so B is visible at index 2.
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(x: 0, y: -40)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        #expect(!coordinator.isPinned)
 
-        // 3) Keyboard opens while unpinned near bottom: clamps to maxOffsetY so it never overscrolls past bottom.
-        let nearBottomBefore = metrics(contentHeight: 600, visibleMinY: 100, visibleHeight: 500)
-        let nearBottomAfter = metrics(contentHeight: 600, visibleMinY: 100, visibleHeight: 250)
-        // shrink = 250 -> 100 + 250 = 350, maxOffsetY = 600 - 250 = 350; now try shrink exceeding remaining space:
-        let clampBefore = metrics(contentHeight: 450, visibleMinY: 0, visibleHeight: 500)
-        let clampAfter = metrics(contentHeight: 450, visibleMinY: 0, visibleHeight: 250)
-        #expect(ChatView.keyboardScrollDecision(
-            from: nearBottomBefore, to: nearBottomAfter, pinned: false, userScrolling: false, interactions: 1
-        ) == .shiftToY(350))
-        #expect(ChatView.keyboardScrollDecision(
-            from: clampBefore, to: clampAfter, pinned: false, userScrolling: false, interactions: 1
-        ) == .shiftToY(200))
+        let bID = ChatCollectionRow.ID.replyBlock(entryId: "b", blockIndex: 0)
+        #expect(layout.indexByID[bID] == 2)
+        let bFrameBefore = try #require(layout.frame(for: bID))
+        let bScreenYBefore = bFrameBefore.minY - collectionView.contentOffset.y
 
-        // 4) Keyboard closes (viewport grows): never unpins; recovers only if overscrolled below content.
-        #expect(ChatView.keyboardScrollDecision(
-            from: pinnedAfter, to: pinnedBefore, pinned: true, userScrolling: false, interactions: 1
-        ) == .none)
-        let overscrolledAfterClose = metrics(contentHeight: 2000, visibleMinY: 1650, visibleHeight: 650)
-        #expect(ChatView.keyboardScrollDecision(
-            from: metrics(contentHeight: 2000, visibleMinY: 1650, visibleHeight: 350),
-            to: overscrolledAfterClose, pinned: true, userScrolling: false, interactions: 1
-        ) == .scrollToBottom)
+        let finalPageEntries = [(id: "a", text: fillerText)] + initialEntries
+        let finalPageRows = makeRows(includeEarlier: false, dayId: "a", entries: finalPageEntries)
+        coordinator.applyUpdate(makeView(rows: finalPageRows, canLoadOlder: false))
 
-        // 5) Status-bar tap (upward scroll, viewport height unchanged): unpins even before any drag.
-        let afterStatusBarTap = metrics(contentHeight: 2000, visibleMinY: 0, visibleHeight: 650)
-        #expect(ChatView.keyboardScrollDecision(
-            from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 0
-        ) == .unpin)
-        #expect(ChatView.keyboardScrollDecision(
-            from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 1
-        ) == .unpin)
+        #expect(layout.indexByID[bID] == 2)
+        let bFrameAfter = try #require(layout.frame(for: bID))
+        #expect(bFrameAfter.minY > bFrameBefore.minY)
+        let bScreenYAfter = bFrameAfter.minY - collectionView.contentOffset.y
+        #expect(abs(bScreenYAfter - bScreenYBefore) < 0.01)
 
-        // 6) Cold-open overscroll below content recovers; short chat at top does not false-trigger.
-        let coldOverscroll = metrics(contentHeight: 2000, visibleMinY: 2100, visibleHeight: 650)
-        #expect(ChatView.keyboardScrollDecision(
-            from: coldOverscroll, to: coldOverscroll, pinned: true, userScrolling: false, interactions: 0
-        ) == .scrollToBottom)
-        let shortChatAtTop = metrics(contentHeight: 200, visibleMinY: 0, visibleHeight: 650)
-        #expect(ChatView.keyboardScrollDecision(
-            from: shortChatAtTop, to: shortChatAtTop, pinned: true, userScrolling: false, interactions: 0
-        ) == .none)
+        // (b) Above-viewport height change while coasting preserves visible anchor with 0.0 pt drift.
+        let cID = ChatCollectionRow.ID.replyBlock(entryId: "c", blockIndex: 0)
+        let cFrameBeforeCoast = try #require(layout.frame(for: cID))
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(x: 0, y: cFrameBeforeCoast.minY - 59)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: true)
+        #expect(coordinator.isUserDragging)
+        #expect(!coordinator.isPinned)
 
-        // 7) Initial cold-open layout settle before any interaction re-anchors to bottom.
-        let coldUnsettled = metrics(contentHeight: 2000, visibleMinY: 1200, visibleHeight: 650)
-        #expect(ChatView.keyboardScrollDecision(
-            from: coldUnsettled, to: coldUnsettled, pinned: true, userScrolling: false, interactions: 0
-        ) == .scrollToBottom)
+        let cScreenYBeforeCoast = cFrameBeforeCoast.minY - collectionView.contentOffset.y
+        let grownAEntries = [(id: "a", text: fillerText + "\n\n" + fillerText + "\n\n" + fillerText)] + initialEntries
+        let grownARows = makeRows(includeEarlier: false, dayId: "a", entries: grownAEntries)
+        coordinator.applyUpdate(makeView(rows: grownARows, canLoadOlder: false))
+
+        let cFrameAfterCoast = try #require(layout.frame(for: cID))
+        #expect(cFrameAfterCoast.minY > cFrameBeforeCoast.minY)
+        let cScreenYAfterCoast = cFrameAfterCoast.minY - collectionView.contentOffset.y
+        #expect(abs(cScreenYAfterCoast - cScreenYBeforeCoast) < 0.01)
+
+        // Direct asynchronous height report for an above-viewport row while coasting also holds 0.0 pt drift.
+        let aID = ChatCollectionRow.ID.replyBlock(entryId: "a", blockIndex: 0)
+        let aRow = try #require(grownARows.first { $0.id == aID })
+        let aHeightBefore = try #require(layout.frame(for: aID)).height
+        let widthToken = Int(layout.contentWidth.rounded())
+        coordinator.handleRowHeightChange(aID, signature: aRow.signature, width: widthToken, newHeight: aHeightBefore + 90)
+        let cFrameAfterAsync = try #require(layout.frame(for: cID))
+        #expect(abs((cFrameAfterAsync.minY - collectionView.contentOffset.y) - cScreenYBeforeCoast) < 0.01)
+    }
+
+    @Test func pinnedBottomReconcilesOnNoStepStreamingWholeReplyBoundsChangeAndDropsStaleHeights() throws {
+        let asha = Self.pairing()
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        func makeView(
+            transcript: Transcript,
+            rows: [ChatCollectionRow],
+            bottomKey: ChatBottomKey
+        ) -> ChatCollectionView {
+            ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+        }
+
+        // (a) No-step running turn: `.activity` is last while the streaming reply above it grows.
+        let filler = String(repeating: "Long steady clinical summary paragraph covering recent trends. ", count: 6)
+        let initialEntries = [
+            Self.entry(id: "m-1", seq: 1, kind: "message", text: filler),
+            Self.entry(id: "m-2", seq: 2, kind: "message", text: filler),
+            Entry(
+                id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "First paragraph.",
+                activity: nil, detail: nil, status: "running",
+                createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:01Z",
+                refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+            ),
+        ]
+        shell.chat.take(.snapshot(Self.page(entries: initialEntries, turns: [Self.turn(id: "t-1", status: "running")], before: nil)))
+        let lines1 = shell.chat.transcript.lines()
+        #expect(lines1.last == .activity("t-1"))
+        let rows1 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines1, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-1"
+        )
+        let key1 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines1, outgoing: [], starting: false)
+
+        let view1 = makeView(transcript: shell.chat.transcript, rows: rows1, bottomKey: key1)
+        let coordinator = view1.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 360)
+        coordinator.applyUpdate(view1)
+        let layout = try #require(coordinator.layout)
+        #expect(coordinator.isPinned)
+
+        let maxOffsetBefore = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(abs(collectionView.contentOffset.y - maxOffsetBefore) <= 1)
+
+        // Grow the streaming reply by several paragraphs while `.activity("t-1")` remains last with 0 steps.
+        let longStreamingReply = Array(repeating: filler, count: 4).joined(separator: "\n\n")
+        shell.chat.take(.update(
+            revision: 2,
+            entries: [Entry(
+                id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: longStreamingReply,
+                activity: nil, detail: nil, status: "running",
+                createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:02Z",
+                refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+            )],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            chat: nil
+        ))
+        let lines2 = shell.chat.transcript.lines()
+        let rows2 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines2, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-1"
+        )
+        let key2 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines2, outgoing: [], starting: false)
+        #expect(key2 == key1)
+        coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows2, bottomKey: key2))
+
+        let maxOffsetAfterStream = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(maxOffsetAfterStream > maxOffsetBefore)
+        #expect(abs(collectionView.contentOffset.y - maxOffsetAfterStream) <= 1)
+
+        // (b) Whole Reply status-only transition (streaming -> status == "done" while turn is still running).
+        shell.chat.apply(Door.Settings(colour: "sage", activity: "working", whileReplying: "steer", replyFlow: "whole"))
+        let stepEntry = Entry(
+            id: "s-2", seq: 4, turnId: "t-2", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:01:00Z", updatedAt: "2026-10-10T09:01:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let wholeStreaming = Entry(
+            id: "r-2", seq: 5, turnId: "t-2", kind: "reply", text: longStreamingReply,
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:01:02Z", updatedAt: "2026-10-10T09:01:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(
+            revision: 3,
+            entries: [stepEntry, wholeStreaming],
+            turns: [Self.turn(id: "t-1", status: "completed"), Self.turn(id: "t-2", status: "running")],
+            chat: nil
+        ))
+        let lines3 = shell.chat.transcript.lines()
+        let rows3 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines3, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-2"
+        )
+        let key3 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines3, outgoing: [], starting: false)
+        coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows3, bottomKey: key3))
+        let heightBeforeStatusFlip = layout.contentSize.height
+
+        let wholeDone = Entry(
+            id: "r-2", seq: 5, turnId: "t-2", kind: "reply", text: longStreamingReply,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:01:02Z", updatedAt: "2026-10-10T09:01:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 4, entries: [wholeDone], turns: [], chat: nil))
+        let lines4 = shell.chat.transcript.lines()
+        let rows4 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines4, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-2"
+        )
+        let key4 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines4, outgoing: [], starting: false)
+        #expect(key4 == key3)
+        coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows4, bottomKey: key4))
+
+        #expect(layout.contentSize.height > heightBeforeStatusFlip)
+        let maxOffsetAfterWhole = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(abs(collectionView.contentOffset.y - maxOffsetAfterWhole) <= 1)
+
+        // (c) Bounds height change while pinned reconciles cleanly to the new bottom.
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        coordinator.handleBoundsChange()
+        let maxOffsetAfterBounds = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(abs(collectionView.contentOffset.y - maxOffsetAfterBounds) <= 1)
+
+        // (d) Stale async height report with mismatched signature or width is dropped cleanly.
+        let targetRow = try #require(rows4.last)
+        let heightBeforeStale = try #require(layout.frame(for: targetRow.id)).height
+        let currentWidth = Int(layout.contentWidth.rounded())
+        coordinator.handleRowHeightChange(targetRow.id, signature: targetRow.signature ^ 0x5555, width: currentWidth, newHeight: heightBeforeStale + 200)
+        coordinator.handleRowHeightChange(targetRow.id, signature: targetRow.signature, width: currentWidth + 20, newHeight: heightBeforeStale + 200)
+        #expect(layout.frame(for: targetRow.id)?.height == heightBeforeStale)
+    }
+
+    @Test func outgoingDeduplicatesByIdWhenOutboxCleanupFailsAfterAcceptance() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "outbox-fail-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let pendingFile = dir.appending(path: "pending-messages.json")
+        let pending = Pending(file: pendingFile)
+        let sent = try pending.add("How is my cholesterol?")
+
+        let host = "outbox-dedup-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: host) { request in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/api/people/asha/chat/draft"):
+                return (200, #"{"text":"","refs":[]}"#)
+            case ("POST", "/api/people/asha/chat/messages"):
+                return (200, #"{"id":"\#(sent.id)"}"#)
+            default:
+                return (404, #"{"error":"Not found."}"#)
+            }
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let chat = ChatModel(door: Door(origin: URL(string: "https://\(host)")!, key: "a-key"), person: "asha", pending: pending)
+        defer { chat.end() }
+
+        // Make the outbox directory read-only so Pending's post-send atomic rewrite fails.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+
+        await chat.load()
+        #expect(pending.messages.map(\.id) == [sent.id])
+        #expect(chat.outgoing.count == 1)
+        #expect(chat.outgoing.first?.id == sent.id)
+        #expect(chat.outgoing.first?.state == .sent)
+
+        // Retrying delivery still keeps a single accepted representation without duplicating IDs.
+        await chat.deliver()
+        #expect(pending.messages.map(\.id) == [sent.id])
+        #expect(chat.outgoing.count == 1)
+        #expect(chat.outgoing.first?.state == .sent)
+    }
+
+    @Test func stepsByTurnGroupsVisibleStepsInSinglePassAndDuplicateVisualsGetDistinctTags() {
+        var transcript = Transcript()
+        let s1 = Entry(
+            id: "s-1", seq: 1, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let s2 = Entry(
+            id: "s-2", seq: 2, turnId: "t-2", kind: "activity", text: "rufi.get_overview",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:01:00Z", updatedAt: "2026-10-10T09:01:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let s3 = Entry(
+            id: "s-3", seq: 3, turnId: "t-1", kind: "activity", text: "Checking trends",
+            activity: "note", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.snapshot(Self.page(
+            entries: [s1, s2, s3],
+            turns: [Self.turn(id: "t-1", status: "completed"), Self.turn(id: "t-2", status: "completed")],
+            before: nil
+        )))
+        let grouped = transcript.stepsByTurn()
+        #expect(grouped["t-1"]?.map(\.id) == transcript.steps(of: "t-1").map(\.id))
+        #expect(grouped["t-2"]?.map(\.id) == transcript.steps(of: "t-2").map(\.id))
+        #expect(grouped["t-1"]?.map(\.id) == ["s-1", "s-3"])
+
+        // Two identical visual fences in a whole Markdown document receive distinct occurrence tags.
+        let duplicateVisualDoc = """
+        See [report].
+
+        ```rufi-visual
+        <div>same chart</div>
+        ```
+
+        ```rufi-visual
+        <div>same chart</div>
+        ```
+
+        [report]: https://example.com
+        """
+        #expect(ReplySplit.blocks(of: duplicateVisualDoc) == [.markdown(duplicateVisualDoc, visualOffset: 0)])
+        let taggedHTML = ReplyLink.markdownContent(for: duplicateVisualDoc, tagVisuals: true).renderHTML()
+        #expect(taggedHTML.contains("language-rufi-visual"))
+        let content = ReplyLink.markdownContent(for: duplicateVisualDoc, tagVisuals: true)
+        let expected = MarkdownContent {
+            Paragraph {
+                "See "
+                InlineLink("report", destination: URL(string: "https://example.com")!)
+                "."
+            }
+            MarkdownUI.CodeBlock(language: Visuals.taggedLanguage(for: 0), content: "<div>same chart</div>\n")
+            MarkdownUI.CodeBlock(language: Visuals.taggedLanguage(for: 1), content: "<div>same chart</div>\n")
+        }
+        #expect(content == expected)
+        #expect(Visuals.taggedIndex(of: Visuals.taggedLanguage(for: 0)) == 0)
+        #expect(Visuals.taggedIndex(of: Visuals.taggedLanguage(for: 1)) == 1)
+        #expect(Visuals.taggedIndex(of: "rufi-visual") == nil)
+    }
+
+    @Test func missingChatClearsHeightsAndIgnoresFutureHeightReports() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "missing-chat-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = Self.pairing()
+        cache.saveHeights(["h-old": 300], for: asha)
+
+        let host = "missing-chat-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: host) { _ in
+            (404, #"{"error":"Not found."}"#)
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(
+            door: Door(origin: URL(string: "https://\(host)")!, key: "a-key"),
+            person: "asha",
+            pending: pending,
+            cache: cache,
+            pairing: asha
+        )
+        defer { chat.end() }
+        #expect(chat.heights == ["h-old": 300])
+
+        // Arm a debounced height save just before opening the 404 stream.
+        chat.rememberHeight(410, for: "h-pending")
+        chat.open()
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while chat.status != .missing, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(chat.status == .missing)
+        #expect(chat.heights.isEmpty)
+
+        // Future height reports and close flushes are ignored once status is `.missing`.
+        chat.rememberHeight(520, for: "h-after")
+        chat.close()
+        #expect(chat.heights.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(cache.loadHeights(for: asha).isEmpty)
+    }
+
+    @Test func chatAnchorMathPreservesZeroDriftAcrossResizesPrependAndKeyboard() {
+        // 1) Above-viewport row growth shifts contentOffset.y by exact +deltaHeight (0.0pt visible drift).
+        let aboveBeforeY: CGFloat = 600
+        let topInset: CGFloat = 59
+        let landmarkContentY: CGFloat = 720 // visible at 720 - 600 = 120pt
+        let delta: CGFloat = 185.5
+        let adjustedAbove = ChatAnchorMath.adjustedOffsetForRowHeightChange(
+            currentOffsetY: aboveBeforeY,
+            topInset: topInset,
+            viewportHeight: 852,
+            contentHeightBefore: 2400,
+            changedRowMaxYBefore: 420,
+            deltaHeight: delta
+        )
+        #expect(adjustedAbove == aboveBeforeY + delta)
+        #expect((landmarkContentY + delta) - adjustedAbove == landmarkContentY - aboveBeforeY)
+
+        // 2) Below-viewport or in-viewport row growth leaves contentOffset.y untouched.
+        let adjustedBelow = ChatAnchorMath.adjustedOffsetForRowHeightChange(
+            currentOffsetY: aboveBeforeY,
+            topInset: topInset,
+            viewportHeight: 852,
+            contentHeightBefore: 2400,
+            changedRowMaxYBefore: 900,
+            deltaHeight: 240
+        )
+        #expect(adjustedBelow == aboveBeforeY)
+
+        // 3) Prepending older history preserves exact fractional pixel position of the anchor row.
+        let beforeOffset: CGFloat = 12.375
+        let anchorBefore: CGFloat = 48.25
+        let anchorAfter: CGFloat = 916.75
+        let prependedOffset = ChatAnchorMath.adjustedOffsetForPrepend(
+            anchorTopBefore: anchorBefore,
+            anchorTopAfter: anchorAfter,
+            currentOffsetY: beforeOffset
+        )
+        #expect(prependedOffset == 880.875)
+        #expect((anchorAfter - prependedOffset) == (anchorBefore - beforeOffset))
+
+        // 4) Keyboard shrink: pinned stays locked to bottom; unpinned shifts UP by shrink delta and clamps.
+        let pinnedOnOpen = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 1268,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: true
+        )
+        #expect(pinnedOnOpen == CGFloat(1568))
+
+        let pinnedOnClose = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: pinnedOnOpen,
+            topInset: 59,
+            bottomInsetBefore: 420,
+            bottomInsetAfter: 120,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: true
+        )
+        #expect(pinnedOnClose == CGFloat(1268))
+
+        let unpinnedOnOpen = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 341,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedOnOpen == CGFloat(641))
+
+        // Unpinned near bottom clamps cleanly to maxOffsetY without overscrolling.
+        let unpinnedClamped = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 100,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 600,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedClamped == CGFloat(168))
+
+        // Unpinned when keyboard closes stays put unless overscrolled past the new bottom.
+        let unpinnedOnClose = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 641,
+            topInset: 59,
+            bottomInsetBefore: 420,
+            bottomInsetAfter: 120,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedOnClose == CGFloat(641))
+    }
+
+    @Test func replySplitHandlesTailwindVariantsInsideVisualsLongProseAndOutsideLinkRefs() {
+        // Tailwind arbitrary variants (`[&>tr]:border-b`) inside a rufi-visual fence must NOT abort splitting.
+        let withTailwind = """
+        Here is your lipid breakdown:
+
+        ```rufi-visual
+        <table class="w-full [&>tr]:border-b [&_td:last-child]:text-right">
+          <tr><td>LDL</td><td>98</td></tr>
+        </table>
+        ```
+
+        Follow up in 3 months.
+        """
+        let tailwindBlocks = ReplySplit.blocks(of: withTailwind)
+        #expect(tailwindBlocks.count == 3)
+        #expect(tailwindBlocks[0] == .markdown("Here is your lipid breakdown:", visualOffset: 0))
+        if case let .visual(html, index) = tailwindBlocks[1] {
+            #expect(index == 0)
+            #expect(html.contains("[&>tr]:border-b"))
+        } else {
+            Issue.record("Expected standalone .visual block for Tailwind visual")
+        }
+        #expect(tailwindBlocks[2] == .markdown("Follow up in 3 months.", visualOffset: 1))
+
+        // Long Markdown-only prose replies split cleanly into granular chunks + standalone tables/code blocks.
+        let paragraph = String(repeating: "Your fasting glucose and HbA1c readings stayed steady over the past quarter. ", count: 4)
+        let longProse = """
+        \(paragraph)
+
+        \(paragraph)
+
+        | Test | Value |
+        | --- | --- |
+        | HbA1c | 5.6 % |
+
+        \(paragraph)
+
+        ```json
+        {"status": "steady"}
+        ```
+
+        \(paragraph)
+        """
+        let proseBlocks = ReplySplit.blocks(of: longProse)
+        #expect(proseBlocks.count >= 5)
+        #expect(proseBlocks.contains { block in
+            if case let .markdown(text, _) = block { return text.contains("| HbA1c | 5.6 % |") }
+            return false
+        })
+        #expect(proseBlocks.contains { block in
+            if case let .markdown(text, _) = block { return text.contains("```json") }
+            return false
+        })
+
+        // Multiline Markdown link reference definitions outside fenced blocks still keep the reply whole.
+        let multilineRef = """
+        Read [the
+        report].
+
+        ```rufi-visual
+        <div class="[&>p]:mt-2">Chart</div>
+        ```
+
+        [the
+        report]: https://example.com
+        """
+        #expect(ReplySplit.blocks(of: multilineRef) == [.markdown(multilineRef, visualOffset: 0)])
+    }
+
+    @Test func wordsInstantParsesFractionalAndWholeSecondISO8601Timestamps() throws {
+        let fractional = try #require(Words.instant("2026-10-10T09:30:15.000Z"))
+        let whole = try #require(Words.instant("2026-10-10T09:30:15Z"))
+        #expect(abs(fractional.timeIntervalSince(whole)) < 0.001)
+
+        let millis = try #require(Words.instant("2026-10-10T09:30:15.500Z"))
+        #expect(abs(millis.timeIntervalSince(whole) - 0.5) < 0.001)
+
+        let offset = try #require(Words.instant("2026-10-10T15:00:15.000+05:30"))
+        #expect(abs(offset.timeIntervalSince(whole)) < 0.001)
+
+        #expect(Words.instant("not-a-timestamp") == nil)
+    }
+
+    @Test func markdownAttributedRendererStylesProseAndEnforcesLinkSafety() {
+        let theme = Rufi.Theme()
+        let markdown = """
+        ## Lab Summary
+
+        Your **HbA1c** and _fasting glucose_ look `steady`.
+
+        - See [Report](rufi:/documents/doc-1)
+        - Reference [Clinic](https://example.com/labs)
+        - Blocked [Settings](rufi:/settings/chat), [Escape](rufi:/../ravi/chat), [Mail](mailto:a@example.com), [File](file:///tmp/x)
+        """
+        #expect(MarkdownAttributedRenderer.canRenderNatively(markdown))
+        #expect(!MarkdownAttributedRenderer.canRenderNatively("| A | B |\n| - | - |\n| 1 | 2 |"))
+        #expect(!MarkdownAttributedRenderer.canRenderNatively("```swift\nlet x = 1\n```"))
+
+        let attributed = MarkdownAttributedRenderer.render(
+            markdown,
+            theme: theme,
+            dark: false,
+            fontSize: 17,
+            person: "asha"
+        )
+        let plain = attributed.string
+        #expect(plain.contains("Lab Summary"))
+        #expect(plain.contains("HbA1c"))
+        #expect(plain.contains("fasting glucose"))
+        #expect(plain.contains("steady"))
+        #expect(plain.contains("•\tSee Report"))
+
+        // Collect all `.link` attributes in the rendered NSAttributedString.
+        var renderedLinks: [(text: String, url: URL)] = []
+        attributed.enumerateAttribute(.link, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
+            if let url = value as? URL {
+                renderedLinks.append(((plain as NSString).substring(with: range), url))
+            }
+        }
+        #expect(renderedLinks.count == 2)
+        #expect(renderedLinks.contains { $0.text == "Report" && $0.url.absoluteString == "rufi:/documents/doc-1" })
+        #expect(renderedLinks.contains { $0.text == "Clinic" && $0.url.absoluteString == "https://example.com/labs" })
+
+        // Disallowed links appear as plain text with zero `.link` attribute.
+        #expect(plain.contains("Settings"))
+        #expect(plain.contains("Escape"))
+        #expect(plain.contains("Mail"))
+        #expect(plain.contains("File"))
+
+        // Bold & inline code attributes are applied and height measures cleanly.
+        let hba1cRange = (plain as NSString).range(of: "HbA1c")
+        let hba1cFont = attributed.attribute(.font, at: hba1cRange.location, effectiveRange: nil) as? UIFont
+        #expect(hba1cFont != nil)
+        let codeRange = (plain as NSString).range(of: "steady")
+        let codeBg = attributed.attribute(.backgroundColor, at: codeRange.location, effectiveRange: nil) as? UIColor
+        #expect(codeBg != nil)
+        #expect(MarkdownAttributedRenderer.measure(attributed, width: 358) > 40)
+
+        // When links == false, zero links are clickable.
+        let noLinks = MarkdownAttributedRenderer.render(
+            markdown,
+            theme: theme,
+            dark: true,
+            fontSize: 17,
+            person: "asha",
+            links: false
+        )
+        var disabledLinkCount = 0
+        noLinks.enumerateAttribute(.link, in: NSRange(location: 0, length: noLinks.length)) { value, _, _ in
+            if value != nil { disabledLinkCount += 1 }
+        }
+        #expect(disabledLinkCount == 0)
+    }
+
+    @Test func chatCacheGenerationGuardPreventsDetachedResurrectionAfterClear() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-cache-gen-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = Self.pairing()
+        let page = Self.page(entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "Hello")], turns: [], before: nil)
+
+        let beforeClear = cache.currentGeneration()
+        cache.clear()
+        let afterClear = cache.currentGeneration()
+        #expect(afterClear > beforeClear)
+
+        // Stale generation writes (from detached background tasks queued before clear) are dropped cleanly.
+        #expect(cache.save(page, for: asha, expectedGeneration: beforeClear) == false)
+        #expect(cache.saveHeights(["h-1": 320], for: asha, expectedGeneration: beforeClear) == false)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(cache.load(for: asha) == nil)
+        #expect(cache.loadHeights(for: asha).isEmpty)
+
+        // Fresh generation writes succeed normally.
+        #expect(cache.save(page, for: asha, expectedGeneration: afterClear) == true)
+        #expect(cache.saveHeights(["h-1": 320], for: asha, expectedGeneration: afterClear) == true)
+        #expect(cache.load(for: asha)?.entries.map(\.id) == ["m-1"])
+        #expect(cache.loadHeights(for: asha) == ["h-1": 320])
+
+        // Monotonic per-file sequence rejects an older snapshot that finishes encoding after a newer one.
+        let olderPage = Self.page(entries: [Self.entry(id: "m-partial", seq: 1, kind: "reply", text: "Partial")], turns: [], before: nil)
+        let newerPage = Self.page(entries: [Self.entry(id: "m-final", seq: 2, kind: "reply", text: "Completed")], turns: [], before: nil)
+        let olderSeq = cache.nextChatSequence()
+        let newerSeq = cache.nextChatSequence()
+        #expect(newerSeq > olderSeq)
+        #expect(cache.save(newerPage, for: asha, expectedGeneration: afterClear, sequence: newerSeq) == true)
+        #expect(cache.save(olderPage, for: asha, expectedGeneration: afterClear, sequence: olderSeq) == false)
+        #expect(cache.load(for: asha)?.entries.map(\.id) == ["m-final"])
+
+        let olderHeightsSeq = cache.nextHeightsSequence()
+        let newerHeightsSeq = cache.nextHeightsSequence()
+        #expect(cache.saveHeights(["h-1": 480], for: asha, expectedGeneration: afterClear, sequence: newerHeightsSeq) == true)
+        #expect(cache.saveHeights(["h-1": 160], for: asha, expectedGeneration: afterClear, sequence: olderHeightsSeq) == false)
+        #expect(cache.loadHeights(for: asha) == ["h-1": 480])
     }
 
     @Test func pickerModelsHidesSignedOutProvidersExceptActiveSelection() {

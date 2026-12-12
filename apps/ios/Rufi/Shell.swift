@@ -31,6 +31,8 @@ final class Shell {
     private(set) var compatible = false
     /// The home indicator's area under the pages.
     var indicator: CGFloat = 0
+    /// The status bar / Dynamic Island safe area above the pages.
+    var topInset: CGFloat = 0
     /// Whether the chat composer or question answer field currently has keyboard focus.
     var composerFocused = false
     private(set) var reach = Reach.reachable {
@@ -666,7 +668,10 @@ struct ShellView: View {
         }
         .background {
             Color.clear.ignoresSafeArea(.keyboard)
-                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { shell.indicator = $0 }
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
+                    if shell.indicator != insets.bottom { shell.indicator = insets.bottom }
+                    if shell.topInset != insets.top { shell.topInset = insets.top }
+                }
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)

@@ -234,7 +234,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "setup.done")
         // The chat of the pairing that ends stops first: nothing of it sends after.
         if case let .open(shell) = stage { shell.chat.end() }
-        VisualSnapshotter.shared.clearMemory()
+        LiveVisualPool.shared.clear()
         ChatCache.shared.clear()
         pending.clear()
         reminders = nil

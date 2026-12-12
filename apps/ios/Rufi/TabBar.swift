@@ -96,15 +96,14 @@ struct BottomBlurVeil: View {
 
         case let .chat(withTabBar):
             ZStack(alignment: .bottom) {
-                // Upper band: subtle progressive blur softening scrolling chat behind the composer.
                 Rectangle()
-                    .fill(.ultraThinMaterial)
+                    .fill(withTabBar ? Material.thinMaterial : Material.ultraThinMaterial)
                     .mask {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: .black.opacity(0.45), location: 0.28),
-                                .init(color: .black.opacity(0.85), location: 0.62),
+                                .init(color: .black.opacity(0.55), location: 0.32),
+                                .init(color: .black.opacity(0.92), location: 0.68),
                                 .init(color: .black, location: 1),
                             ],
                             startPoint: .top,
@@ -112,33 +111,14 @@ struct BottomBlurVeil: View {
                         )
                     }
 
-                // Lower band: richer blur directly behind the 4-icon TabBar down to the home indicator.
-                if withTabBar {
-                    Rectangle()
-                        .fill(.thinMaterial)
-                        .mask {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .black.opacity(0.85), location: 0.42),
-                                    .init(color: .black, location: 1),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .frame(height: BottomTabBar.height + indicator + 18)
-                }
-
                 // Gentle page-colour fade keeping the bottom icons crisp with no hard edge.
                 LinearGradient(
                     stops: withTabBar
                         ? [
                             .init(color: .clear, location: 0),
-                            .init(color: pageColor.opacity(0.18), location: 0.28),
-                            .init(color: pageColor.opacity(0.55), location: 0.62),
-                            .init(color: pageColor.opacity(0.88), location: 0.9),
-                            .init(color: pageColor.opacity(0.94), location: 1),
+                            .init(color: pageColor.opacity(0.2), location: 0.3),
+                            .init(color: pageColor.opacity(0.62), location: 0.66),
+                            .init(color: pageColor.opacity(0.92), location: 1),
                         ]
                         : [
                             .init(color: .clear, location: 0),
@@ -149,7 +129,6 @@ struct BottomBlurVeil: View {
                     endPoint: .bottom
                 )
             }
-            .padding(.top, -18)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
         }

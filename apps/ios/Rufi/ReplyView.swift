@@ -111,9 +111,15 @@ nonisolated enum ReplyBlock: Equatable, Hashable, Sendable {
     case visual(html: String, visualIndex: Int)
 }
 
-/// Splits a completed reply on top-level `rufi-visual` AST boundaries so each
-/// visual and its surrounding Markdown mount independently inside `LazyVStack`.
+/// Splits a completed reply on top-level `rufi-visual`, table, code block, and
+/// prose chunk boundaries so each section mounts and recycles independently.
 enum ReplySplit {
+    private static let targetProseChunkBytes = 500
+    private static let headingFlushThresholdBytes = 350
+    private static let linkRefRegex = try! NSRegularExpression(
+        pattern: #"(?m)^[ ]{0,3}\[(?:[^\]\r\n]|\r?\n(?![ \t]*(?:\r?\n|$)))+\]:"#
+    )
+
     private final class CachedBlocks: NSObject {
         let blocks: [ReplyBlock]
 
@@ -131,7 +137,14 @@ enum ReplySplit {
 
     static func blocks(of text: String) -> [ReplyBlock] {
         guard !text.isEmpty else { return [] }
-        guard text.contains("rufi-visual"), !text.contains("]:") else {
+        if !text.contains("rufi-visual"),
+           !text.contains("```"),
+           !text.contains("~~~"),
+           !text.contains("|"),
+           text.utf8.count < targetProseChunkBytes {
+            return [.markdown(text, visualOffset: 0)]
+        }
+        if hasLinkReferenceDefinition(outsideFencesIn: text) {
             return [.markdown(text, visualOffset: 0)]
         }
         let key = text as NSString
@@ -141,6 +154,40 @@ enum ReplySplit {
         let parsed = parseBlocks(of: text)
         cache.setObject(CachedBlocks(parsed), forKey: key, cost: max(1, text.utf8.count))
         return parsed
+    }
+
+    /// True only when a CommonMark link reference definition (`^\s{0,3}\[...\]:`)
+    /// appears outside fenced code blocks, so Tailwind arbitrary variants like
+    /// `[&>tr]:border-b` inside `rufi-visual` HTML never block splitting.
+    static func hasLinkReferenceDefinition(outsideFencesIn text: String) -> Bool {
+        guard text.contains("]:") else { return false }
+        var outsideLines: [Substring] = []
+        var openFence: (mark: Character, count: Int)?
+        for line in ReplyFlow.lines(of: text) {
+            let indent = line.prefix { $0 == " " }.count
+            let rest = line.dropFirst(indent)
+            if let fence = openFence {
+                let run = rest.prefix { $0 == fence.mark }.count
+                if indent <= 3, run >= fence.count, rest.dropFirst(run).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                    openFence = nil
+                }
+                outsideLines.append("")
+            } else if indent <= 3, let mark = rest.first, mark == "`" || mark == "~" {
+                let run = rest.prefix { $0 == mark }.count
+                if run >= 3, !(mark == "`" && rest.dropFirst(run).contains("`")) {
+                    openFence = (mark, run)
+                    outsideLines.append("")
+                } else {
+                    outsideLines.append(line)
+                }
+            } else {
+                outsideLines.append(line)
+            }
+        }
+        let nonFenced = outsideLines.joined(separator: "\n")
+        guard nonFenced.contains("]:") else { return false }
+        let range = NSRange(nonFenced.startIndex..., in: nonFenced)
+        return linkRefRegex.firstMatch(in: nonFenced, range: range) != nil
     }
 
     private static func parseBlocks(of text: String) -> [ReplyBlock] {
@@ -178,13 +225,12 @@ enum ReplySplit {
 
         var result: [ReplyBlock] = []
         var markdownStart: String.Index?
+        var markdownBytes = 0
+        var lastWasHeading = false
         var visualCount = 0
 
-        func flushMarkdown(upTo end: String.Index) {
-            guard let start = markdownStart, start < end else {
-                markdownStart = nil
-                return
-            }
+        func emitMarkdownSlice(_ start: String.Index, _ end: String.Index) {
+            guard start < end else { return }
             var slice = text[start..<end]
             while slice.first == "\n" || slice.first == "\r" { slice.removeFirst() }
             while slice.last?.isWhitespace == true { slice.removeLast() }
@@ -196,7 +242,15 @@ enum ReplySplit {
                     visualCount += Visuals.scan(chunk).count
                 }
             }
+        }
+
+        func flushMarkdown(upTo end: String.Index) {
+            if let start = markdownStart {
+                emitMarkdownSlice(start, end)
+            }
             markdownStart = nil
+            markdownBytes = 0
+            lastWasHeading = false
         }
 
         for i in 0..<nodes.count {
@@ -205,11 +259,14 @@ enum ReplySplit {
             let to = (i + 1 < nodes.count)
                 ? indexOf(line: Int(cmark_node_get_start_line(nodes[i + 1])))
                 : text.endIndex
+            let nodeType = cmark_node_get_type(node)
+            let typeName = String(cString: cmark_node_get_type_string(node))
             let isTopLevelVisual: Bool = {
-                guard cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK else { return false }
+                guard nodeType == CMARK_NODE_CODE_BLOCK else { return false }
                 let info = cmark_node_get_fence_info(node).map(String.init(cString:))
                 return Visuals.isVisual(info)
             }()
+
             if isTopLevelVisual {
                 flushMarkdown(upTo: from)
                 let slice = from <= to ? String(text[from..<to]) : ""
@@ -223,8 +280,26 @@ enum ReplySplit {
                 }
                 result.append(.visual(html: html, visualIndex: visualCount))
                 visualCount += 1
-            } else if markdownStart == nil {
-                markdownStart = from
+            } else if nodeType == CMARK_NODE_CODE_BLOCK || typeName == "table" {
+                flushMarkdown(upTo: from)
+                emitMarkdownSlice(from, to)
+            } else {
+                let nodeBytes = from <= to ? text.utf8.distance(from: from, to: to) : 0
+                let isHeading = nodeType == CMARK_NODE_HEADING
+                if markdownStart != nil {
+                    if isHeading, markdownBytes >= headingFlushThresholdBytes, !lastWasHeading {
+                        flushMarkdown(upTo: from)
+                    } else if !lastWasHeading, markdownBytes > 0, markdownBytes + nodeBytes > targetProseChunkBytes {
+                        flushMarkdown(upTo: from)
+                    }
+                }
+                if markdownStart == nil {
+                    markdownStart = from
+                    markdownBytes = nodeBytes
+                } else {
+                    markdownBytes += nodeBytes
+                }
+                lastWasHeading = isHeading
             }
         }
         flushMarkdown(upTo: text.endIndex)
@@ -297,16 +372,22 @@ struct MarkdownBlockView: View, Equatable {
 
     var body: some View {
         let visuals = text.contains("rufi-visual") ? Visuals.scan(text) : []
-        RufiMarkdown(text: text) { configuration in
-            if Visuals.isVisual(configuration.language) {
+        RufiMarkdown(text: text, tagVisuals: true) { configuration in
+            if let occurrence = Visuals.taggedIndex(of: configuration.language) {
                 let html = configuration.content
-                let place = Visuals.place(of: html, in: visuals)
-                if incomplete, place.map({ !visuals[$0].whole }) ?? true {
+                let isWhole: Bool = if occurrence < visuals.count, visuals[occurrence].html == html {
+                    visuals[occurrence].whole
+                } else if let place = Visuals.place(of: html, in: visuals) {
+                    visuals[place].whole
+                } else {
+                    false
+                }
+                if incomplete, !isWhole {
                     RoundedRectangle(cornerRadius: 8).fill(.quaternary)
                         .frame(height: VisualCard.waiting)
                         .padding(.bottom, 8)
                 } else {
-                    VisualCard(html: html, key: "\(id):\(visualOffset + (place ?? 0))", chat: chat)
+                    VisualCard(html: html, key: "\(id):\(visualOffset + occurrence)", chat: chat)
                 }
             } else {
                 CodeBlock(configuration: configuration)
@@ -322,13 +403,15 @@ struct RufiMarkdown<Code: View>: View {
     var muted = false
     /// Whether links stay clickable; false for visit briefs (`brief.tsx`).
     var links = true
+    /// Whether `rufi-visual` fenced blocks are tagged with a document-order occurrence index.
+    var tagVisuals = false
     /// How a code block draws: a reply's visual draws as a card.
     @ViewBuilder var code: (CodeBlockConfiguration) -> Code
     @Environment(Rufi.Theme.self) private var theme
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
 
     var body: some View {
-        Markdown(ReplyLink.markdownContent(for: text, links: links))
+        Markdown(ReplyLink.markdownContent(for: text, links: links, tagVisuals: tagVisuals))
             .markdownTheme(MarkdownUI.Theme.rufi(size: muted ? size * 0.88 : size, theme: theme).codeBlock(body: code))
             .markdownImageProvider(NoImages())
             .markdownInlineImageProvider(NoImages())
@@ -455,6 +538,17 @@ enum Visuals {
         visuals.firstIndex { $0.html == content }
     }
 
+    static let taggedPrefix = "rufi-visual\0"
+
+    static func taggedLanguage(for index: Int) -> String {
+        "\(taggedPrefix)\(index)"
+    }
+
+    static func taggedIndex(of language: String?) -> Int? {
+        guard let language, language.hasPrefix(taggedPrefix) else { return nil }
+        return Int(language.dropFirst(taggedPrefix.count))
+    }
+
     static func isVisual(_ info: String?) -> Bool {
         info?.split(whereSeparator: \.isWhitespace).first == "rufi-visual"
     }
@@ -537,17 +631,26 @@ enum ReplyLink: Equatable {
     /// `ReplyLink.of` and `links` without ever double-parsing. Results are cached
     /// in a bounded in-memory `NSCache` so scrolling long replies back into view
     /// skips main-thread re-parsing.
-    static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
-        let cacheKey = "\(links ? "L" : "P"):\(markdown)" as NSString
+    static func markdownContent(for markdown: String, links: Bool = true, tagVisuals: Bool = false) -> MarkdownContent {
+        let cacheKey = "\(links ? "L" : "P")\(tagVisuals ? "V" : ""):\(markdown)" as NSString
         if let cached = contentCache.object(forKey: cacheKey) {
             return cached.content
         }
-        let parsed = parseMarkdownContent(for: markdown, links: links)
+        let parsed = parseMarkdownContent(for: markdown, links: links, tagVisuals: tagVisuals)
         contentCache.setObject(CachedContent(parsed), forKey: cacheKey, cost: max(1, markdown.utf8.count))
         return parsed
     }
 
-    private static func parseMarkdownContent(for markdown: String, links: Bool) -> MarkdownContent {
+    private final class VisualCounter {
+        var next = 0
+
+        func take() -> Int {
+            defer { next += 1 }
+            return next
+        }
+    }
+
+    private static func parseMarkdownContent(for markdown: String, links: Bool, tagVisuals: Bool) -> MarkdownContent {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }
@@ -559,7 +662,8 @@ enum ReplyLink: Equatable {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return MarkdownContent(markdown) }
         defer { cmark_node_free(document) }
-        return blocks(of: document, links: links)
+        let counter = VisualCounter()
+        return blocks(of: document, links: links, tagVisuals: tagVisuals, visualCounter: counter)
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>
@@ -583,22 +687,36 @@ enum ReplyLink: Equatable {
     }
 
     @MarkdownContentBuilder
-    private static func blocks(of node: Node, links: Bool) -> MarkdownContent {
+    private static func blocks(
+        of node: Node,
+        links: Bool,
+        tagVisuals: Bool,
+        visualCounter: VisualCounter
+    ) -> MarkdownContent {
         for child in children(of: node) {
-            block(child, links: links)
+            block(child, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter)
         }
     }
 
     @MarkdownContentBuilder
-    private static func block(_ node: Node, links: Bool) -> MarkdownContent {
+    private static func block(
+        _ node: Node,
+        links: Bool,
+        tagVisuals: Bool,
+        visualCounter: VisualCounter
+    ) -> MarkdownContent {
         switch typeName(of: node) {
         case "block_quote":
-            Blockquote { blocks(of: node, links: links) }
+            Blockquote { blocks(of: node, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter) }
         case "list":
-            list(node, links: links)
+            list(node, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter)
         case "code_block":
+            let rawLanguage = cmark_node_get_fence_info(node).map(String.init(cString:))
+            let language: String? = (tagVisuals && Visuals.isVisual(rawLanguage))
+                ? Visuals.taggedLanguage(for: visualCounter.take())
+                : rawLanguage
             MarkdownUI.CodeBlock(
-                language: cmark_node_get_fence_info(node).map(String.init(cString:)),
+                language: language,
                 content: literal(of: node)
             )
         case "html_block":
@@ -619,22 +737,27 @@ enum ReplyLink: Equatable {
     }
 
     @MarkdownContentBuilder
-    private static func list(_ node: Node, links: Bool) -> MarkdownContent {
+    private static func list(
+        _ node: Node,
+        links: Bool,
+        tagVisuals: Bool,
+        visualCounter: VisualCounter
+    ) -> MarkdownContent {
         let items = children(of: node)
         let tight = cmark_node_get_list_tight(node) != 0
         if items.contains(where: { typeName(of: $0) == "tasklist" }) {
             TaskList(of: items, tight: tight) { item in
                 TaskListItem(isCompleted: cmark_gfm_extensions_get_tasklist_item_checked(item)) {
-                    blocks(of: item, links: links)
+                    blocks(of: item, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter)
                 }
             }
         } else if cmark_node_get_list_type(node) == CMARK_BULLET_LIST {
             BulletedList(of: items, tight: tight) { item in
-                ListItem { blocks(of: item, links: links) }
+                ListItem { blocks(of: item, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter) }
             }
         } else {
             NumberedList(of: items, tight: tight, start: Int(cmark_node_get_list_start(node))) { item in
-                ListItem { blocks(of: item, links: links) }
+                ListItem { blocks(of: item, links: links, tagVisuals: tagVisuals, visualCounter: visualCounter) }
             }
         }
     }

@@ -47,47 +47,114 @@ final class Theme {
         charts: ["#5ac8d8", "#818cf8", "#f08a73", "#5ac18e", "#eab354", "#b88cce"]
     )
 
-    var page: Color { dynamic(\.page) }
-    var side: Color { dynamic(\.side) }
-    var surface: Color { dynamic(\.surface) }
-    var ink: Color { dynamic(\.ink) }
-    var muted: Color { dynamic(\.muted) }
+    @MainActor
+    private struct ResolvedPalette {
+        let pageUI: UIColor
+        let sideUI: UIColor
+        let surfaceUI: UIColor
+        let lineUI: UIColor
+        let inkUI: UIColor
+        let mutedUI: UIColor
+        let accentUI: UIColor
+        let accentSoftUI: UIColor
+        let accentInkUI: UIColor
+        let onAccentUI: UIColor
+        let hairlineUI: UIColor
+        let tabPillUI: UIColor
+
+        let page: Color
+        let side: Color
+        let surface: Color
+        let line: Color
+        let ink: Color
+        let muted: Color
+        let accent: Color
+        let accentSoft: Color
+        let accentInk: Color
+        let onAccent: Color
+        let hairline: Color
+        let tabPill: Color
+
+        static let shared = ResolvedPalette()
+
+        private static func dynamic(_ key: KeyPath<Colours, String>) -> UIColor {
+            let lightColor = UIColor(hex: Theme.light[keyPath: key]) ?? .systemBackground
+            let darkColor = UIColor(hex: Theme.dark[keyPath: key]) ?? .systemBackground
+            return UIColor { @Sendable traits in
+                traits.userInterfaceStyle == .dark ? darkColor : lightColor
+            }
+        }
+
+        private init() {
+            pageUI = Self.dynamic(\.page)
+            sideUI = Self.dynamic(\.side)
+            surfaceUI = Self.dynamic(\.surface)
+            lineUI = Self.dynamic(\.line)
+            inkUI = Self.dynamic(\.ink)
+            mutedUI = Self.dynamic(\.muted)
+            accentUI = Self.dynamic(\.accent)
+            accentSoftUI = Self.dynamic(\.accentSoft)
+            accentInkUI = Self.dynamic(\.accentInk)
+            onAccentUI = Self.dynamic(\.onAccent)
+            hairlineUI = UIColor { @Sendable traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor.white.withAlphaComponent(0.09)
+                    : UIColor.black.withAlphaComponent(0.06)
+            }
+            tabPillUI = UIColor { @Sendable traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor.white.withAlphaComponent(0.12)
+                    : UIColor.black.withAlphaComponent(0.07)
+            }
+            page = Color(uiColor: pageUI)
+            side = Color(uiColor: sideUI)
+            surface = Color(uiColor: surfaceUI)
+            line = Color(uiColor: lineUI)
+            ink = Color(uiColor: inkUI)
+            muted = Color(uiColor: mutedUI)
+            accent = Color(uiColor: accentUI)
+            accentSoft = Color(uiColor: accentSoftUI)
+            accentInk = Color(uiColor: accentInkUI)
+            onAccent = Color(uiColor: onAccentUI)
+            hairline = Color(uiColor: hairlineUI)
+            tabPill = Color(uiColor: tabPillUI)
+        }
+    }
+
+    var page: Color { ResolvedPalette.shared.page }
+    var side: Color { ResolvedPalette.shared.side }
+    var surface: Color { ResolvedPalette.shared.surface }
+    var ink: Color { ResolvedPalette.shared.ink }
+    var muted: Color { ResolvedPalette.shared.muted }
     /// The grouped canvas behind Bento cards, Browse groups, and This iPhone.
-    var canvas: Color { side }
+    var canvas: Color { ResolvedPalette.shared.side }
     /// Elevated card fill over `canvas`.
-    var card: Color { surface }
+    var card: Color { ResolvedPalette.shared.surface }
     /// Crisp subtle border around cards and visual frames.
-    var hairline: Color {
-        Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.09)
-                : UIColor.black.withAlphaComponent(0.06)
-        })
-    }
+    var hairline: Color { ResolvedPalette.shared.hairline }
     /// Soft translucent capsule behind the active bottom-bar icon.
-    var tabPill: Color {
-        Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.12)
-                : UIColor.black.withAlphaComponent(0.07)
-        })
-    }
-    var accent: Color { dynamic(\.accent) }
-    var accentSoft: Color { dynamic(\.accentSoft) }
-    var accentInk: Color { dynamic(\.accentInk) }
-    var onAccent: Color { dynamic(\.onAccent) }
+    var tabPill: Color { ResolvedPalette.shared.tabPill }
+    var accent: Color { ResolvedPalette.shared.accent }
+    var accentSoft: Color { ResolvedPalette.shared.accentSoft }
+    var accentInk: Color { ResolvedPalette.shared.accentInk }
+    var onAccent: Color { ResolvedPalette.shared.onAccent }
+
+    var uiPage: UIColor { ResolvedPalette.shared.pageUI }
+    var uiSide: UIColor { ResolvedPalette.shared.sideUI }
+    var uiSurface: UIColor { ResolvedPalette.shared.surfaceUI }
+    var uiLine: UIColor { ResolvedPalette.shared.lineUI }
+    var uiInk: UIColor { ResolvedPalette.shared.inkUI }
+    var uiMuted: UIColor { ResolvedPalette.shared.mutedUI }
+    var uiCard: UIColor { ResolvedPalette.shared.surfaceUI }
+    var uiHairline: UIColor { ResolvedPalette.shared.hairlineUI }
+    var uiAccent: UIColor { ResolvedPalette.shared.accentUI }
+    var uiAccentSoft: UIColor { ResolvedPalette.shared.accentSoftUI }
+    var uiAccentInk: UIColor { ResolvedPalette.shared.accentInkUI }
+    var uiOnAccent: UIColor { ResolvedPalette.shared.onAccentUI }
 
     /// The 6 soothing multi-series chart hex colours for `dark` or light mode.
     static func chartHex(dark: Bool) -> [String] {
         dark ? Self.dark.charts : Self.light.charts
-    }
-
-    private func dynamic(_ key: KeyPath<Colours, String>) -> Color {
-        let lightColor = UIColor(hex: Self.light[keyPath: key]) ?? .systemBackground
-        let darkColor = UIColor(hex: Self.dark[keyPath: key]) ?? .systemBackground
-        return Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle == .dark ? darkColor : lightColor
-        })
     }
 }
 

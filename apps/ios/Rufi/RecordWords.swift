@@ -78,10 +78,34 @@ nonisolated enum Words {
         }
     }
 
+    private final class ISO8601Parser: @unchecked Sendable {
+        static let shared = ISO8601Parser()
+        private let lock = NSLock()
+        private let fractional: ISO8601DateFormatter
+        private let whole: ISO8601DateFormatter
+
+        init() {
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            self.fractional = fractional
+            let whole = ISO8601DateFormatter()
+            whole.formatOptions = [.withInternetDateTime]
+            self.whole = whole
+        }
+
+        func parse(_ iso: String) -> Date? {
+            lock.withLock {
+                if iso.contains(".") {
+                    return fractional.date(from: iso) ?? whole.date(from: iso)
+                }
+                return whole.date(from: iso) ?? fractional.date(from: iso)
+            }
+        }
+    }
+
     /// An ISO time.
     static func instant(_ iso: String) -> Date? {
-        (try? Date(iso, strategy: .iso8601))
-            ?? (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        ISO8601Parser.shared.parse(iso)
     }
 
     /// "at 18:30 on 4 Oct 2026", in this phone's time zone.

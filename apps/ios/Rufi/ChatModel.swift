@@ -227,7 +227,7 @@ final class ChatModel {
         heightsSave?.cancel()
         heightsSave = nil
         pages.invalidate()
-        VisualSnapshotter.shared.clearMemory()
+        LiveVisualPool.shared.clear()
         close()
         loading?.cancel()
         pause?.cancel()
@@ -273,8 +273,11 @@ final class ChatModel {
                     cached = false
                     cacheSave?.cancel()
                     cacheSave = nil
+                    heightsSave?.cancel()
+                    heightsSave = nil
+                    heights = [:]
                     pages.invalidate()
-                    VisualSnapshotter.shared.clearMemory()
+                    LiveVisualPool.shared.clear()
                     cache?.clear()
                     return
                 }
@@ -414,7 +417,7 @@ final class ChatModel {
 
     /// Records a measured visual card height and persists it scoped to this pairing.
     func rememberHeight(_ height: Double, for key: String) {
-        guard heights[key] != height else { return }
+        guard !ended, status != .missing, heights[key] != height else { return }
         heights[key] = height
         saveHeights(now: false)
     }
@@ -426,11 +429,16 @@ final class ChatModel {
     }
 
     private func saveHeights(now: Bool) {
-        guard !ended, !heights.isEmpty, let cache, let pairing else { return }
+        guard !ended, status != .missing, !heights.isEmpty, let cache, let pairing else { return }
         if now {
             heightsSave?.cancel()
             heightsSave = nil
-            cache.saveHeights(heights, for: pairing)
+            let snapshot = heights
+            let expectedGeneration = cache.currentGeneration()
+            let sequence = cache.nextHeightsSequence()
+            Task.detached(priority: .utility) {
+                cache.saveHeights(snapshot, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
+            }
             return
         }
         guard heightsSave == nil else { return }
@@ -438,19 +446,29 @@ final class ChatModel {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             heightsSave = nil
-            guard !ended, !heights.isEmpty else { return }
-            cache.saveHeights(heights, for: pairing)
+            guard !ended, status != .missing, !heights.isEmpty else { return }
+            let snapshot = heights
+            let expectedGeneration = cache.currentGeneration()
+            let sequence = cache.nextHeightsSequence()
+            Task.detached(priority: .utility) {
+                cache.saveHeights(snapshot, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
+            }
         }
     }
 
-    /// Writes the current transcript to the cache: at once when idle or
-    /// closing, or after a brief pause while a reply streams.
+    /// Writes the current transcript to the cache off the main actor: at once
+    /// when idle or closing, or after a brief pause while a reply streams.
     private func saveCache(now: Bool) {
         guard !ended, status == .open, let cache, let pairing else { return }
         if now {
             cacheSave?.cancel()
             cacheSave = nil
-            if let page = transcript.page() { cache.save(page, for: pairing) }
+            guard let page = transcript.page() else { return }
+            let expectedGeneration = cache.currentGeneration()
+            let sequence = cache.nextChatSequence()
+            Task.detached(priority: .utility) {
+                cache.save(page, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
+            }
             return
         }
         guard cacheSave == nil else { return }
@@ -459,7 +477,11 @@ final class ChatModel {
             guard !Task.isCancelled else { return }
             cacheSave = nil
             guard !ended, status == .open, let page = transcript.page() else { return }
-            cache.save(page, for: pairing)
+            let expectedGeneration = cache.currentGeneration()
+            let sequence = cache.nextChatSequence()
+            Task.detached(priority: .utility) {
+                cache.save(page, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
+            }
         }
     }
 
@@ -641,19 +663,26 @@ final class ChatModel {
 
     /// Messages not in the transcript yet, in order: being given to the
     /// AI, taken, then kept on the iPhone. What waits in the Mac's queue
-    /// shows in its list over the box.
+    /// shows in its list over the box. Deduplicated by message ID so an
+    /// outbox cleanup failure after acceptance never creates duplicate rows
+    /// while preserving the durable pending copy for retry.
     var outgoing: [Outgoing] {
         let entries = transcript.entries
-        let queued = goingNow.map { Outgoing(id: $0.id, text: $0.text, chips: $0.refs, state: .sent) }
         let queuedIds = Set(queue.map(\.id))
-        let taken = accepted.filter { entries[$0.id] == nil && !queuedIds.contains($0.id) }.map {
-            Outgoing(id: $0.id, text: $0.text, chips: $0.refs ?? [], state: .sent)
+        var seen: Set<String> = []
+        var result: [Outgoing] = []
+        for item in goingNow where seen.insert(item.id).inserted {
+            result.append(Outgoing(id: item.id, text: item.text, chips: item.refs, state: .sent))
         }
-        let kept = pending.messages.filter { !restoring.contains($0.id) && $0.refused == nil && !queuedIds.contains($0.id) }
-            .map {
-            Outgoing(id: $0.id, text: $0.text, chips: $0.refs ?? [], state: .pending)
+        for item in accepted where entries[item.id] == nil && !queuedIds.contains(item.id) && seen.insert(item.id).inserted {
+            result.append(Outgoing(id: item.id, text: item.text, chips: item.refs ?? [], state: .sent))
         }
-        return queued + taken + kept
+        for item in pending.messages
+            where entries[item.id] == nil && !restoring.contains(item.id) && item.refused == nil
+            && !queuedIds.contains(item.id) && seen.insert(item.id).inserted {
+            result.append(Outgoing(id: item.id, text: item.text, chips: item.refs ?? [], state: .pending))
+        }
+        return result
     }
 
     /// A reply runs, or one is starting: the box's button is Stop when empty.
@@ -914,7 +943,9 @@ final class ChatModel {
                     if error == .unreachable { lost() }
                     throw error
                 }
-                accepted.append(message)
+                if !accepted.contains(where: { $0.id == message.id }) {
+                    accepted.append(message)
+                }
             }
             for (message, refused) in back { giveBack(message, refused: refused) }
         } catch {

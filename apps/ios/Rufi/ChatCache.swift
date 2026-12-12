@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// The last chat page kept on this iPhone so the chat shows at once while
@@ -9,23 +8,36 @@ nonisolated struct ChatCache: Sendable {
     static let shared = ChatCache(folder: URL.applicationSupportDirectory.appending(path: "ChatCache"))
 
     private static let version = 1
-    /// Bounded LRU disk budget for pairing-scoped visual snapshot PNGs.
-    static let maxSnapshotCount = 64
-    static let maxSnapshotBytes = 32 * 1024 * 1024
 
-    /// Process-wide lock and monotonic wipe generation per cache folder so detached
-    /// PNG writes never resurrect data after `clear()` or delete a newer pairing's files.
-    private final class SnapshotCoordinator: @unchecked Sendable {
-        static let shared = SnapshotCoordinator()
-        private let lock = NSLock()
-        private var generations: [String: Int] = [:]
+    /// Process-wide lock, monotonic wipe generation per cache folder, and monotonic
+    /// per-file write sequence so detached writes never resurrect data after `clear()`
+    /// or let an older snapshot overwrite a newer one.
+    private final class CacheCoordinator: @unchecked Sendable {
+        static let shared = CacheCoordinator()
 
-        func currentGeneration(for folderPath: String) -> Int {
-            lock.withLock { generations[folderPath, default: 0] }
+        struct State {
+            var generations: [String: Int] = [:]
+            var nextSequence: [String: Int] = [:]
+            var committedSequence: [String: Int] = [:]
         }
 
-        func withLock<T>(_ body: (inout [String: Int]) -> T) -> T {
-            lock.withLock { body(&generations) }
+        private let lock = NSLock()
+        private var state = State()
+
+        func currentGeneration(for folderPath: String) -> Int {
+            lock.withLock { state.generations[folderPath, default: 0] }
+        }
+
+        func nextSequence(for filePath: String) -> Int {
+            lock.withLock {
+                let seq = state.nextSequence[filePath, default: 0] + 1
+                state.nextSequence[filePath] = seq
+                return seq
+            }
+        }
+
+        func withLock<T>(_ body: (inout State) -> T) -> T {
+            lock.withLock { body(&state) }
         }
     }
 
@@ -40,7 +52,6 @@ nonisolated struct ChatCache: Sendable {
     let folder: URL
     private var file: URL { folder.appending(path: "chat.json") }
     private var heightsFile: URL { folder.appending(path: "visual-heights.json") }
-    private var snapshotsFolder: URL { folder.appending(path: "visual-snapshots") }
 
     init(folder: URL) {
         self.folder = folder
@@ -52,9 +63,18 @@ nonisolated struct ChatCache: Sendable {
         load(ChatPage.self, from: file, for: pairing)
     }
 
+    /// Monotonic sequence number for `chat.json` saves; assign on the main actor
+    /// before detaching so out-of-order encodes never overwrite a newer snapshot.
+    func nextChatSequence() -> Int {
+        CacheCoordinator.shared.nextSequence(for: file.standardizedFileURL.path)
+    }
+
     /// Writes `page` for `pairing`, replacing the file atomically.
-    func save(_ page: ChatPage, for pairing: Pairing) {
-        save(page, to: file, for: pairing)
+    /// Drops the write when `expectedGeneration` no longer matches `currentGeneration()`
+    /// or when a newer `sequence` has already committed to `chat.json`.
+    @discardableResult
+    func save(_ page: ChatPage, for pairing: Pairing, expectedGeneration: Int? = nil, sequence: Int? = nil) -> Bool {
+        save(page, to: file, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
     }
 
     /// Reads a kept visual page (`visual-card.html.json` or `visual-frame.html.json`)
@@ -64,8 +84,9 @@ nonisolated struct ChatCache: Sendable {
     }
 
     /// Writes a visual page for `pairing`, replacing the file atomically.
-    func saveVisual(_ page: VisualPages.Page, named name: String, for pairing: Pairing) {
-        save(page, to: folder.appending(path: name), for: pairing)
+    @discardableResult
+    func saveVisual(_ page: VisualPages.Page, named name: String, for pairing: Pairing, expectedGeneration: Int? = nil) -> Bool {
+        save(page, to: folder.appending(path: name), for: pairing, expectedGeneration: expectedGeneration)
     }
 
     /// Reads persisted visual card heights scoped to `pairing`.
@@ -73,143 +94,82 @@ nonisolated struct ChatCache: Sendable {
         load([String: Double].self, from: heightsFile, for: pairing) ?? [:]
     }
 
+    /// Monotonic sequence number for `visual-heights.json` saves; assign on the main
+    /// actor before detaching so out-of-order encodes never roll back newer heights.
+    func nextHeightsSequence() -> Int {
+        CacheCoordinator.shared.nextSequence(for: heightsFile.standardizedFileURL.path)
+    }
+
     /// Persists measured visual card heights scoped to `pairing`.
-    func saveHeights(_ heights: [String: Double], for pairing: Pairing) {
-        save(heights, to: heightsFile, for: pairing)
+    /// Drops the write when `expectedGeneration` no longer matches `currentGeneration()`
+    /// or when a newer `sequence` has already committed to `visual-heights.json`.
+    @discardableResult
+    func saveHeights(_ heights: [String: Double], for pairing: Pairing, expectedGeneration: Int? = nil, sequence: Int? = nil) -> Bool {
+        save(heights, to: heightsFile, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
     }
 
     /// Monotonic generation for this cache folder; increments on every `clear()`.
-    func currentSnapshotGeneration() -> Int {
-        SnapshotCoordinator.shared.currentGeneration(for: folder.standardizedFileURL.path)
+    func currentGeneration() -> Int {
+        CacheCoordinator.shared.currentGeneration(for: folder.standardizedFileURL.path)
     }
 
-    /// Reads a cached visual snapshot PNG scoped to `pairing` without modifying disk.
-    func loadSnapshotData(forKey key: String, for pairing: Pairing) -> Data? {
-        let scope = Self.pairingScopeHash(for: pairing)
-        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
-        return SnapshotCoordinator.shared.withLock { _ in
-            try? Data(contentsOf: file)
+    /// Removes the whole cache folder, including kept visual pages and heights.
+    func clear() {
+        let folderPath = folder.standardizedFileURL.path
+        let folderPrefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+        CacheCoordinator.shared.withLock { state in
+            state.generations[folderPath, default: 0] += 1
+            state.committedSequence = state.committedSequence.filter { !$0.key.hasPrefix(folderPrefix) }
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 
-    /// Persists a visual snapshot PNG scoped to `pairing`, excluded from backups,
-    /// serialized against `clear()`, and bounded by `maxSnapshotCount` / `maxSnapshotBytes`.
-    /// When `expectedGeneration` is provided and no longer matches the folder's current
-    /// generation (e.g. `clear()` ran while encoding), the write is dropped cleanly.
+    private func load<Value: Codable>(_ type: Value.Type, from file: URL, for pairing: Pairing) -> Value? {
+        CacheCoordinator.shared.withLock { _ in
+            guard let data = try? Data(contentsOf: file) else { return nil }
+            guard let snapshot = try? JSONDecoder().decode(Scoped<Value>.self, from: data),
+                  snapshot.version == Self.version,
+                  snapshot.app == pairing.app,
+                  snapshot.person == pairing.person.id,
+                  snapshot.folder == pairing.folder
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
+            return snapshot.page
+        }
+    }
+
     @discardableResult
-    func saveSnapshotData(
-        _ data: Data,
-        forKey key: String,
+    private func save<Value: Codable>(
+        _ value: Value,
+        to file: URL,
         for pairing: Pairing,
         expectedGeneration: Int? = nil,
-        maxCount: Int = ChatCache.maxSnapshotCount,
-        maxBytes: Int = ChatCache.maxSnapshotBytes
+        sequence: Int? = nil
     ) -> Bool {
+        let snapshot = Scoped(version: Self.version, app: pairing.app, person: pairing.person.id,
+                              folder: pairing.folder, page: value)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return false }
         let folderPath = folder.standardizedFileURL.path
-        let scope = Self.pairingScopeHash(for: pairing)
-        let scopeFolder = snapshotsFolder.appending(path: scope)
-        let file = scopeFolder.appending(path: "\(key).png")
-        return SnapshotCoordinator.shared.withLock { generations in
-            let current = generations[folderPath, default: 0]
-            if let expectedGeneration, expectedGeneration != current {
+        let filePath = file.standardizedFileURL.path
+        return CacheCoordinator.shared.withLock { state in
+            if let expectedGeneration, expectedGeneration != state.generations[folderPath, default: 0] {
                 return false
             }
-            pruneForeignSnapshotScopes(keeping: scope)
+            if let sequence, sequence <= state.committedSequence[filePath, default: 0] {
+                return false
+            }
             do {
                 try Self.write(data, to: file)
-                evictExcessSnapshots(in: scopeFolder, keeping: file.lastPathComponent, maxCount: maxCount, maxBytes: maxBytes)
+                if let sequence {
+                    state.committedSequence[filePath] = sequence
+                }
                 return true
             } catch {
                 return false
             }
         }
-    }
-
-    /// Removes one cached visual snapshot PNG scoped to `pairing`.
-    func removeSnapshot(forKey key: String, for pairing: Pairing) {
-        let scope = Self.pairingScopeHash(for: pairing)
-        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
-        SnapshotCoordinator.shared.withLock { _ in
-            try? FileManager.default.removeItem(at: file)
-        }
-    }
-
-    /// Removes the whole cache folder, including kept visual pages, heights, and snapshots.
-    func clear() {
-        let folderPath = folder.standardizedFileURL.path
-        SnapshotCoordinator.shared.withLock { generations in
-            generations[folderPath, default: 0] += 1
-            try? FileManager.default.removeItem(at: folder)
-        }
-    }
-
-    private func evictExcessSnapshots(in scopeFolder: URL, keeping newestName: String, maxCount: Int, maxBytes: Int) {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: scopeFolder,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        struct Entry {
-            let url: URL
-            let modified: Date
-            let size: Int
-        }
-        var entries: [Entry] = urls.compactMap { url in
-            guard url.pathExtension == "png" else { return nil }
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            return Entry(
-                url: url,
-                modified: values?.contentModificationDate ?? .distantPast,
-                size: values?.fileSize ?? 0
-            )
-        }
-        entries.sort { $0.modified < $1.modified }
-        var totalCount = entries.count
-        var totalBytes = entries.reduce(0) { $0 + $1.size }
-        for entry in entries {
-            guard totalCount > maxCount || totalBytes > maxBytes else { break }
-            if entry.url.lastPathComponent == newestName && totalCount <= 1 { continue }
-            try? FileManager.default.removeItem(at: entry.url)
-            totalCount -= 1
-            totalBytes -= entry.size
-        }
-    }
-
-    private static func pairingScopeHash(for pairing: Pairing) -> String {
-        let raw = "\(Self.version)\0\(pairing.app)\0\(pairing.person.id)\0\(pairing.folder)"
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private func pruneForeignSnapshotScopes(keeping scope: String) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: snapshotsFolder,
-            includingPropertiesForKeys: nil
-        ) else { return }
-        for entry in entries where entry.lastPathComponent != scope {
-            try? FileManager.default.removeItem(at: entry)
-        }
-    }
-
-    private func load<Value: Codable>(_ type: Value.Type, from file: URL, for pairing: Pairing) -> Value? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        guard let snapshot = try? JSONDecoder().decode(Scoped<Value>.self, from: data),
-              snapshot.version == Self.version,
-              snapshot.app == pairing.app,
-              snapshot.person == pairing.person.id,
-              snapshot.folder == pairing.folder
-        else {
-            try? FileManager.default.removeItem(at: file)
-            return nil
-        }
-        return snapshot.page
-    }
-
-    private func save<Value: Codable>(_ value: Value, to file: URL, for pairing: Pairing) {
-        let snapshot = Scoped(version: Self.version, app: pairing.app, person: pairing.person.id,
-                              folder: pairing.folder, page: value)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? Self.write(data, to: file)
     }
 
     /// Writes `data` to `file` atomically, keeping its folder out of backups.
