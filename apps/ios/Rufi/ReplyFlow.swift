@@ -104,11 +104,11 @@ enum ReplyFlow: String {
     /// Splits `text` using `cmark_gfm`'s actual top-level AST block boundaries
     /// so nested visuals under list items, indented code blocks with blank
     /// lines, and all GFM constructs keep exact structure. Falls back to a
-    /// single block whenever `]:` appears (which every CommonMark link
-    /// reference definition, single-line or multiline, must contain).
+    /// single block only when a CommonMark link reference definition appears
+    /// outside fenced code blocks.
     static func splitBlocks(_ text: String) -> SplitBlocks {
         guard !text.isEmpty else { return SplitBlocks(completed: [], live: "") }
-        if text.contains("]:") {
+        if ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: text) {
             return SplitBlocks(completed: [], live: text)
         }
         guard let document = parseDocument(text) else {

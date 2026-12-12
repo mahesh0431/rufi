@@ -224,9 +224,21 @@ final class LiveVisualPool {
         pairing.map { "\($0.app)|\($0.person.id)|\($0.folder)" } ?? "ephemeral"
     }
 
+    private static let htmlHashCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 128
+        return cache
+    }()
+
     static func htmlHash(of html: String) -> String {
+        let cacheKey = html as NSString
+        if let cached = htmlHashCache.object(forKey: cacheKey) {
+            return cached as String
+        }
         let digest = SHA256.hash(data: Data(html.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        htmlHashCache.setObject(hex as NSString, forKey: cacheKey)
+        return hex
     }
 
     static func key(pairing: Pairing?, visualKey: String, html: String) -> Key {
@@ -239,6 +251,34 @@ final class LiveVisualPool {
 
     func contains(_ key: Key) -> Bool {
         entries[key] != nil
+    }
+
+    /// Pre-warms an upcoming visual only when the pool has capacity headroom,
+    /// leaving `ownerContainer = nil` so the visible cell claims the loaded
+    /// `WKWebView` without evicting any attached or cached controller.
+    @discardableResult
+    func warmIfRoom(
+        key: Key,
+        html: String,
+        theme: [String: Any],
+        pages: VisualPages
+    ) -> Bool {
+        if let existing = entries[key], !existing.isTornDown {
+            touch(key)
+            return false
+        }
+        guard entries.count < capacity else { return false }
+        let controller = LiveVisualController(
+            key: key,
+            html: html,
+            theme: theme,
+            pages: pages
+        )
+        entries[key] = controller
+        order.removeAll { $0 == key }
+        order.append(key)
+        controller.startLoading()
+        return true
     }
 
     /// Returns an existing warm controller (re-theming in-place without reload) or

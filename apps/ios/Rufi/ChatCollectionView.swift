@@ -296,7 +296,7 @@ struct ChatCollectionView: UIViewRepresentable {
     // MARK: - Coordinator
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDataSourcePrefetching, UICollectionViewDelegate, UIGestureRecognizerDelegate {
         var parent: ChatCollectionView
         weak var collectionView: ChatUICollectionView?
         weak var layout: ChatTranscriptLayout?
@@ -304,6 +304,8 @@ struct ChatCollectionView: UIViewRepresentable {
         private var rows: [ChatCollectionRow] = []
         private var signatureByID: [ChatCollectionRow.ID: Int] = [:]
         private var measuredHostHeights: [HostMeasureKey: CGFloat] = [:]
+
+        var cachedHostedHeightCount: Int { measuredHostHeights.count }
 
         // Scroll state owned strictly here (never SwiftUI @State).
         private(set) var isUserDragging = false
@@ -323,6 +325,7 @@ struct ChatCollectionView: UIViewRepresentable {
         private var lastContentSizeCategory: UIContentSizeCategory
 
         private var isUpdatingCollectionView = false
+        private var pendingBoundsChange = false
         private let hostSizer = UIHostingController(rootView: AnyView(EmptyView()))
 
         private struct HostMeasureKey: Hashable {
@@ -355,6 +358,7 @@ struct ChatCollectionView: UIViewRepresentable {
             collectionView.scrollsToTop = true
             collectionView.delaysContentTouches = false
             collectionView.dataSource = self
+            collectionView.prefetchDataSource = self
             collectionView.delegate = self
 
             collectionView.register(NativeMarkdownCell.self, forCellWithReuseIdentifier: NativeMarkdownCell.reuseIdentifier)
@@ -369,7 +373,7 @@ struct ChatCollectionView: UIViewRepresentable {
             self.collectionView = collectionView
             self.layout = layout
             collectionView.onLayoutSizeChange = { [weak self] in
-                self?.handleBoundsChange()
+                self?.handleBoundsChange(fromLayoutSubviews: true)
             }
             return collectionView
         }
@@ -387,13 +391,16 @@ struct ChatCollectionView: UIViewRepresentable {
             let environmentChanged = (next.dark != lastDark)
                 || abs(next.fontSize - lastFontSize) > 0.1
                 || (next.contentSizeCategory != lastContentSizeCategory)
-                || (next.chat.reaches != lastReaches)
+
+            let reachesChanged = next.chat.reaches != lastReaches
+            if reachesChanged {
+                lastReaches = next.chat.reaches
+            }
 
             if environmentChanged {
                 lastDark = next.dark
                 lastFontSize = next.fontSize
                 lastContentSizeCategory = next.contentSizeCategory
-                lastReaches = next.chat.reaches
                 measuredHostHeights.removeAll(keepingCapacity: true)
             }
 
@@ -420,6 +427,10 @@ struct ChatCollectionView: UIViewRepresentable {
             } else if width <= 0 {
                 rows = next.rows
                 signatureByID = Dictionary(next.rows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
+            }
+
+            if reachesChanged, !environmentChanged, width > 0 {
+                reconfigureVisibleVisualsForReconnect(in: collectionView, width: width)
             }
 
             // Cold open: synchronously jump straight to the bottom on first non-empty layout.
@@ -478,20 +489,54 @@ struct ChatCollectionView: UIViewRepresentable {
             }
         }
 
-        func handleBoundsChange() {
+        private func reconfigureVisibleVisualsForReconnect(in collectionView: ChatUICollectionView, width: CGFloat) {
+            let contentWidth = max(0, width - ChatTranscriptLayout.horizontalPadding * 2)
+            let wasUpdating = isUpdatingCollectionView
+            isUpdatingCollectionView = true
+            defer { isUpdatingCollectionView = wasUpdating }
+            for indexPath in collectionView.indexPathsForVisibleItems {
+                guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < rows.count,
+                      let visualCell = collectionView.cellForItem(at: indexPath) as? LiveVisualCollectionCell else { continue }
+                configure(cell: visualCell, with: rows[indexPath.item], contentWidth: contentWidth)
+            }
+        }
+
+        private func scheduleBoundsChange() {
+            guard !pendingBoundsChange else { return }
+            pendingBoundsChange = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.pendingBoundsChange = false
+                self.handleBoundsChange(fromLayoutSubviews: false)
+            }
+        }
+
+        func handleBoundsChange(fromLayoutSubviews: Bool = false) {
             guard let collectionView else { return }
             let width = collectionView.bounds.width
             guard width > 0 else { return }
+            if isUpdatingCollectionView {
+                scheduleBoundsChange()
+                return
+            }
             if widthChangedSignificantly(width), !rows.isEmpty {
+                if fromLayoutSubviews, hasInitialScrolled {
+                    scheduleBoundsChange()
+                    return
+                }
                 measuredHostHeights.removeAll(keepingCapacity: true)
                 applyRows(rows, width: width, forceReloadAll: true)
             }
             if !hasInitialScrolled, !rows.isEmpty, collectionView.bounds.height > 0 {
+                isUpdatingCollectionView = true
+                defer { isUpdatingCollectionView = false }
                 scrollToBottom(animated: false)
                 hasInitialScrolled = true
                 isPinned = true
                 lastBottomKey = parent.bottomKey
             } else if hasInitialScrolled, isPinned, !isUserDragging, collectionView.bounds.height > 0 {
+                isUpdatingCollectionView = true
+                defer { isUpdatingCollectionView = false }
                 scrollToBottom(animated: false)
             }
         }
@@ -714,13 +759,14 @@ struct ChatCollectionView: UIViewRepresentable {
 
             guard let change = layout.updateHeight(newHeight, for: id) else { return }
 
+            isUpdatingCollectionView = true
+            defer { isUpdatingCollectionView = false }
+
             if hasInitialScrolled, isPinned, !isUserDragging {
                 scrollToBottom(animated: false)
                 return
             }
 
-            isUpdatingCollectionView = true
-            defer { isUpdatingCollectionView = false }
             UIView.performWithoutAnimation {
                 collectionView.layoutIfNeeded()
                 if hasInitialScrolled, !isPinned {
@@ -878,6 +924,50 @@ struct ChatCollectionView: UIViewRepresentable {
             )
         }
 
+        // MARK: - UICollectionViewDataSourcePrefetching
+
+        func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+            var warmedVisuals = 0
+            var cachedTheme: [String: Any]?
+            for indexPath in indexPaths {
+                guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < rows.count else { continue }
+                switch rows[indexPath.item].payload {
+                case let .nativeMarkdown(_, _, text):
+                    _ = MarkdownAttributedRenderer.render(
+                        text,
+                        theme: parent.shell.theme,
+                        dark: parent.dark,
+                        fontSize: parent.fontSize,
+                        person: parent.shell.pairing.person.id
+                    )
+                case let .visual(entryId, _, html, visualIndex):
+                    guard warmedVisuals < 2 else { continue }
+                    let key = LiveVisualPool.key(
+                        pairing: parent.chat.pairing,
+                        visualKey: "\(entryId):\(visualIndex)",
+                        html: html
+                    )
+                    guard !LiveVisualPool.shared.contains(key) else { continue }
+                    let theme = cachedTheme ?? parent.shell.theme.visual(
+                        dark: parent.dark,
+                        fontSize: parent.fontSize,
+                        framed: true
+                    )
+                    cachedTheme = theme
+                    if LiveVisualPool.shared.warmIfRoom(
+                        key: key,
+                        html: html,
+                        theme: theme,
+                        pages: parent.chat.pages
+                    ) {
+                        warmedVisuals += 1
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
         // MARK: - UICollectionViewDelegate
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -980,6 +1070,7 @@ private final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate
     static let reuseIdentifier = "native-markdown"
 
     private let textView = UITextView(frame: .zero)
+    private var lastAttributed: NSAttributedString?
     private var person = ""
     private var onFollowPath: ((String) -> Void)?
 
@@ -1023,8 +1114,11 @@ private final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate
             .foregroundColor: theme.uiAccentInk,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
         ]
-        if !textView.attributedText.isEqual(to: attributed) {
-            textView.attributedText = attributed
+        if lastAttributed !== attributed {
+            if !textView.attributedText.isEqual(to: attributed) {
+                textView.attributedText = attributed
+            }
+            lastAttributed = attributed
         }
     }
 
