@@ -68,7 +68,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/shallow";
-import { MiddleCut, StepDetails, took } from "./activity.tsx";
+import { StepDetails, took } from "./activity.tsx";
 import { boxFor } from "./boxes.ts";
 import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
@@ -90,6 +90,7 @@ import { ApiError, read } from "./api.ts";
 import { RetryButton } from "./reading.tsx";
 import { useSettings } from "./reads.ts";
 import { latestHeading } from "./thinking.ts";
+import { friendlyStep } from "./step-words.ts";
 import {
   activityIds,
   type Clock,
@@ -967,7 +968,10 @@ function ActivityView({
   const latestText =
     newest === undefined
       ? ""
-      : (newest.kind === "reasoning" ? latestHeading(newest.text) : newest.text)
+      : (newest.kind === "reasoning"
+          ? latestHeading(newest.text)
+          : friendlyStep(newest)
+        )
           .replace(/\s+/g, " ")
           .trim();
   return (
@@ -998,15 +1002,7 @@ function ActivityView({
             {running && !open && latestText !== "" && (
               <>
                 <span className="shrink-0">{" · "}</span>
-                <span
-                  className={`min-w-0 truncate ${
-                    newest?.kind === "activity" && newest.activity !== "note"
-                      ? "font-mono text-xs"
-                      : ""
-                  }`}
-                >
-                  {latestText}
-                </span>
+                <span className="min-w-0 truncate">{latestText}</span>
               </>
             )}
           </button>
@@ -1111,27 +1107,21 @@ function StepView({ entry, details: path }: { entry: Shown; details: string }) {
       </details>
     );
   }
+  const label = friendlyStep(entry);
   return (
     <div data-entry={id} className="min-w-0 text-muted">
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={details}
-        title={entry.text}
+        aria-controls={open ? details : undefined}
+        title={label}
         onClick={() => {
           setOpen(!open);
         }}
         className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left hover:text-ink"
       >
         <ActivityIcon status={entry.status} />
-        <MiddleCut
-          text={
-            entry.detail === null
-              ? entry.text
-              : `${entry.text} · ${entry.detail}`
-          }
-          mono
-        />
+        <span className="min-w-0 truncate">{label}</span>
       </button>
       {open && (
         <div

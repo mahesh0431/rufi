@@ -13,6 +13,7 @@ import type {
   Turn,
 } from "@rufi/contracts";
 import { dayOf } from "./dates.ts";
+import { isInternalPlumbing } from "./step-words.ts";
 
 export interface Transcript {
   /** Last revision received on the live stream (never advanced by older pages). */
@@ -257,9 +258,14 @@ const inActivity = (entry: Entry) =>
       entry.detail !== null
     ));
 
-/** An Activity line shows: thinking with no summary has nothing to show. */
+/**
+ * An Activity line shows: thinking with a summary, and any other step except
+ * internal read-only tool-schema or skill-file plumbing reads.
+ */
 const shows = (entry: Entry) =>
-  entry.kind !== "reasoning" || entry.text.trim() !== "";
+  entry.kind === "reasoning"
+    ? entry.text.trim() !== ""
+    : !isInternalPlumbing(entry);
 
 /**
  * Intermediate replies in a turn that fold into its Activity: any `reply`

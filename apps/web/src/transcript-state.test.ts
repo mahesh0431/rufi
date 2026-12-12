@@ -270,6 +270,61 @@ describe("transcript-state lines Activity placement", () => {
     expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "e:e-reply"]);
   });
 
+  it("hides internal schema and skill plumbing reads and omits empty Activity once finished", () => {
+    const onlyPlumbingDone = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hi", { kind: "message", status: "done" }),
+        entry("e-schema", 2, "File ../antigravity/tools/get_records.json", {
+          kind: "activity",
+          activity: "other",
+          status: "done",
+        }),
+        entry("e-skill", 3, "Read /app/skills/reading-the-record/SKILL.md", {
+          kind: "activity",
+          activity: "other",
+          status: "done",
+        }),
+        entry("e-reply", 4, "Hello!", { kind: "reply", status: "done" }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      before: null,
+    });
+    expect(activityIds(onlyPlumbingDone, "t-1")).toEqual([]);
+    expect(lines(onlyPlumbingDone)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "e:e-reply",
+    ]);
+
+    const mixedWithTool = apply(onlyPlumbingDone, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry("e-tool", 3.5, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+        }),
+      ],
+      turns: [],
+    });
+    expect(activityIds(mixedWithTool, "t-1")).toEqual(["e-tool"]);
+    expect(lines(mixedWithTool)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply",
+    ]);
+  });
+
   it("places a running turn's Activity after the message before steps arrive, or where the turn started when empty", () => {
     const beforeSteps = apply(emptyTranscript, {
       type: "snapshot",

@@ -195,6 +195,23 @@ extension Words {
         return line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// Whether an Activity step is a non-tool internal read of MCP tool schema
+    /// JSONs or `SKILL.md` / `/skills/` instruction files that stays hidden
+    /// from user-facing Activity.
+    nonisolated static func isInternalPlumbing(kind: String, activity: String?, text: String, detail: String?) -> Bool {
+        guard kind == "activity", activity == nil || activity == "other" else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let combined = detail.map { "\(lower) \($0.lowercased())" } ?? lower
+        guard lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower == "read" || lower == "skill" || trimmed.contains("/") else {
+            return false
+        }
+        if combined.contains(".json") && (combined.contains("antigravity") || combined.contains("/tools/") || combined.contains("schema") || combined.contains("mcp")) {
+            return true
+        }
+        return combined.contains("skill.md") || combined.contains("/skills/") || lower == "skill"
+    }
+
     /// Plain-English summary for an Activity step on the chat surface, hiding
     /// raw MCP tool slugs, JSON schema paths, and shell commands while keeping
     /// exact raw details inside `StepDetails`.
@@ -318,6 +335,7 @@ extension Words {
         "get_device_trends": StepPhrases("Checking Apple Health trends", "Checked Apple Health trends", "Couldn't check Apple Health trends"),
         "get_device_window": StepPhrases("Checking Apple Health details", "Checked Apple Health details", "Couldn't check Apple Health details"),
         "get_device_readings": StepPhrases("Checking Apple Health readings", "Checked Apple Health readings", "Couldn't check Apple Health readings"),
+        "get_health_series": StepPhrases("Checking health trends", "Checked health trends", "Couldn't check health trends"),
         "get_overview": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),
         "get_records": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),
         "search_records": StepPhrases("Checking health record", "Checked health record", "Couldn't check health record"),

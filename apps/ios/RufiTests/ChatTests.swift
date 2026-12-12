@@ -2228,6 +2228,81 @@ struct ChatTests {
         #expect(stepThenReply.steps(of: "t-1").map(\.id) == ["s-first"])
     }
 
+    @Test func internalSchemaAndSkillPlumbingReadsStayHiddenAndSkipEmptyActivity() {
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Hi",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let schemaRead = Entry(
+            id: "p-1", seq: 2, turnId: "t-1", kind: "activity",
+            text: "File ../antigravity/tools/get_device_trends.json",
+            activity: "other", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let skillRead = Entry(
+            id: "p-2", seq: 3, turnId: "t-1", kind: "activity",
+            text: "Read /app/skills/reading-the-record/SKILL.md",
+            activity: "other", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let skillStep = Entry(
+            id: "p-3", seq: 4, turnId: "t-1", kind: "activity",
+            text: "Skill", activity: "other", detail: "reading-the-record", status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let realTool = Entry(
+            id: "s-1", seq: 5, turnId: "t-1", kind: "activity",
+            text: "rufi.get_records", activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let normalFileRead = Entry(
+            id: "f-1", seq: 6, turnId: "t-1", kind: "activity",
+            text: "Read /work/notes.txt", activity: "other", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:05Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply = Entry(
+            id: "r-1", seq: 7, turnId: "t-1", kind: "reply", text: "Hello!",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:06Z", updatedAt: "2026-10-10T09:00:06Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+
+        #expect(!schemaRead.shows)
+        #expect(!skillRead.shows)
+        #expect(!skillStep.shows)
+        #expect(realTool.shows)
+        #expect(normalFileRead.shows)
+
+        // Completed turn with ONLY plumbing steps omits the Activity row completely.
+        var onlyPlumbing = Transcript()
+        onlyPlumbing.apply(.snapshot(Self.page(
+            entries: [user, schemaRead, skillRead, skillStep, reply],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(onlyPlumbing.steps(of: "t-1").isEmpty)
+        #expect(onlyPlumbing.stepsByTurn()["t-1"] == nil)
+        #expect(onlyPlumbing.lines() == [.day("u-1"), .entry("u-1"), .entry("r-1")])
+
+        // Mixed turn hides plumbing while keeping real steps visible in Activity.
+        var mixed = Transcript()
+        mixed.apply(.snapshot(Self.page(
+            entries: [user, schemaRead, realTool, normalFileRead, reply],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(mixed.steps(of: "t-1").map(\.id) == ["s-1", "f-1"])
+        #expect(mixed.stepsByTurn()["t-1"]?.map(\.id) == ["s-1", "f-1"])
+        #expect(mixed.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1")])
+    }
+
     @Test @MainActor func cellKindSwitchFromNativeToHostedOnCompletionReloadsVisibleCell() throws {
         let asha = Self.pairing()
         let pending = Pending(file: PendingTests.file())

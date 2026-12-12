@@ -151,9 +151,13 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
             || (kind == "activity" && activity != "compaction" && !(activity == "picture" && status == "done" && detail != nil))
     }
 
-    /// Shown in its Activity: a thinking step with words, or any other.
+    /// Shown in its Activity: a thinking step with words, or any other step
+    /// except internal tool-schema or skill-file plumbing reads.
     var shows: Bool {
-        kind != "reasoning" || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if kind == "reasoning" {
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !Words.isInternalPlumbing(kind: kind, activity: activity, text: text, detail: detail)
     }
 }
 

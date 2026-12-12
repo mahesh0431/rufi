@@ -17,36 +17,6 @@ import { Button, Problem } from "./ui.tsx";
 /** Lines a long output shows before "Show all". */
 const FOLDED_LINES = 12;
 
-/** Characters at a line's end that always stay in view: a file's name, an exit code. */
-const END_CHARS = 40;
-
-/**
- * A line cut in its middle to the width there is: its start gives way and
- * its last characters (a file's name, an exit code) stay in view. The whole
- * text is there; only the view cuts it.
- */
-export function MiddleCut({
-  text,
-  mono = false,
-}: {
-  text: string;
-  mono?: boolean;
-}) {
-  const line = text.replace(/\s+/g, " ").trim();
-  const at = Math.max(0, line.length - END_CHARS);
-  return (
-    <span
-      className={`flex min-w-0 overflow-hidden text-xs whitespace-pre ${mono ? "font-mono" : ""}`}
-    >
-      {/* Its own spaces kept: a cut just after one would hide it. */}
-      <span className="min-w-0 overflow-hidden text-ellipsis">
-        {line.slice(0, at)}
-      </span>
-      <span className="shrink-0">{line.slice(at)}</span>
-    </span>
-  );
-}
-
 /** How long something took, from milliseconds: "0.4s", "9.1s", "1m 36s". */
 export function took(ms: number): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
