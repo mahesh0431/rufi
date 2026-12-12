@@ -261,7 +261,8 @@ final class LiveVisualPool {
         key: Key,
         html: String,
         theme: [String: Any],
-        pages: VisualPages
+        pages: VisualPages,
+        reaches: Int? = nil
     ) -> Bool {
         if let existing = entries[key], !existing.isTornDown {
             touch(key)
@@ -277,7 +278,7 @@ final class LiveVisualPool {
         entries[key] = controller
         order.removeAll { $0 == key }
         order.append(key)
-        controller.startLoading()
+        controller.startLoading(reaches: reaches)
         return true
     }
 
@@ -291,6 +292,7 @@ final class LiveVisualPool {
         theme: [String: Any],
         pages: VisualPages,
         owner: ObjectIdentifier? = nil,
+        reaches: Int? = nil,
         firstResultTimeout: Duration = .seconds(4)
     ) -> LiveVisualController {
         if let existing = entries[key], !existing.isTornDown {
@@ -305,7 +307,7 @@ final class LiveVisualPool {
                 )
                 dedicated.claim(owner: owner)
                 overflowControllers.append(WeakController(dedicated))
-                dedicated.startLoading()
+                dedicated.startLoading(reaches: reaches)
                 return dedicated
             }
             touch(key)
@@ -329,7 +331,7 @@ final class LiveVisualPool {
         order.removeAll { $0 == key }
         order.append(key)
         evictIfNeeded(excluding: key)
-        controller.startLoading()
+        controller.startLoading(reaches: reaches)
         return controller
     }
 
@@ -401,6 +403,7 @@ final class LiveVisualPool {
         entries.removeAll()
         order.removeAll()
         overflowControllers.removeAll()
+        Self.htmlHashCache.removeAllObjects()
         for controller in all {
             controller.tearDown()
         }
@@ -447,6 +450,9 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var measuredHeight: Double?
     private(set) var isBroken = false
     private(set) var hasFailed = false
+    /// Stream connection count (`chat.reaches`) when the current load attempt started,
+    /// persisted on the controller so prefetched or detached failures auto-retry once on reconnect.
+    private(set) var attemptReaches: Int?
     private(set) var themeUpdateCount = 0
     private(set) var ownerContainer: ObjectIdentifier?
     private(set) var isTornDown = false
@@ -521,15 +527,19 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.removeFromSuperview()
     }
 
-    func startLoading() {
+    func startLoading(reaches: Int? = nil) {
         guard !isTornDown else { return }
+        if let reaches {
+            attemptReaches = reaches
+        }
         loadToken += 1
         cancelLoadTimeout()
         hasFailed = false
         isBroken = false
         isReady = false
         armLoadTimeout()
-        webView.load(URLRequest(url: VisualPages.card))
+        webView.stopLoading()
+        webView.load(URLRequest(url: VisualPages.card, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     /// Repaints the live visual in-place when light/dark mode or font size changes,
@@ -549,12 +559,12 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
     }
 
-    func reload() {
+    func reload(reaches: Int? = nil) {
         guard !isTornDown else { return }
         restarted = false
         measuredHeight = nil
         shownThemeJSON = nil
-        startLoading()
+        startLoading(reaches: reaches)
     }
 
     func detachCallbacks() {
@@ -600,7 +610,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: - WKNavigationDelegate & WKUIDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !isTornDown else { return }
+        guard !isTornDown, webView.url == VisualPages.card else { return }
         isReady = true
         hasFailed = false
         shownThemeJSON = Self.canonicalJSON(latestTheme)
@@ -751,7 +761,6 @@ final class LiveVisualCellView: UIView {
     private var activeWebHeight: Double?
     private var currentReportedTotalHeight: CGFloat = 0
     private(set) var isEmptyVisual = false
-    private var lastFailedReaches: Int?
     private var onExpand: (() -> Void)?
     private var onHeightChange: ((CGFloat) -> Void)?
     private var currentTheme: Theme?
@@ -875,6 +884,7 @@ final class LiveVisualCellView: UIView {
             dark: dark,
             contentSizeCategory: contentSizeCategory
         )
+        let rowChanged = (self.poolKey != nextPoolKey || self.heightKey != nextHeightKey)
         let visualTheme = theme.visual(dark: dark, fontSize: fontSize, framed: true)
         let acquired: LiveVisualController
         if let existing = self.controller,
@@ -889,7 +899,8 @@ final class LiveVisualCellView: UIView {
                 html: html,
                 theme: visualTheme,
                 pages: chat.pages,
-                owner: ownerID
+                owner: ownerID,
+                reaches: reaches
             )
             zeroSettleTask?.cancel()
             zeroSettleTask = nil
@@ -899,31 +910,29 @@ final class LiveVisualCellView: UIView {
             self.controller = next
             self.activeWebHeight = nil
             self.isEmptyVisual = false
-            self.lastFailedReaches = nil
             acquired = next
         }
         self.poolKey = nextPoolKey
         self.heightKey = nextHeightKey
+        if rowChanged {
+            let cached = chat.heights[nextHeightKey]
+            let baselineWeb = cached.map { VisualCard.height($0) } ?? VisualCard.waiting
+            currentReportedTotalHeight = Self.totalHeight(forWebHeight: CGFloat(baselineWeb))
+        }
 
         attachWebView(of: acquired)
-        bindCallbacks(of: acquired, reaches: reaches)
+        bindCallbacks(of: acquired)
 
-        if acquired.hasFailed, let failedAt = lastFailedReaches, reaches != failedAt {
-            lastFailedReaches = nil
-            acquired.reload()
+        if acquired.hasFailed, acquired.attemptReaches != reaches {
+            activeWebHeight = nil
+            isEmptyVisual = false
+            acquired.reload(reaches: reaches)
         }
 
         if let measured = acquired.measuredHeight {
             applyMeasuredHeight(measured, notifyLayout: true, deferHeightNotification: true)
         } else {
-            let cached = chat.heights[nextHeightKey]
-            let displayWebHeight = cached.map { VisualCard.height($0) } ?? VisualCard.waiting
-            currentReportedTotalHeight = Self.totalHeight(
-                forWebHeight: CGFloat(displayWebHeight),
-                showFooter: acquired.isBroken,
-                failed: acquired.hasFailed
-            )
-            updateStateViews()
+            handleStateChange(notifyLayout: true, deferHeightNotification: true)
         }
         setNeedsLayout()
     }
@@ -940,8 +949,8 @@ final class LiveVisualCellView: UIView {
         heightKey = nil
         chat = nil
         activeWebHeight = nil
+        currentReportedTotalHeight = 0
         isEmptyVisual = false
-        lastFailedReaches = nil
         onExpand = nil
         onHeightChange = nil
     }
@@ -953,7 +962,7 @@ final class LiveVisualCellView: UIView {
         }
     }
 
-    private func bindCallbacks(of controller: LiveVisualController, reaches: Int) {
+    private func bindCallbacks(of controller: LiveVisualController) {
         controller.bindCallbacks(
             owner: ownerID,
             onHeight: { [weak self] said in
@@ -966,7 +975,6 @@ final class LiveVisualCellView: UIView {
                 guard let self else { return }
                 self.zeroSettleTask?.cancel()
                 self.zeroSettleTask = nil
-                self.lastFailedReaches = self.chat?.reaches ?? reaches
                 self.handleStateChange()
             }
         )
@@ -1151,8 +1159,7 @@ final class LiveVisualCellView: UIView {
         zeroSettleTask = nil
         activeWebHeight = nil
         isEmptyVisual = false
-        lastFailedReaches = nil
-        controller.reload()
+        controller.reload(reaches: chat?.reaches)
         handleStateChange(notifyLayout: true)
     }
 }
@@ -1253,10 +1260,6 @@ struct CardView: UIViewRepresentable {
     let ended: () -> Void
 
     private static let store = WKWebsiteDataStore.nonPersistent()
-    /// Monotonic count of `LiveVisualController` allocations for diagnostics and regression tests.
-    static var createdCount = 0
-    /// Monotonic count of `LiveVisualController` allocations scoped by `pairingKey`.
-    static var createdCountByPairing: [String: Int] = [:]
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)

@@ -958,7 +958,8 @@ struct ChatCollectionView: UIViewRepresentable {
                         key: key,
                         html: html,
                         theme: theme,
-                        pages: parent.chat.pages
+                        pages: parent.chat.pages,
+                        reaches: parent.chat.reaches
                     ) {
                         warmedVisuals += 1
                     }

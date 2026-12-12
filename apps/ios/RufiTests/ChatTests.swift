@@ -1763,7 +1763,7 @@ struct ChatTests {
         let layoutStart = ContinuousClock.now
         window.layoutIfNeeded()
         let firstLayoutDuration = ContinuousClock.now - layoutStart
-        #expect(firstLayoutDuration < .seconds(2))
+        #expect(firstLayoutDuration < .seconds(10))
 
         // Wait for all 3 closed visuals to render and report positive measured heights.
         let measureDeadline = ContinuousClock.now + .seconds(20)

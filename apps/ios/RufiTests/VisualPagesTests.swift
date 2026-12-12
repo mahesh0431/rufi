@@ -424,7 +424,7 @@ struct VisualPagesTests {
         let brokenOnlyPages = VisualPages { path in
             guard path == "/visual-card.html" else { throw URLError(.fileDoesNotExist) }
             return VisualPages.Page(
-                headers: ["Content-Type": "text/html; charset=utf-8"],
+                headers: ["Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"],
                 body: Data(brokenOnlyHTML.utf8)
             )
         }
@@ -463,6 +463,218 @@ struct VisualPagesTests {
         }
         #expect(brokenController.hasFailed)
         #expect(brokenTimedOut)
+    }
+
+    @Test func failedPrefetchedVisualAutoRetriesOnReconnectAndRecoversHeight() async throws {
+        let pairing = ChatTests.pairing(person: "asha", folder: "folder-prefetch-retry-\(UUID().uuidString)")
+        LiveVisualPool.shared.clear(pairing: pairing)
+        defer { LiveVisualPool.shared.clear(pairing: pairing) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-prefetch-retry-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let pending = Pending(file: PendingTests.file())
+        let testHost = "prefetch-retry-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: testHost) { _ in (503, "") }
+        defer { StandInDoor.unregister(host: testHost) }
+        let chat = ChatModel(
+            door: Door(origin: URL(string: "http://\(testHost)")!, key: "a-key"),
+            person: pairing.person.id,
+            pending: pending,
+            cache: cache,
+            pairing: pairing
+        )
+        defer { chat.end() }
+
+        let html = #"<div style="height:260px">Prefetched</div>"#
+        let key = LiveVisualPool.key(pairing: pairing, visualKey: "e-prefetch:0", html: html)
+        let heightKey = VisualCard.heightKey(html: html, width: 358, dark: false, contentSizeCategory: .large)
+        chat.heights[heightKey] = 260
+
+        // Warm at reaches = 0 while offline and no disk visual pages exist: load fails.
+        let warmed = LiveVisualPool.shared.warmIfRoom(
+            key: key,
+            html: html,
+            theme: Card.light,
+            pages: chat.pages,
+            reaches: 0
+        )
+        #expect(warmed)
+
+        let cell = LiveVisualCellView(frame: CGRect(x: 0, y: 0, width: 358, height: 296))
+        defer { cell.detach() }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.addSubview(cell)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        var reportedHeights: [CGFloat] = []
+        cell.configure(
+            html: html,
+            visualKey: "e-prefetch:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { reportedHeights.append($0) }
+        )
+        let controller = try #require(cell.currentController)
+
+        let failDeadline = ContinuousClock.now + .seconds(10)
+        while !controller.hasFailed, ContinuousClock.now < failDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(controller.hasFailed)
+        #expect(controller.attemptReaches == 0)
+        let failedTotal = LiveVisualCellView.totalHeight(forWebHeight: 0, failed: true)
+        let failReportDeadline = ContinuousClock.now + .seconds(2)
+        while reportedHeights.last != failedTotal, ContinuousClock.now < failReportDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(reportedHeights.last == failedTotal)
+
+        // Now visual pages become available and reconnect bumps reaches to 1.
+        let served = try Self.served()
+        if let cardPage = served["/visual-card.html"] {
+            cache.saveVisual(cardPage, named: "visual-card.html.json", for: pairing)
+        }
+        if let framePage = served["/visual-frame.html"] {
+            cache.saveVisual(framePage, named: "visual-frame.html.json", for: pairing)
+        }
+        chat.pages.preferDisk = { true }
+        chat.pages.resetFallbacks()
+
+        cell.configure(
+            html: html,
+            visualKey: "e-prefetch:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 1,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { reportedHeights.append($0) }
+        )
+        #expect(controller.attemptReaches == 1)
+        #expect(!controller.hasFailed)
+
+        let recoverDeadline = ContinuousClock.now + .seconds(10)
+        while controller.measuredHeight == nil, ContinuousClock.now < recoverDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect((controller.measuredHeight ?? 0) >= 250)
+        let recoveredTotal = LiveVisualCellView.totalHeight(forWebHeight: 260)
+        let reportDeadline = ContinuousClock.now + .seconds(2)
+        while (reportedHeights.last ?? 0) < recoveredTotal - 1, ContinuousClock.now < reportDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect((reportedHeights.last ?? 0) >= recoveredTotal - 1)
+    }
+
+    @Test func reusedCellReportsWarmedHeightForDifferentEqualHeightVisual() async throws {
+        let pairing = ChatTests.pairing(person: "asha", folder: "folder-reuse-equal-\(UUID().uuidString)")
+        LiveVisualPool.shared.clear(pairing: pairing)
+        defer { LiveVisualPool.shared.clear(pairing: pairing) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-reuse-equal-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let served = try Self.served()
+        if let cardPage = served["/visual-card.html"] {
+            cache.saveVisual(cardPage, named: "visual-card.html.json", for: pairing)
+        }
+        if let framePage = served["/visual-frame.html"] {
+            cache.saveVisual(framePage, named: "visual-frame.html.json", for: pairing)
+        }
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(
+            door: Door(origin: pairing.origin, key: "a-key"),
+            person: pairing.person.id,
+            pending: pending,
+            cache: cache,
+            pairing: pairing
+        )
+        chat.pages.preferDisk = { true }
+        defer { chat.end() }
+
+        let htmlA = #"<div style="height:300px">Chart A</div>"#
+        let htmlB = #"<div style="height:300px">Chart B</div>"#
+
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        // Pre-warm Chart B in the pool before reusing the cell, keeping chat.heights empty for B.
+        let keyB = LiveVisualPool.key(pairing: pairing, visualKey: "e-b:0", html: htmlB)
+        let ctrlB = LiveVisualPool.shared.acquire(key: keyB, html: htmlB, theme: Card.light, pages: chat.pages, owner: nil, reaches: 0)
+        ctrlB.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        window.addSubview(ctrlB.webView)
+        let warmDeadline = ContinuousClock.now + .seconds(10)
+        while ctrlB.measuredHeight == nil, ContinuousClock.now < warmDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        let heightB = try #require(ctrlB.measuredHeight)
+        #expect(heightB >= 295)
+        ctrlB.webView.removeFromSuperview()
+
+        // Configure the cell with Chart A (same ~300pt height), let it report, then detach & reuse for Chart B.
+        let cell = LiveVisualCellView(frame: CGRect(x: 0, y: 0, width: 358, height: 360))
+        window.addSubview(cell)
+        defer { cell.detach() }
+
+        var reportedA: [CGFloat] = []
+        cell.configure(
+            html: htmlA,
+            visualKey: "e-a:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { reportedA.append($0) }
+        )
+        let deadlineA = ContinuousClock.now + .seconds(10)
+        while reportedA.isEmpty, ContinuousClock.now < deadlineA {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(!reportedA.isEmpty)
+
+        // Reuse the same cell for Chart B (which already has measuredHeight == ~300pt, not yet in chat.heights).
+        cell.detach()
+        var reportedB: [CGFloat] = []
+        cell.configure(
+            html: htmlB,
+            visualKey: "e-b:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { reportedB.append($0) }
+        )
+        let expectedTotalB = LiveVisualCellView.totalHeight(forWebHeight: CGFloat(VisualCard.height(heightB)))
+        let deadlineB = ContinuousClock.now + .seconds(3)
+        while reportedB.last != expectedTotalB, ContinuousClock.now < deadlineB {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(reportedB.last == expectedTotalB)
     }
 
     @Test func missingInnerFrameTimesOutToFailedAndSettledZeroSurfacesEmptyReload() async throws {
