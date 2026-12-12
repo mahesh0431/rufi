@@ -185,6 +185,159 @@ struct VisualPagesTests {
         #expect(!pool.contains(k4))
     }
 
+    @Test func liveVisualPoolCapacityOneNeverEvictsAcquiringOrAttachedController() throws {
+        let pages = try Self.pages()
+        let pool = LiveVisualPool(capacity: 1)
+        defer { pool.clear() }
+        let asha = ChatTests.pairing(person: "asha")
+
+        let kA = LiveVisualPool.key(pairing: asha, visualKey: "e-1:0", html: "<div>A</div>")
+        let kB = LiveVisualPool.key(pairing: asha, visualKey: "e-2:0", html: "<div>B</div>")
+
+        let cA = pool.acquire(key: kA, html: "<div>A</div>", theme: Card.light, pages: pages)
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 358, height: 200))
+        host.addSubview(cA.webView)
+
+        let cB = pool.acquire(key: kB, html: "<div>B</div>", theme: Card.light, pages: pages)
+        #expect(!cA.isTornDown)
+        #expect(!cB.isTornDown)
+        #expect(pool.contains(kA))
+        #expect(pool.contains(kB))
+
+        // Releasing A detaches it and lets the bounded warm cache evict A while B stays live.
+        cA.webView.removeFromSuperview()
+        let ownerB = ObjectIdentifier(UIView())
+        cB.claim(owner: ownerB)
+        pool.release(cA, owner: ObjectIdentifier(host))
+        pool.evictDetached()
+        #expect(!pool.contains(kA))
+        #expect(pool.contains(kB))
+        #expect(!cB.isTornDown)
+    }
+
+    @Test func concurrentVisualOwnersKeepSeparateControllersAndProtectCallbacks() throws {
+        let pages = try Self.pages()
+        let pool = LiveVisualPool(capacity: 4)
+        defer { pool.clear() }
+        let asha = ChatTests.pairing(person: "asha")
+        let key = LiveVisualPool.key(pairing: asha, visualKey: "e-dup:0", html: "<div>same</div>")
+
+        let host1 = UIView()
+        let host2 = UIView()
+        let owner1 = ObjectIdentifier(host1)
+        let owner2 = ObjectIdentifier(host2)
+
+        let c1 = pool.acquire(key: key, html: "<div>same</div>", theme: Card.light, pages: pages, owner: owner1)
+        var c1Heights: [Double] = []
+        c1.bindCallbacks(owner: owner1, onHeight: { c1Heights.append($0) }, onBroken: {}, onFailed: {})
+
+        let c2 = pool.acquire(key: key, html: "<div>same</div>", theme: Card.light, pages: pages, owner: owner2)
+        var c2Heights: [Double] = []
+        c2.bindCallbacks(owner: owner2, onHeight: { c2Heights.append($0) }, onBroken: {}, onFailed: {})
+
+        // Concurrent second owner never steals the first owner's live WKWebView.
+        #expect(c1 !== c2)
+        #expect(c1.ownerContainer == owner1)
+        #expect(c2.ownerContainer == owner2)
+
+        // Detaching owner1 never clears owner2's callbacks or tears down c2.
+        pool.release(c1, owner: owner1)
+        #expect(c1.ownerContainer == nil)
+        #expect(c2.ownerContainer == owner2)
+        #expect(!c2.isTornDown)
+        c2.onHeight?(240)
+        #expect(c2Heights == [240])
+        #expect(c1Heights.isEmpty)
+
+        // Stale detach from an earlier owner after reuse never clears the new owner's callbacks.
+        let reused = pool.acquire(key: key, html: "<div>same</div>", theme: Card.light, pages: pages, owner: owner2)
+        #expect(reused === c1)
+        reused.bindCallbacks(owner: owner2, onHeight: { c2Heights.append($0) }, onBroken: {}, onFailed: {})
+        reused.detach(from: owner1)
+        #expect(reused.ownerContainer == owner2)
+        reused.onHeight?(300)
+        #expect(c2Heights == [240, 300])
+
+        pool.release(c2, owner: owner2)
+        #expect(c2.isTornDown)
+    }
+
+    @Test func missingInnerFrameTimesOutToFailedAndSettledZeroSurfacesEmptyReload() async throws {
+        let served = try Self.served()
+        let cardOnly = VisualPages { path in
+            if path == "/visual-card.html", let page = served[path] {
+                return page
+            }
+            throw Door.Problem.unreachable
+        }
+        let asha = ChatTests.pairing(person: "asha")
+        let key = LiveVisualPool.key(pairing: asha, visualKey: "e-timeout:0", html: "<div>missing frame</div>")
+        let controller = LiveVisualController(
+            key: key,
+            html: "<div>missing frame</div>",
+            theme: Card.light,
+            pages: cardOnly,
+            firstResultTimeout: .milliseconds(250)
+        )
+        defer { controller.tearDown() }
+
+        var failedFired = false
+        controller.onFailed = { failedFired = true }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        window.addSubview(controller.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        controller.startLoading()
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !controller.hasFailed, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.hasFailed)
+        #expect(failedFired)
+
+        // Cached positive height followed by a sole settled 0 surfaces the empty-visual Reload state without overwriting cache.
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(door: Door(origin: asha.origin, key: "a-key"), person: asha.person.id, pending: pending, pairing: asha)
+        defer { chat.end() }
+        let html = "<div>empty</div>"
+        let heightKey = VisualCard.heightKey(html: html, width: 358, dark: false, contentSizeCategory: .large)
+        chat.heights[heightKey] = 420
+
+        let cellView = LiveVisualCellView(frame: CGRect(x: 0, y: 0, width: 358, height: 460))
+        cellView.zeroSettleDelay = .milliseconds(50)
+        defer {
+            cellView.detach()
+            LiveVisualPool.shared.clear()
+        }
+        cellView.configure(
+            html: html,
+            visualKey: "e-zero:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { _ in }
+        )
+        cellView.applyMeasuredHeight(0, notifyLayout: true)
+        #expect(!cellView.isEmptyVisual)
+
+        let zeroDeadline = ContinuousClock.now + .seconds(2)
+        while !cellView.isEmptyVisual, ContinuousClock.now < zeroDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(cellView.isEmptyVisual)
+        #expect(chat.heights[heightKey] == 420)
+    }
+
     @Test func resolvedHeightGuardsAgainstCachedZeroCollapseAndSubPointJitter() throws {
         // First measurement adopts and persists positive heights.
         let first = try #require(VisualCard.resolvedHeight(said: 420, current: nil, cached: nil))
