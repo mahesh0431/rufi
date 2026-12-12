@@ -66,13 +66,13 @@ struct BottomBlurVeil: View {
         case .tabBar:
             ZStack(alignment: .bottom) {
                 Rectangle()
-                    .fill(.thinMaterial)
+                    .fill(.thickMaterial)
                     .mask {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: .black.opacity(0.6), location: 0.34),
-                                .init(color: .black.opacity(0.95), location: 0.65),
+                                .init(color: .black.opacity(0.82), location: 0.28),
+                                .init(color: .black, location: 0.48),
                                 .init(color: .black, location: 1),
                             ],
                             startPoint: .top,
@@ -82,9 +82,10 @@ struct BottomBlurVeil: View {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0),
-                        .init(color: pageColor.opacity(0.35), location: 0.35),
-                        .init(color: pageColor.opacity(0.75), location: 0.72),
-                        .init(color: pageColor.opacity(0.92), location: 1),
+                        .init(color: pageColor.opacity(0.55), location: 0.26),
+                        .init(color: pageColor.opacity(0.90), location: 0.52),
+                        .init(color: pageColor.opacity(0.98), location: 0.84),
+                        .init(color: pageColor, location: 1),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -97,7 +98,7 @@ struct BottomBlurVeil: View {
         case let .chat(withTabBar):
             ZStack(alignment: .bottom) {
                 Rectangle()
-                    .fill(withTabBar ? Material.thinMaterial : Material.ultraThinMaterial)
+                    .fill(withTabBar ? Material.regularMaterial : Material.ultraThinMaterial)
                     .mask {
                         LinearGradient(
                             stops: [
@@ -116,9 +117,10 @@ struct BottomBlurVeil: View {
                     stops: withTabBar
                         ? [
                             .init(color: .clear, location: 0),
-                            .init(color: pageColor.opacity(0.2), location: 0.3),
-                            .init(color: pageColor.opacity(0.62), location: 0.66),
-                            .init(color: pageColor.opacity(0.92), location: 1),
+                            .init(color: pageColor.opacity(0.35), location: 0.28),
+                            .init(color: pageColor.opacity(0.85), location: 0.58),
+                            .init(color: pageColor.opacity(0.97), location: 0.88),
+                            .init(color: pageColor, location: 1),
                         ]
                         : [
                             .init(color: .clear, location: 0),

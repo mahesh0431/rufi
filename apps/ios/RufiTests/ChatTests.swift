@@ -2497,6 +2497,370 @@ struct ChatTests {
         #expect(String(describing: type(of: cellAfter)) == "HostedRowCell")
     }
 
+    @Test @MainActor func expandedActivityKeepsGrownHeightWithoutOverlappingAdjacentRow() throws {
+        let asha = Self.pairing()
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Check my sleep and labs",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let step1 = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your HbA1c is steady at 5.6%.\n\nChecking sleep next",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(
+            entries: [user, step1, reply],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )))
+
+        var toggles: [String: (running: Bool, open: Bool)] = [:]
+
+        func buildView() -> (ChatCollectionView, [ChatCollectionRow]) {
+            let lines = shell.chat.transcript.lines()
+            let rows = ChatView.collectionRows(
+                transcript: shell.chat.transcript,
+                lines: lines,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: shell.chat.transcript.running?.id,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: shell.chat.transcript,
+                lines: lines,
+                outgoing: [],
+                starting: false,
+                live: true,
+                replyFlow: .paragraphs
+            )
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in },
+                activityToggles: toggles,
+                onToggleActivity: { id, running, open in
+                    toggles[id] = (running: running, open: open)
+                }
+            )
+            return (view, rows)
+        }
+
+        let activityID: ChatCollectionRow.ID = .line(.activity("t-1"))
+        let replyID: ChatCollectionRow.ID = .replyBlock(entryId: "r-1", blockIndex: 0)
+
+        let (initialView, initialRows) = buildView()
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        let activityIndex = try #require(initialRows.firstIndex { $0.id == activityID })
+        let activityCell = try #require(collectionView.cellForItem(at: IndexPath(item: activityIndex, section: 0)))
+        #expect(activityCell.clipsToBounds)
+
+        let collapsedFrame = try #require(layout.frame(for: activityID))
+        let replyFrame0 = try #require(layout.frame(for: replyID))
+        #expect(collapsedFrame.maxY + ChatTranscriptLayout.rowSpacing <= replyFrame0.minY + 0.5)
+
+        // Expand Activity while running: height grows and pushes the adjacent reply down cleanly.
+        toggles["t-1"] = (running: true, open: true)
+        let (expandedView, expandedRows) = buildView()
+        coordinator.applyUpdate(expandedView)
+        collectionView.layoutIfNeeded()
+
+        let expandedFrame1 = try #require(layout.frame(for: activityID))
+        let replyFrame1 = try #require(layout.frame(for: replyID))
+        #expect(expandedFrame1.height > collapsedFrame.height + 10)
+        #expect(expandedFrame1.maxY + ChatTranscriptLayout.rowSpacing <= replyFrame1.minY + 0.5)
+
+        // Two more steps arrive while running & expanded: Activity must grow, never collapse to ~24pt or overlap.
+        let step2 = Entry(
+            id: "s-2", seq: 2.1, turnId: "t-1", kind: "activity", text: "rufi.get_device_trends",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02.1Z", updatedAt: "2026-10-10T09:00:02.2Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let step3 = Entry(
+            id: "s-3", seq: 2.2, turnId: "t-1", kind: "reasoning", text: "**Comparing weekly sleep**\nLooking at 7-day averages.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02.5Z", updatedAt: "2026-10-10T09:00:02.6Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(
+            revision: 2,
+            entries: [step2, step3],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            chat: nil
+        ))
+        #expect(shell.chat.transcript.steps(of: "t-1").count == 3)
+        let (grownView, grownRows) = buildView()
+        let sig1 = try #require(expandedRows.first { $0.id == activityID }).signature
+        let sig2 = try #require(grownRows.first { $0.id == activityID }).signature
+        #expect(sig1 != sig2)
+        coordinator.applyUpdate(grownView)
+        collectionView.layoutIfNeeded()
+
+        let expandedFrame2 = try #require(layout.frame(for: activityID))
+        let replyFrame2 = try #require(layout.frame(for: replyID))
+        #expect(expandedFrame2.height > expandedFrame1.height + 20)
+        #expect(expandedFrame2.maxY + ChatTranscriptLayout.rowSpacing <= replyFrame2.minY + 0.5)
+
+        // Turn completes: lifted toggle resets automatically when running flips true -> false.
+        #expect(!ActivityView.isUnfolded(turnId: "t-1", running: false, shown: "working", toggles: toggles))
+        let doneReply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your HbA1c is steady at 5.6%.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(
+            revision: 3,
+            entries: [doneReply],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            chat: nil
+        ))
+        let (finishedView, _) = buildView()
+        coordinator.applyUpdate(finishedView)
+        collectionView.layoutIfNeeded()
+
+        let finishedFrame = try #require(layout.frame(for: activityID))
+        let replyFrame3 = try #require(layout.frame(for: replyID))
+        #expect(finishedFrame.height < expandedFrame2.height)
+        #expect(finishedFrame.maxY + ChatTranscriptLayout.rowSpacing <= replyFrame3.minY + 0.5)
+    }
+
+    @Test func collapsedActivitySignatureIgnoresReasoningBodyDeltas() throws {
+        var transcript = Transcript()
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Review labs",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reasoning = Entry(
+            id: "rs-1", seq: 2, turnId: "t-1", kind: "reasoning",
+            text: "**Reviewing lab trends**\nChecking HbA1c",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.snapshot(Self.page(
+            entries: [user, reasoning],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )))
+
+        func activitySignature(toggles: [String: (running: Bool, open: Bool)] = [:]) throws -> Int {
+            let lines = transcript.lines()
+            let rows = ChatView.collectionRows(
+                transcript: transcript,
+                lines: lines,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: "t-1"
+            )
+            return try #require(rows.first { $0.id == .line(.activity("t-1")) }).signature
+        }
+
+        let initialSig = try activitySignature()
+
+        // Body-only reasoning deltas that keep Words.heading(text) identical must not change signature.
+        transcript.apply(.delta(
+            revision: 2, entryId: "rs-1", text: " from March and October.",
+            updatedAt: "2026-10-10T09:00:02Z", status: "running"
+        ))
+        #expect(try activitySignature() == initialSig)
+
+        transcript.apply(.delta(
+            revision: 3, entryId: "rs-1", text: " Values stayed within target.",
+            updatedAt: "2026-10-10T09:00:03Z", status: "running"
+        ))
+        #expect(try activitySignature() == initialSig)
+
+        // Toggling expanded changes the signature so layout re-measures.
+        let expandedSig = try activitySignature(toggles: ["t-1": (running: true, open: true)])
+        #expect(expandedSig != initialSig)
+
+        // Adding a new step changes the collapsed signature to reflect the latest displayed summary.
+        let tool = Entry(
+            id: "s-2", seq: 3, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.update(
+            revision: 4, entries: [tool], turns: [Self.turn(id: "t-1", status: "running")], chat: nil
+        ))
+        #expect(try activitySignature() != initialSig)
+    }
+
+    @Test @MainActor func replySplitCachesLinkRefRepliesAndChatModelBatchFlushPreservesExactTranscript() async throws {
+        // 1) ReplySplit caches both link-reference replies and Tailwind visual replies cleanly.
+        let linkRefReply = """
+        See [labs] for the full panel.
+
+        ```rufi-visual
+        <table class="w-full [&>tr]:border-b"><tr><td>HbA1c</td><td>5.6%</td></tr></table>
+        ```
+
+        [labs]: https://example.com/labs
+        """
+        let firstRefBlocks = ReplySplit.blocks(of: linkRefReply)
+        let cachedRefBlocks = ReplySplit.blocks(of: linkRefReply)
+        #expect(firstRefBlocks == [.markdown(linkRefReply, visualOffset: 0)])
+        #expect(cachedRefBlocks == firstRefBlocks)
+
+        let visualReply = """
+        Recent lipid summary:
+
+        ```rufi-visual
+        <table class="w-full [&>tr]:border-b"><tr><td>LDL</td><td>94</td></tr></table>
+        ```
+        """
+        let firstVisualBlocks = ReplySplit.blocks(of: visualReply)
+        let cachedVisualBlocks = ReplySplit.blocks(of: visualReply)
+        #expect(firstVisualBlocks.count == 2)
+        #expect(cachedVisualBlocks == firstVisualBlocks)
+
+        // 2) ChatModel coalesced buffering & batch flushes match synchronous take(_:first:) identically.
+        let door = Door(origin: URL(string: "https://chat-batch.test")!, key: "a-key")
+        let batched = ChatModel(door: door, person: "asha", pending: Pending(file: PendingTests.file()))
+        let direct = ChatModel(door: door, person: "asha", pending: Pending(file: PendingTests.file()))
+        defer {
+            batched.end()
+            direct.end()
+        }
+
+        let replyStart = Entry(
+            id: "r-1", seq: 1, turnId: "t-1", kind: "reply", text: "",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let opening = StreamLine.snapshot(Self.page(
+            entries: [replyStart],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        ))
+        batched.take(opening, first: true)
+        direct.take(opening, first: true)
+
+        // Rapid non-terminal update + small deltas buffer until a boundary or timer flush.
+        let step = Entry(
+            id: "rs-1", seq: 0.5, turnId: "t-1", kind: "reasoning", text: "**Checking trends**",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T08:59:59Z", updatedAt: "2026-10-10T08:59:59Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let burst: [StreamLine] = [
+            .update(revision: 2, entries: [step], turns: [], chat: nil),
+            .delta(revision: 3, entryId: "rs-1", text: "\nComparing", updatedAt: "2026-10-10T09:00:01Z", status: "running"),
+            .delta(revision: 4, entryId: "r-1", text: "Steady", updatedAt: "2026-10-10T09:00:02Z", status: "running"),
+        ]
+        for line in burst {
+            batched.enqueueStreamLine(line)
+            direct.take(line, first: false)
+        }
+        // Still buffered before paragraph boundary / 120ms timer.
+        #expect(batched.transcript.entries["r-1"]?.text == "")
+
+        // Paragraph boundary flushes the whole batch immediately.
+        let paraBoundary = StreamLine.delta(
+            revision: 5, entryId: "r-1", text: " results.\n\n",
+            updatedAt: "2026-10-10T09:00:03Z", status: "running"
+        )
+        batched.enqueueStreamLine(paraBoundary)
+        direct.take(paraBoundary, first: false)
+        #expect(batched.transcript == direct.transcript)
+
+        // Buffered deltas without boundaries flush via the ~120ms coalescing timer.
+        let trailing1 = StreamLine.delta(
+            revision: 6, entryId: "r-1", text: "Next ",
+            updatedAt: "2026-10-10T09:00:04Z", status: "running"
+        )
+        let trailing2 = StreamLine.delta(
+            revision: 7, entryId: "r-1", text: "check in June.",
+            updatedAt: "2026-10-10T09:00:05Z", status: "running"
+        )
+        for line in [trailing1, trailing2] {
+            batched.enqueueStreamLine(line)
+            direct.take(line, first: false)
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while batched.transcript != direct.transcript, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(batched.transcript == direct.transcript)
+
+        // Terminal update flushes any earlier buffered delta in order before completing the turn.
+        let lastChunk = StreamLine.delta(
+            revision: 8, entryId: "r-1", text: " All clear.",
+            updatedAt: "2026-10-10T09:00:06Z", status: "running"
+        )
+        let finishTurn = StreamLine.update(
+            revision: 9,
+            entries: [],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            chat: nil
+        )
+        batched.enqueueStreamLine(lastChunk)
+        direct.take(lastChunk, first: false)
+        batched.enqueueStreamLine(finishTurn)
+        direct.take(finishTurn, first: false)
+        #expect(batched.transcript == direct.transcript)
+        #expect(batched.transcript.running == nil)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

@@ -56,6 +56,9 @@ struct ChatView: View {
     @State private var signingIn = false
     /// Expanded live interactive visual sheet.
     @State private var expandedVisual: ExpandedVisualItem?
+    /// Per-turn Activity expand/collapse overrides, keyed by turn ID, matching
+    /// running state so an override resets automatically when a turn finishes.
+    @State private var activityToggles: [String: (running: Bool, open: Bool)] = [:]
 
     var body: some View {
         let transcript = chat.transcript
@@ -75,6 +78,7 @@ struct ChatView: View {
             away: shell.away,
             live: live,
             activitySetting: chat.activity,
+            activityToggles: activityToggles,
             clockKey: chat.clock?.key,
             replyFlow: chat.replyFlow
         )
@@ -106,7 +110,11 @@ struct ChatView: View {
                 contentSizeCategory: UIContentSizeCategory(dynamicTypeSize),
                 onOpenStep: { opened = $0 },
                 onOpenQuestion: { quoted = $0 },
-                onExpandVisual: { expandedVisual = ExpandedVisualItem(html: $0) }
+                onExpandVisual: { expandedVisual = ExpandedVisualItem(html: $0) },
+                activityToggles: activityToggles,
+                onToggleActivity: { turnId, running, open in
+                    activityToggles[turnId] = (running: running, open: open)
+                }
             )
             .ignoresSafeArea()
 
@@ -202,6 +210,7 @@ struct ChatView: View {
         .onChange(of: chat.status) { _, next in
             if next == .missing {
                 expandedVisual = nil
+                activityToggles = [:]
             }
         }
         .environment(chat)
@@ -272,6 +281,7 @@ struct ChatView: View {
         away: Bool,
         live: Bool,
         activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)] = [:],
         clockKey: String?,
         replyFlow: ReplyFlow = .paragraphs
     ) -> [ChatCollectionRow] {
@@ -333,6 +343,7 @@ struct ChatView: View {
                     stepsByTurn: groupedSteps,
                     live: live,
                     activitySetting: activitySetting,
+                    activityToggles: activityToggles,
                     clockKey: clockKey,
                     replyFlow: replyFlow
                 )
@@ -372,6 +383,7 @@ struct ChatView: View {
         stepsByTurn: [String: [Entry]],
         live: Bool,
         activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)],
         clockKey: String?,
         replyFlow: ReplyFlow
     ) -> Int {
@@ -419,17 +431,51 @@ struct ChatView: View {
             }
         case let .activity(id):
             if let turn = transcript.turns[id] {
+                let running = live && turn.running
+                let unfolded = ActivityView.isUnfolded(
+                    turnId: id,
+                    running: running,
+                    shown: activitySetting,
+                    toggles: activityToggles
+                )
+                let steps = stepsByTurn[id] ?? []
+                hasher.combine(unfolded)
                 hasher.combine(turn.status)
                 hasher.combine(turn.endedAt)
                 hasher.combine(turn.stepsGone)
                 hasher.combine(live)
-                hasher.combine(activitySetting)
                 hasher.combine(clockKey == id)
-                for step in stepsByTurn[id] ?? [] {
-                    hasher.combine(step.id)
-                    hasher.combine(step.status)
-                    hasher.combine(step.updatedAt)
-                    hasher.combine(step.text)
+                hasher.combine(steps.count)
+                if !unfolded {
+                    if running {
+                        if let newest = steps.last {
+                            let summary = newest.kind == "reasoning"
+                                ? Words.heading(newest.text)
+                                : Words.friendlyStep(newest)
+                            hasher.combine(summary)
+                        }
+                    } else {
+                        hasher.combine(Words.activity(turn, steps: steps))
+                    }
+                } else {
+                    if !running {
+                        hasher.combine(Words.activity(turn, steps: steps))
+                    }
+                    for step in steps {
+                        hasher.combine(step.id)
+                        hasher.combine(step.kind)
+                        hasher.combine(step.status)
+                        if let agent = step.agent {
+                            hasher.combine(agent)
+                            hasher.combine(step.text)
+                        } else if step.kind == "reasoning" {
+                            hasher.combine(Words.heading(step.text))
+                        } else if step.activity == "note" || step.kind == "reply" {
+                            hasher.combine(step.text)
+                        } else {
+                            hasher.combine(Words.friendlyStep(step))
+                        }
+                    }
                 }
             }
         case let .ending(id):
@@ -543,6 +589,8 @@ struct LineView: View {
     let shell: Shell
     let chat: ChatModel
     let sheet: Bool
+    var activityToggles: [String: (running: Bool, open: Bool)] = [:]
+    var onToggleActivity: (String, Bool, Bool) -> Void = { _, _, _ in }
     let open: (Step) -> Void
 
     var body: some View {
@@ -563,9 +611,18 @@ struct LineView: View {
             }
         case let .activity(id):
             if let turn = transcript.turns[id] {
-                ActivityView(turn: turn, steps: transcript.steps(of: id), running: live && turn.running,
+                let running = live && turn.running
+                let unfolded = ActivityView.isUnfolded(
+                    turnId: id,
+                    running: running,
+                    shown: chat.activity,
+                    toggles: activityToggles
+                )
+                ActivityView(turn: turn, steps: transcript.steps(of: id), running: running,
                              since: chat.clock?.key == id ? chat.clock?.since : nil,
-                             shown: chat.activity, open: open)
+                             unfolded: unfolded,
+                             onToggle: { onToggleActivity(id, running, !unfolded) },
+                             open: open)
             }
         case let .ending(id):
             if let turn = transcript.turns[id] {
@@ -880,20 +937,30 @@ struct ActivityView: View {
     let running: Bool
     /// When its working clock started, when it is the one working.
     let since: Date?
-    /// The Mac's setting: working, shown or hidden.
-    let shown: String
+    /// Whether the step list is expanded, lifted to `ChatView` so offscreen
+    /// measurement and mounted cells always agree.
+    let unfolded: Bool
+    let onToggle: () -> Void
     let open: (Step) -> Void
-    /// Tapped, while the reply ran as it does now.
-    @State private var tapped: (running: Bool, open: Bool)?
     @Environment(\.isMeasuringRow) private var isMeasuringRow
 
     static func defaultUnfolded(shown: String) -> Bool {
         shown == "shown"
     }
 
+    static func isUnfolded(
+        turnId: String,
+        running: Bool,
+        shown: String,
+        toggles: [String: (running: Bool, open: Bool)]
+    ) -> Bool {
+        if let tapped = toggles[turnId], tapped.running == running {
+            return tapped.open
+        }
+        return defaultUnfolded(shown: shown)
+    }
+
     var body: some View {
-        let unfolded = tapped.flatMap { $0.running == running ? $0.open : nil }
-            ?? Self.defaultUnfolded(shown: shown)
         if running, steps.isEmpty {
             ThinkingLine(since: since ?? Words.instant(turn.startedAt) ?? .now)
         } else if steps.isEmpty {
@@ -903,7 +970,7 @@ struct ActivityView: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    tapped = (running, !unfolded)
+                    onToggle()
                 } label: {
                     if running, !isMeasuringRow {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
