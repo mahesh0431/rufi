@@ -166,6 +166,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     private var attributesCache: [UICollectionViewLayoutAttributes] = []
     private(set) var contentSize: CGSize = .zero
     private(set) var lastLayoutWidth: CGFloat = 0
+    private var pendingUpdate: (rowIDs: [ChatCollectionRow.ID], updatedHeights: [ChatCollectionRow.ID: CGFloat], width: CGFloat)?
 
     var contentWidth: CGFloat {
         max(0, lastLayoutWidth - Self.horizontalPadding * 2)
@@ -176,7 +177,34 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         return frames[index]
     }
 
+    /// Stages a layout update to be committed in `prepare()` during
+    /// `UICollectionView.performBatchUpdates`, keeping old layout attributes
+    /// aligned with UIKit's pre-update data model until the insert commits.
+    func stageUpdate(
+        rowIDs: [ChatCollectionRow.ID],
+        updatedHeights: [ChatCollectionRow.ID: CGFloat],
+        width: CGFloat
+    ) {
+        pendingUpdate = (rowIDs, updatedHeights, width)
+    }
+
+    func commitPendingUpdateIfNeeded() {
+        guard let pending = pendingUpdate else { return }
+        pendingUpdate = nil
+        applyUpdate(rowIDs: pending.rowIDs, updatedHeights: pending.updatedHeights, width: pending.width)
+    }
+
     func update(
+        rowIDs: [ChatCollectionRow.ID],
+        updatedHeights: [ChatCollectionRow.ID: CGFloat],
+        width: CGFloat
+    ) {
+        pendingUpdate = nil
+        applyUpdate(rowIDs: rowIDs, updatedHeights: updatedHeights, width: width)
+        invalidateLayout()
+    }
+
+    private func applyUpdate(
         rowIDs: [ChatCollectionRow.ID],
         updatedHeights: [ChatCollectionRow.ID: CGFloat],
         width: CGFloat
@@ -198,7 +226,11 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         }
         heights = nextHeights
         rebuildFrames()
-        invalidateLayout()
+    }
+
+    override func prepare() {
+        super.prepare()
+        commitPendingUpdateIfNeeded()
     }
 
     @discardableResult
@@ -623,11 +655,14 @@ struct ChatCollectionView: UIViewRepresentable {
                 && newIDs.count > oldIDs.count
                 && Array(newIDs.prefix(oldIDs.count)) == oldIDs
                 && samePrefixCellKinds
+                && layout.rowIDs == oldIDs
+                && collectionView.numberOfItems(inSection: 0) == oldIDs.count
 
-            rows = nextRows
-            signatureByID = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
+            let nextSignatures = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
 
             if sameIDs {
+                rows = nextRows
+                signatureByID = nextSignatures
                 // Fast path: streaming delta or in-place update without reloadData().
                 UIView.performWithoutAnimation {
                     for index in changedIndices {
@@ -648,10 +683,17 @@ struct ChatCollectionView: UIViewRepresentable {
 
             if pureAppend {
                 // Fast path: appending new messages/bubbles at the bottom without disturbing mounted cells.
+                // Stage layout changes for `prepare()` inside `performBatchUpdates` so UIKit never sees
+                // new index paths before `insertItems(at:)` updates its internal section count.
                 let insertedPaths = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
                 UIView.performWithoutAnimation {
-                    layout.update(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
-                    collectionView.insertItems(at: insertedPaths)
+                    collectionView.performBatchUpdates({
+                        self.rows = nextRows
+                        self.signatureByID = nextSignatures
+                        layout.stageUpdate(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
+                        collectionView.insertItems(at: insertedPaths)
+                    })
+                    layout.commitPendingUpdateIfNeeded()
                     // Also update any pre-existing visible rows whose signature changed.
                     for index in changedIndices where index < oldIDs.count {
                         let indexPath = IndexPath(item: index, section: 0)
@@ -664,6 +706,9 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
                 return
             }
+
+            rows = nextRows
+            signatureByID = nextSignatures
 
             // General update or prepend (loadOlder / snapshot replacement).
             UIView.performWithoutAnimation {

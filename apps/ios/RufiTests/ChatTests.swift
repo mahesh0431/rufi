@@ -3053,6 +3053,105 @@ struct ChatTests {
         verifyMatchesUncached()
     }
 
+    @Test @MainActor func pureAppendInsertsNewReplyBlocksInSyncWithCollectionView() throws {
+        let pairing = Self.pairing(folder: "pure-append-test")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: PendingTests.file())
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let msg = Entry(
+            id: "m-1", seq: 1, turnId: "t-1", kind: "message", text: "Show trend summary",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: "First paragraph.\n\nSecond paragraph still writing",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(entries: [msg, reply], turns: [Self.turn(id: "t-1", status: "running")], before: nil)), first: true)
+
+        func buildView() -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                clockKey: shell.chat.clock?.key,
+                clockSince: shell.chat.clock?.since,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: shell.chat.transcript,
+                lines: proj.lines,
+                stepsByTurn: proj.stepsByTurn,
+                outgoing: [],
+                starting: false,
+                live: true,
+                replyFlow: .paragraphs
+            )
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+            return (view, rows)
+        }
+
+        let (initialView, initialRows) = buildView()
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        #expect(collectionView.numberOfItems(inSection: 0) == initialRows.count)
+        #expect(layout.rowIDs.count == initialRows.count)
+
+        // Append enough text to finish additional prose blocks (triggers pureAppend).
+        let longChunk = "\n\n" + String(repeating: "Fictional steady trend note for paragraph two. ", count: 14) + "\n\nTrailing block"
+        shell.chat.take(.delta(revision: 2, entryId: "r-1", text: longChunk, updatedAt: "2026-10-10T09:00:02Z", status: "running"), first: false)
+        let (appendedView, appendedRows) = buildView()
+        #expect(appendedRows.count > initialRows.count)
+        coordinator.applyUpdate(appendedView)
+        collectionView.layoutIfNeeded()
+
+        #expect(collectionView.numberOfItems(inSection: 0) == appendedRows.count)
+        #expect(layout.rowIDs == appendedRows.map(\.id))
+        for i in 1..<layout.frames.count {
+            #expect(layout.frames[i - 1].maxY + ChatTranscriptLayout.rowSpacing <= layout.frames[i].minY + 0.5)
+        }
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
