@@ -597,7 +597,7 @@ struct ShellView: View {
     }
 
     private var tabBarBackground: Color {
-        shell.tab == .chat ? shell.theme.page : shell.theme.canvas
+        shell.onChat ? shell.theme.page : shell.theme.canvas
     }
 
     var body: some View {
@@ -617,7 +617,7 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
             } else {
-                VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
                     ZStack {
                         ForEach(Tab.allCases) { tab in
                             let active = shell.tab == tab
@@ -626,6 +626,13 @@ struct ShellView: View {
                                     .navigationDestination(for: Screen.self) { screen in
                                         page(screen, tab: tab)
                                     }
+                            }
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if !hideTabBar && !(tab == .chat && shell.onChat) {
+                                    Color.clear
+                                        .frame(height: BottomTabBar.height)
+                                        .allowsHitTesting(false)
+                                }
                             }
                             .opacity(active ? 1 : 0)
                             .allowsHitTesting(active)
@@ -638,7 +645,15 @@ struct ShellView: View {
                         BottomTabBar(selected: shell.tab, theme: shell.theme) { chosen in
                             shell.select(chosen)
                         }
-                        .background(tabBarBackground.ignoresSafeArea(edges: .bottom))
+                        .background(alignment: .bottom) {
+                            if !shell.onChat {
+                                BottomBlurVeil(
+                                    pageColor: tabBarBackground,
+                                    indicator: shell.indicator,
+                                    mode: .tabBar
+                                )
+                            }
+                        }
                         .transition(.opacity)
                     }
                 }
@@ -711,7 +726,7 @@ struct ShellView: View {
         let native = shell.native(screen)
         ScreenView(app: app, shell: shell, screen: screen)
             // On the page itself, so its last row scrolls cleanly above the floating bar.
-            .safeAreaBar(edge: .bottom, spacing: 0) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if native != .chat, shell.away || shell.reach == .back {
                     ReachPill(shell: shell)
                         .padding(.bottom, 8)

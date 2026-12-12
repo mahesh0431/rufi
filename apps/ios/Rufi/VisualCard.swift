@@ -46,10 +46,31 @@ struct VisualCard: View {
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
             } else {
                 let shown = height ?? chat.heights[key] ?? Self.waiting
+                let canExpand = (height ?? chat.heights[key] ?? 0) > 0
+                if canExpand {
+                    HStack {
+                        Spacer()
+                        Button {
+                            expanded = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.muted)
+                                .frame(width: 32, height: 24)
+                                .background(theme.card, in: .capsule)
+                                .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Expand visual")
+                    }
+                }
                 CardView(html: html, theme: theme.visual(dark: scheme == .dark, fontSize: fontSize), pages: chat.pages) {
-                    let drawn = Self.height($0)
-                    height = drawn
-                    chat.rememberHeight(drawn, for: key)
+                    if let next = Self.resolvedHeight(said: $0, current: height, cached: chat.heights[key]) {
+                        height = next.height
+                        if next.persist {
+                            chat.rememberHeight(next.height, for: key)
+                        }
+                    }
                 } broke: {
                     broken = true
                 } ended: {
@@ -60,23 +81,6 @@ struct VisualCard: View {
                 .background(height == nil ? theme.card : .clear)
                 .clipShape(.rect(cornerRadius: 16))
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-                .overlay(alignment: .topTrailing) {
-                    if height != nil {
-                        Button {
-                            expanded = true
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(theme.muted)
-                                .frame(width: 28, height: 28)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .overlay { Circle().strokeBorder(theme.hairline, lineWidth: 0.75) }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Expand visual")
-                        .padding(8)
-                    }
-                }
                 .accessibilityLabel("Visual")
                 if broken || height == 0 {
                     Text("Part of this visual didn't load").font(.footnote).foregroundStyle(.secondary)
@@ -90,14 +94,30 @@ struct VisualCard: View {
                 loads += 1
             }
         }
-        .fullScreenCover(isPresented: $expanded) {
+        .sheet(isPresented: $expanded) {
             ExpandedVisualSheet(html: html, pages: chat.pages)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
     /// The height a visual says, as the card takes it: whole points, at most 800.
     static func height(_ said: Double) -> Double {
         min(tallest, max(0, said.rounded(.up)))
+    }
+
+    /// Resolves a measured height while guarding against transient `0` collapses
+    /// on cached cards and `<= 1pt` layout jitter during scroll remounts.
+    static func resolvedHeight(said: Double, current: Double?, cached: Double?) -> (height: Double, persist: Bool)? {
+        let drawn = Self.height(said)
+        let existing = current ?? cached
+        if drawn == 0, let existing, existing > 0 {
+            return nil
+        }
+        if let existing, abs(drawn - existing) <= 1 {
+            return (existing, false)
+        }
+        return (drawn, drawn > 0)
     }
 
     /// Whether a navigation in a card loads: the card page itself, and in
@@ -109,7 +129,7 @@ struct VisualCard: View {
     }
 }
 
-/// Fullscreen zoomable visual viewer using the same sandboxed `VisualPages`
+/// Draggable zoomable visual sheet using the same sandboxed `VisualPages`
 /// handler, non-persistent data store, and navigation gate as inline cards.
 private struct ExpandedVisualSheet: View {
     let html: String
@@ -145,7 +165,12 @@ private struct ExpandedVisualSheet: View {
                             pages: pages,
                             interactive: true,
                             zoomScale: zoomed ? 1.5 : 1.0,
-                            zoomTrigger: zoomTrigger
+                            zoomTrigger: zoomTrigger,
+                            onZoomChange: { isZoomed in
+                                if zoomed != isZoomed {
+                                    zoomed = isZoomed
+                                }
+                            }
                         ) { _ in
                         } broke: {
                             broken = true
@@ -190,10 +215,11 @@ struct CardView: UIViewRepresentable {
     let html: String
     let theme: [String: Any]
     let pages: VisualPages
-    /// Fullscreen expanded viewer enables pinch-zoom and scrolling; inline cards stay fixed.
+    /// Expanded viewer enables pinch-zoom and scrolling; inline cards stay fixed.
     var interactive = false
     var zoomScale: CGFloat = 1.0
     var zoomTrigger = 0
+    var onZoomChange: ((Bool) -> Void)?
     let measured: (Double) -> Void
     let broke: () -> Void
     let ended: () -> Void
@@ -226,6 +252,10 @@ struct CardView: UIViewRepresentable {
             view.scrollView.bouncesZoom = true
             view.scrollView.minimumZoomScale = 1.0
             view.scrollView.maximumZoomScale = 3.0
+            view.scrollView.pinchGestureRecognizer?.addTarget(
+                coordinator,
+                action: #selector(Coordinator.pinchChanged(_:))
+            )
         } else {
             view.scrollView.isScrollEnabled = false
         }
@@ -281,6 +311,16 @@ struct CardView: UIViewRepresentable {
             view.scrollView.minimumZoomScale = 1.0
             view.scrollView.maximumZoomScale = 3.0
             view.scrollView.setZoomScale(scale, animated: true)
+        }
+
+        @objc func pinchChanged(_ gesture: UIPinchGestureRecognizer) {
+            guard let view else { return }
+            switch gesture.state {
+            case .changed, .ended, .cancelled:
+                card.onZoomChange?(view.scrollView.zoomScale > 1.05)
+            default:
+                break
+            }
         }
 
         /// The theme changed (light or dark, the text size): the visual takes it.

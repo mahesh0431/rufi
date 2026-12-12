@@ -69,6 +69,7 @@ struct ChatView: View {
                 if transcript.before != nil, chat.status == .open, !shell.away { earlier }
                 ForEach(lines, id: \.self) { line in
                     LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
+                        .id(line)
                 }
                 ForEach(outgoing) { message in
                     MessageBubble(text: message.text, chips: message.chips,
@@ -77,6 +78,7 @@ struct ChatView: View {
                 }
                 if chat.clock?.key == "starting" { ThinkingLine(since: chat.clock?.since ?? .now) }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 16)
             .padding(.top, sheet ? 12 : 16)
             .padding(.bottom, 12)
@@ -161,10 +163,11 @@ struct ChatView: View {
                 EmptyView()
             }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            let showTabBar = !sheet && !shell.composerFocused
             // Over the box: Rufi AI's agents at work, what waits, then the
-            // pill while Rufi can't be reached. No colour behind: the chat
-            // scrolls under the glass.
+            // pill while Rufi can't be reached. Progressive bottom blur softens
+            // scrolling chat behind the composer and obscures content behind TabBar.
             VStack(spacing: 6) {
                 AgentsAtWork(chat: chat)
                 WaitingList(chat: chat, edit: { editing = $0 }, away: shell.away, signIn: { signingIn = true })
@@ -178,6 +181,14 @@ struct ChatView: View {
                 }
             }
             .padding(.top, 4)
+            .padding(.bottom, showTabBar ? BottomTabBar.height : 0)
+            .background(alignment: .bottom) {
+                BottomBlurVeil(
+                    pageColor: shell.theme.page,
+                    indicator: shell.indicator,
+                    mode: .chat(withTabBar: showTabBar)
+                )
+            }
         }
         .onChange(of: chat.sends) {
             pinned = true
@@ -218,19 +229,32 @@ struct ChatView: View {
             case .failed:
                 HStack(spacing: 8) {
                     Text("Rufi couldn't load earlier messages.")
-                    Button("Retry", systemImage: "arrow.clockwise") { Task { await chat.loadOlder() } }
+                    Button("Retry", systemImage: "arrow.clockwise") { Task { await loadEarlier() } }
                 }
             default:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Loading earlier messages…")
                 }
-                .onAppear { Task { await chat.loadOlder() } }
+                .onAppear { Task { await loadEarlier() } }
             }
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity)
+    }
+
+    private func loadEarlier() async {
+        let anchor = chat.transcript.lines().first
+        await chat.loadOlder()
+        guard let anchor else { return }
+        let updated = chat.transcript.lines()
+        guard updated.first != anchor, updated.contains(anchor) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            position.scrollTo(id: anchor, anchor: .top)
+        }
     }
 
     private func armBottomScroll(for key: BottomKey) {

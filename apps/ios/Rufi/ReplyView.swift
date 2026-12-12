@@ -342,11 +342,38 @@ enum ReplyLink: Equatable {
         return .page(target)
     }
 
+    private final class CachedContent: NSObject {
+        let content: MarkdownContent
+
+        init(_ content: MarkdownContent) {
+            self.content = content
+        }
+    }
+
+    private static let contentCache: NSCache<NSString, CachedContent> = {
+        let cache = NSCache<NSString, CachedContent>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+
     /// Builds `MarkdownContent` in a single `cmark_gfm` pass directly from the
     /// parsed AST so every emitted link (including GFM autolinks decoded from
     /// HTML character references such as `nurse&#64;example.com`) passes through
-    /// `ReplyLink.of` and `links` without ever double-parsing.
+    /// `ReplyLink.of` and `links` without ever double-parsing. Results are cached
+    /// in a bounded in-memory `NSCache` so scrolling long replies back into view
+    /// skips main-thread re-parsing.
     static func markdownContent(for markdown: String, links: Bool = true) -> MarkdownContent {
+        let cacheKey = "\(links ? "L" : "P"):\(markdown)" as NSString
+        if let cached = contentCache.object(forKey: cacheKey) {
+            return cached.content
+        }
+        let parsed = parseMarkdownContent(for: markdown, links: links)
+        contentCache.setObject(CachedContent(parsed), forKey: cacheKey, cost: max(1, markdown.utf8.count))
+        return parsed
+    }
+
+    private static func parseMarkdownContent(for markdown: String, links: Bool) -> MarkdownContent {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return MarkdownContent(markdown) }
         defer { cmark_parser_free(parser) }

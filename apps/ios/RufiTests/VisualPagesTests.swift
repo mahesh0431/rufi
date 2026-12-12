@@ -79,13 +79,13 @@ struct VisualPagesTests {
         #expect(expandedView.scrollView.maximumZoomScale == 3.0)
     }
 
-    @Test func iosFramedThemeSuppressesRufiCardBorderAndRadius() async throws {
-        let html = #"<div id="card" class="rufi-card" style="height:80px">Single layer</div>"#
+    @Test func iosFramedThemeSuppressesRufiCardBorderRadiusAndInnerScroll() async throws {
+        let html = #"<div id="card" class="rufi-card" style="height:1000px">Single layer</div>"#
         let framedTheme: [String: Any] = [
             "scheme": "light",
             "fontSize": "17px",
             "framed": "ios",
-            "variables": ["--ink": "#222226", "--muted": "#5e5e66", "--line": "#e5e7eb"],
+            "variables": ["--ink": "#2e2e32", "--muted": "#6c6c75", "--line": "#e5e7eb"],
         ]
         let card = try await Card(pages: Self.pages(), html: html, theme: framedTheme)
         try await card.until("its height") { !card.heights.isEmpty }
@@ -95,12 +95,44 @@ struct VisualPagesTests {
             return {
                 framed: document.documentElement.dataset.framed ?? "",
                 borderWidth: cs.borderTopWidth,
-                radius: cs.borderTopLeftRadius
+                radius: cs.borderTopLeftRadius,
+                htmlOverflow: getComputedStyle(document.documentElement).overflow,
+                bodyOverflow: getComputedStyle(document.body).overflow
             };
             """) as? [String: String])
         #expect(style["framed"] == "ios")
         #expect(style["borderWidth"] == "0px")
         #expect(style["radius"] == "0px")
+        #expect(style["htmlOverflow"] == "hidden")
+        #expect(style["bodyOverflow"] == "hidden")
+        #expect((card.heights.last ?? 0) >= 1000)
+        #expect(VisualCard.height(card.heights.last ?? 0) == VisualCard.tallest)
+    }
+
+    @Test func resolvedHeightGuardsAgainstCachedZeroCollapseAndSubPointJitter() throws {
+        // First measurement adopts and persists positive heights.
+        let first = try #require(VisualCard.resolvedHeight(said: 420, current: nil, cached: nil))
+        #expect(first.height == 420)
+        #expect(first.persist == true)
+
+        // Transient 0 while remounting a cached card is ignored completely.
+        #expect(VisualCard.resolvedHeight(said: 0, current: nil, cached: 420) == nil)
+        #expect(VisualCard.resolvedHeight(said: 0, current: 420, cached: 420) == nil)
+
+        // <= 1pt jitter keeps the existing stable baseline and avoids redundant cache writes.
+        let jitter = try #require(VisualCard.resolvedHeight(said: 420.4, current: nil, cached: 420))
+        #expect(jitter.height == 420)
+        #expect(jitter.persist == false)
+
+        // Meaningful layout change (> 1pt) updates and persists.
+        let resized = try #require(VisualCard.resolvedHeight(said: 460, current: 420, cached: 420))
+        #expect(resized.height == 460)
+        #expect(resized.persist == true)
+
+        // Genuinely empty uncached visual reports 0 without persisting 0 into the cache.
+        let empty = try #require(VisualCard.resolvedHeight(said: 0, current: nil, cached: nil))
+        #expect(empty.height == 0)
+        #expect(empty.persist == false)
     }
 
     @Test func offlineFallbackServesCachedPagesWhenFetchIsUnreachable() async throws {

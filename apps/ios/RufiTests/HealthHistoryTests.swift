@@ -1,3 +1,4 @@
+import Charts
 import Foundation
 import Testing
 @testable import Rufi
@@ -377,5 +378,23 @@ struct HealthHistoryTests {
         #expect(breakdown.deepMinutes == 0)
         #expect(breakdown.unspecifiedMinutes == 90)
         #expect(breakdown.deepMinutes + breakdown.remMinutes + breakdown.coreMinutes <= breakdown.totalMinutes)
+    }
+
+    @Test func barMarkWidthAlwaysUsesPositiveFixedWidthNeverRatio() {
+        for count in 1...25 {
+            let points = MetricDetailView.barMarkWidthPoints(slotCount: count)
+            #expect(points > 0)
+            let dimension = String(describing: MetricDetailView.barMarkWidth(slotCount: count))
+            #expect(dimension == String(describing: MarkDimension.fixed(points)))
+            #expect(dimension != String(describing: MarkDimension.ratio(0.62)))
+            #expect(dimension != String(describing: MarkDimension.ratio(0.56)))
+        }
+        #expect(MetricDetailView.barMarkWidthPoints(slotCount: 5) == 32)
+        #expect(MetricDetailView.barMarkWidthPoints(slotCount: 7) == 24)
+        #expect(MetricDetailView.barMarkWidthPoints(slotCount: 12) == 14)
+        #expect(MetricDetailView.barMarkWidthPoints(slotCount: 24) == 8)
+        #expect(MetricDetailView.barMarkWidthPoints(slotCount: 25) == 8)
+        #expect(MetricDetailView.barMarkCornerRadius(slotCount: 7) == 6)
+        #expect(MetricDetailView.barMarkCornerRadius(slotCount: 24) == 3)
     }
 }

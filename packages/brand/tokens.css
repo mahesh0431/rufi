@@ -20,8 +20,8 @@
   --side: #f5f6f8; /* the sidebar, and soft fills: code, activity, hover */
   --surface: #ffffff; /* groups, fields and floating panels on the page */
   --line: #e5e7eb; /* borders and dividers */
-  --ink: #222226; /* text */
-  --muted: #5e5e66; /* quieter text and icons */
+  --ink: #2e2e32; /* text */
+  --muted: #6c6c75; /* quieter text and icons */
   --accent: #1f7a8c; /* the one main action, and selection marks */
   --accent-hover: #196473; /* the main action under the pointer */
   --on-accent: #ffffff; /* text and icons on the accent */
