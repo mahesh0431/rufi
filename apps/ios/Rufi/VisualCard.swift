@@ -63,6 +63,11 @@ struct VisualCard: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .onChange(of: chat.status) { _, next in
+            if next == .missing {
+                expanded = false
+            }
+        }
     }
 
     /// Deterministic hash key for persisting inline visual heights across
@@ -167,10 +172,21 @@ final class LiveVisualPool {
         let htmlHash: String
     }
 
+    private final class WeakController {
+        weak var value: LiveVisualController?
+
+        init(_ value: LiveVisualController) {
+            self.value = value
+        }
+    }
+
     let capacity: Int
     private var entries: [Key: LiveVisualController] = [:]
     /// Oldest (least recently used) at index 0; newest at end.
     private var order: [Key] = []
+    /// Dedicated controllers created for concurrent owners of the same key;
+    /// tracked weakly so `clear()` still tears them down without retaining them.
+    private var overflowControllers: [WeakController] = []
     private var memoryObserver: (any NSObjectProtocol)?
 
     init(capacity: Int = LiveVisualPool.defaultCapacity) {
@@ -217,24 +233,73 @@ final class LiveVisualPool {
     }
 
     /// Returns an existing warm controller (re-theming in-place without reload) or
-    /// creates a new live `WKWebView` controller and evicts the LRU entry past capacity.
+    /// creates a new live `WKWebView` controller and evicts excess detached LRU entries.
+    /// Never evicts currently attached controllers or the controller being acquired,
+    /// and never steals an attached controller from another concurrent owner.
     func acquire(
         key: Key,
         html: String,
         theme: [String: Any],
-        pages: VisualPages
+        pages: VisualPages,
+        owner: ObjectIdentifier? = nil,
+        firstResultTimeout: Duration = .seconds(4)
     ) -> LiveVisualController {
-        if let existing = entries[key] {
+        if let existing = entries[key], !existing.isTornDown {
+            if let owner, existing.isAttached, existing.ownerContainer != owner {
+                overflowControllers.removeAll { $0.value == nil }
+                let dedicated = LiveVisualController(
+                    key: key,
+                    html: html,
+                    theme: theme,
+                    pages: pages,
+                    firstResultTimeout: firstResultTimeout
+                )
+                dedicated.claim(owner: owner)
+                overflowControllers.append(WeakController(dedicated))
+                dedicated.startLoading()
+                return dedicated
+            }
             touch(key)
+            if let owner {
+                existing.claim(owner: owner)
+            }
             existing.updateTheme(theme)
             return existing
         }
-        let controller = LiveVisualController(key: key, html: html, theme: theme, pages: pages)
+        let controller = LiveVisualController(
+            key: key,
+            html: html,
+            theme: theme,
+            pages: pages,
+            firstResultTimeout: firstResultTimeout
+        )
+        if let owner {
+            controller.claim(owner: owner)
+        }
         entries[key] = controller
+        order.removeAll { $0 == key }
         order.append(key)
-        evictIfNeeded()
+        evictIfNeeded(excluding: key)
         controller.startLoading()
         return controller
+    }
+
+    /// Releases an owner's claim on `controller`, returning pooled controllers to the
+    /// bounded detached warm cache and tearing down concurrent overflow controllers.
+    func release(_ controller: LiveVisualController, owner: ObjectIdentifier) {
+        controller.detach(from: owner)
+        if entries[controller.key] === controller {
+            if controller.isTornDown {
+                entries.removeValue(forKey: controller.key)
+                order.removeAll { $0 == controller.key }
+            } else {
+                touch(controller.key)
+                evictIfNeeded(excluding: nil)
+            }
+        } else if !controller.isAttached {
+            controller.tearDown()
+            overflowControllers.removeAll { $0.value == nil || $0.value === controller }
+        }
     }
 
     /// Removes and tears down a single controller (for explicit Reload).
@@ -249,18 +314,19 @@ final class LiveVisualPool {
     func evictDetached() {
         let detached = order.filter { key in
             guard let controller = entries[key] else { return true }
-            return controller.webView.superview == nil
+            return !controller.isAttached
         }
         for key in detached {
             invalidate(key)
         }
     }
 
-    /// Tears down all pooled `WKWebView`s immediately (called on unpair / chat end).
+    /// Tears down all pooled and active overflow `WKWebView`s immediately (called on unpair / chat end / missing chat).
     func clear() {
-        let all = entries.values
+        let all = Array(entries.values) + overflowControllers.compactMap(\.value)
         entries.removeAll()
         order.removeAll()
+        overflowControllers.removeAll()
         for controller in all {
             controller.tearDown()
         }
@@ -273,12 +339,15 @@ final class LiveVisualPool {
         order.append(key)
     }
 
-    private func evictIfNeeded() {
+    private func evictIfNeeded(excluding excludedKey: Key?) {
         while order.count > capacity {
-            // Prefer evicting the oldest offscreen (detached) WebView first.
-            let victimIndex = order.firstIndex { key in
-                entries[key]?.webView.superview == nil
-            } ?? 0
+            guard let victimIndex = order.firstIndex(where: { key in
+                guard key != excludedKey else { return false }
+                guard let controller = entries[key] else { return true }
+                return !controller.isAttached
+            }) else {
+                break
+            }
             let victimKey = order.remove(at: victimIndex)
             if let victim = entries.removeValue(forKey: victimKey) {
                 victim.tearDown()
@@ -301,20 +370,35 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var isBroken = false
     private(set) var hasFailed = false
     private(set) var themeUpdateCount = 0
+    private(set) var ownerContainer: ObjectIdentifier?
+    private(set) var isTornDown = false
+
+    var isAttached: Bool {
+        ownerContainer != nil || webView.superview != nil
+    }
 
     var onHeight: ((Double) -> Void)?
     var onBroken: (() -> Void)?
     var onFailed: (() -> Void)?
 
+    private let firstResultTimeout: Duration
     private var latestTheme: [String: Any]
     private var shownThemeJSON: Data?
     private var restarted = false
-    private var tornDown = false
+    private var loadToken = 0
+    private var loadTimeoutTask: Task<Void, Never>?
 
-    init(key: LiveVisualPool.Key, html: String, theme: [String: Any], pages: VisualPages) {
+    init(
+        key: LiveVisualPool.Key,
+        html: String,
+        theme: [String: Any],
+        pages: VisualPages,
+        firstResultTimeout: Duration = .seconds(4)
+    ) {
         self.key = key
         self.html = html
         self.latestTheme = theme
+        self.firstResultTimeout = firstResultTimeout
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.store
         configuration.dataDetectorTypes = []
@@ -332,8 +416,35 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.uiDelegate = self
     }
 
+    func claim(owner: ObjectIdentifier) {
+        guard !isTornDown else { return }
+        ownerContainer = owner
+    }
+
+    func bindCallbacks(
+        owner: ObjectIdentifier,
+        onHeight: @escaping (Double) -> Void,
+        onBroken: @escaping () -> Void,
+        onFailed: @escaping () -> Void
+    ) {
+        guard !isTornDown, ownerContainer == nil || ownerContainer == owner else { return }
+        ownerContainer = owner
+        self.onHeight = onHeight
+        self.onBroken = onBroken
+        self.onFailed = onFailed
+    }
+
+    func detach(from owner: ObjectIdentifier) {
+        guard ownerContainer == owner else { return }
+        ownerContainer = nil
+        detachCallbacks()
+        webView.removeFromSuperview()
+    }
+
     func startLoading() {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
+        loadToken += 1
+        cancelLoadTimeout()
         hasFailed = false
         isBroken = false
         isReady = false
@@ -343,7 +454,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Repaints the live visual in-place when light/dark mode or font size changes,
     /// without reloading the page or losing Chart.js interactivity.
     func updateTheme(_ theme: [String: Any]) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
         latestTheme = theme
         guard isReady, let json = Self.canonicalJSON(theme), json != shownThemeJSON else { return }
         shownThemeJSON = json
@@ -358,7 +469,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func reload() {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
         restarted = false
         measuredHeight = nil
         shownThemeJSON = nil
@@ -372,8 +483,11 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func tearDown() {
-        guard !tornDown else { return }
-        tornDown = true
+        guard !isTornDown else { return }
+        isTornDown = true
+        loadToken += 1
+        cancelLoadTimeout()
+        ownerContainer = nil
         detachCallbacks()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -382,20 +496,50 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.removeFromSuperview()
     }
 
+    private func armLoadTimeout() {
+        cancelLoadTimeout()
+        let token = loadToken
+        let timeout = firstResultTimeout
+        loadTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard let self, !Task.isCancelled, !self.isTornDown, self.loadToken == token else { return }
+            guard self.measuredHeight == nil, !self.isBroken, !self.hasFailed else { return }
+            self.loadTimeoutTask = nil
+            self.isReady = false
+            self.hasFailed = true
+            self.onFailed?()
+        }
+    }
+
+    private func cancelLoadTimeout() {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
+    }
+
     // MARK: - WKNavigationDelegate & WKUIDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
         isReady = true
         hasFailed = false
         shownThemeJSON = Self.canonicalJSON(latestTheme)
+        let token = loadToken
+        armLoadTimeout()
         webView.callAsyncJavaScript(
             "rufiCard.show(html, theme)",
             arguments: ["html": html, "theme": latestTheme],
             in: nil,
-            in: .page,
-            completionHandler: nil
-        )
+            in: .page
+        ) { [weak self] result in
+            guard case .failure = result else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !self.isTornDown, self.loadToken == token, !self.hasFailed else { return }
+                self.cancelLoadTimeout()
+                self.isReady = false
+                self.hasFailed = true
+                self.onFailed?()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -413,21 +557,25 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
+        cancelLoadTimeout()
         isReady = false
         hasFailed = true
         onFailed?()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
+        cancelLoadTimeout()
         isReady = false
         hasFailed = true
         onFailed?()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
+        cancelLoadTimeout()
+        loadToken += 1
         isReady = false
         if restarted {
             hasFailed = true
@@ -439,17 +587,19 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func received(_ message: WKScriptMessage) {
-        guard !tornDown else { return }
+        guard !isTornDown else { return }
         let from = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, from.protocol == VisualPages.scheme,
               from.host == VisualPages.card.host(), from.port == 0,
               let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
         case "rufi-visual-height":
+            cancelLoadTimeout()
             let height = (body["height"] as? NSNumber)?.doubleValue ?? 0
             measuredHeight = height
             onHeight?(height)
         case "rufi-visual-broken":
+            cancelLoadTimeout()
             isBroken = true
             onBroken?()
         default:
@@ -508,17 +658,22 @@ final class LiveVisualCellView: UIView {
     private let footerLabel = UILabel()
     private let footerReloadButton = UIButton(type: .system)
 
-    private weak var controller: LiveVisualController?
+    private var controller: LiveVisualController?
     private var poolKey: LiveVisualPool.Key?
     private var heightKey: String?
     private weak var chat: ChatModel?
     private var activeWebHeight: Double?
     private var currentReportedTotalHeight: CGFloat = 0
-    private var isEmptyVisual = false
+    private(set) var isEmptyVisual = false
     private var lastFailedReaches: Int?
     private var onExpand: (() -> Void)?
     private var onHeightChange: ((CGFloat) -> Void)?
     private var currentTheme: Theme?
+    private var zeroSettleTask: Task<Void, Never>?
+    var zeroSettleDelay: Duration = .milliseconds(400)
+
+    var isAttached: Bool { controller != nil }
+    private var ownerID: ObjectIdentifier { ObjectIdentifier(self) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -633,7 +788,7 @@ final class LiveVisualCellView: UIView {
             dark: dark,
             contentSizeCategory: contentSizeCategory
         )
-        let sameController = (self.poolKey == nextPoolKey && self.controller != nil)
+        let sameController = (self.poolKey == nextPoolKey && self.controller != nil && self.controller?.isTornDown == false)
         self.poolKey = nextPoolKey
         self.heightKey = nextHeightKey
 
@@ -642,11 +797,16 @@ final class LiveVisualCellView: UIView {
             key: nextPoolKey,
             html: html,
             theme: visualTheme,
-            pages: chat.pages
+            pages: chat.pages,
+            owner: ownerID
         )
 
         if !sameController || self.controller !== acquired {
-            detachControllerViewOnly()
+            zeroSettleTask?.cancel()
+            zeroSettleTask = nil
+            if let previous = self.controller, previous !== acquired {
+                LiveVisualPool.shared.release(previous, owner: ownerID)
+            }
             self.controller = acquired
             self.activeWebHeight = nil
             self.isEmptyVisual = false
@@ -676,9 +836,13 @@ final class LiveVisualCellView: UIView {
         setNeedsLayout()
     }
 
-    /// Detaches from the reusable cell without tearing down the pooled `WKWebView`.
+    /// Detaches from the reusable cell and returns the live `WKWebView` to `LiveVisualPool`.
     func detach() {
-        detachControllerViewOnly()
+        zeroSettleTask?.cancel()
+        zeroSettleTask = nil
+        if let controller {
+            LiveVisualPool.shared.release(controller, owner: ownerID)
+        }
         controller = nil
         poolKey = nil
         heightKey = nil
@@ -690,14 +854,6 @@ final class LiveVisualCellView: UIView {
         onHeightChange = nil
     }
 
-    private func detachControllerViewOnly() {
-        guard let controller else { return }
-        controller.detachCallbacks()
-        if controller.webView.superview === webContainer {
-            controller.webView.removeFromSuperview()
-        }
-    }
-
     private func attachWebView(of controller: LiveVisualController) {
         let webView = controller.webView
         if webView.superview !== webContainer {
@@ -706,31 +862,57 @@ final class LiveVisualCellView: UIView {
     }
 
     private func bindCallbacks(of controller: LiveVisualController, reaches: Int) {
-        controller.onHeight = { [weak self] said in
-            self?.applyMeasuredHeight(said, notifyLayout: true)
-        }
-        controller.onBroken = { [weak self] in
-            self?.handleStateChange()
-        }
-        controller.onFailed = { [weak self] in
-            guard let self else { return }
-            self.lastFailedReaches = self.chat?.reaches ?? reaches
-            self.handleStateChange()
-        }
+        controller.bindCallbacks(
+            owner: ownerID,
+            onHeight: { [weak self] said in
+                self?.applyMeasuredHeight(said, notifyLayout: true)
+            },
+            onBroken: { [weak self] in
+                self?.handleStateChange()
+            },
+            onFailed: { [weak self] in
+                guard let self else { return }
+                self.zeroSettleTask?.cancel()
+                self.zeroSettleTask = nil
+                self.lastFailedReaches = self.chat?.reaches ?? reaches
+                self.handleStateChange()
+            }
+        )
     }
 
-    private func applyMeasuredHeight(_ said: Double, notifyLayout: Bool) {
+    func applyMeasuredHeight(_ said: Double, notifyLayout: Bool) {
         guard let heightKey, let chat else { return }
         let cached = chat.heights[heightKey]
         guard let resolved = VisualCard.resolvedHeight(said: said, current: activeWebHeight, cached: cached) else {
+            scheduleZeroSettle(expectedController: controller)
             return
         }
+        zeroSettleTask?.cancel()
+        zeroSettleTask = nil
         activeWebHeight = resolved.height
         isEmptyVisual = resolved.height <= 0
         if resolved.persist {
             chat.rememberHeight(resolved.height, for: heightKey)
         }
         handleStateChange(notifyLayout: notifyLayout)
+    }
+
+    private func scheduleZeroSettle(expectedController: LiveVisualController?) {
+        guard zeroSettleTask == nil else { return }
+        let delay = zeroSettleDelay
+        zeroSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.zeroSettleTask = nil
+            guard let current = self.controller,
+                  current === expectedController,
+                  !current.hasFailed,
+                  self.activeWebHeight == nil,
+                  (current.measuredHeight ?? -1) <= 0 else { return }
+            self.activeWebHeight = 0
+            self.isEmptyVisual = true
+            self.handleStateChange(notifyLayout: true)
+        }
     }
 
     private func handleStateChange(notifyLayout: Bool = true) {
@@ -765,7 +947,7 @@ final class LiveVisualCellView: UIView {
     private func updateStateViews() {
         let failed = controller?.hasFailed ?? false
         let broken = controller?.isBroken ?? false
-        let hasPainted = (controller?.isReady ?? false) && (activeWebHeight != nil || controller?.measuredHeight != nil)
+        let hasPainted = (controller?.isReady ?? false) && activeWebHeight != nil
         let canExpand = !failed && !isEmptyVisual && (hasPainted || (heightKey.flatMap { chat?.heights[$0] } ?? 0) > 0)
 
         failedView.isHidden = !failed
@@ -854,12 +1036,13 @@ final class LiveVisualCellView: UIView {
 
     @objc private func reloadTapped() {
         guard let controller else { return }
+        zeroSettleTask?.cancel()
+        zeroSettleTask = nil
         activeWebHeight = nil
         isEmptyVisual = false
         lastFailedReaches = nil
         controller.reload()
-        updateStateViews()
-        setNeedsLayout()
+        handleStateChange(notifyLayout: true)
     }
 }
 
@@ -1010,6 +1193,7 @@ struct CardView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelLoadTimeout()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "card", contentWorld: .page)
         view.stopLoading()
     }
@@ -1022,21 +1206,53 @@ struct CardView: UIViewRepresentable {
         private var ready = false
         private var restarted = false
         private var lastZoomTrigger = 0
+        private var receivedResult = false
+        private var loadToken = 0
+        private var loadTimeoutTask: Task<Void, Never>?
 
         init(_ card: CardView) {
             self.card = card
             self.lastZoomTrigger = card.zoomTrigger
         }
 
+        func cancelLoadTimeout() {
+            loadTimeoutTask?.cancel()
+            loadTimeoutTask = nil
+        }
+
+        private func armLoadTimeout() {
+            cancelLoadTimeout()
+            let token = loadToken
+            loadTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, !Task.isCancelled, self.loadToken == token, !self.receivedResult else { return }
+                self.loadTimeoutTask = nil
+                self.ready = false
+                self.card.ended()
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
+            receivedResult = false
+            loadToken += 1
             if card.interactive {
                 webView.scrollView.minimumZoomScale = 1.0
                 webView.scrollView.maximumZoomScale = 3.0
             }
             shown = try? JSONSerialization.data(withJSONObject: card.theme)
+            let token = loadToken
+            armLoadTimeout()
             webView.callAsyncJavaScript("rufiCard.show(html, theme)", arguments: ["html": card.html, "theme": card.theme],
-                                        in: nil, in: .page, completionHandler: nil)
+                                        in: nil, in: .page) { [weak self] result in
+                guard case .failure = result else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.loadToken == token, !self.receivedResult else { return }
+                    self.cancelLoadTimeout()
+                    self.ready = false
+                    self.card.ended()
+                }
+            }
         }
 
         func applyZoom(_ scale: CGFloat, trigger: Int) {
@@ -1079,12 +1295,21 @@ struct CardView: UIViewRepresentable {
         /// The card's pages didn't come (Rufi out of reach, not kept yet):
         /// it can't show the visual.
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            cancelLoadTimeout()
+            ready = false
+            card.ended()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            cancelLoadTimeout()
             ready = false
             card.ended()
         }
 
         /// WebKit ended the card's process (memory): it loads once more.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            cancelLoadTimeout()
+            loadToken += 1
             ready = false
             if restarted {
                 card.ended()
@@ -1101,8 +1326,14 @@ struct CardView: UIViewRepresentable {
                   from.host == VisualPages.card.host(), from.port == 0,
                   let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
             switch type {
-            case "rufi-visual-height": card.measured((body["height"] as? NSNumber)?.doubleValue ?? 0)
-            case "rufi-visual-broken": card.broke()
+            case "rufi-visual-height":
+                receivedResult = true
+                cancelLoadTimeout()
+                card.measured((body["height"] as? NSNumber)?.doubleValue ?? 0)
+            case "rufi-visual-broken":
+                receivedResult = true
+                cancelLoadTimeout()
+                card.broke()
             default: break
             }
         }

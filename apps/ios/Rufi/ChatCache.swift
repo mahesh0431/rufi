@@ -9,19 +9,35 @@ nonisolated struct ChatCache: Sendable {
 
     private static let version = 1
 
-    /// Process-wide lock and monotonic wipe generation per cache folder so detached
-    /// writes never resurrect data after `clear()` or race with pairing teardown.
+    /// Process-wide lock, monotonic wipe generation per cache folder, and monotonic
+    /// per-file write sequence so detached writes never resurrect data after `clear()`
+    /// or let an older snapshot overwrite a newer one.
     private final class CacheCoordinator: @unchecked Sendable {
         static let shared = CacheCoordinator()
-        private let lock = NSLock()
-        private var generations: [String: Int] = [:]
 
-        func currentGeneration(for folderPath: String) -> Int {
-            lock.withLock { generations[folderPath, default: 0] }
+        struct State {
+            var generations: [String: Int] = [:]
+            var nextSequence: [String: Int] = [:]
+            var committedSequence: [String: Int] = [:]
         }
 
-        func withLock<T>(_ body: (inout [String: Int]) -> T) -> T {
-            lock.withLock { body(&generations) }
+        private let lock = NSLock()
+        private var state = State()
+
+        func currentGeneration(for folderPath: String) -> Int {
+            lock.withLock { state.generations[folderPath, default: 0] }
+        }
+
+        func nextSequence(for filePath: String) -> Int {
+            lock.withLock {
+                let seq = state.nextSequence[filePath, default: 0] + 1
+                state.nextSequence[filePath] = seq
+                return seq
+            }
+        }
+
+        func withLock<T>(_ body: (inout State) -> T) -> T {
+            lock.withLock { body(&state) }
         }
     }
 
@@ -47,11 +63,18 @@ nonisolated struct ChatCache: Sendable {
         load(ChatPage.self, from: file, for: pairing)
     }
 
+    /// Monotonic sequence number for `chat.json` saves; assign on the main actor
+    /// before detaching so out-of-order encodes never overwrite a newer snapshot.
+    func nextChatSequence() -> Int {
+        CacheCoordinator.shared.nextSequence(for: file.standardizedFileURL.path)
+    }
+
     /// Writes `page` for `pairing`, replacing the file atomically.
-    /// When `expectedGeneration` no longer matches `currentGeneration()`, the write is dropped.
+    /// Drops the write when `expectedGeneration` no longer matches `currentGeneration()`
+    /// or when a newer `sequence` has already committed to `chat.json`.
     @discardableResult
-    func save(_ page: ChatPage, for pairing: Pairing, expectedGeneration: Int? = nil) -> Bool {
-        save(page, to: file, for: pairing, expectedGeneration: expectedGeneration)
+    func save(_ page: ChatPage, for pairing: Pairing, expectedGeneration: Int? = nil, sequence: Int? = nil) -> Bool {
+        save(page, to: file, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
     }
 
     /// Reads a kept visual page (`visual-card.html.json` or `visual-frame.html.json`)
@@ -71,11 +94,18 @@ nonisolated struct ChatCache: Sendable {
         load([String: Double].self, from: heightsFile, for: pairing) ?? [:]
     }
 
+    /// Monotonic sequence number for `visual-heights.json` saves; assign on the main
+    /// actor before detaching so out-of-order encodes never roll back newer heights.
+    func nextHeightsSequence() -> Int {
+        CacheCoordinator.shared.nextSequence(for: heightsFile.standardizedFileURL.path)
+    }
+
     /// Persists measured visual card heights scoped to `pairing`.
-    /// When `expectedGeneration` no longer matches `currentGeneration()`, the write is dropped.
+    /// Drops the write when `expectedGeneration` no longer matches `currentGeneration()`
+    /// or when a newer `sequence` has already committed to `visual-heights.json`.
     @discardableResult
-    func saveHeights(_ heights: [String: Double], for pairing: Pairing, expectedGeneration: Int? = nil) -> Bool {
-        save(heights, to: heightsFile, for: pairing, expectedGeneration: expectedGeneration)
+    func saveHeights(_ heights: [String: Double], for pairing: Pairing, expectedGeneration: Int? = nil, sequence: Int? = nil) -> Bool {
+        save(heights, to: heightsFile, for: pairing, expectedGeneration: expectedGeneration, sequence: sequence)
     }
 
     /// Monotonic generation for this cache folder; increments on every `clear()`.
@@ -86,8 +116,10 @@ nonisolated struct ChatCache: Sendable {
     /// Removes the whole cache folder, including kept visual pages and heights.
     func clear() {
         let folderPath = folder.standardizedFileURL.path
-        CacheCoordinator.shared.withLock { generations in
-            generations[folderPath, default: 0] += 1
+        let folderPrefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+        CacheCoordinator.shared.withLock { state in
+            state.generations[folderPath, default: 0] += 1
+            state.committedSequence = state.committedSequence.filter { !$0.key.hasPrefix(folderPrefix) }
             try? FileManager.default.removeItem(at: folder)
         }
     }
@@ -113,18 +145,26 @@ nonisolated struct ChatCache: Sendable {
         _ value: Value,
         to file: URL,
         for pairing: Pairing,
-        expectedGeneration: Int? = nil
+        expectedGeneration: Int? = nil,
+        sequence: Int? = nil
     ) -> Bool {
         let snapshot = Scoped(version: Self.version, app: pairing.app, person: pairing.person.id,
                               folder: pairing.folder, page: value)
         guard let data = try? JSONEncoder().encode(snapshot) else { return false }
         let folderPath = folder.standardizedFileURL.path
-        return CacheCoordinator.shared.withLock { generations in
-            if let expectedGeneration, expectedGeneration != generations[folderPath, default: 0] {
+        let filePath = file.standardizedFileURL.path
+        return CacheCoordinator.shared.withLock { state in
+            if let expectedGeneration, expectedGeneration != state.generations[folderPath, default: 0] {
+                return false
+            }
+            if let sequence, sequence <= state.committedSequence[filePath, default: 0] {
                 return false
             }
             do {
                 try Self.write(data, to: file)
+                if let sequence {
+                    state.committedSequence[filePath] = sequence
+                }
                 return true
             } catch {
                 return false

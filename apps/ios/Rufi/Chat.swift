@@ -489,6 +489,19 @@ nonisolated struct Transcript: Equatable, Sendable {
         order.compactMap { entries[$0] }.filter { $0.turnId == turn && $0.inActivity && $0.shows }
     }
 
+    /// All visible Activity steps grouped by `turnId` in transcript order, in one `O(N)` pass.
+    func stepsByTurn() -> [String: [Entry]] {
+        var grouped: [String: [Entry]] = [:]
+        for id in order {
+            guard let entry = entries[id],
+                  let turnId = entry.turnId,
+                  entry.inActivity,
+                  entry.shows else { continue }
+            grouped[turnId, default: []].append(entry)
+        }
+        return grouped
+    }
+
     /// A reply still coming: its turn runs, and it isn't whole yet.
     func streaming(_ entry: Entry) -> Bool {
         entry.status != "done" && entry.turnId.flatMap { turns[$0] }?.running == true

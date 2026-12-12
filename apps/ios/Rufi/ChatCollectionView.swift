@@ -279,34 +279,7 @@ struct ChatCollectionView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> ChatUICollectionView {
-        let layout = ChatTranscriptLayout()
-        layout.topPadding = sheet ? 12 : 16
-
-        let collectionView = ChatUICollectionView(frame: .zero, collectionViewLayout: layout)
-        collectionView.backgroundColor = .clear
-        collectionView.alwaysBounceVertical = true
-        collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.keyboardDismissMode = .interactive
-        collectionView.scrollsToTop = true
-        collectionView.delaysContentTouches = false
-        collectionView.dataSource = context.coordinator
-        collectionView.delegate = context.coordinator
-
-        collectionView.register(NativeMarkdownCell.self, forCellWithReuseIdentifier: NativeMarkdownCell.reuseIdentifier)
-        collectionView.register(LiveVisualCollectionCell.self, forCellWithReuseIdentifier: LiveVisualCollectionCell.reuseIdentifier)
-        collectionView.register(HostedRowCell.self, forCellWithReuseIdentifier: HostedRowCell.reuseIdentifier)
-
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleBackgroundTap))
-        tap.cancelsTouchesInView = false
-        tap.delegate = context.coordinator
-        collectionView.addGestureRecognizer(tap)
-
-        context.coordinator.collectionView = collectionView
-        context.coordinator.layout = layout
-        collectionView.onLayoutSizeChange = { [weak coordinator = context.coordinator] in
-            coordinator?.handleBoundsChange()
-        }
-        return collectionView
+        context.coordinator.makeCollectionView()
     }
 
     func updateUIView(_ collectionView: ChatUICollectionView, context: Context) {
@@ -326,14 +299,15 @@ struct ChatCollectionView: UIViewRepresentable {
         private var measuredHostHeights: [HostMeasureKey: CGFloat] = [:]
 
         // Scroll state owned strictly here (never SwiftUI @State).
-        private var isUserDragging = false
-        private var isPinned = true
+        private(set) var isUserDragging = false
+        private(set) var isPinned = true
         private var interactions = 0
         private var lastBottomKey: ChatBottomKey?
         private var loadingOlder = false
         private var hasInitialScrolled = false
         private var lastSends: Int
         private var lastReaches: Int
+        private var lastComposerFocused: Bool
         private var lastLayoutWidth: CGFloat = 0
         private var lastTopInset: CGFloat = 0
         private var lastBottomInset: CGFloat = 0
@@ -354,6 +328,7 @@ struct ChatCollectionView: UIViewRepresentable {
             self.parent = parent
             self.lastSends = parent.chat.sends
             self.lastReaches = parent.chat.reaches
+            self.lastComposerFocused = parent.shell.composerFocused
             self.lastDark = parent.dark
             self.lastFontSize = parent.fontSize
             self.lastContentSizeCategory = parent.contentSizeCategory
@@ -361,10 +336,44 @@ struct ChatCollectionView: UIViewRepresentable {
             hostSizer.safeAreaRegions = []
         }
 
+        func makeCollectionView() -> ChatUICollectionView {
+            let layout = ChatTranscriptLayout()
+            layout.topPadding = parent.sheet ? 12 : 16
+
+            let collectionView = ChatUICollectionView(frame: .zero, collectionViewLayout: layout)
+            collectionView.backgroundColor = .clear
+            collectionView.alwaysBounceVertical = true
+            collectionView.contentInsetAdjustmentBehavior = .never
+            collectionView.keyboardDismissMode = .interactive
+            collectionView.scrollsToTop = true
+            collectionView.delaysContentTouches = false
+            collectionView.dataSource = self
+            collectionView.delegate = self
+
+            collectionView.register(NativeMarkdownCell.self, forCellWithReuseIdentifier: NativeMarkdownCell.reuseIdentifier)
+            collectionView.register(LiveVisualCollectionCell.self, forCellWithReuseIdentifier: LiveVisualCollectionCell.reuseIdentifier)
+            collectionView.register(HostedRowCell.self, forCellWithReuseIdentifier: HostedRowCell.reuseIdentifier)
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(Coordinator.handleBackgroundTap))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            collectionView.addGestureRecognizer(tap)
+
+            self.collectionView = collectionView
+            self.layout = layout
+            collectionView.onLayoutSizeChange = { [weak self] in
+                self?.handleBoundsChange()
+            }
+            return collectionView
+        }
+
         func applyUpdate(_ next: ChatCollectionView) {
-            let previousParent = parent
             parent = next
             guard let collectionView, let layout else { return }
+
+            let composerFocused = next.shell.composerFocused
+            let composerToggled = composerFocused != lastComposerFocused
+            lastComposerFocused = composerFocused
 
             layout.topPadding = next.sheet ? 12 : 16
 
@@ -394,6 +403,7 @@ struct ChatCollectionView: UIViewRepresentable {
             }
 
             let width = collectionView.bounds.width
+            let contentHeightBefore = layout.contentSize.height
             let rowsChanged = environmentChanged
                 || widthChangedSignificantly(width)
                 || hasRowChanges(from: rows, to: next.rows)
@@ -402,7 +412,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 applyRows(next.rows, width: width, forceReloadAll: environmentChanged || widthChangedSignificantly(width))
             } else if width <= 0 {
                 rows = next.rows
-                signatureByID = Dictionary(uniqueKeysWithValues: next.rows.map { ($0.id, $0.signature) })
+                signatureByID = Dictionary(next.rows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
             }
 
             // Cold open: synchronously jump straight to the bottom on first non-empty layout.
@@ -415,6 +425,15 @@ struct ChatCollectionView: UIViewRepresentable {
                 return
             }
 
+            // User sent a message: re-pin and scroll to bottom.
+            if next.chat.sends != lastSends {
+                lastSends = next.chat.sends
+                isPinned = true
+                lastBottomKey = next.bottomKey
+                scrollToBottom(animated: hasInitialScrolled)
+                return
+            }
+
             // Keyboard / composer inset transition.
             if bottomChanged, hasInitialScrolled, !isUserDragging {
                 let targetY = ChatAnchorMath.adjustedOffsetForViewportShrink(
@@ -422,12 +441,11 @@ struct ChatCollectionView: UIViewRepresentable {
                     topInset: lastTopInset,
                     bottomInsetBefore: prevBottomInset,
                     bottomInsetAfter: lastBottomInset,
-                    contentHeight: collectionView.contentSize.height,
+                    contentHeight: layout.contentSize.height,
                     viewportHeight: collectionView.bounds.height,
                     pinned: isPinned
                 )
                 if abs(targetY - collectionView.contentOffset.y) > 0.5 {
-                    let composerToggled = previousParent.shell.composerFocused != next.shell.composerFocused
                     if composerToggled {
                         UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
                             collectionView.contentOffset = CGPoint(x: 0, y: targetY)
@@ -438,24 +456,18 @@ struct ChatCollectionView: UIViewRepresentable {
                         }
                     }
                 }
-            }
-
-            // User sent a message: re-pin and scroll to bottom.
-            if next.chat.sends != lastSends {
-                lastSends = next.chat.sends
-                isPinned = true
                 lastBottomKey = next.bottomKey
-                scrollToBottom(animated: hasInitialScrolled)
                 return
             }
 
-            // Bottom advanced (new incoming message or streaming delta) while pinned.
-            if lastBottomKey != next.bottomKey {
-                let advanced = ChatBottomKey.advanced(from: lastBottomKey, to: next.bottomKey)
-                lastBottomKey = next.bottomKey
-                if advanced, isPinned, !isUserDragging {
-                    scrollToBottom(animated: false)
-                }
+            // While pinned and idle, reconcile to the actual new bottom after any
+            // content height growth, status-only transition, or bottom advancement.
+            let bottomAdvanced = ChatBottomKey.advanced(from: lastBottomKey, to: next.bottomKey)
+            lastBottomKey = next.bottomKey
+            let contentHeightChanged = abs(layout.contentSize.height - contentHeightBefore) > 0.5
+            if hasInitialScrolled, isPinned, !isUserDragging,
+               contentHeightChanged || bottomAdvanced || rowsChanged || topChanged {
+                scrollToBottom(animated: false)
             }
         }
 
@@ -472,6 +484,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 hasInitialScrolled = true
                 isPinned = true
                 lastBottomKey = parent.bottomKey
+            } else if hasInitialScrolled, isPinned, !isUserDragging, collectionView.bounds.height > 0 {
+                scrollToBottom(animated: false)
             }
         }
 
@@ -499,10 +513,18 @@ struct ChatCollectionView: UIViewRepresentable {
             let oldRows = rows
             let oldIDs = oldRows.map(\.id)
             let newIDs = nextRows.map(\.id)
+            let survivingIDs = Set(newIDs)
 
-            // Capture visible content anchor BEFORE mutating layout (for prepend preservation).
+            // Capture one surviving visible row BEFORE any unpinned mutation so final older
+            // pages, simultaneous appends, and above-viewport updates during drag/coast
+            // keep exact viewport position with 0.0 pt drift independent of index direction.
             let currentOffsetY = collectionView.contentOffset.y
-            let anchor = captureVisibleAnchor(in: oldRows, layout: layout, visibleTopY: currentOffsetY + lastTopInset)
+            let anchor = captureVisibleAnchor(
+                in: oldRows,
+                surviving: survivingIDs,
+                layout: layout,
+                visibleTopY: currentOffsetY + lastTopInset
+            )
 
             // Measure only new or changed rows.
             var updatedHeights: [ChatCollectionRow.ID: CGFloat] = [:]
@@ -521,39 +543,23 @@ struct ChatCollectionView: UIViewRepresentable {
             let pureAppend = !forceReloadAll && !oldIDs.isEmpty && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
 
             rows = nextRows
-            signatureByID = Dictionary(uniqueKeysWithValues: nextRows.map { ($0.id, $0.signature) })
+            signatureByID = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
 
             if sameIDs {
                 // Fast path: streaming delta or in-place update without reloadData().
-                var totalAboveDelta: CGFloat = 0
-                for index in changedIndices {
-                    let row = nextRows[index]
-                    if let nextHeight = updatedHeights[row.id],
-                       let change = layout.updateHeight(nextHeight, for: row.id) {
-                        let adjusted = ChatAnchorMath.adjustedOffsetForRowHeightChange(
-                            currentOffsetY: collectionView.contentOffset.y,
-                            topInset: lastTopInset,
-                            viewportHeight: collectionView.bounds.height,
-                            contentHeightBefore: collectionView.contentSize.height,
-                            changedRowMaxYBefore: change.oldMaxY,
-                            deltaHeight: change.delta
-                        )
-                        totalAboveDelta += adjusted - collectionView.contentOffset.y
+                UIView.performWithoutAnimation {
+                    for index in changedIndices {
+                        let row = nextRows[index]
+                        if let nextHeight = updatedHeights[row.id] {
+                            layout.updateHeight(nextHeight, for: row.id)
+                        }
+                        let indexPath = IndexPath(item: index, section: 0)
+                        if let cell = collectionView.cellForItem(at: indexPath) {
+                            configure(cell: cell, with: row, contentWidth: contentWidth)
+                        }
                     }
-                    let indexPath = IndexPath(item: index, section: 0)
-                    if let cell = collectionView.cellForItem(at: indexPath) {
-                        configure(cell: cell, with: row, contentWidth: contentWidth)
-                    }
-                }
-                if abs(totalAboveDelta) > 0.5, !isUserDragging {
-                    UIView.performWithoutAnimation {
-                        collectionView.contentOffset.y += totalAboveDelta
-                        collectionView.layoutIfNeeded()
-                    }
-                } else {
-                    UIView.performWithoutAnimation {
-                        collectionView.layoutIfNeeded()
-                    }
+                    collectionView.layoutIfNeeded()
+                    preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
                 }
                 return
             }
@@ -572,6 +578,7 @@ struct ChatCollectionView: UIViewRepresentable {
                         }
                     }
                     collectionView.layoutIfNeeded()
+                    preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
                 }
                 return
             }
@@ -581,37 +588,47 @@ struct ChatCollectionView: UIViewRepresentable {
                 layout.update(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
                 collectionView.reloadData()
                 collectionView.layoutIfNeeded()
+                preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
+            }
+        }
 
-                if hasInitialScrolled,
-                   !isPinned,
-                   let anchor,
-                   let newIndex = layout.indexByID[anchor.id],
-                   newIndex > anchor.oldIndex,
-                   let newFrame = layout.frame(for: anchor.id) {
-                    let targetY = ChatAnchorMath.adjustedOffsetForPrepend(
-                        anchorTopBefore: anchor.minY,
-                        anchorTopAfter: newFrame.minY,
-                        currentOffsetY: currentOffsetY
-                    )
-                    collectionView.contentOffset = CGPoint(x: 0, y: targetY)
-                }
+        private func preserveUnpinnedAnchor(
+            _ anchor: (id: ChatCollectionRow.ID, minY: CGFloat)?,
+            offsetBefore: CGFloat,
+            in collectionView: ChatUICollectionView,
+            layout: ChatTranscriptLayout
+        ) {
+            guard hasInitialScrolled,
+                  !isPinned,
+                  let anchor,
+                  let newFrame = layout.frame(for: anchor.id) else { return }
+            let delta = newFrame.minY - anchor.minY
+            if abs(delta) > 0.01 {
+                collectionView.contentOffset = CGPoint(x: 0, y: offsetBefore + delta)
+                collectionView.layoutIfNeeded()
             }
         }
 
         private func captureVisibleAnchor(
             in oldRows: [ChatCollectionRow],
+            surviving: Set<ChatCollectionRow.ID>,
             layout: ChatTranscriptLayout,
             visibleTopY: CGFloat
-        ) -> (id: ChatCollectionRow.ID, oldIndex: Int, minY: CGFloat)? {
-            guard !oldRows.isEmpty else { return nil }
-            for (index, row) in oldRows.enumerated() where row.isContentAnchor {
+        ) -> (id: ChatCollectionRow.ID, minY: CGFloat)? {
+            guard !oldRows.isEmpty, !surviving.isEmpty else { return nil }
+            for row in oldRows where row.isContentAnchor && surviving.contains(row.id) {
                 if let frame = layout.frame(for: row.id), frame.maxY >= visibleTopY {
-                    return (row.id, index, frame.minY)
+                    return (row.id, frame.minY)
                 }
             }
-            for (index, row) in oldRows.enumerated() where row.isContentAnchor {
+            for row in oldRows where surviving.contains(row.id) {
+                if let frame = layout.frame(for: row.id), frame.maxY >= visibleTopY {
+                    return (row.id, frame.minY)
+                }
+            }
+            for row in oldRows.reversed() where row.isContentAnchor && surviving.contains(row.id) {
                 if let frame = layout.frame(for: row.id) {
-                    return (row.id, index, frame.minY)
+                    return (row.id, frame.minY)
                 }
             }
             return nil
@@ -663,46 +680,72 @@ struct ChatCollectionView: UIViewRepresentable {
             return max(16, fit.height.rounded(.up))
         }
 
-        func handleRowHeightChange(_ id: ChatCollectionRow.ID, newHeight: CGFloat) {
+        func handleRowHeightChange(_ id: ChatCollectionRow.ID, signature: Int, width: Int, newHeight: CGFloat) {
             if isUpdatingCollectionView {
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
-                        self?.handleRowHeightChange(id, newHeight: newHeight)
+                        self?.handleRowHeightChange(id, signature: signature, width: width, newHeight: newHeight)
                     }
                 }
                 return
             }
             guard let collectionView, let layout else { return }
-            guard let change = layout.updateHeight(newHeight, for: id) else { return }
+            let currentWidth = Int(layout.contentWidth.rounded())
+            guard signatureByID[id] == signature, currentWidth == width else { return }
 
             let currentOffsetY = collectionView.contentOffset.y
-            if isPinned, !isUserDragging, change.oldMaxY > currentOffsetY + lastTopInset + 1 {
-                // Growing while pinned to bottom: keep the bottom edge locked.
+            let surviving = Set(rows.map(\.id))
+            let anchor = captureVisibleAnchor(
+                in: rows,
+                surviving: surviving,
+                layout: layout,
+                visibleTopY: currentOffsetY + lastTopInset
+            )
+
+            guard let change = layout.updateHeight(newHeight, for: id) else { return }
+
+            if hasInitialScrolled, isPinned, !isUserDragging {
                 scrollToBottom(animated: false)
                 return
             }
 
-            let targetY = ChatAnchorMath.adjustedOffsetForRowHeightChange(
-                currentOffsetY: currentOffsetY,
-                topInset: lastTopInset,
-                viewportHeight: collectionView.bounds.height,
-                contentHeightBefore: collectionView.contentSize.height - change.delta,
-                changedRowMaxYBefore: change.oldMaxY,
-                deltaHeight: change.delta
-            )
+            isUpdatingCollectionView = true
+            defer { isUpdatingCollectionView = false }
             UIView.performWithoutAnimation {
-                if abs(targetY - currentOffsetY) > 0.5 {
-                    collectionView.contentOffset = CGPoint(x: 0, y: targetY)
-                }
                 collectionView.layoutIfNeeded()
+                if hasInitialScrolled, !isPinned {
+                    if let anchor, let newFrame = layout.frame(for: anchor.id) {
+                        let delta = newFrame.minY - anchor.minY
+                        if abs(delta) > 0.01 {
+                            collectionView.contentOffset = CGPoint(x: 0, y: currentOffsetY + delta)
+                            collectionView.layoutIfNeeded()
+                        }
+                    } else {
+                        let targetY = ChatAnchorMath.adjustedOffsetForRowHeightChange(
+                            currentOffsetY: currentOffsetY,
+                            topInset: lastTopInset,
+                            viewportHeight: collectionView.bounds.height,
+                            contentHeightBefore: layout.contentSize.height - change.delta,
+                            changedRowMaxYBefore: change.oldMaxY,
+                            deltaHeight: change.delta
+                        )
+                        if abs(targetY - currentOffsetY) > 0.01 {
+                            collectionView.contentOffset = CGPoint(x: 0, y: targetY)
+                            collectionView.layoutIfNeeded()
+                        }
+                    }
+                }
             }
         }
 
         private func scrollToBottom(animated: Bool) {
-            guard let collectionView else { return }
+            guard let collectionView, let layout else { return }
             collectionView.layoutIfNeeded()
             let minOffsetY = -lastTopInset
-            let maxOffsetY = max(minOffsetY, collectionView.contentSize.height - collectionView.bounds.height + lastBottomInset)
+            let maxOffsetY = max(minOffsetY, layout.contentSize.height - collectionView.bounds.height + lastBottomInset)
+            if !animated, abs(maxOffsetY - collectionView.contentOffset.y) <= 0.5 {
+                return
+            }
             if animated {
                 collectionView.setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: true)
             } else {
@@ -776,6 +819,8 @@ struct ChatCollectionView: UIViewRepresentable {
             case let .visual(entryId, _, html, visualIndex):
                 guard let visualCell = cell as? LiveVisualCollectionCell else { return }
                 let rowID = row.id
+                let rowSignature = row.signature
+                let widthToken = Int(contentWidth.rounded())
                 visualCell.visualView.configure(
                     html: html,
                     visualKey: "\(entryId):\(visualIndex)",
@@ -790,16 +835,18 @@ struct ChatCollectionView: UIViewRepresentable {
                         self?.parent.onExpandVisual(html)
                     },
                     onHeightChange: { [weak self] nextHeight in
-                        self?.handleRowHeightChange(rowID, newHeight: nextHeight)
+                        self?.handleRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: nextHeight)
                     }
                 )
 
             case .earlier, .complexMarkdown, .line, .outgoing, .starting:
                 guard let hostedCell = cell as? HostedRowCell else { return }
                 let rowID = row.id
-                hostedCell.configure(id: rowID, signature: row.signature) {
+                let rowSignature = row.signature
+                let widthToken = Int(contentWidth.rounded())
+                hostedCell.configure(id: rowID, signature: rowSignature, width: widthToken) {
                     self.makeHostedSwiftUIView(for: row) { [weak self] measured in
-                        self?.handleRowHeightChange(rowID, newHeight: measured)
+                        self?.handleRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: measured)
                     }
                 }
             }
@@ -821,6 +868,25 @@ struct ChatCollectionView: UIViewRepresentable {
             )
         }
 
+        // MARK: - UICollectionViewDelegate
+
+        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            guard let visualCell = cell as? LiveVisualCollectionCell,
+                  !visualCell.visualView.isAttached,
+                  indexPath.item < rows.count else { return }
+            let wasUpdating = isUpdatingCollectionView
+            isUpdatingCollectionView = true
+            defer { isUpdatingCollectionView = wasUpdating }
+            let contentWidth = max(0, collectionView.bounds.width - ChatTranscriptLayout.horizontalPadding * 2)
+            configure(cell: visualCell, with: rows[indexPath.item], contentWidth: contentWidth)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            if let visualCell = cell as? LiveVisualCollectionCell {
+                visualCell.visualView.detach()
+            }
+        }
+
         // MARK: - UIScrollViewDelegate
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -830,7 +896,7 @@ struct ChatCollectionView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard hasInitialScrolled else { return }
+            guard hasInitialScrolled, !isUpdatingCollectionView else { return }
             let topOffset = scrollView.contentOffset.y + lastTopInset
             if topOffset <= 120, parent.canLoadOlder, !loadingOlder {
                 triggerLoadOlder()
@@ -1014,6 +1080,7 @@ private final class HostedRowCell: UICollectionViewCell {
 
     private var configuredID: ChatCollectionRow.ID?
     private var configuredSignature: Int?
+    private var configuredWidth: Int?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1026,15 +1093,17 @@ private final class HostedRowCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(id: ChatCollectionRow.ID, signature: Int, makeView: () -> HostedRowRootView) {
-        if configuredID == id, configuredSignature == signature {
+    func configure(id: ChatCollectionRow.ID, signature: Int, width: Int, makeView: () -> HostedRowRootView) {
+        if configuredID == id, configuredSignature == signature, configuredWidth == width {
             return
         }
         configuredID = id
         configuredSignature = signature
+        configuredWidth = width
         let rootView = makeView()
         contentConfiguration = UIHostingConfiguration {
             rootView
+                .id(id)
         }
         .margins(.all, 0)
     }
@@ -1043,6 +1112,7 @@ private final class HostedRowCell: UICollectionViewCell {
         super.prepareForReuse()
         configuredID = nil
         configuredSignature = nil
+        configuredWidth = nil
     }
 }
 

@@ -55,12 +55,14 @@ struct ChatView: View {
     var body: some View {
         let transcript = chat.transcript
         let lines = transcript.lines()
+        let stepsByTurn = transcript.stepsByTurn()
         let outgoing = chat.outgoing
         let canLoadOlder = transcript.before != nil && chat.status == .open && !shell.away
         let live = chat.status == .open && !shell.away
         let collectionRows = Self.collectionRows(
             transcript: transcript,
             lines: lines,
+            stepsByTurn: stepsByTurn,
             outgoing: outgoing,
             canLoadOlder: canLoadOlder,
             olderStatus: chat.older,
@@ -73,6 +75,7 @@ struct ChatView: View {
         let bottomKey = Self.bottomKey(
             transcript: transcript,
             lines: lines,
+            stepsByTurn: stepsByTurn,
             outgoing: outgoing,
             starting: chat.clock?.key == "starting"
         )
@@ -188,6 +191,11 @@ struct ChatView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .onChange(of: chat.status) { _, next in
+            if next == .missing {
+                expandedVisual = nil
+            }
+        }
         .environment(chat)
         .background(shell.theme.page)
     }
@@ -216,20 +224,12 @@ struct ChatView: View {
         return rows
     }
 
-    /// Picks the first non-divider content line so prepending older same-day
-    /// messages (which replaces the leading `.day` divider ID) preserves the anchor.
-    static func olderLoadAnchor(in lines: [Transcript.Line]) -> Transcript.Line? {
-        lines.first {
-            if case .day = $0 { return false }
-            return true
-        }
-    }
-
     /// Builds flat `ChatCollectionRow` models with stable content signatures so
     /// unchanged cells skip re-measurement and UIKit updates during streaming.
-    private static func collectionRows(
+    static func collectionRows(
         transcript: Transcript,
         lines: [Transcript.Line],
+        stepsByTurn: [String: [Entry]]? = nil,
         outgoing: [ChatModel.Outgoing],
         canLoadOlder: Bool,
         olderStatus: ChatModel.Older,
@@ -239,6 +239,7 @@ struct ChatView: View {
         activitySetting: String,
         clockKey: String?
     ) -> [ChatCollectionRow] {
+        let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
         let baseRows = transcriptRows(for: transcript, lines: lines)
         var result: [ChatCollectionRow] = []
         result.reserveCapacity(baseRows.count + outgoing.count + 2)
@@ -286,6 +287,7 @@ struct ChatView: View {
                 let sig = lineSignature(
                     line,
                     transcript: transcript,
+                    stepsByTurn: groupedSteps,
                     live: live,
                     activitySetting: activitySetting,
                     clockKey: clockKey
@@ -323,6 +325,7 @@ struct ChatView: View {
     private static func lineSignature(
         _ line: Transcript.Line,
         transcript: Transcript,
+        stepsByTurn: [String: [Entry]],
         live: Bool,
         activitySetting: String,
         clockKey: String?
@@ -373,7 +376,7 @@ struct ChatView: View {
                 hasher.combine(live)
                 hasher.combine(activitySetting)
                 hasher.combine(clockKey == id)
-                for step in transcript.steps(of: id) {
+                for step in stepsByTurn[id] ?? [] {
                     hasher.combine(step.id)
                     hasher.combine(step.status)
                     hasher.combine(step.updatedAt)
@@ -391,18 +394,20 @@ struct ChatView: View {
         return hasher.finalize()
     }
 
-    private static func bottomKey(
+    static func bottomKey(
         transcript: Transcript,
         lines: [Transcript.Line],
+        stepsByTurn: [String: [Entry]]? = nil,
         outgoing: [ChatModel.Outgoing],
         starting: Bool
     ) -> ChatBottomKey {
+        let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
         let lastLine = lines.last
         let lastLineLength: Int = switch lastLine {
         case let .entry(id):
             transcript.entries[id]?.text.count ?? 0
         case let .activity(id):
-            transcript.steps(of: id).reduce(0) { $0 + 1 + $1.text.count }
+            (groupedSteps[id] ?? []).reduce(0) { $0 + 1 + $1.text.count }
         default:
             0
         }
