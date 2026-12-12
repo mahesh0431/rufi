@@ -818,3 +818,50 @@ test("a native details disclosure inside a visual opens on click and grows the f
     })
     .toBe(true);
 });
+
+test("a visual taller than 800px expands to its full height in Chat without an inner scrollbar", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  const box = page.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(box).toBeVisible();
+  await box.fill(
+    withVisual(
+      '<div class="rufi-card"><div style="height: 1100px">Tall visual</div></div>',
+    ),
+  );
+  await box.press("Enter");
+
+  const card = page
+    .getByRole("log", { name: "Messages" })
+    .locator(".reply iframe[title='Visual']")
+    .last();
+  await expect(
+    card.contentFrame().getByText("Tall visual", { exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  const frame = await frameOf(card);
+  await expect
+    .poll(async () => {
+      const rect = await card.boundingBox();
+      const metrics = await frame.evaluate(() => ({
+        bodyHeight: Math.ceil(document.body.getBoundingClientRect().height),
+        scrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+      }));
+      const frameHeight = rect?.height ?? 0;
+      return (
+        frameHeight >= 1100 &&
+        frameHeight >= metrics.bodyHeight &&
+        metrics.scrollHeight <= metrics.innerHeight + 1
+      );
+    })
+    .toBe(true);
+});
