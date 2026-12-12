@@ -490,6 +490,18 @@ struct ChatView: View {
                         signature: hasher.finalize(),
                         payload: .nativeMarkdown(entryId: entryId, blockIndex: blockIndex, text: text)
                     ))
+                } else if let code = MarkdownAttributedRenderer.standaloneCodeBlock(from: text) {
+                    rows.append(ChatCollectionRow(
+                        id: rowID,
+                        signature: hasher.finalize(),
+                        payload: .codeBlock(entryId: entryId, blockIndex: blockIndex, code: code)
+                    ))
+                } else if MarkdownAttributedRenderer.canRenderTableNatively(text) {
+                    rows.append(ChatCollectionRow(
+                        id: rowID,
+                        signature: hasher.finalize(),
+                        payload: .markdownTable(entryId: entryId, blockIndex: blockIndex, text: text)
+                    ))
                 } else {
                     rows.append(ChatCollectionRow(
                         id: rowID,
