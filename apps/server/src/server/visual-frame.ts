@@ -54,7 +54,7 @@ const CARD = `(() => {
   const parent = window.parent;
   const style = document.createElement("style");
   document.head.append(style);
-  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios] .rufi-card{border:0;border-radius:0}";
+  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios],html[data-framed=ios] body{overflow:hidden}html[data-framed=ios] .rufi-card{border:0;border-radius:0}";
   const CHARTS = ${JSON.stringify(CHART_PALETTE)};
   const paint = (t) => {
     if (!t || typeof t !== "object") return;
@@ -76,12 +76,40 @@ const CARD = `(() => {
     if (event.source === parent && event.data && event.data.type === "rufi-visual-theme") paint(event.data.theme);
   });
   let height = -1;
-  const measure = () => {
+  let raf = 0;
+  let retry = 0;
+  let observer = null;
+  const settleUntil = Date.now() + 120;
+  const twPending = () => {
+    if (!document.head) return false;
+    for (const el of document.head.querySelectorAll("style")) {
+      if (el !== style && !el.type && !el.textContent) return true;
+    }
+    return false;
+  };
+  const emit = () => {
+    raf = 0;
     if (!document.body) return;
+    if (height < 0 && twPending() && Date.now() < settleUntil) {
+      if (!retry) retry = setTimeout(() => { retry = 0; schedule(); }, 24);
+      return;
+    }
     const now = Math.ceil(document.body.getBoundingClientRect().height);
     if (now === height) return;
     height = now;
     parent.postMessage({ type: "rufi-visual-height", height: now }, "*");
+  };
+  const schedule = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(emit);
+  };
+  const attach = () => {
+    if (!document.body) return;
+    if (!observer) {
+      observer = new ResizeObserver(schedule);
+      observer.observe(document.body);
+    }
+    schedule();
   };
   let broken = false;
   const broke = () => {
@@ -94,9 +122,9 @@ const CARD = `(() => {
   addEventListener("keydown", (event) => {
     if (event.key === "Escape") parent.postMessage({ type: "rufi-visual-escape" }, "*");
   });
-  // The root's size follows the body's; it is there from the start.
-  new ResizeObserver(measure).observe(document.documentElement);
-  addEventListener("load", measure);
+  if (document.body) attach();
+  document.addEventListener("DOMContentLoaded", attach);
+  addEventListener("load", attach);
 })();`;
 
 /**

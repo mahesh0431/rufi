@@ -425,7 +425,7 @@ struct MetricDetailView: View {
                         y: .value(metric.title, val),
                         width: barMarkWidth
                     )
-                    .cornerRadius(6)
+                    .cornerRadius(Self.barMarkCornerRadius(slotCount: slots.count))
                     .foregroundStyle(metricColor.opacity(isSelected ? 1.0 : opacity))
                 }
             }
@@ -491,10 +491,25 @@ struct MetricDetailView: View {
 
     // MARK: - Chart Geometry & Formatting Helpers
 
+    /// Fixed bar widths in points for quantitative `Int` x-axes where `.ratio(_:)`
+    /// collapses to 0pt in Swift Charts.
+    static func barMarkWidthPoints(slotCount: Int) -> CGFloat {
+        if slotCount >= 20 { return 8 }
+        if slotCount >= 12 { return 14 }
+        if slotCount >= 7 { return 24 }
+        return 32
+    }
+
+    static func barMarkWidth(slotCount: Int) -> MarkDimension {
+        .fixed(barMarkWidthPoints(slotCount: slotCount))
+    }
+
+    static func barMarkCornerRadius(slotCount: Int) -> CGFloat {
+        slotCount >= 20 ? 3 : 6
+    }
+
     private var barMarkWidth: MarkDimension {
-        if slots.count >= 20 { return .ratio(0.62) }
-        if slots.count >= 7 { return .ratio(0.56) }
-        return .fixed(32)
+        Self.barMarkWidth(slotCount: slots.count)
     }
 
     private func xAxisTickIndices() -> [Int] {

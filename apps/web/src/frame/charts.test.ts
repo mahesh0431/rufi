@@ -4,8 +4,8 @@ import type { ChartTheme } from "../charts.ts";
 import { prepareChartConfig } from "./charts.ts";
 
 const LIGHT_THEME: ChartTheme = {
-  ink: "#222226",
-  muted: "#5e5e66",
+  ink: "#2e2e32",
+  muted: "#6c6c75",
   line: "#e5e7eb",
   accent: "#1f7a8c",
   accentSoft: "#e4f3f6",

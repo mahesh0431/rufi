@@ -21,6 +21,10 @@ struct ThemeTests {
 
         #expect(Theme.light == Self.colours(from: lightBlock))
         #expect(Theme.dark == Self.colours(from: darkBlock))
+        #expect(Theme.light.ink == "#2e2e32")
+        #expect(Theme.light.muted == "#6c6c75")
+        #expect(Theme.dark.ink == "#e7e7e9")
+        #expect(Theme.dark.muted == "#a1a1aa")
     }
 
     @Test func visualThemeVariablesIncludeChartPaletteAndInkTokens() throws {
