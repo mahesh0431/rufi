@@ -10,21 +10,26 @@ struct ChatView: View {
     var sheet = false
 
     /// Flat row rendered inside the upright `UICollectionView` transcript: ordinary
-    /// lines stay as `.line`, while completed replies expand into independent
-    /// `.replyBlock` rows so prose, tables, code blocks, and live visuals recycle cleanly.
+    /// lines stay as `.line`, while completed and paragraph-streamed replies expand
+    /// into independent `.replyBlock` rows (plus a fixed-height placeholder while a
+    /// `rufi-visual` fence is still open) so prose, tables, code blocks, and live
+    /// visuals recycle cleanly.
     nonisolated enum TranscriptRow: Identifiable, Hashable, Sendable {
         enum ID: Hashable, Sendable {
             case line(Transcript.Line)
             case replyBlock(entryId: String, blockIndex: Int)
+            case streamingVisualPlaceholder(entryId: String)
         }
 
         case line(Transcript.Line)
         case replyBlock(entryId: String, blockIndex: Int, block: ReplyBlock)
+        case streamingVisualPlaceholder(entryId: String)
 
         var id: ID {
             switch self {
             case let .line(line): .line(line)
             case let .replyBlock(entryId, blockIndex, _): .replyBlock(entryId: entryId, blockIndex: blockIndex)
+            case let .streamingVisualPlaceholder(entryId): .streamingVisualPlaceholder(entryId: entryId)
             }
         }
     }
@@ -70,14 +75,17 @@ struct ChatView: View {
             away: shell.away,
             live: live,
             activitySetting: chat.activity,
-            clockKey: chat.clock?.key
+            clockKey: chat.clock?.key,
+            replyFlow: chat.replyFlow
         )
         let bottomKey = Self.bottomKey(
             transcript: transcript,
             lines: lines,
             stepsByTurn: stepsByTurn,
             outgoing: outgoing,
-            starting: chat.clock?.key == "starting"
+            starting: chat.clock?.key == "starting",
+            live: live,
+            replyFlow: chat.replyFlow
         )
         let topInset = sheet ? scrollInsets.top : max(shell.topInset, scrollInsets.top)
         let fallbackBottom = shell.indicator + (sheet ? 0 : BottomTabBar.height) + 64
@@ -200,23 +208,50 @@ struct ChatView: View {
         .background(shell.theme.page)
     }
 
-    /// Expands completed replies into independent block rows (splitting visuals,
-    /// tables, code blocks, and long prose chunks) while keeping streaming replies
-    /// and ordinary lines unchanged.
-    static func transcriptRows(for transcript: Transcript, lines: [Transcript.Line]) -> [TranscriptRow] {
+    /// Expands completed replies and paragraph-streamed (or cached) replies into
+    /// independent block rows (splitting visuals, tables, code blocks, and prose
+    /// chunks) while keeping live `.words` streaming replies, link-reference
+    /// fallbacks, and ordinary lines as `.line`.
+    static func transcriptRows(
+        for transcript: Transcript,
+        lines: [Transcript.Line],
+        live: Bool = true,
+        replyFlow: ReplyFlow = .paragraphs
+    ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(lines.count)
         for line in lines {
             if case let .entry(id) = line,
                let entry = transcript.entries[id],
-               (entry.kind == "reply" || (entry.kind == "question" && entry.question == nil)),
-               !transcript.streaming(entry) {
-                let blocks = ReplySplit.blocks(of: entry.text)
-                if !blocks.isEmpty {
-                    for (index, block) in blocks.enumerated() {
-                        rows.append(.replyBlock(entryId: id, blockIndex: index, block: block))
+               (entry.kind == "reply" || (entry.kind == "question" && entry.question == nil)) {
+                let isStreaming = entry.kind == "reply" && transcript.streaming(entry)
+                if !isStreaming {
+                    let blocks = ReplySplit.blocks(of: entry.text)
+                    if !blocks.isEmpty {
+                        for (index, block) in blocks.enumerated() {
+                            rows.append(.replyBlock(entryId: id, blockIndex: index, block: block))
+                        }
+                        continue
                     }
-                    continue
+                } else {
+                    if live && replyFlow == .whole {
+                        continue
+                    }
+                    if (!live || replyFlow == .paragraphs),
+                       !ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: entry.text) {
+                        let openVisual = ReplyFlow.hasOpenVisualFence(in: entry.text)
+                        let visibleText = (!live && !openVisual)
+                            ? entry.text
+                            : ReplyFlow.finishedBlocks(entry.text)
+                        let blocks = ReplySplit.blocks(of: visibleText)
+                        for (index, block) in blocks.enumerated() {
+                            rows.append(.replyBlock(entryId: id, blockIndex: index, block: block))
+                        }
+                        if openVisual {
+                            rows.append(.streamingVisualPlaceholder(entryId: id))
+                        }
+                        continue
+                    }
                 }
             }
             rows.append(.line(line))
@@ -237,10 +272,11 @@ struct ChatView: View {
         away: Bool,
         live: Bool,
         activitySetting: String,
-        clockKey: String?
+        clockKey: String?,
+        replyFlow: ReplyFlow = .paragraphs
     ) -> [ChatCollectionRow] {
         let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
-        let baseRows = transcriptRows(for: transcript, lines: lines)
+        let baseRows = transcriptRows(for: transcript, lines: lines, live: live, replyFlow: replyFlow)
         var result: [ChatCollectionRow] = []
         result.reserveCapacity(baseRows.count + outgoing.count + 2)
 
@@ -283,6 +319,13 @@ struct ChatView: View {
                     ))
                 }
 
+            case let .streamingVisualPlaceholder(entryId):
+                result.append(ChatCollectionRow(
+                    id: .streamingVisualPlaceholder(entryId: entryId),
+                    signature: 1,
+                    payload: .streamingVisualPlaceholder(entryId: entryId)
+                ))
+
             case let .line(line):
                 let sig = lineSignature(
                     line,
@@ -290,7 +333,8 @@ struct ChatView: View {
                     stepsByTurn: groupedSteps,
                     live: live,
                     activitySetting: activitySetting,
-                    clockKey: clockKey
+                    clockKey: clockKey,
+                    replyFlow: replyFlow
                 )
                 result.append(ChatCollectionRow(id: .line(line), signature: sig, payload: .line(line)))
             }
@@ -328,7 +372,8 @@ struct ChatView: View {
         stepsByTurn: [String: [Entry]],
         live: Bool,
         activitySetting: String,
-        clockKey: String?
+        clockKey: String?,
+        replyFlow: ReplyFlow
     ) -> Int {
         var hasher = Hasher()
         hasher.combine(line)
@@ -346,12 +391,16 @@ struct ChatView: View {
             break
         case let .entry(id):
             if let entry = transcript.entries[id] {
+                let isStreaming = transcript.streaming(entry)
                 hasher.combine(entry.kind)
                 hasher.combine(entry.text)
                 hasher.combine(entry.status)
                 hasher.combine(entry.updatedAt)
-                hasher.combine(transcript.streaming(entry))
+                hasher.combine(isStreaming)
                 hasher.combine(live)
+                if isStreaming {
+                    hasher.combine(replyFlow)
+                }
                 if let refs = entry.refs {
                     for chip in refs {
                         hasher.combine(chip.ref)
@@ -399,17 +448,39 @@ struct ChatView: View {
         lines: [Transcript.Line],
         stepsByTurn: [String: [Entry]]? = nil,
         outgoing: [ChatModel.Outgoing],
-        starting: Bool
+        starting: Bool,
+        live: Bool = true,
+        replyFlow: ReplyFlow = .paragraphs
     ) -> ChatBottomKey {
         let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
         let lastLine = lines.last
-        let lastLineLength: Int = switch lastLine {
+        let lastLineLength: Int
+        switch lastLine {
         case let .entry(id):
-            transcript.entries[id]?.text.count ?? 0
+            if let entry = transcript.entries[id] {
+                if entry.kind == "reply", transcript.streaming(entry) {
+                    if live && replyFlow == .whole {
+                        lastLineLength = 0
+                    } else if (!live || replyFlow == .paragraphs),
+                              !ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: entry.text) {
+                        let openVisual = ReplyFlow.hasOpenVisualFence(in: entry.text)
+                        let visibleLength = (!live && !openVisual)
+                            ? entry.text.count
+                            : ReplyFlow.finishedBlocks(entry.text).count
+                        lastLineLength = visibleLength + (openVisual ? 1 : 0)
+                    } else {
+                        lastLineLength = entry.text.count
+                    }
+                } else {
+                    lastLineLength = entry.text.count
+                }
+            } else {
+                lastLineLength = 0
+            }
         case let .activity(id):
-            (groupedSteps[id] ?? []).reduce(0) { $0 + 1 + $1.text.count }
+            lastLineLength = (groupedSteps[id] ?? []).reduce(0) { $0 + 1 + $1.text.count }
         default:
-            0
+            lastLineLength = 0
         }
         return ChatBottomKey(
             lastLine: lastLine,
