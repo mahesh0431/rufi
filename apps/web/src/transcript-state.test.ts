@@ -1,20 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { addOlder, apply, emptyTranscript } from "./transcript-state.ts";
+import type { Entry, Turn } from "@rufi/contracts";
+import { addOlder, apply, emptyTranscript, lines } from "./transcript-state.ts";
 
 const chat = { model: "gpt-6-astra", effort: "medium" as const, context: null };
 
-function entry(id: string, seq: number, text: string) {
+function entry(
+  id: string,
+  seq: number,
+  text: string,
+  overrides: Partial<Entry> = {},
+): Entry {
   return {
     id,
     seq,
     turnId: "t-1",
-    kind: "reply" as const,
+    kind: "reply",
     text,
     activity: null,
     detail: null,
-    status: "running" as const,
+    status: "running",
     createdAt: "2026-10-01T09:00:00Z",
     updatedAt: "2026-10-01T09:00:00Z",
+    ...overrides,
+  };
+}
+
+function turn(id: string, overrides: Partial<Turn> = {}): Turn {
+  return {
+    id,
+    model: "gpt-6-astra",
+    effort: "medium",
+    before: null,
+    status: "running",
+    endReason: null,
+    endText: null,
+    resetsAt: null,
+    startedAt: "2026-10-01T09:00:00Z",
+    endedAt: null,
+    newThread: false,
+    ...overrides,
   };
 }
 
@@ -57,5 +81,155 @@ describe("transcript-state streamRevision cursor", () => {
     expect(afterDelta.streamRevision).toBe(21);
     expect(afterDelta.entries["e-2"]?.text).toBe("Hello world");
     expect(afterDelta.entries["e-2"]?.status).toBe("done");
+  });
+});
+
+describe("transcript-state lines Activity placement", () => {
+  it("keeps Activity permanently above the reply while running and after completion", () => {
+    const running = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Check my labs", { kind: "message", status: "done" }),
+        entry("e-step", 2, "read_labs", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+        }),
+        entry("e-reply", 3, "Your TSH is 4.6.", {
+          kind: "reply",
+          status: "running",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(lines(running)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply",
+    ]);
+
+    const completed = apply(running, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry("e-reply", 3, "Your TSH is 4.6.", {
+          kind: "reply",
+          status: "done",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+    });
+    expect(lines(completed)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply",
+    ]);
+  });
+
+  it("keeps Activity above the reply even when a step arrives after the reply entry", () => {
+    const state = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+        entry("e-reply", 2, "Hi there", { kind: "reply", status: "done" }),
+        entry("e-step", 3, "ls", {
+          kind: "activity",
+          activity: "command",
+          status: "done",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      before: null,
+    });
+    expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
+  });
+
+  it("places Activity above the reply when stepsGone is true and no steps remain", () => {
+    const state = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+        entry("e-reply", 2, "Done", { kind: "reply", status: "done" }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+          stepsGone: true,
+        }),
+      ],
+      before: null,
+    });
+    expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
+  });
+
+  it("emits no Activity row when a turn finishes without steps and without stepsGone", () => {
+    const state = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+        entry("e-reply", 2, "Hi", { kind: "reply", status: "done" }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      before: null,
+    });
+    expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "e:e-reply"]);
+  });
+
+  it("places a running turn's Activity after the message before steps arrive, or where the turn started when empty", () => {
+    const beforeSteps = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(lines(beforeSteps)).toEqual(["d:e-msg", "e:e-msg", "s:t-1"]);
+
+    const noEntriesYet = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-prev", 1, "Earlier", {
+          turnId: null,
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T08:59:00Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(lines(noEntriesYet)).toEqual(["d:e-prev", "e:e-prev", "s:t-1"]);
   });
 });
