@@ -21,6 +21,8 @@ import { IconButton } from "./ui.tsx";
 const FRAME = "/visual-frame.html";
 /** The tallest a visual is drawn; a taller one scrolls inside. */
 const TALLEST = 800;
+/** The tallest an expanded visual's frame is drawn; a taller one scrolls inside. */
+const EXPANDED_TALLEST = 2400;
 /** The box that holds a visual's place until its height comes. */
 const WAITING = 160;
 /** Rufi's theme, by its own names (packages/brand/tokens.css). */
@@ -95,7 +97,8 @@ export function Visual({ html }: { html: string }) {
       if (
         type === "rufi-visual-height" &&
         typeof told === "number" &&
-        Number.isFinite(told)
+        Number.isFinite(told) &&
+        told >= 0
       ) {
         setHeight(Math.min(TALLEST, Math.max(0, Math.ceil(told))));
       } else if (type === "rufi-visual-broken") {
@@ -215,9 +218,10 @@ function ExpandedVisual({
       if (
         type === "rufi-visual-height" &&
         typeof told === "number" &&
-        Number.isFinite(told)
+        Number.isFinite(told) &&
+        told >= 0
       ) {
-        setHeight(Math.max(0, Math.ceil(told)));
+        setHeight(Math.min(EXPANDED_TALLEST, Math.max(0, Math.ceil(told))));
       } else if (type === "rufi-visual-broken") {
         setBroken(true);
       } else if (type === "rufi-visual-escape") {
