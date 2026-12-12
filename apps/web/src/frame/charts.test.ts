@@ -149,4 +149,28 @@ describe("visual frame chart defaults", () => {
     );
     expect(explicit.options["aspectRatio"]).toBe(1.6);
   });
+
+  it("disables inline tooltips and touch hover on framed iOS charts while keeping expanded/desktop interactive", () => {
+    const sample = () => ({
+      type: "line",
+      data: {
+        labels: ["Aug", "Sep"],
+        datasets: [{ label: "HbA1c", data: [6.4, 6.1] }],
+      },
+    });
+
+    const inlineIos = prepareChartConfig(sample(), LIGHT_THEME, 390, true);
+    expect(inlineIos.options["events"]).toEqual(["click"]);
+    const inlineTooltip = (
+      inlineIos.options["plugins"] as Record<string, Record<string, unknown>>
+    )["tooltip"];
+    expect(inlineTooltip?.["enabled"]).toBe(false);
+
+    const expanded = prepareChartConfig(sample(), LIGHT_THEME, 390, false);
+    expect(expanded.options["events"]).toBeUndefined();
+    const expandedTooltip = (
+      expanded.options["plugins"] as Record<string, Record<string, unknown>>
+    )["tooltip"];
+    expect(expandedTooltip?.["enabled"]).toBeUndefined();
+  });
 });
