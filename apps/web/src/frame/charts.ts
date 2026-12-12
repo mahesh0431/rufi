@@ -28,6 +28,8 @@ const NARROW_VIEWPORT_PX = 480;
 /** Default chart aspect ratio on narrow phones vs desktop. */
 const MOBILE_ASPECT_RATIO = 1.35;
 const DESKTOP_ASPECT_RATIO = 2;
+/** Maximum auto-sized chart height on wide desktop viewports, in CSS pixels. */
+const DESKTOP_MAX_CHART_HEIGHT = 340;
 
 const isNarrowViewport = (viewportWidth: number | undefined): boolean =>
   viewportWidth !== undefined &&
@@ -264,6 +266,7 @@ export function prepareChartConfig(
   inlineIos: boolean = typeof document !== "undefined" &&
     document.documentElement.dataset["framed"] === "ios",
   resolveToken: TokenResolver = defaultTokenResolver(theme),
+  layout?: { fixedHeight?: boolean; containerWidth?: number },
 ): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
@@ -276,22 +279,33 @@ export function prepareChartConfig(
   const data = given["data"];
   const options = isObject(given["options"]) ? given["options"] : {};
   options["responsive"] = true;
-  options["maintainAspectRatio"] = true;
   options["animation"] = false;
-  // A chart's shape (the AI's, else 1.35:1 on narrow phones or Chart.js's
-  // 2:1 on desktop) at the default text size; a larger text makes it taller
-  // by as much, so its labels never squash the plot.
   const narrow = isNarrowViewport(viewportWidth);
   const effectiveSize = narrow
     ? Math.max(DEFAULT_SIZE, theme.size)
     : theme.size;
-  const shape =
-    typeof options["aspectRatio"] === "number"
-      ? options["aspectRatio"]
-      : narrow
-        ? MOBILE_ASPECT_RATIO
-        : DESKTOP_ASPECT_RATIO;
-  options["aspectRatio"] = shape * Math.min(1, DEFAULT_SIZE / effectiveSize);
+  if (layout?.fixedHeight) {
+    options["maintainAspectRatio"] = false;
+    delete options["aspectRatio"];
+  } else {
+    options["maintainAspectRatio"] = true;
+    // A chart's shape (the AI's, else 1.35:1 on narrow phones or Chart.js's
+    // 2:1 on desktop) at the default text size; a larger text makes it taller
+    // by as much, so its labels never squash the plot. On wide screens, cap
+    // auto-sized height so mobile-authored charts do not stretch giant.
+    const shape =
+      typeof options["aspectRatio"] === "number"
+        ? options["aspectRatio"]
+        : narrow
+          ? MOBILE_ASPECT_RATIO
+          : DESKTOP_ASPECT_RATIO;
+    let ratio = shape * Math.min(1, DEFAULT_SIZE / effectiveSize);
+    const widthForCap = layout?.containerWidth ?? viewportWidth;
+    if (!narrow && widthForCap !== undefined && widthForCap > 0) {
+      ratio = Math.max(ratio, widthForCap / DESKTOP_MAX_CHART_HEIGHT);
+    }
+    options["aspectRatio"] = ratio;
+  }
   if (narrow) {
     const font = isObject(options["font"]) ? options["font"] : {};
     const existingSize =
@@ -402,6 +416,24 @@ export function prepareChartConfig(
   return { type, data, options };
 }
 
+/** Detects whether a chart's sole parent container specifies an explicit CSS height. */
+function hasExplicitParentHeight(box: HTMLElement | null): boolean {
+  const parent = box?.parentElement;
+  if (
+    !box ||
+    !parent ||
+    parent === document.body ||
+    parent.children.length !== 1
+  ) {
+    return false;
+  }
+  const prevDisplay = box.style.display;
+  box.style.display = "none";
+  const measured = parent.clientHeight;
+  box.style.display = prevDisplay;
+  return measured > 0;
+}
+
 /** One chart, from its canvas's JSON. */
 function chartOn(
   canvas: HTMLCanvasElement,
@@ -411,10 +443,20 @@ function chartOn(
   const given: unknown = JSON.parse(
     canvas.getAttribute("data-rufi-chart") ?? "",
   );
+  const box = canvas.parentElement;
+  const fixedHeight = hasExplicitParentHeight(box);
+  if (box) {
+    box.style.height = fixedHeight ? "100%" : "";
+  }
+  const containerWidth =
+    box && box.clientWidth > 0 ? box.clientWidth : viewportWidth;
   const { type, data, options } = prepareChartConfig(
     given,
     theme,
     viewportWidth,
+    undefined,
+    undefined,
+    { fixedHeight, ...(containerWidth !== undefined && { containerWidth }) },
   );
   const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   if (!canvas.hasAttribute("aria-label")) {
