@@ -835,6 +835,77 @@ struct ChatTests {
         ])
     }
 
+    @Test func completedVisualRepliesSplitIntoIndependentRowsWhileStreamingStaysWhole() {
+        let multiVisual = """
+        Here is your sleep summary.
+
+        ## Nightly Trend
+
+        ```rufi-visual
+        <div>chart-one</div>
+        ```
+
+        And your resting heart rate:
+
+        ```rufi-visual
+        <div>chart-two</div>
+        ```
+
+        Everything looks steady.
+        """
+        let blocks = ReplySplit.blocks(of: multiVisual)
+        #expect(blocks == [
+            .markdown("Here is your sleep summary.\n\n## Nightly Trend", visualOffset: 0),
+            .visual(html: "<div>chart-one</div>", visualIndex: 0),
+            .markdown("And your resting heart rate:", visualOffset: 1),
+            .visual(html: "<div>chart-two</div>", visualIndex: 1),
+            .markdown("Everything looks steady.", visualOffset: 2),
+        ])
+
+        // Reference links stay whole so CommonMark definitions never detach from references.
+        let withRef = """
+        See [report].
+
+        ```rufi-visual
+        <div>ref-chart</div>
+        ```
+
+        [report]: https://example.com
+        """
+        #expect(ReplySplit.blocks(of: withRef) == [.markdown(withRef, visualOffset: 0)])
+
+        // Completed reply splits in transcriptRows; streaming reply stays a single `.line`.
+        var transcript = Transcript()
+        let doneReply = Entry(
+            id: "r-done", seq: 2, turnId: "t-done", kind: "reply", text: multiVisual,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let liveReply = Entry(
+            id: "r-live", seq: 3, turnId: "t-live", kind: "reply", text: multiVisual,
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:01:00Z", updatedAt: "2026-10-10T09:01:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.snapshot(Self.page(
+            entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "Show trends"), doneReply, liveReply],
+            turns: [Self.turn(id: "t-done", status: "completed"), Self.turn(id: "t-live", status: "running")],
+            before: nil
+        )))
+        let lines = transcript.lines()
+        let rows = ChatView.transcriptRows(for: transcript, lines: lines)
+
+        let doneRows = rows.filter {
+            if case .replyBlock(entryId: "r-done", _, _) = $0 { return true }
+            return false
+        }
+        #expect(doneRows.count == 5)
+        #expect(rows.contains(.line(.entry("m-1"))))
+        #expect(rows.contains(.line(.entry("r-live"))))
+        #expect(!rows.contains(.line(.entry("r-done"))))
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

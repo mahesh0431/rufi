@@ -104,9 +104,183 @@ private struct ReplyText: View {
     }
 }
 
+/// One block of a completed reply split for independent `LazyVStack` rows:
+/// either a contiguous Markdown section or a standalone top-level `rufi-visual`.
+nonisolated enum ReplyBlock: Equatable, Hashable, Sendable {
+    case markdown(String, visualOffset: Int)
+    case visual(html: String, visualIndex: Int)
+}
+
+/// Splits a completed reply on top-level `rufi-visual` AST boundaries so each
+/// visual and its surrounding Markdown mount independently inside `LazyVStack`.
+enum ReplySplit {
+    private final class CachedBlocks: NSObject {
+        let blocks: [ReplyBlock]
+
+        init(_ blocks: [ReplyBlock]) {
+            self.blocks = blocks
+        }
+    }
+
+    private static let cache: NSCache<NSString, CachedBlocks> = {
+        let cache = NSCache<NSString, CachedBlocks>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+
+    static func blocks(of text: String) -> [ReplyBlock] {
+        guard !text.isEmpty else { return [] }
+        guard text.contains("rufi-visual"), !text.contains("]:") else {
+            return [.markdown(text, visualOffset: 0)]
+        }
+        let key = text as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached.blocks
+        }
+        let parsed = parseBlocks(of: text)
+        cache.setObject(CachedBlocks(parsed), forKey: key, cost: max(1, text.utf8.count))
+        return parsed
+    }
+
+    private static func parseBlocks(of text: String) -> [ReplyBlock] {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else {
+            return [.markdown(text, visualOffset: 0)]
+        }
+        defer { cmark_parser_free(parser) }
+        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
+            if let syntax = cmark_find_syntax_extension(name) {
+                cmark_parser_attach_syntax_extension(parser, syntax)
+            }
+        }
+        cmark_parser_feed(parser, text, text.utf8.count)
+        guard let document = cmark_parser_finish(parser) else {
+            return [.markdown(text, visualOffset: 0)]
+        }
+        defer { cmark_node_free(document) }
+
+        var nodes: [UnsafeMutablePointer<cmark_node>] = []
+        var child = cmark_node_first_child(document)
+        while let node = child {
+            nodes.append(node)
+            child = cmark_node_next(node)
+        }
+        guard !nodes.isEmpty else {
+            return [.markdown(text, visualOffset: 0)]
+        }
+
+        let starts = lineStarts(in: text)
+        func indexOf(line: Int) -> String.Index {
+            let zeroBased = max(0, line - 1)
+            return zeroBased < starts.count ? starts[zeroBased] : text.endIndex
+        }
+
+        var result: [ReplyBlock] = []
+        var markdownStart: String.Index?
+        var visualCount = 0
+
+        func flushMarkdown(upTo end: String.Index) {
+            guard let start = markdownStart, start < end else {
+                markdownStart = nil
+                return
+            }
+            var slice = text[start..<end]
+            while slice.first == "\n" || slice.first == "\r" { slice.removeFirst() }
+            while slice.last?.isWhitespace == true { slice.removeLast() }
+            if !slice.isEmpty {
+                let chunk = String(slice)
+                let offset = visualCount
+                result.append(.markdown(chunk, visualOffset: offset))
+                if chunk.contains("rufi-visual") {
+                    visualCount += Visuals.scan(chunk).count
+                }
+            }
+            markdownStart = nil
+        }
+
+        for i in 0..<nodes.count {
+            let node = nodes[i]
+            let from = indexOf(line: Int(cmark_node_get_start_line(node)))
+            let to = (i + 1 < nodes.count)
+                ? indexOf(line: Int(cmark_node_get_start_line(nodes[i + 1])))
+                : text.endIndex
+            let isTopLevelVisual: Bool = {
+                guard cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK else { return false }
+                let info = cmark_node_get_fence_info(node).map(String.init(cString:))
+                return Visuals.isVisual(info)
+            }()
+            if isTopLevelVisual {
+                flushMarkdown(upTo: from)
+                let slice = from <= to ? String(text[from..<to]) : ""
+                let html: String
+                if let scanned = Visuals.scan(slice).first {
+                    html = scanned.html
+                } else {
+                    var literal = cmark_node_get_literal(node).map(String.init(cString:)) ?? ""
+                    if literal.hasSuffix("\n") { literal.removeLast() }
+                    html = literal
+                }
+                result.append(.visual(html: html, visualIndex: visualCount))
+                visualCount += 1
+            } else if markdownStart == nil {
+                markdownStart = from
+            }
+        }
+        flushMarkdown(upTo: text.endIndex)
+        return result.isEmpty ? [.markdown(text, visualOffset: 0)] : result
+    }
+
+    private static func lineStarts(in text: String) -> [String.Index] {
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var starts: [String.Index] = [utf8.startIndex]
+        var cursor = utf8.startIndex
+        while cursor < end {
+            let byte = utf8[cursor]
+            if byte == 0x0A {
+                cursor = utf8.index(after: cursor)
+                starts.append(cursor)
+            } else if byte == 0x0D {
+                cursor = utf8.index(after: cursor)
+                if cursor < end, utf8[cursor] == 0x0A {
+                    cursor = utf8.index(after: cursor)
+                }
+                starts.append(cursor)
+            } else {
+                cursor = utf8.index(after: cursor)
+            }
+        }
+        return starts
+    }
+}
+
+/// Renders one split row of a completed reply inside `LazyVStack`.
+struct ReplyBlockRowView: View {
+    let entryId: String
+    let block: ReplyBlock
+    let chat: ChatModel
+
+    var body: some View {
+        switch block {
+        case let .markdown(text, visualOffset):
+            MarkdownBlockView(
+                text: text,
+                incomplete: false,
+                id: entryId,
+                visualOffset: visualOffset,
+                chat: chat
+            )
+            .equatable()
+        case let .visual(html, visualIndex):
+            VisualCard(html: html, key: "\(entryId):\(visualIndex)", chat: chat)
+        }
+    }
+}
+
 /// One memoized top-level Markdown block: completed blocks stay equal across
 /// streaming ticks so SwiftUI skips re-parsing them.
-private struct MarkdownBlockView: View, Equatable {
+struct MarkdownBlockView: View, Equatable {
     let text: String
     let incomplete: Bool
     let id: String

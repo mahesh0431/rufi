@@ -1,15 +1,11 @@
+import CryptoKit
 import SwiftUI
+import UIKit
 import WebKit
 
-/// A visual in a reply, drawn as the Mac's chat draws it (ADR 0034, "For a
-/// screen of its own"): a web view loads the door's card page, which frames
-/// the visual's own page and gives it the block and the theme; both pages
-/// come as the chat keeps them (VisualPages), with the door's policies. That
-/// page is the one guard for what the AI wrote; the app adds only what is its own:
-/// nothing navigates, the card is the height the visual says (kept, so a
-/// card drawn again doesn't jump), and when WebKit ends its process the card
-/// loads once more, then says it can't show the visual. A card whose pages
-/// didn't come says so too, and loads again when Rufi is reached.
+/// A visual in a reply, rendered offscreen as a cached Retina snapshot so the
+/// scrolling chat stays free of live `WKWebView`s. Tapping the snapshot or its
+/// expand button opens the live interactive WebKit bottom sheet.
 struct VisualCard: View {
     let html: String
     /// Its entry and place in the reply: where its height is kept.
@@ -17,27 +13,64 @@ struct VisualCard: View {
     let chat: ChatModel
     @Environment(Theme.self) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
-    @State private var height: Double?
-    @State private var broken = false
+
+    @State private var width: CGFloat = VisualSnapshotter.shared.lastKnownWidth
+    @State private var loaded: LoadedSnapshot?
     @State private var failed = false
-    /// Goes up at Reload: a new card.
+    /// Goes up at Reload: clears cache and re-renders.
     @State private var loads = 0
-    /// Fullscreen zoomable visual viewer.
+    /// Live interactive visual bottom sheet.
     @State private var expanded = false
 
-    /// Its height until the visual says, and the most it takes.
+    private struct LoadedSnapshot {
+        let cacheKey: String
+        let result: VisualSnapshotResult
+    }
+
+    /// Its height until the visual says, and the most an inline snapshot takes.
     static let waiting = 160.0
-    static let tallest = 800.0
+    static let maxInlineSnapshotHeight = 2400.0
+    static let tallest = maxInlineSnapshotHeight
+
+    private struct RenderTaskID: Equatable {
+        let cacheKey: String?
+        let loads: Int
+        let reaches: Int
+    }
 
     var body: some View {
+        let resolvedWidth = width > 0 ? width : VisualSnapshotter.shared.lastKnownWidth
+        let cacheKey = resolvedWidth > 0 ? VisualSnapshotter.cacheKey(
+            html: html,
+            width: resolvedWidth,
+            colorScheme: scheme,
+            dynamicTypeSize: dynamicTypeSize,
+            displayScale: displayScale,
+            pairing: chat.pairing
+        ) : nil
+        let memoryHit = cacheKey.flatMap { VisualSnapshotter.shared.cachedMemory(forKey: $0) }
+        let activeResult: VisualSnapshotResult? = if let cacheKey {
+            if let loaded, loaded.cacheKey == cacheKey {
+                loaded.result
+            } else {
+                memoryHit
+            }
+        } else {
+            nil
+        }
+        let rememberedHeight = chat.heights[key]
+        let isEmptyVisual = activeResult != nil && activeResult?.image == nil && (activeResult?.height ?? 0) <= 0
+        let canExpand = !failed && !isEmptyVisual && (activeResult?.image != nil || (rememberedHeight ?? 0) > 0)
+
         VStack(alignment: .leading, spacing: 4) {
             if failed {
                 HStack(spacing: 8) {
                     Text("Can't show this visual").foregroundStyle(.secondary)
                     Button("Reload", systemImage: "arrow.clockwise") {
-                        failed = false
-                        loads += 1
+                        reload(cacheKey: cacheKey)
                     }
                 }
                 .font(.subheadline)
@@ -45,53 +78,115 @@ struct VisualCard: View {
                 .background(theme.card, in: .rect(cornerRadius: 16))
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
             } else {
-                let shown = height ?? chat.heights[key] ?? Self.waiting
-                let canExpand = (height ?? chat.heights[key] ?? 0) > 0
-                if canExpand {
+                if !isEmptyVisual {
                     HStack {
                         Spacer()
-                        Button {
-                            expanded = true
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(theme.muted)
-                                .frame(width: 32, height: 24)
-                                .background(theme.card, in: .capsule)
-                                .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Expand visual")
-                    }
-                }
-                CardView(html: html, theme: theme.visual(dark: scheme == .dark, fontSize: fontSize), pages: chat.pages) {
-                    if let next = Self.resolvedHeight(said: $0, current: height, cached: chat.heights[key]) {
-                        height = next.height
-                        if next.persist {
-                            chat.rememberHeight(next.height, for: key)
+                        if canExpand {
+                            Button {
+                                expanded = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(theme.muted)
+                                    .frame(width: 32, height: 24)
+                                    .background(theme.card, in: .capsule)
+                                    .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Expand visual")
+                        } else {
+                            Color.clear.frame(width: 32, height: 24)
                         }
                     }
-                } broke: {
-                    broken = true
-                } ended: {
-                    failed = true
                 }
-                .id(loads)
-                .frame(height: shown)
-                .background(height == nil ? theme.card : .clear)
-                .clipShape(.rect(cornerRadius: 16))
-                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-                .accessibilityLabel("Visual")
-                if broken || height == 0 {
-                    Text("Part of this visual didn't load").font(.footnote).foregroundStyle(.secondary)
+
+                if let result = activeResult, let image = result.image {
+                    let fixedHeight = result.height > 0 ? result.height : Double(image.size.height)
+                    Button {
+                        expanded = true
+                    } label: {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: fixedHeight)
+                            .clipShape(.rect(cornerRadius: 16))
+                            .clipped()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Visual chart or diagram. Double-tap to expand.")
+                } else if !isEmptyVisual {
+                    let placeholderHeight = rememberedHeight.map { Self.height($0) } ?? Self.waiting
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(theme.card)
+                        ProgressView()
+                            .tint(theme.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: max(64, placeholderHeight))
+                    .accessibilityLabel("Loading visual")
+                }
+
+                if activeResult?.broken == true || isEmptyVisual {
+                    HStack(spacing: 8) {
+                        Text("Part of this visual didn't load")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if isEmptyVisual {
+                            Button("Reload", systemImage: "arrow.clockwise") {
+                                reload(cacheKey: cacheKey)
+                            }
+                            .font(.footnote)
+                        }
+                    }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { measured in
+            guard measured > 0 else { return }
+            if width != measured { width = measured }
+            VisualSnapshotter.shared.recordWidth(measured)
+        }
         .padding(.bottom, 8)
-        .onChange(of: chat.reaches) {
-            if failed {
+        .task(id: RenderTaskID(cacheKey: cacheKey, loads: loads, reaches: failed ? chat.reaches : 0)) {
+            guard let cacheKey, resolvedWidth > 0 else { return }
+            if let memoryHit = VisualSnapshotter.shared.cachedMemory(forKey: cacheKey) {
+                loaded = LoadedSnapshot(cacheKey: cacheKey, result: memoryHit)
                 failed = false
-                loads += 1
+                if let next = Self.resolvedHeight(said: memoryHit.height, current: nil, cached: chat.heights[key]),
+                   next.persist {
+                    chat.rememberHeight(next.height, for: key)
+                }
+                return
+            }
+            failed = false
+            let visualTheme = theme.visual(dark: scheme == .dark, fontSize: fontSize, framed: true)
+            do {
+                let result = try await VisualSnapshotter.shared.snapshot(
+                    html: html,
+                    theme: visualTheme,
+                    pages: chat.pages,
+                    width: resolvedWidth,
+                    colorScheme: scheme,
+                    dynamicTypeSize: dynamicTypeSize,
+                    displayScale: displayScale,
+                    cache: chat.cache,
+                    pairing: chat.pairing
+                )
+                guard !Task.isCancelled else { return }
+                loaded = LoadedSnapshot(cacheKey: cacheKey, result: result)
+                failed = false
+                if let next = Self.resolvedHeight(said: result.height, current: nil, cached: chat.heights[key]),
+                   next.persist {
+                    chat.rememberHeight(next.height, for: key)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                failed = true
             }
         }
         .sheet(isPresented: $expanded) {
@@ -101,9 +196,18 @@ struct VisualCard: View {
         }
     }
 
-    /// The height a visual says, as the card takes it: whole points, at most 800.
+    private func reload(cacheKey: String?) {
+        if let cacheKey {
+            VisualSnapshotter.shared.invalidate(key: cacheKey, cache: chat.cache, pairing: chat.pairing)
+        }
+        loaded = nil
+        failed = false
+        loads += 1
+    }
+
+    /// The height a visual says, as the inline snapshot takes it: whole points, at most 2400.
     static func height(_ said: Double) -> Double {
-        min(tallest, max(0, said.rounded(.up)))
+        min(maxInlineSnapshotHeight, max(0, said.rounded(.up)))
     }
 
     /// Resolves a measured height while guarding against transient `0` collapses
@@ -131,6 +235,538 @@ struct VisualCard: View {
         guard let url else { return false }
         if !mainFrame, url.absoluteString == "about:blank" { return true }
         return url == (mainFrame ? VisualPages.card : VisualPages.frame)
+    }
+}
+
+/// Output of rendering one visual offscreen.
+struct VisualSnapshotResult {
+    let image: UIImage?
+    let height: Double
+    let broken: Bool
+}
+
+/// Shared offscreen WebKit snapshotter: reuses one hidden `WKWebView` with a
+/// serial render queue, a pixel-bounded `NSCache`, and pairing-scoped PNG
+/// caching via `ChatCache`.
+@MainActor
+final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
+    static let shared = VisualSnapshotter()
+
+    enum SnapshotError: Error {
+        case navigationFailed
+        case timedOut
+        case processTerminated
+    }
+
+    private final class CachedSnapshot: NSObject {
+        let result: VisualSnapshotResult
+
+        init(_ result: VisualSnapshotResult) {
+            self.result = result
+        }
+    }
+
+    private struct RenderJob {
+        let cacheKey: String
+        let html: String
+        let theme: [String: Any]
+        let pages: VisualPages
+        let width: CGFloat
+        let displayScale: CGFloat
+        let cache: ChatCache?
+        let pairing: Pairing?
+        let generation: Int
+    }
+
+    private enum HeightEvent {
+        case height(Double)
+        case broken
+        case failed
+        case terminated
+    }
+
+    /// Forwards `rufi-visual://` requests to whichever `VisualPages` owns the active job.
+    private final class SchemeProxy: NSObject, WKURLSchemeHandler {
+        weak var current: VisualPages?
+        private var owners: [ObjectIdentifier: VisualPages] = [:]
+
+        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            guard let pages = current else {
+                task.didFailWithError(URLError(.cancelled))
+                return
+            }
+            owners[ObjectIdentifier(task)] = pages
+            pages.webView(webView, start: task)
+        }
+
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+            let id = ObjectIdentifier(task)
+            let owner = owners.removeValue(forKey: id) ?? current
+            owner?.webView(webView, stop: task)
+        }
+    }
+
+    /// Holds the snapshotter weakly: the web view keeps its script message handlers.
+    private final class MessageRelay: NSObject, WKScriptMessageHandler {
+        weak var owner: VisualSnapshotter?
+
+        init(_ owner: VisualSnapshotter) {
+            self.owner = owner
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            owner?.received(message)
+        }
+    }
+
+    private static let store = WKWebsiteDataStore.nonPersistent()
+    private static let memoryBudgetBytes = 40 * 1024 * 1024
+    private static let settleTimeout: Duration = .seconds(3)
+    private static let navigationTimeout: Duration = .seconds(10)
+
+    private let memoryCache: NSCache<NSString, CachedSnapshot> = {
+        let cache = NSCache<NSString, CachedSnapshot>()
+        cache.totalCostLimit = VisualSnapshotter.memoryBudgetBytes
+        cache.countLimit = 80
+        return cache
+    }()
+
+    /// Last measured chat card width so remounted rows hit memory cache on frame 0.
+    private(set) var lastKnownWidth: CGFloat = 0
+
+    private let schemeProxy = SchemeProxy()
+    private var webView: WKWebView?
+    private var hostWindow: UIWindow?
+    private var generation = 0
+    private var queue: [RenderJob] = []
+    private var waiters: [String: [CheckedContinuation<VisualSnapshotResult, any Error>]] = [:]
+    private var processing = false
+
+    // Active render job callbacks.
+    private var onNavFinish: ((Result<Void, any Error>) -> Void)?
+    private var eventContinuation: AsyncStream<HeightEvent>.Continuation?
+
+    override init() {
+        super.init()
+    }
+
+    func recordWidth(_ width: CGFloat) {
+        guard width > 0 else { return }
+        lastKnownWidth = width
+    }
+
+    /// Deterministic SHA-256 cache key scoped by visual HTML, rounded width,
+    /// appearance, Dynamic Type size, display scale, and pairing identity.
+    static func cacheKey(
+        html: String,
+        width: CGFloat,
+        colorScheme: ColorScheme,
+        dynamicTypeSize: DynamicTypeSize,
+        displayScale: CGFloat = 3,
+        pairing: Pairing? = nil
+    ) -> String {
+        let roundedWidthPt = Int(width.rounded())
+        let colorSchemeRaw = colorScheme == .dark ? "dark" : "light"
+        let dynamicTypeCategoryName = String(describing: dynamicTypeSize)
+        let scaleKey = Int((displayScale * 100).rounded())
+        let pairingScope = pairing.map { "\($0.app)|\($0.person.id)|\($0.folder)" } ?? "ephemeral"
+        let raw = "v1\0\(pairingScope)\0\(roundedWidthPt)\0\(scaleKey)\0\(colorSchemeRaw)\0\(dynamicTypeCategoryName)\0\(html)"
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Synchronous O(1) memory cache lookup for zero-flash `LazyVStack` remounts.
+    func cachedMemory(forKey key: String) -> VisualSnapshotResult? {
+        memoryCache.object(forKey: key as NSString)?.result
+    }
+
+    /// Removes one key from memory and pairing-scoped disk cache (used by Reload).
+    func invalidate(key: String, cache: ChatCache?, pairing: Pairing?) {
+        memoryCache.removeObject(forKey: key as NSString)
+        if let cache, let pairing {
+            cache.removeSnapshot(forKey: key, for: pairing)
+        }
+    }
+
+    /// Wipes all in-memory snapshots and cancels pending render waiters (called on unpair).
+    func clearMemory() {
+        generation += 1
+        memoryCache.removeAllObjects()
+        queue.removeAll()
+        let pending = waiters
+        waiters.removeAll()
+        for group in pending.values {
+            for continuation in group {
+                continuation.resume(throwing: CancellationError())
+            }
+        }
+        onNavFinish?(.failure(CancellationError()))
+        onNavFinish = nil
+        eventContinuation?.yield(.failed)
+        eventContinuation?.finish()
+        eventContinuation = nil
+        schemeProxy.current = nil
+        hostWindow?.isHidden = true
+    }
+
+    /// Returns a Retina snapshot from memory cache, pairing-scoped disk cache, or
+    /// the serial offscreen `WKWebView` renderer.
+    func snapshot(
+        html: String,
+        theme: [String: Any],
+        pages: VisualPages,
+        width: CGFloat,
+        colorScheme: ColorScheme,
+        dynamicTypeSize: DynamicTypeSize,
+        displayScale: CGFloat,
+        cache: ChatCache?,
+        pairing: Pairing?
+    ) async throws -> VisualSnapshotResult {
+        let key = Self.cacheKey(
+            html: html,
+            width: width,
+            colorScheme: colorScheme,
+            dynamicTypeSize: dynamicTypeSize,
+            displayScale: displayScale,
+            pairing: pairing
+        )
+        let run = generation
+
+        // 1. Memory cache hit (0ms).
+        if let hit = cachedMemory(forKey: key) {
+            return hit
+        }
+
+        // 2. Pairing-scoped disk cache hit (decoded off the main actor).
+        if let cache, let pairing {
+            let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+                guard let data = cache.loadSnapshotData(forKey: key, for: pairing) else { return nil }
+                return UIImage(data: data, scale: max(1, displayScale))
+            }.value
+            guard generation == run else { throw CancellationError() }
+            if let decoded {
+                let result = VisualSnapshotResult(image: decoded, height: Double(decoded.size.height), broken: false)
+                storeInMemory(result, forKey: key)
+                return result
+            }
+        }
+
+        // 3. Offscreen WebKit render (coalesced per cache key, serialized across queue).
+        let job = RenderJob(
+            cacheKey: key,
+            html: html,
+            theme: theme,
+            pages: pages,
+            width: width,
+            displayScale: max(1, displayScale),
+            cache: cache,
+            pairing: pairing,
+            generation: run
+        )
+        return try await enqueue(job)
+    }
+
+    private func enqueue(_ job: RenderJob) async throws -> VisualSnapshotResult {
+        try await withCheckedThrowingContinuation { continuation in
+            if waiters[job.cacheKey] != nil {
+                waiters[job.cacheKey]?.append(continuation)
+            } else {
+                waiters[job.cacheKey] = [continuation]
+                queue.append(job)
+            }
+            if !processing {
+                processing = true
+                Task { [weak self] in
+                    await self?.drainQueue()
+                }
+            }
+        }
+    }
+
+    private func drainQueue() async {
+        while !queue.isEmpty {
+            let job = queue.removeFirst()
+            guard job.generation == generation else {
+                resumeWaiters(forKey: job.cacheKey, with: .failure(CancellationError()))
+                continue
+            }
+            if let hit = cachedMemory(forKey: job.cacheKey) {
+                resumeWaiters(forKey: job.cacheKey, with: .success(hit))
+                continue
+            }
+            do {
+                let result = try await renderWithRetry(job)
+                guard job.generation == generation else {
+                    resumeWaiters(forKey: job.cacheKey, with: .failure(CancellationError()))
+                    continue
+                }
+                storeInMemory(result, forKey: job.cacheKey)
+                if !result.broken, let image = result.image, let cache = job.cache, let pairing = job.pairing {
+                    let key = job.cacheKey
+                    Task.detached(priority: .utility) {
+                        if let png = image.pngData() {
+                            cache.saveSnapshotData(png, forKey: key, for: pairing)
+                        }
+                    }
+                }
+                resumeWaiters(forKey: job.cacheKey, with: .success(result))
+            } catch {
+                resumeWaiters(forKey: job.cacheKey, with: .failure(error))
+            }
+        }
+        schemeProxy.current = nil
+        hostWindow?.isHidden = true
+        processing = false
+    }
+
+    private func resumeWaiters(forKey key: String, with result: Result<VisualSnapshotResult, any Error>) {
+        guard let list = waiters.removeValue(forKey: key) else { return }
+        for continuation in list {
+            continuation.resume(with: result)
+        }
+    }
+
+    private func storeInMemory(_ result: VisualSnapshotResult, forKey key: String) {
+        let cost: Int = if let image = result.image {
+            max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4))
+        } else {
+            1
+        }
+        memoryCache.setObject(CachedSnapshot(result), forKey: key as NSString, cost: cost)
+    }
+
+    private func renderWithRetry(_ job: RenderJob) async throws -> VisualSnapshotResult {
+        do {
+            return try await renderOnce(job)
+        } catch SnapshotError.processTerminated {
+            tearDownWebView()
+            guard job.generation == generation else { throw CancellationError() }
+            return try await renderOnce(job)
+        }
+    }
+
+    private func renderOnce(_ job: RenderJob) async throws -> VisualSnapshotResult {
+        let view = ensureWebView()
+        resizeHost(width: job.width, height: 100, webView: view)
+        schemeProxy.current = job.pages
+
+        // 1. Load visual-card.html cleanly (resets iframe listener for each visual).
+        try await loadCardPage(in: view)
+        guard job.generation == generation else { throw CancellationError() }
+
+        // 2. Inject visual HTML and theme with `framed: "ios"`, then await settled height.
+        let (stream, continuation) = AsyncStream<HeightEvent>.makeStream()
+        eventContinuation = continuation
+        defer {
+            eventContinuation?.finish()
+            eventContinuation = nil
+        }
+
+        _ = try? await view.callAsyncJavaScript(
+            "rufiCard.show(html, theme)",
+            arguments: ["html": job.html, "theme": job.theme],
+            in: nil,
+            contentWorld: .page
+        )
+
+        var latestHeight: Double?
+        var broken = false
+        var failedNav = false
+        var terminated = false
+        var settleTask: Task<Void, Never>?
+
+        let deadlineTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.settleTimeout)
+            guard !Task.isCancelled else { return }
+            self?.eventContinuation?.finish()
+        }
+        defer {
+            deadlineTask.cancel()
+            settleTask?.cancel()
+        }
+
+        for await event in stream {
+            switch event {
+            case let .height(h):
+                latestHeight = h
+                settleTask?.cancel()
+                let quiet: Duration = h > 0 ? .milliseconds(120) : .milliseconds(250)
+                settleTask = Task { [weak self] in
+                    try? await Task.sleep(for: quiet)
+                    guard !Task.isCancelled else { return }
+                    self?.eventContinuation?.finish()
+                }
+            case .broken:
+                broken = true
+            case .failed:
+                failedNav = true
+                continuation.finish()
+            case .terminated:
+                terminated = true
+                continuation.finish()
+            }
+        }
+
+        guard job.generation == generation else { throw CancellationError() }
+        if terminated { throw SnapshotError.processTerminated }
+        if failedNav { throw SnapshotError.navigationFailed }
+        guard let measured = latestHeight else { throw SnapshotError.timedOut }
+
+        let finalHeight = VisualCard.height(measured)
+        if finalHeight <= 0 {
+            return VisualSnapshotResult(image: nil, height: 0, broken: broken)
+        }
+
+        // 3. Resize offscreen WebView to full clamped height and wait for layout/paint.
+        resizeHost(width: job.width, height: finalHeight, webView: view)
+        await settleFrames(in: view)
+        guard job.generation == generation else { throw CancellationError() }
+
+        // 4. Capture Retina snapshot at exact logical width and height.
+        let config = WKSnapshotConfiguration()
+        config.rect = CGRect(x: 0, y: 0, width: job.width, height: finalHeight)
+        config.snapshotWidth = NSNumber(value: Double(job.width))
+        config.afterScreenUpdates = true
+        let image = try await view.takeSnapshot(configuration: config)
+        return VisualSnapshotResult(image: image, height: finalHeight, broken: broken)
+    }
+
+    private func loadCardPage(in view: WKWebView) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            var settled = false
+            let finish: (Result<Void, any Error>) -> Void = { [weak self] result in
+                guard !settled else { return }
+                settled = true
+                self?.onNavFinish = nil
+                continuation.resume(with: result)
+            }
+            let timeout = Task {
+                try? await Task.sleep(for: Self.navigationTimeout)
+                guard !Task.isCancelled else { return }
+                finish(.failure(SnapshotError.timedOut))
+            }
+            onNavFinish = { result in
+                timeout.cancel()
+                finish(result)
+            }
+            view.stopLoading()
+            view.load(URLRequest(url: VisualPages.card))
+        }
+    }
+
+    private func settleFrames(in view: WKWebView) async {
+        view.layoutIfNeeded()
+        _ = try? await view.callAsyncJavaScript(
+            "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+    }
+
+    private func ensureWebView() -> WKWebView {
+        if let webView { return webView }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = Self.store
+        configuration.dataDetectorTypes = []
+        configuration.setURLSchemeHandler(schemeProxy, forURLScheme: VisualPages.scheme)
+        configuration.userContentController.add(MessageRelay(self), contentWorld: .page, name: "card")
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 358, height: 100), configuration: configuration)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.isScrollEnabled = false
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.allowsLinkPreview = false
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        self.webView = view
+        return view
+    }
+
+    private func tearDownWebView() {
+        if let webView {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "card", contentWorld: .page)
+            webView.stopLoading()
+            webView.removeFromSuperview()
+        }
+        webView = nil
+    }
+
+    private func resizeHost(width: CGFloat, height: CGFloat, webView: WKWebView) {
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        if hostWindow == nil,
+           let scene = UIApplication.shared.connectedScenes
+               .compactMap({ $0 as? UIWindowScene })
+               .first(where: { $0.activationState == .foregroundActive })
+               ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = UIWindow.Level(rawValue: -1000)
+            window.backgroundColor = .clear
+            window.isUserInteractionEnabled = false
+            window.accessibilityElementsHidden = true
+            hostWindow = window
+        }
+        if let hostWindow {
+            if webView.superview !== hostWindow {
+                hostWindow.addSubview(webView)
+            }
+            hostWindow.frame = bounds
+            webView.frame = bounds
+            hostWindow.isHidden = false
+        } else {
+            webView.frame = bounds
+        }
+        webView.layoutIfNeeded()
+    }
+
+    // MARK: - WKNavigationDelegate & WKUIDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onNavFinish?(.success(()))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        onNavFinish?(.failure(SnapshotError.navigationFailed))
+        eventContinuation?.yield(.failed)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        onNavFinish?(.failure(SnapshotError.navigationFailed))
+        eventContinuation?.yield(.failed)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onNavFinish?(.failure(SnapshotError.processTerminated))
+        eventContinuation?.yield(.terminated)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let frame = action.targetFrame else { return .cancel }
+        return VisualCard.loads(action.request.url, mainFrame: frame.isMainFrame) ? .allow : .cancel
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        nil
+    }
+
+    private func received(_ message: WKScriptMessage) {
+        let from = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, from.protocol == VisualPages.scheme,
+              from.host == VisualPages.card.host(), from.port == 0,
+              let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        switch type {
+        case "rufi-visual-height":
+            eventContinuation?.yield(.height((body["height"] as? NSNumber)?.doubleValue ?? 0))
+        case "rufi-visual-broken":
+            eventContinuation?.yield(.broken)
+        default:
+            break
+        }
     }
 }
 

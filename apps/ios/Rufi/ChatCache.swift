@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The last chat page kept on this iPhone so the chat shows at once while
@@ -20,6 +21,7 @@ nonisolated struct ChatCache: Sendable {
     let folder: URL
     private var file: URL { folder.appending(path: "chat.json") }
     private var heightsFile: URL { folder.appending(path: "visual-heights.json") }
+    private var snapshotsFolder: URL { folder.appending(path: "visual-snapshots") }
 
     init(folder: URL) {
         self.folder = folder
@@ -57,9 +59,49 @@ nonisolated struct ChatCache: Sendable {
         save(heights, to: heightsFile, for: pairing)
     }
 
-    /// Removes the whole cache folder, including kept visual pages and heights.
+    /// Reads a cached visual snapshot PNG scoped to `pairing`. Any snapshot
+    /// directory belonging to another pairing is removed immediately.
+    func loadSnapshotData(forKey key: String, for pairing: Pairing) -> Data? {
+        let scope = Self.pairingScopeHash(for: pairing)
+        pruneForeignSnapshotScopes(keeping: scope)
+        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
+        return try? Data(contentsOf: file)
+    }
+
+    /// Persists a visual snapshot PNG scoped to `pairing`, excluded from backups.
+    func saveSnapshotData(_ data: Data, forKey key: String, for pairing: Pairing) {
+        let scope = Self.pairingScopeHash(for: pairing)
+        pruneForeignSnapshotScopes(keeping: scope)
+        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
+        try? Self.write(data, to: file)
+    }
+
+    /// Removes one cached visual snapshot PNG scoped to `pairing`.
+    func removeSnapshot(forKey key: String, for pairing: Pairing) {
+        let scope = Self.pairingScopeHash(for: pairing)
+        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Removes the whole cache folder, including kept visual pages, heights, and snapshots.
     func clear() {
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    private static func pairingScopeHash(for pairing: Pairing) -> String {
+        let raw = "\(Self.version)\0\(pairing.app)\0\(pairing.person.id)\0\(pairing.folder)"
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func pruneForeignSnapshotScopes(keeping scope: String) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: snapshotsFolder,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for entry in entries where entry.lastPathComponent != scope {
+            try? FileManager.default.removeItem(at: entry)
+        }
     }
 
     private func load<Value: Codable>(_ type: Value.Type, from file: URL, for pairing: Pairing) -> Value? {

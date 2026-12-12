@@ -10,7 +10,28 @@ struct ChatView: View {
     var sheet = false
     private nonisolated enum ScrollTarget: Hashable, Sendable {
         case line(Transcript.Line)
+        case replyBlock(entryId: String, blockIndex: Int)
         case bottom
+    }
+
+    /// Flat row rendered inside `LazyVStack`: ordinary lines stay as `.line`,
+    /// while completed replies containing top-level visuals expand into
+    /// independent `.replyBlock` rows so tall replies recycle cleanly.
+    nonisolated enum TranscriptRow: Identifiable, Hashable, Sendable {
+        enum ID: Hashable, Sendable {
+            case line(Transcript.Line)
+            case replyBlock(entryId: String, blockIndex: Int)
+        }
+
+        case line(Transcript.Line)
+        case replyBlock(entryId: String, blockIndex: Int, block: ReplyBlock)
+
+        var id: ID {
+            switch self {
+            case let .line(line): .line(line)
+            case let .replyBlock(entryId, blockIndex, _): .replyBlock(entryId: entryId, blockIndex: blockIndex)
+            }
+        }
     }
 
     @State private var position = ScrollPosition(idType: ScrollTarget.self)
@@ -84,6 +105,7 @@ struct ChatView: View {
     var body: some View {
         let transcript = chat.transcript
         let lines = transcript.lines()
+        let rows = Self.transcriptRows(for: transcript, lines: lines)
         let outgoing = chat.outgoing
         let bottomKey = Self.bottomKey(
             transcript: transcript,
@@ -94,9 +116,19 @@ struct ChatView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if transcript.before != nil, chat.status == .open, !shell.away { earlier }
-                ForEach(lines, id: \.self) { line in
-                    LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
-                        .id(ScrollTarget.line(line))
+                ForEach(rows) { row in
+                    switch row {
+                    case let .line(line):
+                        LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
+                            .id(ScrollTarget.line(line))
+                    case let .replyBlock(entryId, blockIndex, block):
+                        ReplyBlockRowView(entryId: entryId, block: block, chat: chat)
+                            .id(
+                                blockIndex == 0
+                                    ? ScrollTarget.line(.entry(entryId))
+                                    : ScrollTarget.replyBlock(entryId: entryId, blockIndex: blockIndex)
+                            )
+                    }
                 }
                 ForEach(outgoing) { message in
                     MessageBubble(text: message.text, chips: message.chips,
@@ -422,6 +454,34 @@ struct ChatView: View {
             return .unpin
         }
         return .none
+    }
+
+    /// Expands completed replies that contain top-level `rufi-visual` fences into
+    /// independent `LazyVStack` rows while keeping streaming replies and ordinary
+    /// lines unchanged.
+    static func transcriptRows(for transcript: Transcript, lines: [Transcript.Line]) -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
+        rows.reserveCapacity(lines.count)
+        for line in lines {
+            if case let .entry(id) = line,
+               let entry = transcript.entries[id],
+               (entry.kind == "reply" || (entry.kind == "question" && entry.question == nil)),
+               !transcript.streaming(entry),
+               entry.text.contains("rufi-visual") {
+                let blocks = ReplySplit.blocks(of: entry.text)
+                if blocks.contains(where: {
+                    if case .visual = $0 { return true }
+                    return false
+                }) {
+                    for (index, block) in blocks.enumerated() {
+                        rows.append(.replyBlock(entryId: id, blockIndex: index, block: block))
+                    }
+                    continue
+                }
+            }
+            rows.append(.line(line))
+        }
+        return rows
     }
 
     /// Picks the first non-divider content line so prepending older same-day
