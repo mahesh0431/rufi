@@ -214,6 +214,117 @@ struct DoorTests {
         #expect(payload["draft"] as? String == "keep")
         #expect(payload["text"] as? String == "How is my sleep?")
     }
+
+    @Test @MainActor func decodeStreamLinesRunsOffMainPreservesOrderUTF8AndCancelsCleanly() async throws {
+        // 1. Ordered NDJSON with multi-byte UTF-8 (emoji, accents, CJK), CRLF, empty & malformed lines.
+        let payloadLines = [
+            #"{"type":"caught_up","revision":10}"#,
+            "",
+            "not-valid-json",
+            #"{"type":"delta","revision":11,"entryId":"e1","text":"Asha 🩺 café","updatedAt":"2026-12-12T10:00:00Z"}"#,
+            #"{"type":"delta","revision":12,"entryId":"e1","text":" 脈拍 72\r\n","updatedAt":"2026-12-12T10:00:01Z","status":"done"}"#,
+            #"{"type":"ping"}"#,
+            #"{"type":"queue"}"#,
+        ]
+        let rawBytes = Array((payloadLines.joined(separator: "\n") + "\r\n").utf8)
+        let lock = NSLock()
+        nonisolated(unsafe) var sawMainThread = false
+        nonisolated(unsafe) var readCount = 0
+
+        let observedBytes = ObservedBytes(bytes: rawBytes) { isMain in
+            lock.withLock {
+                readCount += 1
+                if isMain { sawMainThread = true }
+            }
+        }
+
+        var decoded: [StreamLine] = []
+        for try await line in Door.decodeStreamLines(from: observedBytes) {
+            decoded.append(line)
+        }
+
+        #expect(lock.withLock { readCount } == rawBytes.count)
+        #expect(lock.withLock { sawMainThread } == false)
+        #expect(decoded == [
+            .caughtUp(revision: 10),
+            .delta(revision: 11, entryId: "e1", text: "Asha 🩺 café", updatedAt: "2026-12-12T10:00:00Z", status: nil),
+            .delta(revision: 12, entryId: "e1", text: " 脈拍 72\r\n", updatedAt: "2026-12-12T10:00:01Z", status: "done"),
+            .ping,
+            .queue,
+        ])
+
+        // 2. Cancelling the consumer while suspended awaiting the next line
+        //    propagates structured cancellation straight into the upstream byte stream.
+        let (neverEndingBytes, byteContinuation) = AsyncStream<UInt8>.makeStream()
+        let (gotPingStream, gotPingContinuation) = AsyncStream<Void>.makeStream()
+        let (cancelledStream, cancelledContinuation) = AsyncStream<Void>.makeStream()
+        byteContinuation.onTermination = { _ in
+            cancelledContinuation.yield(())
+            cancelledContinuation.finish()
+        }
+        for byte in Array((#"{"type":"ping"}"# + "\n").utf8) {
+            byteContinuation.yield(byte)
+        }
+
+        let decodedStream = Door.decodeStreamLines(from: neverEndingBytes)
+        let consumer = Task {
+            for try await line in decodedStream {
+                if line == .ping {
+                    gotPingContinuation.yield(())
+                    gotPingContinuation.finish()
+                }
+            }
+        }
+        for await _ in gotPingStream { break }
+        // Yield briefly so the consumer suspends awaiting the next line, then cancel it.
+        await Task.yield()
+        consumer.cancel()
+
+        let readerCancelled = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await _ in cancelledStream { return true }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(2))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        _ = await consumer.result
+        #expect(readerCancelled)
+    }
+}
+
+/// Feeds raw UTF-8 bytes without `@MainActor` isolation so tests can assert
+/// that `Door.decodeStreamLines` actually reads and decodes off the main thread.
+nonisolated private struct ObservedBytes: AsyncSequence, Sendable {
+    typealias Element = UInt8
+
+    let bytes: [UInt8]
+    let onRead: @Sendable (Bool) -> Void
+
+    private static func isOnMainThread() -> Bool { Thread.isMainThread }
+
+    struct AsyncIterator: AsyncIteratorProtocol {
+        let bytes: [UInt8]
+        var index = 0
+        let onRead: @Sendable (Bool) -> Void
+
+        mutating func next() async -> UInt8? {
+            guard index < bytes.count else { return nil }
+            onRead(ObservedBytes.isOnMainThread())
+            let byte = bytes[index]
+            index += 1
+            return byte
+        }
+    }
+
+    func makeAsyncIterator() -> AsyncIterator {
+        AsyncIterator(bytes: bytes, onRead: onRead)
+    }
 }
 
 /// Answers each call as the door would refuse it; unpair succeeds with a body

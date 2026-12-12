@@ -415,6 +415,42 @@ nonisolated struct Door: Sendable {
         throw .unreachable
     }
 
+    /// Opens `person`'s chat stream and decodes NDJSON lines off the main actor
+    /// with a single reused `JSONDecoder`, preserving exact FIFO order and cancellation.
+    func chatLines(for person: String, since: Int? = nil)
+        async throws(Problem) -> AsyncThrowingStream<StreamLine, any Error>? {
+        guard let bytes = try await chat(for: person, since: since) else { return nil }
+        return Self.decodeStreamLines(from: bytes)
+    }
+
+    /// Reads UTF-8 NDJSON lines from `bytes` on a background executor using a single
+    /// reused `JSONDecoder`, delivering decoded `StreamLine` values in exact FIFO order
+    /// and cancelling the background reader immediately when the stream terminates.
+    nonisolated static func decodeStreamLines<Bytes: AsyncSequence & SendableMetatype>(
+        from bytes: sending Bytes
+    ) -> AsyncThrowingStream<StreamLine, any Error> where Bytes.Element == UInt8 {
+        let (stream, continuation) = AsyncThrowingStream<StreamLine, any Error>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            let decoder = JSONDecoder()
+            do {
+                for try await raw in bytes.lines {
+                    if Task.isCancelled { break }
+                    guard !raw.isEmpty else { continue }
+                    let data = Data(raw.utf8)
+                    guard let line = try? decoder.decode(StreamLine.self, from: data) else { continue }
+                    continuation.yield(line)
+                }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in
+            worker.cancel()
+        }
+        return stream
+    }
+
     /// What the Mac answered for a device sync (`POST /api/device/sync`).
     struct SyncAnswer: Decodable, Equatable, Sendable {
         struct Counts: Decodable, Equatable, Sendable {
