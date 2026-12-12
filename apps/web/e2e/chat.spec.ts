@@ -252,3 +252,94 @@ test("Activity stays pinned above the reply, defaults to a collapsed 1-line summ
     completedActivity.getByRole("list", { name: "Activity" }),
   ).toContainText("Checking medications");
 });
+
+test("Chat width defaults to Wide, switches immediately between Compact and Full, and persists across reload", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  const composerBox = page.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(composerBox).toBeVisible();
+  await composerBox.fill("hello width");
+  await composerBox.press("Enter");
+  await expect(log(page).locator(".reply")).toContainText("ok:hello width", {
+    timeout: FIRST_TURN_MS,
+  });
+
+  const readWidths = () =>
+    page.evaluate(() => {
+      const messages = document.querySelector(
+        '[role="log"][aria-label="Messages"]',
+      );
+      const transcriptInner = messages?.parentElement;
+      const composer = document.querySelector(
+        'textarea[aria-label="Message to Rufi"]',
+      );
+      const composerWrapper = composer?.closest(".px-gutter");
+      return {
+        transcript: transcriptInner
+          ? getComputedStyle(transcriptInner).maxWidth
+          : null,
+        composer: composerWrapper
+          ? getComputedStyle(composerWrapper).maxWidth
+          : null,
+      };
+    });
+
+  // Default is Wide (960px).
+  expect(await readWidths()).toEqual({
+    transcript: "960px",
+    composer: "960px",
+  });
+
+  // Open Settings -> General and verify Wide is selected.
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Settings" })
+    .click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const widthGroup = settings.getByRole("radiogroup", { name: "Chat width" });
+  await expect(widthGroup.getByRole("radio", { name: "Wide" })).toBeChecked();
+
+  // Switch to Compact: full-page Chat updates immediately behind Settings and persists after reload.
+  await widthGroup.getByRole("radio", { name: "Compact" }).click();
+  await expect(
+    widthGroup.getByRole("radio", { name: "Compact" }),
+  ).toBeChecked();
+  expect(await readWidths()).toEqual({
+    transcript: "700px",
+    composer: "700px",
+  });
+
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await page.reload();
+  await expect(log(page).locator(".reply")).toContainText("ok:hello width");
+  expect(await readWidths()).toEqual({
+    transcript: "700px",
+    composer: "700px",
+  });
+
+  // Switch to Full: updates immediately and persists after reload.
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Settings" })
+    .click();
+  await expect(
+    widthGroup.getByRole("radio", { name: "Compact" }),
+  ).toBeChecked();
+  await widthGroup.getByRole("radio", { name: "Full" }).click();
+  await expect(widthGroup.getByRole("radio", { name: "Full" })).toBeChecked();
+  expect(await readWidths()).toEqual({ transcript: "none", composer: "none" });
+
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(log(page).locator(".reply")).toContainText("ok:hello width");
+  expect(await readWidths()).toEqual({ transcript: "none", composer: "none" });
+});

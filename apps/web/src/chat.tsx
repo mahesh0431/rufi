@@ -12,6 +12,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { AgentsAtWork } from "./agents.tsx";
 import { FileDrop } from "./attach.tsx";
 import { Box } from "./box.tsx";
+import { CHAT_WIDTH_CLASSES, useChatWidth } from "./chat-width.ts";
 import { liveStore, loadOlder, retain } from "./live.ts";
 import { Menus } from "./model-menu.tsx";
 import { chatPage, isSmall, openPanel, usePanel } from "./panel.ts";
@@ -203,6 +204,7 @@ export function ChatDock({ person }: { person: Person }) {
 /** The chat at its own address: airy centered reading column. */
 export function ChatPage({ person }: { person: Person }) {
   const live = useLive(person.id);
+  const widthClass = CHAT_WIDTH_CLASSES[useChatWidth()];
   const field = useRef<HTMLTextAreaElement | null>(null);
   const menus = useRef<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(0);
@@ -243,10 +245,10 @@ export function ChatPage({ person }: { person: Person }) {
           personId={person.id}
           onOlder={() => void loadOlder(person.id)}
           className="flex-1 scroll-pt-[56px] overflow-auto"
-          inner="mx-auto max-w-[700px] px-gutter pt-[72px] pb-6"
+          inner={`mx-auto w-full ${widthClass} px-gutter pt-[72px] pb-6`}
           room={room}
         />
-        <div className="mx-auto w-full max-w-[700px] px-gutter pb-2">
+        <div className={`mx-auto w-full ${widthClass} px-gutter pb-2`}>
           <div className="relative">
             <FloatingWaiting
               live={live}
