@@ -1022,6 +1022,7 @@ struct ChatCollectionView: UIViewRepresentable {
         // MARK: - UICollectionViewDataSourcePrefetching
 
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+            let allowVisualPrefetch = !isUserDragging && !collectionView.isDragging && !collectionView.isDecelerating
             var warmedVisuals = 0
             var cachedTheme: [String: Any]?
             for indexPath in indexPaths {
@@ -1036,7 +1037,7 @@ struct ChatCollectionView: UIViewRepresentable {
                         person: parent.shell.pairing.person.id
                     )
                 case let .visual(entryId, _, html, visualIndex):
-                    guard warmedVisuals < 2 else { continue }
+                    guard allowVisualPrefetch, warmedVisuals < 1 else { continue }
                     let key = LiveVisualPool.key(
                         pairing: parent.chat.pairing,
                         visualKey: "\(entryId):\(visualIndex)",

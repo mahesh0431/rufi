@@ -68,11 +68,13 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
 
     /// Pre-fetches the card and frame pages once so the first visual in chat
     /// draws immediately without a blank network wait.
-    func warm() async {
-        guard !ended else { return }
+    @discardableResult
+    func warm() async -> Bool {
+        guard !ended else { return false }
         async let card: Page? = try? await page(Self.card.path())
         async let frame: Page? = try? await page(Self.frame.path())
-        _ = await (card, frame)
+        let (loadedCard, loadedFrame) = await (card, frame)
+        return loadedCard != nil && loadedFrame != nil
     }
 
     /// The page at `path`: the one kept, or the door's (kept on disk too),
