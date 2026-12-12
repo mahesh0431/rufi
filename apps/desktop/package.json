@@ -7,9 +7,9 @@
   "dependencies": {
     "@rufi/brand": "workspace:*",
     "@rufi/contracts": "workspace:*",
-    "effect": "4.2.0"
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "electron": "45.6.1"
+    "electron": "45.6.2"
   }
 }
