@@ -152,6 +152,12 @@ final class ChatModel {
     @ObservationIgnored private var closeTask: Task<Void, Never>?
     /// True once the initial open has synced queue/agents/stream in this session.
     @ObservationIgnored private var initialSyncDone = false
+    /// Buffered rapid stream lines coalesced during active generation.
+    @ObservationIgnored private var streamBuffer: [StreamLine] = []
+    /// Short timer (~120ms) flushing `streamBuffer` in one batch.
+    @ObservationIgnored private var streamFlushTask: Task<Void, Never>?
+
+    private static let streamCoalesceDelay: Duration = .milliseconds(120)
 
     static let maxText = 10_000
     static let maxChips = 100
@@ -200,6 +206,7 @@ final class ChatModel {
     /// quick app switches don't tear down and rebuild the stream.
     func scheduleClose(after delay: Duration = .seconds(5)) {
         guard !ended else { return }
+        flushStreamBuffer()
         if status == .open { saveCache(now: true) }
         saveHeights(now: true)
         closeTask?.cancel()
@@ -221,6 +228,7 @@ final class ChatModel {
     /// and nothing it was waiting for acts any more.
     func end() {
         ended = true
+        cancelStreamFlush()
         providers.end()
         cacheSave?.cancel()
         cacheSave = nil
@@ -241,6 +249,11 @@ final class ChatModel {
     /// Closes the stream immediately: background grace elapsed, door problem, or unpaired.
     func close() {
         cancelScheduledClose()
+        if ended {
+            cancelStreamFlush()
+        } else {
+            flushStreamBuffer()
+        }
         if !ended, status == .open { saveCache(now: true) }
         if !ended { saveHeights(now: true) }
         stream?.cancel()
@@ -268,6 +281,7 @@ final class ChatModel {
             do {
                 let since = transcript.streamRevision > 0 ? transcript.streamRevision : nil
                 guard let bytes = try await door.chat(for: person, since: since) else {
+                    cancelStreamFlush()
                     transcript = Transcript()
                     status = .missing
                     cached = false
@@ -305,6 +319,13 @@ final class ChatModel {
 
     /// Takes each line as it comes; the initial snapshot or catch-up calls `opened`.
     private func read(_ bytes: URLSession.AsyncBytes, opened: () -> Void) async throws(Door.Problem) {
+        defer {
+            if ended {
+                cancelStreamFlush()
+            } else {
+                flushStreamBuffer()
+            }
+        }
         do {
             var hasOpened = false
             for try await line in bytes.lines {
@@ -321,11 +342,115 @@ final class ChatModel {
                         break
                     }
                 }
-                take(line, first: isFirst)
+                if isFirst || !hasOpened {
+                    flushStreamBuffer()
+                    take(line, first: isFirst)
+                } else {
+                    enqueueStreamLine(line)
+                }
             }
         } catch {
             throw .unreachable
         }
+    }
+
+    /// Routes a post-open stream line through the coalescing buffer when safe,
+    /// flushing immediately on paragraph/fence/completion boundaries or terminal events.
+    func enqueueStreamLine(_ line: StreamLine) {
+        guard !ended else { return }
+        switch line {
+        case let .delta(_, _, text, _, deltaStatus):
+            streamBuffer.append(line)
+            if deltaStatus == "done"
+                || text.contains("\n\n")
+                || text.contains("\r\n\r\n")
+                || text.contains("```")
+                || text.contains("~~~") {
+                flushStreamBuffer()
+            } else {
+                scheduleStreamFlush()
+            }
+        case let .update(_, entries, turns, _):
+            let canCoalesce = status == .open
+                && transcript.running != nil
+                && !turns.contains(where: { $0.status != "running" })
+                && !entries.contains(where: { $0.kind == "receipt" || $0.kind == "question" })
+            if canCoalesce {
+                streamBuffer.append(line)
+                scheduleStreamFlush()
+            } else {
+                flushStreamBuffer()
+                take(line, first: false)
+            }
+        case .ping, .other:
+            break
+        case .snapshot, .caughtUp, .queue, .agents, .documents, .doses:
+            flushStreamBuffer()
+            take(line, first: false)
+        }
+    }
+
+    private func scheduleStreamFlush() {
+        guard streamFlushTask == nil else { return }
+        streamFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.streamCoalesceDelay)
+            guard !Task.isCancelled, let self, !self.ended else { return }
+            self.streamFlushTask = nil
+            self.flushStreamBuffer()
+        }
+    }
+
+    /// Cancels any pending coalescing timer and applies all buffered lines in one batch.
+    func flushStreamBuffer() {
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        guard !streamBuffer.isEmpty, !ended else {
+            streamBuffer.removeAll(keepingCapacity: false)
+            return
+        }
+        let batch = streamBuffer
+        streamBuffer.removeAll(keepingCapacity: true)
+        applyBatch(batch)
+    }
+
+    private func cancelStreamFlush() {
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        streamBuffer.removeAll(keepingCapacity: false)
+    }
+
+    private func applyBatch(_ lines: [StreamLine]) {
+        guard !lines.isEmpty, !ended else { return }
+        var next = transcript
+        var hasSavedReceipt = false
+        var signedOutTurns: [Turn] = []
+        var completedTurns: [Turn] = []
+        for line in lines {
+            next.apply(line)
+            if case let .update(_, entries, turns, _) = line {
+                if entries.contains(where: { $0.kind == "receipt" }) {
+                    hasSavedReceipt = true
+                }
+                for turn in turns {
+                    if turn.endReason == "sign_in" {
+                        signedOutTurns.append(turn)
+                    }
+                    if turn.status == "completed" {
+                        completedTurns.append(turn)
+                    }
+                }
+            }
+        }
+        transcript = next
+        if status == .open { saveCache(now: transcript.running == nil) }
+        if hasSavedReceipt { changed(.saved) }
+        for turn in signedOutTurns {
+            reconcileSignedOut(turn.endText, fallbackModel: turn.model)
+        }
+        for turn in completedTurns {
+            providers.confirmWorking(Words.provider(of: turn.model))
+        }
+        settle()
     }
 
     /// One line of the stream. `first` is true for the opening transcript line

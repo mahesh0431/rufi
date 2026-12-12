@@ -149,14 +149,16 @@ enum ReplySplit {
            text.utf8.count < targetProseChunkBytes {
             return [.markdown(text, visualOffset: 0)]
         }
-        if hasLinkReferenceDefinition(outsideFencesIn: text) {
-            return [.markdown(text, visualOffset: 0)]
-        }
         let key = text as NSString
         if let cached = cache.object(forKey: key) {
             return cached.blocks
         }
-        let parsed = parseBlocks(of: text)
+        let parsed: [ReplyBlock]
+        if hasLinkReferenceDefinition(outsideFencesIn: text) {
+            parsed = [.markdown(text, visualOffset: 0)]
+        } else {
+            parsed = parseBlocks(of: text)
+        }
         cache.setObject(CachedBlocks(parsed), forKey: key, cost: max(1, text.utf8.count))
         return parsed
     }

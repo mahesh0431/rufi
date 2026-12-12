@@ -298,6 +298,8 @@ struct ChatCollectionView: UIViewRepresentable {
     let onOpenStep: (Step) -> Void
     let onOpenQuestion: (Chip) -> Void
     let onExpandVisual: (String) -> Void
+    var activityToggles: [String: (running: Bool, open: Bool)] = [:]
+    var onToggleActivity: (String, Bool, Bool) -> Void = { _, _, _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -765,7 +767,9 @@ struct ChatCollectionView: UIViewRepresentable {
         private func measureHostedRow(_ row: ChatCollectionRow, contentWidth: CGFloat) -> CGFloat {
             guard contentWidth > 0 else { return 44 }
             defer { hostSizer.rootView = AnyView(EmptyView()) }
+            let measureKey = HostMeasureKey(id: row.id, signature: row.signature, width: Int(contentWidth.rounded()))
             let view = makeHostedSwiftUIView(for: row, reportHeight: nil)
+                .id(measureKey)
                 .environment(\.isMeasuringRow, true)
                 .environment(\.measuringRowWidth, contentWidth)
             hostSizer.rootView = AnyView(view)
@@ -960,6 +964,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 shell: parent.shell,
                 chat: parent.chat,
                 sheet: parent.sheet,
+                activityToggles: parent.activityToggles,
+                onToggleActivity: parent.onToggleActivity,
                 onRetryOlder: { [weak self] in self?.triggerLoadOlder() },
                 onOpenStep: parent.onOpenStep,
                 onOpenQuestion: parent.onOpenQuestion,
@@ -1273,6 +1279,7 @@ private final class HostedRowCell: UICollectionViewCell {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -1315,6 +1322,8 @@ private struct HostedRowRootView: View {
     let shell: Shell
     let chat: ChatModel
     let sheet: Bool
+    let activityToggles: [String: (running: Bool, open: Bool)]
+    let onToggleActivity: (String, Bool, Bool) -> Void
     let onRetryOlder: () -> Void
     let onOpenStep: (Step) -> Void
     let onOpenQuestion: (Chip) -> Void
@@ -1361,7 +1370,15 @@ private struct HostedRowRootView: View {
             )
             .equatable()
         case let .line(line):
-            LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: onOpenStep)
+            LineView(
+                line: line,
+                shell: shell,
+                chat: chat,
+                sheet: sheet,
+                activityToggles: activityToggles,
+                onToggleActivity: onToggleActivity,
+                open: onOpenStep
+            )
         case let .outgoing(message, away):
             MessageBubble(
                 text: message.text,
