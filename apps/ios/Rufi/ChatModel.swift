@@ -551,10 +551,19 @@ final class ChatModel {
         saveHeights(now: false)
     }
 
+    /// Pre-fetches the visual wrapper pages and pre-warms one pairing-scoped blank
+    /// standby `WKWebView` so the first live visual doesn't pay cold WebContent startup mid-stream.
+    func warmVisuals() async {
+        guard !ended else { return }
+        let ready = await pages.warm()
+        guard ready, !ended else { return }
+        LiveVisualPool.shared.prewarmStandby(pairing: pairing, pages: pages)
+    }
+
     private func warmVisualsIfNeeded() {
         guard !ended, !warmedVisuals else { return }
         warmedVisuals = true
-        Task { await pages.warm() }
+        Task { await warmVisuals() }
     }
 
     private func saveHeights(now: Bool) {

@@ -317,32 +317,56 @@ const VISUAL_CARD_PATH = "/visual-card.html";
  * frame alone.
  */
 const CARD_HOST = `(() => {
-  const frame = document.querySelector("iframe");
+  let frame = document.querySelector("iframe");
   let visual = null;
-  const send = () => {
-    if (visual) frame.contentWindow.postMessage({ type: "rufi-visual", html: visual.html, theme: visual.theme }, "*");
+  let frameUsed = false;
+  let showToken = null;
+  const send = (event) => {
+    if (event && event.target !== frame) return;
+    if (!visual) return;
+    frameUsed = true;
+    frame.contentWindow?.postMessage({ type: "rufi-visual", html: visual.html, theme: visual.theme }, "*");
   };
   frame.addEventListener("load", send);
   window.rufiCard = {
-    show(html, theme) {
+    show(html, theme, token) {
       visual = { html, theme };
-      send();
+      showToken = typeof token === "number" ? token : null;
+      if (!frameUsed) {
+        send();
+        return true;
+      }
+      const next = document.createElement("iframe");
+      next.src = "${VISUAL_FRAME_PATH}";
+      next.setAttribute("sandbox", "allow-scripts");
+      next.referrerPolicy = "no-referrer";
+      next.title = "Visual";
+      next.addEventListener("load", send);
+      frame.replaceWith(next);
+      frame = next;
+      frameUsed = false;
+      return true;
     },
     theme(theme) {
       if (!visual) return;
       visual.theme = theme;
-      frame.contentWindow.postMessage({ type: "rufi-visual-theme", theme }, "*");
+      frame.contentWindow?.postMessage({ type: "rufi-visual-theme", theme }, "*");
     },
   };
   addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== frame.contentWindow || !data) return;
+    const post = (type, height) => {
+      const payload = { type, height };
+      if (showToken !== null) payload.token = showToken;
+      window.webkit?.messageHandlers?.card?.postMessage(payload);
+    };
     if (data.type === "rufi-visual-height") {
       if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) {
-        window.webkit?.messageHandlers?.card?.postMessage({ type: data.type, height: data.height });
+        post(data.type, data.height);
       }
     } else if (data.type === "rufi-visual-broken") {
-      window.webkit?.messageHandlers?.card?.postMessage({ type: data.type, height: 0 });
+      post(data.type, 0);
     }
   });
 })();`;

@@ -30,6 +30,8 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
     private var kept: [String: Task<Page, any Error>] = [:]
     /// Paths served from disk fallback rather than a live fetch in this session.
     private var fallbacks: Set<String> = []
+    /// Whether the served `visual-card.html` wrapper supports tokenized in-place iframe replacement.
+    private(set) var cardSupportsTokenizedReplacement = false
     /// Incremented on invalidation so in-flight fetches never write after clear.
     private var generation = 0
     private var ended = false
@@ -57,22 +59,36 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
         for task in kept.values { task.cancel() }
         kept.removeAll()
         fallbacks.removeAll()
+        cardSupportsTokenizedReplacement = false
     }
 
     /// Drops disk-fallback entries so the next visual load fetches fresh pages
     /// from the Mac once reconnected.
     func resetFallbacks() {
-        for path in fallbacks { kept[path] = nil }
+        for path in fallbacks {
+            kept[path] = nil
+            if path == Self.card.path() {
+                cardSupportsTokenizedReplacement = false
+            }
+        }
         fallbacks.removeAll()
+    }
+
+    private func inspectCapabilities(_ page: Page, for path: String) {
+        guard path == Self.card.path() else { return }
+        let html = String(decoding: page.body, as: UTF8.self)
+        cardSupportsTokenizedReplacement = html.contains("frame.replaceWith(") && html.contains("payload.token")
     }
 
     /// Pre-fetches the card and frame pages once so the first visual in chat
     /// draws immediately without a blank network wait.
-    func warm() async {
-        guard !ended else { return }
+    @discardableResult
+    func warm() async -> Bool {
+        guard !ended else { return false }
         async let card: Page? = try? await page(Self.card.path())
         async let frame: Page? = try? await page(Self.frame.path())
-        _ = await (card, frame)
+        let (loadedCard, loadedFrame) = await (card, frame)
+        return loadedCard != nil && loadedFrame != nil
     }
 
     /// The page at `path`: the one kept, or the door's (kept on disk too),
@@ -85,6 +101,7 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
         }
         if preferDisk(), let cached = load(for: path) {
             fallbacks.insert(path)
+            inspectCapabilities(cached, for: path)
             let task = Task<Page, any Error> { cached }
             kept[path] = task
             return cached
@@ -95,11 +112,13 @@ final class VisualPages: NSObject, WKURLSchemeHandler {
                 let page = try await fetch(path)
                 guard !ended, generation == run, !Task.isCancelled else { throw CancellationError() }
                 save(page, for: path)
+                inspectCapabilities(page, for: path)
                 return page
             } catch {
                 guard !ended, generation == run, !Task.isCancelled else { throw CancellationError() }
                 if (error as? Door.Problem) == .unreachable, let cached = load(for: path) {
                     fallbacks.insert(path)
+                    inspectCapabilities(cached, for: path)
                     return cached
                 }
                 throw error

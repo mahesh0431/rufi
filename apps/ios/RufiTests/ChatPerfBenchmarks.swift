@@ -700,7 +700,7 @@ struct ChatPerfBenchmarks {
         )
         if seedVisualPages {
             shell.chat.pages.preferDisk = { true }
-            await shell.chat.pages.warm()
+            await shell.chat.warmVisuals()
         }
 
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)

@@ -193,6 +193,9 @@ final class LiveVisualPool {
     private var entries: [Key: LiveVisualController] = [:]
     /// Oldest (least recently used) at index 0; newest at end.
     private var order: [Key] = []
+    /// At most one pre-warmed blank standby controller per `pairingKey`,
+    /// strictly isolated by pairing and wiped on `clear(pairing:)`, `clear()`, and memory warnings.
+    private var standbyByPairing: [String: LiveVisualController] = [:]
     /// Dedicated controllers created for concurrent owners of the same key;
     /// tracked weakly so `clear()` still tears them down without retaining them.
     private var overflowControllers: [WeakController] = []
@@ -253,6 +256,29 @@ final class LiveVisualPool {
         entries[key] != nil
     }
 
+    func hasStandby(for pairing: Pairing?) -> Bool {
+        let pairingKey = Self.pairingKey(for: pairing)
+        guard let standby = standbyByPairing[pairingKey] else { return false }
+        return !standby.isTornDown
+    }
+
+    /// Pre-warms one blank `WKWebView` per pairing with `VisualPages.card` loaded
+    /// so the first visual closing mid-stream claims a warm controller in-place
+    /// without a cold WebContent process spin-up stall.
+    @discardableResult
+    func prewarmStandby(pairing: Pairing?, pages: VisualPages) -> Bool {
+        let pairingKey = Self.pairingKey(for: pairing)
+        if let existing = standbyByPairing[pairingKey], !existing.isTornDown {
+            return false
+        }
+        guard entries.count < capacity else { return false }
+        let standbyKey = Key(pairingKey: pairingKey, visualKey: "__standby__", htmlHash: "")
+        let controller = LiveVisualController(standbyKey: standbyKey, pages: pages)
+        standbyByPairing[pairingKey] = controller
+        controller.startStandbyLoad()
+        return true
+    }
+
     /// Pre-warms an upcoming visual only when the pool has capacity headroom,
     /// leaving `ownerContainer = nil` so the visible cell claims the loaded
     /// `WKWebView` without evicting any attached or cached controller.
@@ -269,23 +295,29 @@ final class LiveVisualPool {
             return false
         }
         guard entries.count < capacity else { return false }
-        let controller = LiveVisualController(
-            key: key,
-            html: html,
-            theme: theme,
-            pages: pages
-        )
+        let controller: LiveVisualController
+        if let standby = claimStandby(for: key.pairingKey, pages: pages) {
+            standby.recycle(key: key, html: html, theme: theme, reaches: reaches)
+            controller = standby
+        } else {
+            controller = LiveVisualController(
+                key: key,
+                html: html,
+                theme: theme,
+                pages: pages
+            )
+            controller.startLoading(reaches: reaches)
+        }
         entries[key] = controller
         order.removeAll { $0 == key }
         order.append(key)
-        controller.startLoading(reaches: reaches)
         return true
     }
 
-    /// Returns an existing warm controller (re-theming in-place without reload) or
-    /// creates a new live `WKWebView` controller and evicts excess detached LRU entries.
-    /// Never evicts currently attached controllers or the controller being acquired,
-    /// and never steals an attached controller from another concurrent owner.
+    /// Returns an existing warm controller (re-theming in-place without reload),
+    /// claims a pre-warmed same-pairing standby, recycles an evicted idle same-pairing
+    /// controller in-place when at capacity, or allocates a fresh controller.
+    /// Never evicts currently attached controllers or recycles across pairings.
     func acquire(
         key: Key,
         html: String,
@@ -317,6 +349,43 @@ final class LiveVisualPool {
             existing.updateTheme(theme)
             return existing
         }
+
+        if let standby = claimStandby(for: key.pairingKey, pages: pages) {
+            standby.recycle(
+                key: key,
+                html: html,
+                theme: theme,
+                reaches: reaches,
+                firstResultTimeout: firstResultTimeout
+            )
+            if let owner {
+                standby.claim(owner: owner)
+            }
+            entries[key] = standby
+            order.removeAll { $0 == key }
+            order.append(key)
+            evictIfNeeded(excluding: key)
+            return standby
+        }
+
+        if let recycled = popRecyclableVictim(for: key.pairingKey, pages: pages) {
+            recycled.recycle(
+                key: key,
+                html: html,
+                theme: theme,
+                reaches: reaches,
+                firstResultTimeout: firstResultTimeout
+            )
+            if let owner {
+                recycled.claim(owner: owner)
+            }
+            entries[key] = recycled
+            order.removeAll { $0 == key }
+            order.append(key)
+            evictIfNeeded(excluding: key)
+            return recycled
+        }
+
         let controller = LiveVisualController(
             key: key,
             html: html,
@@ -361,8 +430,13 @@ final class LiveVisualPool {
         order.removeAll { $0 == key }
     }
 
-    /// Evicts detached (offscreen) controllers on low-memory pressure.
+    /// Evicts detached (offscreen) and standby controllers on low-memory pressure.
     func evictDetached() {
+        let standbys = Array(standbyByPairing.values)
+        standbyByPairing.removeAll()
+        for standby in standbys {
+            standby.tearDown()
+        }
         let detached = order.filter { key in
             guard let controller = entries[key] else { return true }
             return !controller.isAttached
@@ -372,7 +446,7 @@ final class LiveVisualPool {
         }
     }
 
-    /// Tears down all pooled and active overflow `WKWebView`s for a specific pairing
+    /// Tears down all pooled, standby, and active overflow `WKWebView`s for a specific pairing
     /// (or all controllers when `pairing == nil`).
     func clear(pairing: Pairing?) {
         guard let pairing else {
@@ -380,6 +454,9 @@ final class LiveVisualPool {
             return
         }
         let targetKey = Self.pairingKey(for: pairing)
+        if let standby = standbyByPairing.removeValue(forKey: targetKey) {
+            standby.tearDown()
+        }
         let matchingKeys = entries.keys.filter { $0.pairingKey == targetKey }
         for key in matchingKeys {
             if let controller = entries.removeValue(forKey: key) {
@@ -397,16 +474,55 @@ final class LiveVisualPool {
         }
     }
 
-    /// Tears down all pooled and active overflow `WKWebView`s immediately (called on unpair / chat end / missing chat).
+    /// Tears down all pooled, standby, and active overflow `WKWebView`s immediately
+    /// (called on unpair / chat end / missing chat).
     func clear() {
-        let all = Array(entries.values) + overflowControllers.compactMap(\.value)
+        let all = Array(entries.values) + Array(standbyByPairing.values) + overflowControllers.compactMap(\.value)
         entries.removeAll()
         order.removeAll()
+        standbyByPairing.removeAll()
         overflowControllers.removeAll()
         Self.htmlHashCache.removeAllObjects()
         for controller in all {
             controller.tearDown()
         }
+    }
+
+    private func claimStandby(for pairingKey: String, pages: VisualPages) -> LiveVisualController? {
+        guard let standby = standbyByPairing.removeValue(forKey: pairingKey) else { return nil }
+        guard !standby.isTornDown else { return nil }
+        guard standby.uses(pages: pages) else {
+            standby.tearDown()
+            return nil
+        }
+        return standby
+    }
+
+    /// Pops the oldest detached LRU controller ONLY if it belongs to `pairingKey` and uses
+    /// the same `VisualPages` handler; foreign-pairing controllers are never recycled and
+    /// are instead torn down by `evictIfNeeded`.
+    private func popRecyclableVictim(for pairingKey: String, pages: VisualPages) -> LiveVisualController? {
+        guard entries.count >= capacity else { return nil }
+        guard let victimIndex = order.firstIndex(where: { key in
+            guard let controller = entries[key] else { return true }
+            return !controller.isAttached
+        }) else {
+            return nil
+        }
+        let victimKey = order[victimIndex]
+        guard let victim = entries[victimKey] else {
+            order.remove(at: victimIndex)
+            return nil
+        }
+        guard victimKey.pairingKey == pairingKey,
+              !victim.isTornDown,
+              victim.uses(pages: pages),
+              victim.supportsTokenizedReplacement else {
+            return nil
+        }
+        order.remove(at: victimIndex)
+        entries.removeValue(forKey: victimKey)
+        return victim
     }
 
     private func touch(_ key: Key) {
@@ -442,11 +558,15 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Monotonic count of `LiveVisualController` allocations scoped by `pairingKey`.
     static var createdCountByPairing: [String: Int] = [:]
 
-    let key: LiveVisualPool.Key
-    let html: String
+    private(set) var key: LiveVisualPool.Key
+    private(set) var html: String
     let webView: WKWebView
 
     private(set) var isReady = false
+    /// True once `VisualPages.card` has finished loading in `webView`, including blank standbys.
+    private(set) var cardLoaded = false
+    /// True while this controller is a pairing-scoped blank standby awaiting its first visual.
+    private(set) var isStandby = false
     private(set) var measuredHeight: Double?
     private(set) var isBroken = false
     private(set) var hasFailed = false
@@ -454,6 +574,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// persisted on the controller so prefetched or detached failures auto-retry once on reconnect.
     private(set) var attemptReaches: Int?
     private(set) var themeUpdateCount = 0
+    private(set) var recycleCount = 0
     private(set) var ownerContainer: ObjectIdentifier?
     private(set) var isTornDown = false
 
@@ -465,12 +586,19 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onBroken: (() -> Void)?
     var onFailed: (() -> Void)?
 
-    private let firstResultTimeout: Duration
+    private weak var schemeHandler: VisualPages?
+    private var firstResultTimeout: Duration
     private var latestTheme: [String: Any]
     private var shownThemeJSON: Data?
     private var restarted = false
     private var loadToken = 0
+    private var requiresTokenMatch = false
+    private var legacyWrapperDetected = false
     private var loadTimeoutTask: Task<Void, Never>?
+
+    var supportsTokenizedReplacement: Bool {
+        (schemeHandler?.cardSupportsTokenizedReplacement ?? false) && !legacyWrapperDetected
+    }
 
     init(
         key: LiveVisualPool.Key,
@@ -482,6 +610,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.key = key
         self.html = html
         self.latestTheme = theme
+        self.schemeHandler = pages
         self.firstResultTimeout = firstResultTimeout
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.store
@@ -500,6 +629,87 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.userContentController.add(Relay(self), contentWorld: .page, name: "card")
         view.navigationDelegate = self
         view.uiDelegate = self
+    }
+
+    convenience init(
+        standbyKey: LiveVisualPool.Key,
+        pages: VisualPages,
+        firstResultTimeout: Duration = .seconds(4)
+    ) {
+        self.init(
+            key: standbyKey,
+            html: "",
+            theme: [:],
+            pages: pages,
+            firstResultTimeout: firstResultTimeout
+        )
+        self.isStandby = true
+    }
+
+    func uses(pages: VisualPages) -> Bool {
+        schemeHandler === pages
+    }
+
+    func startStandbyLoad() {
+        guard !isTornDown else { return }
+        loadToken += 1
+        requiresTokenMatch = false
+        cancelLoadTimeout()
+        hasFailed = false
+        isBroken = false
+        isReady = false
+        cardLoaded = false
+        webView.stopLoading()
+        webView.load(URLRequest(url: VisualPages.card, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    /// Reuses this warm `WKWebView` controller in-place for another visual belonging to the
+    /// exact same pairing, resetting all per-visual state and swapping the inner sandboxed
+    /// iframe cleanly via `rufiCard.show`.
+    func recycle(
+        key: LiveVisualPool.Key,
+        html: String,
+        theme: [String: Any],
+        reaches: Int? = nil,
+        firstResultTimeout: Duration = .seconds(4)
+    ) {
+        guard !isTornDown else { return }
+        precondition(key.pairingKey == self.key.pairingKey, "LiveVisualController cannot be recycled across pairings")
+        let wasStandby = isStandby
+        let wasFailed = hasFailed
+        let hadLoadedCard = cardLoaded && webView.url == VisualPages.card
+        let wasLoadingCard = !hadLoadedCard && !wasFailed && webView.isLoading
+
+        self.key = key
+        self.html = html
+        self.latestTheme = theme
+        self.firstResultTimeout = firstResultTimeout
+        self.isStandby = false
+        self.requiresTokenMatch = !wasStandby
+        self.recycleCount += 1
+
+        cancelLoadTimeout()
+        measuredHeight = nil
+        isBroken = false
+        hasFailed = false
+        restarted = false
+        shownThemeJSON = nil
+        attemptReaches = reaches
+        ownerContainer = nil
+        detachCallbacks()
+        if webView.superview != nil {
+            webView.removeFromSuperview()
+        }
+        loadToken += 1
+
+        if hadLoadedCard {
+            showInWebView(isRecycle: !wasStandby)
+        } else if wasLoadingCard {
+            isReady = false
+            armLoadTimeout()
+        } else {
+            startLoading(reaches: reaches)
+        }
     }
 
     func claim(owner: ObjectIdentifier) {
@@ -533,10 +743,12 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
             attemptReaches = reaches
         }
         loadToken += 1
+        requiresTokenMatch = false
         cancelLoadTimeout()
         hasFailed = false
         isBroken = false
         isReady = false
+        cardLoaded = false
         armLoadTimeout()
         webView.stopLoading()
         webView.load(URLRequest(url: VisualPages.card, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -577,6 +789,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !isTornDown else { return }
         isTornDown = true
         loadToken += 1
+        requiresTokenMatch = false
         cancelLoadTimeout()
         ownerContainer = nil
         detachCallbacks()
@@ -607,30 +820,50 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         loadTimeoutTask = nil
     }
 
-    // MARK: - WKNavigationDelegate & WKUIDelegate
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !isTornDown, webView.url == VisualPages.card else { return }
+    private func showInWebView(isRecycle: Bool) {
+        guard !isTornDown else { return }
         isReady = true
         hasFailed = false
         shownThemeJSON = Self.canonicalJSON(latestTheme)
         let token = loadToken
         armLoadTimeout()
         webView.callAsyncJavaScript(
-            "rufiCard.show(html, theme)",
-            arguments: ["html": html, "theme": latestTheme],
+            "return typeof rufiCard !== 'undefined' && rufiCard.show(html, theme, token) === true",
+            arguments: ["html": html, "theme": latestTheme, "token": token],
             in: nil,
             in: .page
         ) { [weak self] result in
-            guard case .failure = result else { return }
             Task { @MainActor [weak self] in
-                guard let self, !self.isTornDown, self.loadToken == token, !self.hasFailed else { return }
-                self.cancelLoadTimeout()
-                self.isReady = false
-                self.hasFailed = true
-                self.onFailed?()
+                guard let self, !self.isTornDown, self.loadToken == token else { return }
+                switch result {
+                case let .success(value):
+                    if (value as? Bool) != true {
+                        self.legacyWrapperDetected = true
+                        if isRecycle, self.measuredHeight == nil {
+                            self.startLoading(reaches: self.attemptReaches)
+                        }
+                    }
+                case .failure:
+                    guard !self.hasFailed else { return }
+                    self.cancelLoadTimeout()
+                    self.isReady = false
+                    self.hasFailed = true
+                    self.onFailed?()
+                }
             }
         }
+    }
+
+    // MARK: - WKNavigationDelegate & WKUIDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !isTornDown, webView.url == VisualPages.card else { return }
+        cardLoaded = true
+        hasFailed = false
+        if isStandby {
+            return
+        }
+        showInWebView(isRecycle: false)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -650,26 +883,36 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         guard !isTornDown else { return }
         cancelLoadTimeout()
+        cardLoaded = false
         isReady = false
         hasFailed = true
-        onFailed?()
+        if !isStandby {
+            onFailed?()
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         guard !isTornDown else { return }
         cancelLoadTimeout()
+        cardLoaded = false
         isReady = false
         hasFailed = true
-        onFailed?()
+        if !isStandby {
+            onFailed?()
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !isTornDown else { return }
         cancelLoadTimeout()
         loadToken += 1
+        cardLoaded = false
         isReady = false
         measuredHeight = nil
         shownThemeJSON = nil
+        if isStandby {
+            return
+        }
         if restarted {
             hasFailed = true
             onFailed?()
@@ -681,11 +924,17 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func received(_ message: WKScriptMessage) {
-        guard !isTornDown else { return }
+        guard !isTornDown, !isStandby else { return }
         let from = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, from.protocol == VisualPages.scheme,
               from.host == VisualPages.card.host(), from.port == 0,
               let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        let incomingToken = (body["token"] as? NSNumber)?.intValue
+        if requiresTokenMatch {
+            guard incomingToken == loadToken else { return }
+        } else if let incomingToken, incomingToken != loadToken {
+            return
+        }
         switch type {
         case "rufi-visual-height":
             cancelLoadTimeout()

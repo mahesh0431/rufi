@@ -3222,6 +3222,134 @@ struct ChatTests {
         #expect(afterGrow.last?.id == .replyBlock(entryId: "r-1", blockIndex: 0))
     }
 
+    @Test func negligibleHeightsFastRejectBurstsCoalesceAndDragPausesVisualPrefetch() throws {
+        let pairing = Self.pairing(person: "asha", folder: "height-coalesce-\(UUID().uuidString)")
+        LiveVisualPool.shared.clear(pairing: pairing)
+        defer { LiveVisualPool.shared.clear(pairing: pairing) }
+
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let filler = String(repeating: "Steady fictional check-in paragraph covering weekly markers. ", count: 5)
+        let entries: [Entry] = [
+            Self.entry(id: "r-1", seq: 1, kind: "reply", text: filler),
+            Self.entry(id: "r-2", seq: 2, kind: "reply", text: filler),
+            Self.entry(id: "r-3", seq: 3, kind: "reply", text: filler),
+            Self.entry(id: "r-4", seq: 4, kind: "reply", text: filler),
+            Self.entry(id: "r-5", seq: 5, kind: "reply", text: filler),
+            Self.entry(id: "v-1", seq: 6, kind: "reply", text: "```rufi-visual\n<div style=\"height:150px\">One</div>\n```"),
+            Self.entry(id: "v-2", seq: 7, kind: "reply", text: "```rufi-visual\n<div style=\"height:170px\">Two</div>\n```"),
+        ]
+        shell.chat.take(.snapshot(Self.page(entries: entries, turns: [], before: nil)), first: false)
+        let proj = shell.chat.projection()
+        let rows = shell.chat.collectionRows(
+            projection: proj,
+            outgoing: [],
+            canLoadOlder: false,
+            olderStatus: .idle,
+            startingSince: nil,
+            away: false,
+            live: true,
+            activitySetting: "working",
+            clockKey: nil,
+            clockSince: nil,
+            replyFlow: .paragraphs
+        )
+        let bottomKey = ChatView.bottomKey(transcript: shell.chat.transcript, lines: proj.lines, outgoing: [], starting: false)
+
+        let view = ChatCollectionView(
+            shell: shell,
+            chat: shell.chat,
+            sheet: false,
+            rows: rows,
+            bottomKey: bottomKey,
+            canLoadOlder: false,
+            topInset: 59,
+            bottomInset: 100,
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            onOpenStep: { _ in },
+            onOpenQuestion: { _ in },
+            onExpandVisual: { _ in }
+        )
+        let coordinator = view.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 320)
+        coordinator.applyUpdate(view)
+        let layout = try #require(coordinator.layout)
+
+        // Position unpinned on r-4 so r-1, r-2, r-3 sit strictly above the visible viewport.
+        let r1 = try #require(rows.first { $0.id == .replyBlock(entryId: "r-1", blockIndex: 0) })
+        let r2 = try #require(rows.first { $0.id == .replyBlock(entryId: "r-2", blockIndex: 0) })
+        let r3 = try #require(rows.first { $0.id == .replyBlock(entryId: "r-3", blockIndex: 0) })
+        let r4ID = ChatCollectionRow.ID.replyBlock(entryId: "r-4", blockIndex: 0)
+        let r4FrameBefore = try #require(layout.frame(for: r4ID))
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(x: 0, y: r4FrameBefore.minY - 59)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        #expect(!coordinator.isPinned)
+        let r4ScreenYBefore = r4FrameBefore.minY - collectionView.contentOffset.y
+
+        let widthToken = Int(layout.contentWidth.rounded())
+        let h1 = try #require(layout.frame(for: r1.id)).height
+        let h2 = try #require(layout.frame(for: r2.id)).height
+        let h3 = try #require(layout.frame(for: r3.id)).height
+
+        // (a) Negligible height jitter (<= 0.5 pt) is fast-rejected with 0 layout passes.
+        coordinator.handleRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1 + 0.4)
+        coordinator.enqueueRowHeightChange(r2.id, signature: r2.signature, width: widthToken, newHeight: h2 + 0.3)
+        coordinator.flushPendingHeightChanges()
+        #expect(coordinator.heightLayoutPassCount == 0)
+
+        // (a2) Returning to committed height within the same tick cancels the queued intermediate height.
+        coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1 + 120)
+        coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1)
+        coordinator.flushPendingHeightChanges()
+        #expect(coordinator.heightLayoutPassCount == 0)
+        #expect(layout.frame(for: r1.id)?.height == h1)
+
+        // (b) Burst of 3 above-viewport height callbacks coalesces into ONE layout pass with 0.0 pt anchor drift.
+        coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1 + 40)
+        coordinator.enqueueRowHeightChange(r2.id, signature: r2.signature, width: widthToken, newHeight: h2 + 60)
+        coordinator.enqueueRowHeightChange(r3.id, signature: r3.signature, width: widthToken, newHeight: h3 + 30)
+        coordinator.flushPendingHeightChanges()
+        #expect(coordinator.heightLayoutPassCount == 1)
+        #expect(layout.frame(for: r1.id)?.height == h1 + 40)
+        #expect(layout.frame(for: r2.id)?.height == h2 + 60)
+        #expect(layout.frame(for: r3.id)?.height == h3 + 30)
+        let r4FrameAfter = try #require(layout.frame(for: r4ID))
+        #expect(abs((r4FrameAfter.minY - collectionView.contentOffset.y) - r4ScreenYBefore) < 0.01)
+
+        // (c) Prefetch skips visuals while actively dragging and warms at most 1 visual per calm batch.
+        let visualIndices = rows.enumerated().compactMap { index, row -> IndexPath? in
+            if case .visual = row.payload { return IndexPath(item: index, section: 0) }
+            return nil
+        }
+        #expect(visualIndices.count == 2)
+        let pairingKey = LiveVisualPool.pairingKey(for: pairing)
+        let createdBeforeDragPrefetch = LiveVisualController.createdCountByPairing[pairingKey, default: 0]
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        coordinator.collectionView(collectionView, prefetchItemsAt: visualIndices)
+        #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] == createdBeforeDragPrefetch)
+
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        coordinator.collectionView(collectionView, prefetchItemsAt: visualIndices)
+        #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] == createdBeforeDragPrefetch + 1)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
