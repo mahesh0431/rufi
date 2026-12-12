@@ -16,6 +16,7 @@ struct MetricDetailView: View {
     @State private var weekIndex: Int
     @State private var monthIndex: Int
     @State private var selectedSlotIndex: Int?
+    @State private var selectedSleepDate: Date?
     @State private var intradayCache: [String: DayIntradayData] = [:]
     @State private var loadingIntraday = false
     @State private var stepHaptic = 0
@@ -116,8 +117,22 @@ struct MetricDetailView: View {
         }
     }
 
+    private var activeSleepTimeline: SleepTimeline? {
+        guard metric == .sleep, grain == .day,
+              let timeline = currentIntraday.sleepTimeline,
+              !timeline.segments.isEmpty
+        else { return nil }
+        return timeline
+    }
+
+    private var selectedSleepSegment: SleepTimelineSegment? {
+        guard let timeline = activeSleepTimeline, let date = selectedSleepDate else { return nil }
+        return timeline.segment(at: date)
+    }
+
     private var hasPlottableData: Bool {
-        slots.contains { ($0.value ?? 0) > 0 }
+        if activeSleepTimeline != nil { return true }
+        return slots.contains { ($0.value ?? 0) > 0 }
     }
 
     private var selectedSlot: ChartSlot? {
@@ -154,6 +169,11 @@ struct MetricDetailView: View {
     private var defaultSubtitle: String {
         switch grain {
         case .day:
+            if metric == .sleep, let timeline = activeSleepTimeline {
+                let startText = HealthHistory.formatClockTime(timeline.start, zone: history.zone)
+                let endText = HealthHistory.formatClockTime(timeline.end, zone: history.zone)
+                return "\(dayShortLabel) · \(startText) – \(endText)"
+            }
             let suffix: String = switch metric {
             case .sleep: "Sleep duration"
             case .restingHR: "Hourly heart rate"
@@ -168,7 +188,22 @@ struct MetricDetailView: View {
         }
     }
 
+    private var dayShortLabel: String {
+        guard let day = currentDay else { return "Today" }
+        if day.localDate == history.todayLocalDate { return "Today" }
+        let cal = HealthDates.gregorian(in: history.zone)
+        if let todayStart = HealthDates.startOfLocalDate(history.todayLocalDate, in: history.zone),
+           let yesterday = cal.date(byAdding: .day, value: -1, to: todayStart),
+           day.localDate == HealthDates.localDate(of: yesterday, in: history.zone) {
+            return "Yesterday"
+        }
+        return HealthHistory.formatDayMonth(day.date, zone: history.zone)
+    }
+
     private var shownHeadlineValue: String {
+        if let segment = selectedSleepSegment {
+            return HealthHistory.formatSleep(segment.durationMinutes)
+        }
         if let slot = selectedSlot {
             if let value = slot.value, value > 0 {
                 return HealthHistory.formatSlotValue(value, metric: metric, grain: grain)
@@ -179,6 +214,11 @@ struct MetricDetailView: View {
     }
 
     private var shownSubtitle: String {
+        if let segment = selectedSleepSegment {
+            let startText = HealthHistory.formatClockTime(segment.start, zone: history.zone)
+            let endText = HealthHistory.formatClockTime(segment.end, zone: history.zone)
+            return "\(segment.stage.rowLabel) · \(startText) – \(endText)"
+        }
         if let slot = selectedSlot {
             return slot.detailLabel
         }
@@ -191,7 +231,7 @@ struct MetricDetailView: View {
             guard let day = currentDay else {
                 return HealthHistory.periodStats(for: metric, days: [])
             }
-            return HealthHistory.dayStats(for: metric, day: day, intraday: currentIntraday)
+            return HealthHistory.dayStats(for: metric, day: day, intraday: currentIntraday, zone: history.zone)
         case .week:
             return HealthHistory.periodStats(for: metric, days: currentWeek?.days ?? [])
         case .month:
@@ -264,10 +304,12 @@ struct MetricDetailView: View {
         }
         .onChange(of: grain) { _, _ in
             selectedSlotIndex = nil
+            selectedSleepDate = nil
             Task { await ensureIntradayLoaded() }
         }
         .onChange(of: dayIndex) { _, _ in
             selectedSlotIndex = nil
+            selectedSleepDate = nil
             Task { await ensureIntradayLoaded() }
         }
         .onChange(of: weekIndex) { _, _ in
@@ -350,6 +392,9 @@ struct MetricDetailView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .frame(height: 210)
+            } else if let timeline = activeSleepTimeline {
+                sleepTimelineChart(timeline)
+                    .frame(height: 210)
             } else if hasPlottableData {
                 nativeChart
                     .frame(height: 210)
@@ -365,6 +410,101 @@ struct MetricDetailView: View {
         .padding(.vertical, 14)
         .background(theme.card, in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    @ViewBuilder
+    private func sleepTimelineChart(_ timeline: SleepTimeline) -> some View {
+        let transitions = Self.sleepTransitions(in: timeline)
+        let selectedSegment = selectedSleepSegment
+        let dark = colorScheme == .dark
+
+        Chart {
+            ForEach(transitions) { edge in
+                RuleMark(
+                    x: .value("Transition", edge.at),
+                    yStart: .value("From", edge.fromRow),
+                    yEnd: .value("To", edge.toRow)
+                )
+                .lineStyle(StrokeStyle(lineWidth: 1))
+                .foregroundStyle(theme.hairline.opacity(selectedSegment == nil ? 0.95 : 0.4))
+            }
+
+            ForEach(timeline.segments) { seg in
+                let isSelected = selectedSegment?.id == seg.id
+                let opacity: Double = selectedSegment == nil ? 0.92 : (isSelected ? 1.0 : 0.35)
+                BarMark(
+                    xStart: .value("Start", seg.start),
+                    xEnd: .value("End", seg.end),
+                    y: .value("Stage", seg.stage.rowLabel),
+                    height: .fixed(18)
+                )
+                .cornerRadius(5)
+                .foregroundStyle(seg.stage.color(dark: dark).opacity(opacity))
+            }
+
+            if let scrubDate = selectedSleepDate {
+                RuleMark(x: .value("Selected", scrubDate))
+                    .lineStyle(StrokeStyle(lineWidth: 1.25, dash: [4, 3]))
+                    .foregroundStyle(theme.muted.opacity(0.6))
+            }
+        }
+        .chartXScale(domain: timeline.start...timeline.end)
+        .chartYScale(domain: timeline.stageRows)
+        .chartXSelection(value: $selectedSleepDate)
+        .sensoryFeedback(.selection, trigger: selectedSegment?.id)
+        .chartXAxis {
+            AxisMarks(values: timeline.axisTickDates) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+                    .foregroundStyle(theme.hairline.opacity(0.75))
+                if let date = value.as(Date.self) {
+                    let isEdge = date == timeline.start || date == timeline.end
+                    AxisValueLabel {
+                        Text(HealthHistory.formatClockTime(date, zone: history.zone, compactMinutes: !isEdge))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: timeline.stageRows) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+                    .foregroundStyle(theme.hairline.opacity(0.55))
+                if let label = value.as(String.self) {
+                    AxisValueLabel {
+                        Text(label)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    private struct SleepTransition: Identifiable {
+        let id: String
+        let at: Date
+        let fromRow: String
+        let toRow: String
+    }
+
+    private static func sleepTransitions(in timeline: SleepTimeline) -> [SleepTransition] {
+        guard timeline.segments.count >= 2 else { return [] }
+        var edges: [SleepTransition] = []
+        for idx in 0..<(timeline.segments.count - 1) {
+            let prev = timeline.segments[idx]
+            let next = timeline.segments[idx + 1]
+            guard prev.stage != next.stage,
+                  abs(next.start.timeIntervalSince(prev.end)) <= 60
+            else { continue }
+            edges.append(SleepTransition(
+                id: "edge-\(idx)",
+                at: next.start,
+                fromRow: prev.stage.rowLabel,
+                toRow: next.stage.rowLabel
+            ))
+        }
+        return edges
     }
 
     @ViewBuilder
@@ -442,6 +582,10 @@ struct MetricDetailView: View {
         .sensoryFeedback(.selection, trigger: selectedSlotIndex)
         .chartXAxis {
             AxisMarks(values: xTicks) { value in
+                if grain == .day {
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+                        .foregroundStyle(theme.hairline.opacity(0.85))
+                }
                 if let idx = value.as(Int.self), let slot = slots.first(where: { $0.index == idx }) {
                     AxisValueLabel {
                         Text(slot.label)
@@ -512,15 +656,25 @@ struct MetricDetailView: View {
         Self.barMarkWidth(slotCount: slots.count)
     }
 
+    static func xAxisTickIndices(slotCount: Int, isDayHourly: Bool) -> [Int] {
+        guard slotCount > 0 else { return [] }
+        if isDayHourly {
+            if slotCount == 24 {
+                return [0, 6, 12, 18, 23]
+            }
+            if slotCount >= 5 {
+                return [0, slotCount / 4, slotCount / 2, (slotCount * 3) / 4, slotCount - 1]
+            }
+            return Array(0..<slotCount)
+        }
+        if slotCount > 10 {
+            return Array(stride(from: 0, to: slotCount, by: 2))
+        }
+        return Array(0..<slotCount)
+    }
+
     private func xAxisTickIndices() -> [Int] {
-        guard !slots.isEmpty else { return [] }
-        if slots.count == 24 {
-            return [0, 6, 12, 18, 23]
-        }
-        if slots.count > 10 {
-            return stride(from: 0, to: slots.count, by: 2).map { slots[$0].index }
-        }
-        return slots.map(\.index)
+        Self.xAxisTickIndices(slotCount: slots.count, isDayHourly: grain == .day)
     }
 
     private func yAxisDomain(values: [Double]) -> ClosedRange<Double> {

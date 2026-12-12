@@ -397,4 +397,114 @@ struct HealthHistoryTests {
         #expect(MetricDetailView.barMarkCornerRadius(slotCount: 7) == 6)
         #expect(MetricDetailView.barMarkCornerRadius(slotCount: 24) == 3)
     }
+
+    @Test func sleepTimelineBuildsNonOverlappingStagedSegmentsAndIgnoresNap() throws {
+        let intervals: [SleepInterval] = [
+            SleepInterval(start: date(2026, 12, 11, 23, 30), end: date(2026, 12, 12, 0, 42), stage: .core),
+            SleepInterval(start: date(2026, 12, 12, 0, 42), end: date(2026, 12, 12, 1, 40), stage: .deep),
+            SleepInterval(start: date(2026, 12, 12, 1, 40), end: date(2026, 12, 12, 1, 55), stage: .awake),
+            SleepInterval(start: date(2026, 12, 12, 1, 55), end: date(2026, 12, 12, 4, 30), stage: .core),
+            // Contiguous Core segment coalesces with previous Core.
+            SleepInterval(start: date(2026, 12, 12, 4, 30), end: date(2026, 12, 12, 5, 30), stage: .core),
+            SleepInterval(start: date(2026, 12, 12, 5, 30), end: date(2026, 12, 12, 7, 12), stage: .rem),
+            // Shorter afternoon nap must not belong to overnight episode.
+            SleepInterval(start: date(2026, 12, 12, 14, 0), end: date(2026, 12, 12, 14, 40), stage: .core),
+        ]
+
+        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: intervals, zone: utc))
+        #expect(timeline.hasStages == true)
+        #expect(timeline.stageRows == ["Awake", "REM", "Core", "Deep"])
+        #expect(timeline.start == date(2026, 12, 11, 23, 30))
+        #expect(timeline.end == date(2026, 12, 12, 7, 12))
+        #expect(timeline.segments.map(\.stage) == [.core, .deep, .awake, .core, .rem])
+        #expect(timeline.segments[1].durationMinutes == 58)
+        #expect(timeline.segments[3].start == date(2026, 12, 12, 1, 55))
+        #expect(timeline.segments[3].end == date(2026, 12, 12, 5, 30))
+        #expect(timeline.axisTickDates.count == 4)
+        #expect(timeline.axisTickDates.first == timeline.start)
+        #expect(timeline.axisTickDates.last == timeline.end)
+
+        let hovered = try #require(timeline.segment(at: date(2026, 12, 12, 1, 10)))
+        #expect(hovered.stage == .deep)
+        #expect(HealthHistory.formatClockTime(hovered.start, zone: utc) == "12:42 AM")
+        #expect(HealthHistory.formatClockTime(hovered.end, zone: utc) == "1:40 AM")
+        #expect(HealthHistory.formatClockTime(date(2026, 12, 12, 2, 0), zone: utc, compactMinutes: true) == "2 AM")
+    }
+
+    @Test func sleepTimelineResolvesMultiSourceOverlapsChronologicallyWithoutOverlap() throws {
+        // Watch reports staged night; iPhone overlaps generic asleepUnspecified;
+        // Ring overlaps a Deep span inside Watch's Core; Watch logs a brief Awake bout.
+        let intervals: [SleepInterval] = [
+            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 6, 0), stage: .core),
+            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 5, 45), stage: .asleepUnspecified),
+            SleepInterval(start: date(2026, 12, 12, 0, 0), end: date(2026, 12, 12, 1, 30), stage: .deep),
+            SleepInterval(start: date(2026, 12, 12, 3, 0), end: date(2026, 12, 12, 3, 15), stage: .awake),
+        ]
+
+        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: intervals, zone: utc))
+        #expect(timeline.hasStages == true)
+        #expect(timeline.segments.map(\.stage) == [.core, .deep, .core, .awake, .core])
+
+        for idx in 0..<(timeline.segments.count - 1) {
+            #expect(timeline.segments[idx].end <= timeline.segments[idx + 1].start)
+            #expect(timeline.segments[idx].end > timeline.segments[idx].start)
+        }
+        for seg in timeline.segments {
+            #expect(timeline.stageRows.contains(seg.stage.rowLabel))
+        }
+    }
+
+    @Test func sleepTimelineFallsBackToUnstagedRowsAndHandlesEmptyNight() throws {
+        let unstagedIntervals: [SleepInterval] = [
+            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 2, 0), stage: .asleepUnspecified),
+            SleepInterval(start: date(2026, 12, 12, 2, 0), end: date(2026, 12, 12, 2, 20), stage: .awake),
+            SleepInterval(start: date(2026, 12, 12, 2, 20), end: date(2026, 12, 12, 6, 30), stage: .asleepUnspecified),
+        ]
+
+        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: unstagedIntervals, zone: utc))
+        #expect(timeline.hasStages == false)
+        #expect(timeline.stageRows == ["Awake", "Asleep"])
+        #expect(timeline.segments.map(\.stage) == [.asleep, .awake, .asleep])
+
+        let history = HealthHistory.build(
+            now: date(2026, 12, 12, 12, 0),
+            zone: utc,
+            stepsByDate: [:],
+            activeEnergyByDate: [:],
+            restingHRByDate: [:],
+            distanceMetersByDate: [:],
+            sleepIntervals: unstagedIntervals,
+            workouts: []
+        )
+        let today = try #require(history.daysByDate["2026-12-12"])
+        let intraday = DayIntradayData(
+            localDate: "2026-12-12",
+            hourlySteps: [],
+            hourlyActiveEnergy: [],
+            hourlyHeartRate: [],
+            minHeartRate: nil,
+            maxHeartRate: nil,
+            sleepHourlyMinutes: [],
+            sleepBreakdown: today.sleepBreakdown,
+            sleepIntervals: unstagedIntervals,
+            sleepTimeline: timeline
+        )
+        let stats = HealthHistory.dayStats(for: .sleep, day: today, intraday: intraday, zone: utc)
+        #expect(stats == [
+            MetricStatItem(title: "Total", value: "7h 10m"),
+            MetricStatItem(title: "Bedtime", value: "11:00 PM"),
+            MetricStatItem(title: "Wake", value: "6:30 AM"),
+        ])
+
+        // Empty night or non-matching date returns nil cleanly.
+        #expect(HealthHistory.sleepTimeline(for: "2026-12-12", from: [], zone: utc) == nil)
+        #expect(HealthHistory.sleepTimeline(for: "2026-12-13", from: unstagedIntervals, zone: utc) == nil)
+    }
+
+    @Test func dayHourlyXAxisTicksSpanFullDayIncludingDST() {
+        #expect(MetricDetailView.xAxisTickIndices(slotCount: 24, isDayHourly: true) == [0, 6, 12, 18, 23])
+        #expect(MetricDetailView.xAxisTickIndices(slotCount: 23, isDayHourly: true) == [0, 5, 11, 17, 22])
+        #expect(MetricDetailView.xAxisTickIndices(slotCount: 25, isDayHourly: true) == [0, 6, 12, 18, 24])
+        #expect(MetricDetailView.xAxisTickIndices(slotCount: 7, isDayHourly: false) == [0, 1, 2, 3, 4, 5, 6])
+    }
 }
