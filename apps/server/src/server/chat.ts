@@ -47,6 +47,9 @@ import type {
 /** How many earlier messages a new conversation starts with. */
 const NEW_THREAD_MESSAGES = 10;
 
+/** How long rapid thinking and note updates coalesce after the first chunk. */
+const STEP_COALESCE_MS = 100;
+
 export interface ChatDeps {
   transcripts: Transcripts;
   queue: ChatQueue;
@@ -126,11 +129,91 @@ export function chat(deps: ChatDeps) {
    * database keeps them.
    */
   const streaming = new Map<string, { since: string; text: string }>();
+  /** Trailing coalesced non-terminal thinking/note updates, by chat/turn/item. */
+  interface PendingStep {
+    chat: ChatRow;
+    turnId: string;
+    itemId: string;
+    position: number;
+    type: "note" | "reasoning";
+    since: string;
+    text: string;
+    timer: ReturnType<typeof setTimeout>;
+  }
+  const pendingSteps = new Map<string, PendingStep>();
   /** Turns with a part Rufi couldn't save: stopped, and ended as failed. */
   const unsaved = new Set<string>();
 
+  function clearPendingStep(key: string): void {
+    const pending = pendingSteps.get(key);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingSteps.delete(key);
+  }
+
+  function clearTurnSteps(turnId: string): void {
+    for (const [key, pending] of pendingSteps) {
+      if (pending.turnId === turnId) {
+        clearTimeout(pending.timer);
+        pendingSteps.delete(key);
+      }
+    }
+  }
+
+  async function flushPendingKey(
+    key: string,
+    expected?: PendingStep,
+  ): Promise<void> {
+    const pending = pendingSteps.get(key);
+    if (!pending || (expected !== undefined && pending !== expected)) return;
+    clearTimeout(pending.timer);
+    pendingSteps.delete(key);
+    try {
+      await show(
+        pending.chat,
+        {
+          turnId: pending.turnId,
+          itemId: pending.itemId,
+          position: pending.position,
+        },
+        {
+          type: pending.type,
+          text: pending.text,
+          status: null,
+          since: pending.since,
+        },
+      );
+    } catch (error) {
+      log("chat.save_failed", {
+        kind: pending.type === "note" ? "note" : "thinking",
+        error: errorCode(error),
+      });
+    }
+  }
+
+  async function flushPendingSteps(
+    chatId?: string,
+    exceptKey?: string,
+  ): Promise<void> {
+    const keys: string[] = [];
+    for (const [key, pending] of pendingSteps) {
+      if (chatId !== undefined && pending.chat.id !== chatId) continue;
+      if (exceptKey !== undefined && key === exceptKey) continue;
+      keys.push(key);
+    }
+    for (const key of keys) {
+      await flushPendingKey(key);
+    }
+  }
+
+  function enqueueFlushSteps(chatId?: string): Promise<void> {
+    saving = saving.then(() => flushPendingSteps(chatId));
+    return saving;
+  }
+
   /** A part of the turn wasn't saved: nothing more of it is, and it stops. */
   function lost(threadId: string, turnId: string): void {
+    clearTurnSteps(turnId);
     if (unsaved.has(turnId)) return;
     unsaved.add(turnId);
     agent.cut(threadId, turnId).catch((stopError: unknown) => {
@@ -139,7 +222,10 @@ export function chat(deps: ChatDeps) {
   }
 
   const host: RufiAiHost = {
-    saved: () => saving.then(() => transcripts.flush()).then(() => undefined),
+    saved: () =>
+      enqueueFlushSteps()
+        .then(() => transcripts.flush())
+        .then(() => undefined),
     opening: (chat, agent) => openingOf(chat, agent),
     version: async (agent) => rulesOf(await toldNow(), agent).version,
     // Rufi's queue decides: the row's words as they are now, or that it
@@ -208,7 +294,7 @@ export function chat(deps: ChatDeps) {
     const { callId, thread, ref } = scope;
     // What the agent did before the call is stored first: the user's
     // message a save rests on, and the turn its receipt belongs to.
-    await saving;
+    await enqueueFlushSteps(scope.chat.id);
     await transcripts.flush(scope.chat.id);
     let caller = callers.get(scope.agent);
     if (caller?.turn !== scope.turn) {
@@ -272,17 +358,22 @@ export function chat(deps: ChatDeps) {
     if (unsaved.has(event.turnId)) {
       // What was saved stays as it is; nothing more of this reply is added.
       if (event.type !== "turnEnded") return;
+      clearTurnSteps(event.turnId);
       await transcripts.endTurn(chat, event.turnId, {
         status: "failed",
         reason: "save_failed",
         text: "Rufi couldn't save all of this reply, so it stopped it.",
       });
+      for (const key of streaming.keys()) {
+        if (key.startsWith(`${event.turnId}/`)) streaming.delete(key);
+      }
       unsaved.delete(event.turnId);
       next(chat);
       return;
     }
     switch (event.type) {
       case "turnStarted": {
+        await flushPendingSteps(chat.id);
         // The rows it took are sent now, with the turn, on the chat's model,
         // which can't change while a reply starts or runs.
         await transcripts.startTurn(
@@ -300,6 +391,7 @@ export function chat(deps: ChatDeps) {
         return;
       }
       case "text":
+        await flushPendingSteps(chat.id);
         await transcripts.appendReply(
           chat,
           event.turnId,
@@ -311,6 +403,7 @@ export function chat(deps: ChatDeps) {
       // The question is part of the reply, so it is never lost; it is kept
       // apart from the answer's text.
       case "question":
+        await flushPendingSteps(chat.id);
         await transcripts.addQuestion(chat, event.turnId, event.itemId, {
           title: event.title,
           options: event.options,
@@ -321,20 +414,61 @@ export function chat(deps: ChatDeps) {
       case "note":
       case "thinking": {
         const key = `${event.turnId}/${event.itemId}`;
-        const so = streaming.get(key) ?? { since: transcripts.now(), text: "" };
+        const pendingKey = `${chat.id}/${key}`;
+        await flushPendingSteps(chat.id, pendingKey);
+        const existing = streaming.get(key);
+        const isFirst = existing === undefined || existing.text === "";
+        const so = existing ?? { since: transcripts.now(), text: "" };
         so.text += event.delta;
         streaming.set(key, so);
         const done = event.type === "note" && event.done === true;
-        if (done) streaming.delete(key);
-        await show(chat, event, {
-          type: event.type === "note" ? "note" : "reasoning",
-          text: so.text,
-          status: done ? "done" : null,
-          since: so.since,
-        });
+        const type = event.type === "note" ? "note" : "reasoning";
+        if (done) {
+          clearPendingStep(pendingKey);
+          streaming.delete(key);
+          await show(chat, event, {
+            type,
+            text: so.text,
+            status: "done",
+            since: so.since,
+          });
+          return;
+        }
+        if (isFirst) {
+          await show(chat, event, {
+            type,
+            text: so.text,
+            status: null,
+            since: so.since,
+          });
+          return;
+        }
+        if (event.delta === "") return;
+        const pending = pendingSteps.get(pendingKey);
+        if (pending) {
+          pending.text = so.text;
+          pending.position = event.position ?? 0;
+        } else {
+          const entry: PendingStep = {
+            chat,
+            turnId: event.turnId,
+            itemId: event.itemId,
+            position: event.position ?? 0,
+            type,
+            since: so.since,
+            text: so.text,
+            timer: undefined as unknown as ReturnType<typeof setTimeout>,
+          };
+          entry.timer = setTimeout(() => {
+            saving = saving.then(() => flushPendingKey(pendingKey, entry));
+          }, STEP_COALESCE_MS);
+          entry.timer.unref();
+          pendingSteps.set(pendingKey, entry);
+        }
         return;
       }
       case "reasoning":
+        await flushPendingSteps(chat.id);
         await show(chat, event, {
           type: "reasoning",
           text: event.summary,
@@ -346,6 +480,7 @@ export function chat(deps: ChatDeps) {
         streaming.delete(`${event.turnId}/${event.itemId}`);
         return;
       case "activity": {
+        await flushPendingSteps(chat.id);
         const key = `${event.turnId}/${event.itemId}`;
         const since = streaming.get(key)?.since ?? transcripts.now();
         if (event.status === "running") streaming.set(key, { since, text: "" });
@@ -362,6 +497,7 @@ export function chat(deps: ChatDeps) {
         return;
       }
       case "usage":
+        await flushPendingSteps(chat.id);
         await transcripts.setContext(chat, event.threadId, {
           tokens: event.tokens,
           window: event.window,
@@ -371,7 +507,9 @@ export function chat(deps: ChatDeps) {
       case "turnUsage":
         return;
       case "turnEnded":
+        await flushPendingSteps(chat.id);
         await transcripts.endTurn(chat, event.turnId, event.end);
+        clearTurnSteps(event.turnId);
         for (const key of streaming.keys()) {
           if (key.startsWith(`${event.turnId}/`)) streaming.delete(key);
         }
@@ -385,7 +523,7 @@ export function chat(deps: ChatDeps) {
   /** One step of a reply as it is now, shown and not stored here. */
   async function show(
     chat: ChatRow,
-    event: RufiAiEvent & { turnId: string; itemId: string },
+    event: { turnId: string; itemId: string; position?: number },
     step: Pick<Step, "type" | "status"> &
       Partial<Pick<Step, "kind" | "title" | "detail" | "text" | "agent">> & {
         since: string;
@@ -656,6 +794,7 @@ export function chat(deps: ChatDeps) {
      */
     stop: async (chat: ChatRow) => {
       for (const op of acting.get(chat.id) ?? []) op.abort();
+      await enqueueFlushSteps(chat.id);
       await agent.stop(await latest(chat));
     },
 
@@ -786,7 +925,7 @@ export function chat(deps: ChatDeps) {
       for (const ops of acting.values()) for (const op of ops) op.abort();
       await agent.close();
       await Promise.allSettled(lanes.values());
-      await saving;
+      await enqueueFlushSteps();
       await transcripts.flush();
     },
   };

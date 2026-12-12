@@ -7,8 +7,10 @@ import { gunzipSync } from "node:zlib";
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatQueue } from "../core/chat/queue.ts";
 import {
   transcripts as openTranscripts,
+  type Change,
   type ChatRow,
   type Transcripts,
 } from "../core/chat/transcript.ts";
@@ -17,8 +19,11 @@ import {
   openWritable,
   type Store,
 } from "../core/store/database.ts";
+import { chat as openChat } from "./chat.ts";
 import { shared, type App } from "./http.ts";
+import { mcpKeys } from "./mcp.ts";
 import { personRoutes } from "./person-routes.ts";
+import type { RufiAi, RufiAiHost } from "./rufi-ai.ts";
 import { visualCardRoute, visualFrameRoute } from "./visual-frame.ts";
 
 let home: string;
@@ -508,6 +513,347 @@ describe("HTTP gzip negotiation and Hono header preservation", () => {
       });
       expect(vfQ0.headers.get("content-encoding")).toBeNull();
       expect(await vfQ0.text()).toContain("<!doctype html>");
+    }
+  });
+});
+
+describe("thinking and note stream coalescing", () => {
+  function openHarness() {
+    let capturedHost: RufiAiHost | undefined;
+    const stubAgent: RufiAi = {
+      provider: "codex",
+      configure: () => Promise.resolve(),
+      hold: (_chat, fn) => fn(),
+      reopen: () => Promise.resolve(),
+      busy: () => Promise.resolve(false),
+      running: () => false,
+      activeTurn: () => undefined,
+      place: () => Promise.resolve(undefined),
+      queue: () => Promise.resolve(),
+      input: () => undefined,
+      remove: () => undefined,
+      steer: () => undefined,
+      release: () => undefined,
+      signedOut: () => Promise.resolve([]),
+      stop: () => Promise.resolve(),
+      cut: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+    };
+    const c = openChat({
+      transcripts: tx,
+      queue: chatQueue(store),
+      signIn: () =>
+        Promise.resolve({ state: "signed_in", account: null, text: null }),
+      agent: (host) => {
+        capturedHost = host;
+        return stubAgent;
+      },
+      mcp: { url: () => "http://127.0.0.1:0/mcp", keys: mcpKeys() },
+      rules: () => ({ instructions: "", version: "1" }),
+      tools: {
+        specs: [],
+        caller: () => () => Promise.resolve({ ok: true, text: "{}" }),
+      },
+      log: () => undefined,
+    });
+    if (!capturedHost) throw new Error("host not captured");
+    return { chat: c, host: capturedHost };
+  }
+
+  const wireBytes = (change: Change) =>
+    Buffer.byteLength(
+      `${JSON.stringify({
+        type: "update",
+        revision: change.revision,
+        entries: change.entries,
+        turns: change.turns,
+      })}\n`,
+    );
+
+  it("coalesces 50 rapid thinking deltas while emitting the first chunk immediately and cutting wire bytes by >90%", async () => {
+    store.db.exec(`
+      UPDATE chats SET thread_id = 'thr-think', model = 'gpt-6-astra' WHERE id = 'c-asha';
+    `);
+    const { chat, host } = openHarness();
+    const emitted: Change[] = [];
+    const unsubscribe = tx.subscribe(chatRow.id, (change) => {
+      emitted.push(change);
+    });
+    try {
+      host.onEvent({
+        threadId: "thr-think",
+        type: "turnStarted",
+        turnId: "turn-think",
+        inputs: [],
+      });
+      await host.saved();
+      emitted.length = 0;
+
+      const chunk = "a".repeat(64);
+      // First chunk emits immediately (zero first-thought latency).
+      host.onEvent({
+        threadId: "thr-think",
+        type: "thinking",
+        turnId: "turn-think",
+        itemId: "think-1",
+        position: 1,
+        delta: chunk,
+      });
+      // Wait only for the save chain microtasks, well before the 100 ms coalescing timer.
+      await sleep(20);
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]?.entries[0]?.kind).toBe("reasoning");
+      expect(emitted[0]?.entries[0]?.text).toBe(chunk);
+      expect(emitted[0]?.entries[0]?.status).toBe("running");
+
+      // Send 49 more rapid 64 B deltas for the same (turnId, itemId).
+      for (let i = 1; i < 50; i++) {
+        host.onEvent({
+          threadId: "thr-think",
+          type: "thinking",
+          turnId: "turn-think",
+          itemId: "think-1",
+          position: 1,
+          delta: chunk,
+        });
+      }
+      // Still coalescing before 100 ms elapses.
+      await sleep(25);
+      expect(emitted).toHaveLength(1);
+
+      // After the 100 ms trailing window, one coalesced update carries all 50 chunks.
+      await sleep(120);
+      expect(emitted).toHaveLength(2);
+      const finalEntry = emitted[1]?.entries[0];
+      expect(finalEntry?.kind).toBe("reasoning");
+      expect(finalEntry?.text).toBe(chunk.repeat(50));
+      expect(finalEntry?.status).toBe("running");
+
+      // Measure actual emitted wire bytes vs uncoalesced 50 full-prefix updates.
+      const coalescedBytes = emitted.reduce(
+        (sum, change) => sum + wireBytes(change),
+        0,
+      );
+      const firstChange = emitted[0];
+      const sampleEntry = firstChange?.entries[0];
+      if (!firstChange || !sampleEntry) {
+        throw new Error("missing first thinking emission");
+      }
+      let uncoalescedBytes = 0;
+      for (let i = 1; i <= 50; i++) {
+        uncoalescedBytes += Buffer.byteLength(
+          `${JSON.stringify({
+            type: "update",
+            revision: firstChange.revision,
+            entries: [{ ...sampleEntry, text: chunk.repeat(i) }],
+            turns: [],
+          })}\n`,
+        );
+      }
+      const reduction = 1 - coalescedBytes / uncoalescedBytes;
+      expect(reduction).toBeGreaterThan(0.9);
+    } finally {
+      unsubscribe();
+      await chat.close();
+    }
+  });
+
+  it("flushes coalesced thinking and notes immediately before reasoning summary, step, text, note done, and turnEnded", async () => {
+    store.db.exec(`
+      UPDATE chats SET thread_id = 'thr-order', model = 'gpt-6-astra' WHERE id = 'c-asha';
+    `);
+    const { chat, host } = openHarness();
+    const emitted: Change[] = [];
+    const unsubscribe = tx.subscribe(chatRow.id, (change) => {
+      emitted.push(change);
+    });
+    try {
+      host.onEvent({
+        threadId: "thr-order",
+        type: "turnStarted",
+        turnId: "turn-order",
+        inputs: [],
+      });
+      await host.saved();
+      emitted.length = 0;
+
+      // 1. Rapid thinking chunks followed immediately by reasoning summary.
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-1",
+        position: 1,
+        delta: "Part 1 ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-1",
+        position: 1,
+        delta: "Part 2 ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-1",
+        position: 1,
+        delta: "Part 3",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "reasoning",
+        turnId: "turn-order",
+        itemId: "r-1",
+        position: 1,
+        summary: "Reviewed labs",
+        details: null,
+      });
+
+      // 2. Rapid thinking chunks followed immediately by activity step.
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-2",
+        position: 2,
+        delta: "Check ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-2",
+        position: 2,
+        delta: "dosage",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "activity",
+        turnId: "turn-order",
+        itemId: "step-1",
+        position: 3,
+        activity: "tool",
+        title: "Read medicines",
+        status: "running",
+      });
+
+      // 3. Rapid note chunks coalesced and completed with done: true (no duplicate line).
+      host.onEvent({
+        threadId: "thr-order",
+        type: "note",
+        turnId: "turn-order",
+        itemId: "note-1",
+        position: 4,
+        delta: "Checking ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "note",
+        turnId: "turn-order",
+        itemId: "note-1",
+        position: 4,
+        delta: "your ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "note",
+        turnId: "turn-order",
+        itemId: "note-1",
+        position: 4,
+        delta: "chart.",
+        done: true,
+      });
+
+      // 4. Rapid thinking chunks followed immediately by reply text, then turnEnded.
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-3",
+        position: 5,
+        delta: "Draft ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-3",
+        position: 5,
+        delta: "reply",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "text",
+        turnId: "turn-order",
+        itemId: "reply-1",
+        delta: "All clear.",
+        done: true,
+      });
+
+      // 5. Trailing thinking chunks right before turnEnded must flush before the turn ends.
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-4",
+        position: 6,
+        delta: "Final ",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "thinking",
+        turnId: "turn-order",
+        itemId: "r-4",
+        position: 6,
+        delta: "thought",
+      });
+      host.onEvent({
+        threadId: "thr-order",
+        type: "turnEnded",
+        turnId: "turn-order",
+        end: { status: "completed" },
+      });
+
+      // Everything flushes immediately without waiting 100 ms.
+      await sleep(30);
+
+      const sequence = emitted.map((change) => {
+        const turn = change.turns[0];
+        if (turn) {
+          return `turn:${turn.status}`;
+        }
+        const entry = change.entries[0];
+        if (!entry) return "empty";
+        return `${entry.kind}:${entry.status ?? "null"}:${entry.text}`;
+      });
+
+      expect(sequence).toEqual([
+        "reasoning:running:Part 1 ",
+        "reasoning:running:Part 1 Part 2 Part 3",
+        "reasoning:done:Reviewed labs",
+        "reasoning:running:Check ",
+        "reasoning:running:Check dosage",
+        "activity:running:Read medicines",
+        "activity:running:Checking ",
+        "activity:done:Checking your chart.",
+        "reasoning:running:Draft ",
+        "reasoning:running:Draft reply",
+        "reply:done:All clear.",
+        "reasoning:running:Final ",
+        "reasoning:running:Final thought",
+        "turn:completed",
+      ]);
+
+      // Ensure no stray coalesced timers fire later after turnEnded.
+      const countAtEnd = emitted.length;
+      await sleep(130);
+      expect(emitted).toHaveLength(countAtEnd);
+    } finally {
+      unsubscribe();
+      await chat.close();
     }
   });
 });
