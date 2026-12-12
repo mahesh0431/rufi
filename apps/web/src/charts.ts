@@ -76,6 +76,10 @@ export interface ChartTheme {
   accent: string;
   accentSoft: string;
   surface: string;
+  page?: string;
+  side?: string;
+  accentInk?: string;
+  onAccent?: string;
   font: string;
   /** A chart's text, as the Mac's trend labels: 0.6875rem, in pixels. */
   size: number;
@@ -97,6 +101,10 @@ export function themeAt(element: Element): ChartTheme {
     accent: read("--accent"),
     accentSoft: read("--accent-soft"),
     surface: read("--surface"),
+    page: read("--page"),
+    side: read("--side"),
+    accentInk: read("--accent-ink"),
+    onAccent: read("--on-accent"),
     font: read("--font-ui"),
     size: Math.round((Number.isFinite(root) ? root : 16) * 0.6875),
     series: fallback.map(

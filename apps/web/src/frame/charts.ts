@@ -37,6 +37,191 @@ const isNarrowViewport = (viewportWidth: number | undefined): boolean =>
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+type TokenResolver = (name: string) => string | undefined;
+
+const MAX_VAR_DEPTH = 8;
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Maps Rufi's ChartTheme tokens back to their CSS custom property names. */
+function themeTokenMap(theme: ChartTheme): Map<string, string> {
+  const map = new Map<string, string>();
+  const set = (name: string, value: string | undefined) => {
+    if (value !== undefined && value !== "") map.set(name, value);
+  };
+  set("--ink", theme.ink);
+  set("--muted", theme.muted);
+  set("--line", theme.line);
+  set("--accent", theme.accent);
+  set("--accent-soft", theme.accentSoft);
+  set("--surface", theme.surface);
+  set("--page", theme.page ?? theme.surface);
+  set("--side", theme.side ?? theme.line);
+  set("--accent-ink", theme.accentInk ?? theme.accent);
+  set("--on-accent", theme.onAccent ?? theme.surface);
+  theme.series.forEach((colour, index) => {
+    set(`--chart-${String(index + 1)}`, colour);
+  });
+  return map;
+}
+
+/**
+ * Resolves a CSS custom property name from the live document theme when in a
+ * browser, falling back to `theme`'s resolved token map (also used in tests).
+ */
+function defaultTokenResolver(theme: ChartTheme): TokenResolver {
+  const fallback = themeTokenMap(theme);
+  const computed =
+    typeof document !== "undefined" && typeof getComputedStyle === "function"
+      ? getComputedStyle(document.documentElement)
+      : undefined;
+  return (name: string) => {
+    const live = computed?.getPropertyValue(name).trim();
+    if (live !== undefined && live !== "") return live;
+    return fallback.get(name);
+  };
+}
+
+/**
+ * Resolves CSS `var(--token)` and `var(--token, fallback)` syntax so HTML
+ * `<canvas>` 2D contexts receive concrete colour values instead of falling
+ * back to black.
+ */
+function resolveCssVars(
+  input: string,
+  resolve: TokenResolver,
+  depth = 0,
+): string {
+  if (depth >= MAX_VAR_DEPTH || !/var\(/i.test(input)) return input;
+  let out = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const match = /var\(/i.exec(input.slice(cursor));
+    if (!match) {
+      out += input.slice(cursor);
+      break;
+    }
+    const start = cursor + match.index;
+    out += input.slice(cursor, start);
+    const openParen = start + match[0].length - 1;
+    let parenDepth = 1;
+    let end = openParen + 1;
+    let comma = -1;
+    while (end < input.length && parenDepth > 0) {
+      const ch = input[end];
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")") parenDepth -= 1;
+      else if (ch === "," && parenDepth === 1 && comma === -1) comma = end;
+      end += 1;
+    }
+    if (parenDepth !== 0) {
+      out += input.slice(start);
+      break;
+    }
+    const rawName = (
+      comma === -1
+        ? input.slice(openParen + 1, end - 1)
+        : input.slice(openParen + 1, comma)
+    ).trim();
+    const rawFallback =
+      comma === -1 ? undefined : input.slice(comma + 1, end - 1).trim();
+    if (!rawName.startsWith("--")) {
+      out += input.slice(start, end);
+    } else {
+      const found = resolve(rawName);
+      if (found !== undefined && found !== "") {
+        out += resolveCssVars(found, resolve, depth + 1);
+      } else if (rawFallback !== undefined && rawFallback !== "") {
+        out += resolveCssVars(rawFallback, resolve, depth + 1);
+      } else {
+        out += input.slice(start, end);
+      }
+    }
+    cursor = end;
+  }
+  return out;
+}
+
+function isColourKey(key: string, parentKey?: string): boolean {
+  if (
+    key === "color" ||
+    key.endsWith("Color") ||
+    key === "multiKeyBackground"
+  ) {
+    return true;
+  }
+  return parentKey === "fill" && (key === "above" || key === "below");
+}
+
+function resolveColourValue(
+  value: unknown,
+  resolve: TokenResolver,
+  theme: ChartTheme,
+): { resolved: unknown; unset: boolean } {
+  if (typeof value === "string") {
+    const next = resolveCssVars(value, resolve);
+    if (/var\(/i.test(next)) {
+      return { resolved: undefined, unset: true };
+    }
+    return { resolved: next, unset: false };
+  }
+  if (Array.isArray(value)) {
+    const palette = theme.series.length > 0 ? theme.series : [theme.accent];
+    return {
+      resolved: value.map((item: unknown, idx): unknown => {
+        if (typeof item !== "string") return item;
+        const next = resolveCssVars(item, resolve);
+        if (/var\(/i.test(next)) {
+          return palette[idx % palette.length];
+        }
+        return next;
+      }),
+      unset: false,
+    };
+  }
+  return { resolved: value, unset: false };
+}
+
+/**
+ * Recursively resolves CSS custom properties inside Chart.js colour/style
+ * fields while leaving data points, labels, and text properties untouched.
+ * Unresolved scalar tokens without fallbacks are removed so themed defaults
+ * take over; unresolved array entries fall back to Rufi's chart palette.
+ */
+function resolveColoursInObject(
+  obj: Json,
+  resolve: TokenResolver,
+  theme: ChartTheme,
+  parentKey?: string,
+): void {
+  for (const [key, value] of Object.entries(obj)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    if (
+      (parentKey === "datasets" && key === "data") ||
+      (parentKey === undefined && key === "labels")
+    ) {
+      continue;
+    }
+    if (isColourKey(key, parentKey)) {
+      const { resolved, unset } = resolveColourValue(value, resolve, theme);
+      if (unset) {
+        Reflect.deleteProperty(obj, key);
+      } else {
+        obj[key] = resolved;
+      }
+      continue;
+    }
+    if (isObject(value)) {
+      resolveColoursInObject(value, resolve, theme, key);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isObject(item)) {
+          resolveColoursInObject(item, resolve, theme, key);
+        }
+      }
+    }
+  }
+}
+
 /** A point the AI gave its value as printed: the only kind with a tooltip. */
 const textOf = (raw: unknown) =>
   isObject(raw) && typeof raw["text"] === "string" ? raw["text"] : undefined;
@@ -78,6 +263,7 @@ export function prepareChartConfig(
     : undefined,
   inlineIos: boolean = typeof document !== "undefined" &&
     document.documentElement.dataset["framed"] === "ios",
+  resolveToken: TokenResolver = defaultTokenResolver(theme),
 ): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
@@ -193,6 +379,8 @@ export function prepareChartConfig(
       scales[valueKey] = valueScale;
     }
   }
+  resolveColoursInObject(data, resolveToken, theme);
+  resolveColoursInObject(options, resolveToken, theme);
   datasets.forEach((dataset: unknown, index) => {
     if (!isObject(dataset)) return;
     // A series' own tooltip callbacks come before the chart's: Rufi's

@@ -268,3 +268,79 @@ test("Browse search, ⌘K search dialog, ChatDock, and 4-tab Settings work clean
       .getByRole("tab", { name: "AI & Chat", selected: true }),
   ).toBeVisible();
 });
+
+test("header bar renders on every page without double headings, and notifications open when actionable", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(`
+    INSERT INTO follow_ups (id, person_id, title, due, status)
+      VALUES ('fu-check-1', 'asha', 'Repeat thyroid panel', '2026-12-20', 'open');
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+
+  const toolbar = page.locator("header[data-toolbar]");
+  await expect(toolbar).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole("complementary")).not.toContainText(
+    "iPhone synced",
+  );
+
+  // Open follow-ups surface as a calm header notification popover
+  const notifyButton = toolbar.getByRole("button", {
+    name: /notification/i,
+  });
+  await expect(notifyButton).toBeVisible();
+  await notifyButton.click();
+  const popover = page.getByRole("dialog", { name: "Notifications" });
+  await expect(popover).toBeVisible();
+  await expect(
+    popover.getByRole("link", { name: /open follow-up/i }),
+  ).toBeVisible();
+
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+
+  // Escape dismisses the popover
+  await page.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+
+  // Clicking the follow-up item opens Follow-ups and closes the popover
+  await notifyButton.click();
+  await popover.getByRole("link", { name: /open follow-up/i }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/follow-ups$/);
+  await expect(popover).toHaveCount(0);
+  await expect(
+    toolbar.getByRole("heading", { name: "Follow-ups", level: 1 }),
+  ).toBeVisible();
+
+  // Chat page keeps the header bar without repeating an <h1> inside the bar
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.getByRole("heading")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+});
+
+test("header notifications render nothing at rest when nothing needs attention", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    "UPDATE follow_ups SET status = 'done' WHERE person_id = 'asha';",
+  );
+  await rufi.start();
+  await page.goto(rufi.link());
+
+  const toolbar = page.locator("header[data-toolbar]");
+  await expect(toolbar).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Today", level: 1 }),
+  ).toBeVisible();
+  await expect(
+    toolbar.getByRole("button", { name: /notification/i }),
+  ).toHaveCount(0);
+});
