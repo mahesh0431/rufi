@@ -3813,6 +3813,93 @@ struct ChatTests {
         #expect(driftPx3x < 0.01)
     }
 
+    @Test @MainActor func nativeTableSelectableScrollsToTopFalseAndRTLMirroring() throws {
+        let theme = Rufi.Theme()
+
+        // 1. Native table cells stay selectable for Copy, preserve horizontal offset on theme switch,
+        //    and both nested horizontal scrollers disable scrollsToTop.
+        let md = """
+        | Metric | Value | Notes |
+        | :--- | ---: | :--- |
+        | Sleep | 7.5h | Consistent bedtime across the week |
+        | HRV | 58 ms | Steady overnight recovery |
+        """
+        let lightTable = try #require(
+            MarkdownAttributedRenderer.renderTable(md, theme: theme, dark: false, fontSize: 17, person: "asha")
+        )
+        let darkTable = try #require(
+            MarkdownAttributedRenderer.renderTable(md, theme: theme, dark: true, fontSize: 17, person: "asha")
+        )
+        let tableCell = MarkdownTableCell(frame: CGRect(x: 0, y: 0, width: 220, height: lightTable.totalHeight))
+        #expect(tableCell.scrollView.scrollsToTop == false)
+        tableCell.configure(text: md, table: lightTable, dark: false, fontSize: 17)
+        tableCell.layoutIfNeeded()
+
+        let visibleCells = tableCell.cellTextViews.filter { !$0.isHidden }
+        #expect(visibleCells.count == 9)
+        for view in visibleCells {
+            #expect(view.isSelectable == true)
+            #expect(view.isEditable == false)
+        }
+        #expect(visibleCells.contains { $0.text == "7.5h" })
+
+        tableCell.scrollView.contentOffset = CGPoint(x: 42, y: 0)
+        // Switching theme on the same table preserves horizontal reading offset.
+        tableCell.configure(text: md, table: darkTable, dark: true, fontSize: 17)
+        #expect(abs(tableCell.scrollView.contentOffset.x - 42) < 0.5)
+
+        // Reuse resets horizontal scroll offset.
+        tableCell.prepareForReuse()
+        #expect(tableCell.scrollView.contentOffset == .zero)
+
+        let codeCell = CodeBlockCell(frame: CGRect(x: 0, y: 0, width: 220, height: 60))
+        #expect(codeCell.scrollView.scrollsToTop == false)
+
+        // 2. RTL layout mirrors plain bubbles, collapsed activity headers, and table columns.
+        let rtlWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: max(358, lightTable.totalWidth), height: 400))
+        rtlWindow.traitOverrides.layoutDirection = .rightToLeft
+
+        let rtlBubble = PlainMessageBubbleCell(frame: CGRect(x: 0, y: 0, width: 358, height: 44))
+        rtlWindow.addSubview(rtlBubble)
+        rtlBubble.updateTraitsIfNeeded()
+        let bubbleSize = PlainMessageBubbleCell.measureSize(text: "Short", contentWidth: 358, contentSizeCategory: .large)
+        rtlBubble.configure(text: "Short", bubbleSize: bubbleSize, theme: theme, dark: false, contentSizeCategory: .large)
+        rtlBubble.layoutIfNeeded()
+        #expect(rtlBubble.bubbleView.frame.minX == 0)
+
+        let rtlActivity = CollapsedActivityCell(frame: CGRect(x: 0, y: 50, width: 358, height: 28))
+        rtlWindow.addSubview(rtlActivity)
+        rtlActivity.updateTraitsIfNeeded()
+        rtlActivity.configure(label: "Worked for 4s", dark: false, contentSizeCategory: .large, onTap: {})
+        rtlActivity.setNeedsLayout()
+        rtlActivity.layoutIfNeeded()
+        #expect(rtlActivity.chevronFrameInContent.minX > rtlActivity.titleFrameInContent.maxX)
+
+        let rtlTable = MarkdownTableCell(frame: CGRect(x: 0, y: 90, width: lightTable.totalWidth, height: lightTable.totalHeight))
+        rtlWindow.addSubview(rtlTable)
+        rtlTable.updateTraitsIfNeeded()
+        rtlTable.configure(text: md, table: lightTable, dark: false, fontSize: 17)
+        rtlTable.setNeedsLayout()
+        rtlTable.layoutIfNeeded()
+        #expect(rtlTable.cellTextViews[0].frame.minX > rtlTable.cellTextViews[2].frame.minX)
+        #expect(rtlTable.cellTextViews[0].textAlignment == .right)
+        #expect(rtlTable.cellTextViews[1].textAlignment == .left)
+
+        // 3. Independent light vs dark height parity + narrow accessibility-size emoji/long-token height check.
+        let sample = "🩺 UnbrokenToken_2026_FictionalSummary_ABCDEFGHIJKLMN with **bold** and `code`."
+        let narrowWidth: CGFloat = 210
+        let lightAttr = MarkdownAttributedRenderer.render(sample, theme: theme, dark: false, fontSize: 23, person: "asha")
+        let darkAttr = MarkdownAttributedRenderer.render(sample, theme: theme, dark: true, fontSize: 23, person: "asha")
+        let lightMeasured = MarkdownAttributedRenderer.measure(lightAttr, width: narrowWidth)
+        let darkMeasured = MarkdownAttributedRenderer.measure(darkAttr, width: narrowWidth)
+        #expect(abs(lightMeasured - darkMeasured) <= 1.0)
+
+        let cell = NativeMarkdownCell(frame: CGRect(x: 0, y: 0, width: narrowWidth, height: lightMeasured))
+        cell.configure(text: sample, theme: theme, dark: true, fontSize: 23, person: "asha", onFollowPath: { _ in })
+        let tvFit = cell.textView.sizeThatFits(CGSize(width: narrowWidth, height: .greatestFiniteMagnitude)).height.rounded(.up)
+        #expect(darkMeasured >= tvFit)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

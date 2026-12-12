@@ -103,6 +103,17 @@ enum MarkdownAttributedRenderer {
 
     static var cachedHeightCount: Int { heightCache.count }
 
+    /// Clears all static Markdown parse, render, and measurement caches.
+    static func clearCaches() {
+        cache.removeAllObjects()
+        nativeCapabilityCache.removeAllObjects()
+        heightCache.removeAll(keepingCapacity: false)
+        tableCache.removeAll(keepingCapacity: false)
+        tableHeightCache.removeAll(keepingCapacity: false)
+        standaloneCodeCache.removeAll(keepingCapacity: false)
+        nativeTableCapabilityCache.removeAll(keepingCapacity: false)
+    }
+
     private static let syntaxExtensions: [UnsafeMutablePointer<cmark_syntax_extension>] = {
         cmark_gfm_core_extensions_ensure_registered()
         let names = ["autolink", "strikethrough", "tagfilter", "tasklist", "table"]
@@ -193,7 +204,7 @@ enum MarkdownAttributedRenderer {
         links: Bool = true
     ) -> CGFloat {
         guard width > 0, !text.isEmpty else { return 0 }
-        let widthToken = Int(width.rounded())
+        let widthToken = Int((width * 100).rounded())
         let sizeTenths = Int((fontSize * 10).rounded())
         let key = HeightCacheKey(
             text: text,

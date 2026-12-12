@@ -1303,6 +1303,11 @@ struct ChatPerfBenchmarks {
         }
 
         func runColdOpen(turnCount: Int, suffix: String) async throws -> (ColdOpenReport, MountedHarness) {
+            // Reset static sizing/parse caches so every cold-open case starts genuinely cold.
+            MarkdownAttributedRenderer.clearCaches()
+            PlainMessageBubbleCell.clearSizeCache()
+            CodeBlockCell.clearSizeCache()
+
             let page = PerfFixture.makePrimaryControl(turnCount: turnCount, revision: turnCount * 4)
             let harness = try await makeMountedHarness(host: "perf-s4-\(suffix).test", folderSuffix: "s4-\(suffix)")
 
@@ -1438,6 +1443,11 @@ struct ChatPerfBenchmarks {
             let retainedRssSlopeMBPer100Entries: Double
             let screenScale: Double
         }
+
+        // Start pagination from cold sizing caches while preserving within-scenario reuse across pages.
+        MarkdownAttributedRenderer.clearCaches()
+        PlainMessageBubbleCell.clearSizeCache()
+        CodeBlockCell.clearSizeCache()
 
         let host = "perf-s5-\(UUID().uuidString.lowercased()).test"
         let pageNewest = PerfFixture.makePrimaryControl(

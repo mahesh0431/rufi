@@ -1576,7 +1576,7 @@ final class PlainMessageBubbleCell: UICollectionViewCell {
     private static var sizeCache: [SizeCacheKey: CGSize] = [:]
     private static let maxSizeCacheEntries = 512
 
-    private let bubbleView = UIView()
+    let bubbleView = UIView()
     let textView = UITextView(usingTextLayoutManager: false)
 
     private var configuredText: String?
@@ -1712,8 +1712,10 @@ final class PlainMessageBubbleCell: UICollectionViewCell {
         let maxW = Self.maxBubbleWidth(for: bounds.width)
         let bubbleW = min(maxW, bubbleSize.width > 0 ? bubbleSize.width : maxW)
         let bubbleH = bounds.height
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let bubbleX = isRTL ? 0 : max(0, bounds.width - bubbleW)
         let bubbleFrame = CGRect(
-            x: max(0, bounds.width - bubbleW),
+            x: bubbleX,
             y: 0,
             width: bubbleW,
             height: bubbleH
@@ -1784,15 +1786,23 @@ final class CollapsedActivityCell: UICollectionViewCell {
             let chevronW = ceil(chevronSize.width)
             let chevronH = ceil(chevronSize.height)
             let chevronY = floor((bounds.height - chevronH) * 0.5)
-            chevronView.frame = CGRect(x: 0, y: chevronY, width: chevronW, height: chevronH)
-
-            let labelX = chevronW + CollapsedActivityCell.spacing
-            let maxLabelW = max(0, bounds.width - labelX)
+            let maxLabelW = max(0, bounds.width - chevronW - CollapsedActivityCell.spacing)
             let labelFit = titleLabel.sizeThatFits(CGSize(width: maxLabelW, height: bounds.height))
             let labelW = min(maxLabelW, ceil(labelFit.width))
             let labelH = min(bounds.height, ceil(labelFit.height))
             let labelY = floor((bounds.height - labelH) * 0.5)
-            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+
+            let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            if isRTL {
+                let chevronX = max(0, bounds.width - chevronW)
+                chevronView.frame = CGRect(x: chevronX, y: chevronY, width: chevronW, height: chevronH)
+                let labelX = max(0, chevronX - CollapsedActivityCell.spacing - labelW)
+                titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+            } else {
+                chevronView.frame = CGRect(x: 0, y: chevronY, width: chevronW, height: chevronH)
+                let labelX = chevronW + CollapsedActivityCell.spacing
+                titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+            }
         }
     }
 
@@ -1803,6 +1813,8 @@ final class CollapsedActivityCell: UICollectionViewCell {
     private var onTap: (() -> Void)?
 
     var labelText: String? { button.titleLabel.text }
+    var chevronFrameInContent: CGRect { button.chevronView.frame }
+    var titleFrameInContent: CGRect { button.titleLabel.frame }
 
     static func height(contentSizeCategory: UIContentSizeCategory) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
@@ -1819,7 +1831,8 @@ final class CollapsedActivityCell: UICollectionViewCell {
         let chevronFont = UIFont.systemFont(ofSize: captionBase.pointSize, weight: .semibold)
         let config = UIImage.SymbolConfiguration(font: chevronFont)
         guard let image = UIImage(systemName: "chevron.right", withConfiguration: config)?
-            .withRenderingMode(.alwaysTemplate) else {
+            .withRenderingMode(.alwaysTemplate)
+            .imageFlippedForRightToLeftLayoutDirection() else {
             return nil
         }
         chevronImageCache[contentSizeCategory] = image
@@ -2029,7 +2042,11 @@ final class CodeBlockCell: UICollectionViewCell {
     private static var sizeCache: [SizeCacheKey: CGSize] = [:]
     private static let maxSizeCacheEntries = 256
 
-    private let scrollView = UIScrollView()
+    static func clearSizeCache() {
+        sizeCache.removeAll(keepingCapacity: false)
+    }
+
+    let scrollView = UIScrollView()
     let textView = UITextView(usingTextLayoutManager: false)
 
     private var configuredCode: String?
@@ -2074,6 +2091,7 @@ final class CodeBlockCell: UICollectionViewCell {
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = false
         scrollView.alwaysBounceVertical = false
+        scrollView.scrollsToTop = false
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -2174,8 +2192,8 @@ final class MarkdownTableCell: UICollectionViewCell {
     private static let verticalCellPad: CGFloat = 5
     private static let borderThickness: CGFloat = 0.5
 
-    private let scrollView = UIScrollView()
-    private var cellLabels: [UILabel] = []
+    let scrollView = UIScrollView()
+    private(set) var cellTextViews: [UITextView] = []
     private var borderViews: [UIView] = []
 
     private var configuredText: String?
@@ -2193,6 +2211,7 @@ final class MarkdownTableCell: UICollectionViewCell {
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = false
         scrollView.alwaysBounceVertical = false
+        scrollView.scrollsToTop = false
         contentView.addSubview(scrollView)
     }
 
@@ -2203,6 +2222,9 @@ final class MarkdownTableCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        for view in cellTextViews {
+            view.selectedTextRange = nil
+        }
         scrollView.contentOffset = .zero
     }
 
@@ -2218,6 +2240,7 @@ final class MarkdownTableCell: UICollectionViewCell {
            configuredFontSizeTenths == sizeTenths {
             return
         }
+        let textChanged = configuredText != text
         configuredText = text
         configuredDark = dark
         configuredFontSizeTenths = sizeTenths
@@ -2227,12 +2250,18 @@ final class MarkdownTableCell: UICollectionViewCell {
         let separatorColor = UIColor.separator.resolvedColor(with: styleTraits)
 
         let totalCells = table.rows.count * table.columnWidths.count
-        while cellLabels.count < totalCells {
-            let label = UILabel()
-            label.numberOfLines = 0
-            label.adjustsFontForContentSizeCategory = false
-            scrollView.addSubview(label)
-            cellLabels.append(label)
+        while cellTextViews.count < totalCells {
+            let textView = UITextView(usingTextLayoutManager: false)
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.isScrollEnabled = false
+            textView.backgroundColor = .clear
+            textView.textContainerInset = .zero
+            textView.textContainer.lineFragmentPadding = 0
+            textView.dataDetectorTypes = []
+            textView.adjustsFontForContentSizeCategory = false
+            scrollView.addSubview(textView)
+            cellTextViews.append(textView)
         }
         let neededBorders = table.rows.count + 1
         while borderViews.count < neededBorders {
@@ -2245,16 +2274,19 @@ final class MarkdownTableCell: UICollectionViewCell {
 
         var cellIdx = 0
         for row in table.rows {
-            for (col, attributed) in row.cells.enumerated() {
-                let label = cellLabels[cellIdx]
-                label.isHidden = false
-                label.attributedText = attributed
-                label.textAlignment = col < table.alignments.count ? table.alignments[col] : .left
+            for attributed in row.cells {
+                let view = cellTextViews[cellIdx]
+                view.isHidden = false
+                if textChanged {
+                    view.selectedTextRange = nil
+                }
+                view.attributedText = attributed
                 cellIdx += 1
             }
         }
-        for i in cellIdx..<cellLabels.count {
-            cellLabels[i].isHidden = true
+        for i in cellIdx..<cellTextViews.count {
+            cellTextViews[i].isHidden = true
+            cellTextViews[i].selectedTextRange = nil
         }
         for i in 0..<neededBorders {
             let line = borderViews[i]
@@ -2264,7 +2296,9 @@ final class MarkdownTableCell: UICollectionViewCell {
         for i in neededBorders..<borderViews.count {
             borderViews[i].isHidden = true
         }
-        scrollView.contentOffset = .zero
+        if textChanged {
+            scrollView.contentOffset = .zero
+        }
         setNeedsLayout()
     }
 
@@ -2278,6 +2312,7 @@ final class MarkdownTableCell: UICollectionViewCell {
 
         let colCount = table.columnWidths.count
         let lineWidth = table.totalWidth
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
         var y: CGFloat = 0
         var cellIdx = 0
 
@@ -2286,11 +2321,24 @@ final class MarkdownTableCell: UICollectionViewCell {
             y += Self.borderThickness
 
             let rowH = table.rowHeights[rowIdx]
-            var x: CGFloat = 0
+            var x: CGFloat = isRTL ? lineWidth : 0
             for col in 0..<colCount {
                 let colW = table.columnWidths[col]
-                if col < row.cells.count, cellIdx < cellLabels.count {
-                    cellLabels[cellIdx].frame = CGRect(
+                if isRTL {
+                    x -= colW
+                }
+                if col < row.cells.count, cellIdx < cellTextViews.count {
+                    let view = cellTextViews[cellIdx]
+                    let logical = col < table.alignments.count ? table.alignments[col] : .left
+                    let resolved: NSTextAlignment = switch logical {
+                    case .center: .center
+                    case .right: isRTL ? .left : .right
+                    default: isRTL ? .right : .left
+                    }
+                    if view.textAlignment != resolved {
+                        view.textAlignment = resolved
+                    }
+                    view.frame = CGRect(
                         x: x + Self.horizontalCellPad,
                         y: y + Self.verticalCellPad,
                         width: max(0, colW - Self.horizontalCellPad * 2),
@@ -2298,7 +2346,9 @@ final class MarkdownTableCell: UICollectionViewCell {
                     )
                     cellIdx += 1
                 }
-                x += colW
+                if !isRTL {
+                    x += colW
+                }
             }
             y += rowH
         }
