@@ -287,6 +287,102 @@ nonisolated struct ChartSlot: Equatable, Identifiable, Sendable {
     let value: Double?
 }
 
+/// Stage row in the Apple Health-style Day Sleep timeline.
+nonisolated enum SleepTimelineStage: String, Equatable, Hashable, Sendable {
+    case awake
+    case rem
+    case core
+    case deep
+    case asleep
+
+    var rowLabel: String {
+        switch self {
+        case .awake: "Awake"
+        case .rem: "REM"
+        case .core: "Core"
+        case .deep: "Deep"
+        case .asleep: "Asleep"
+        }
+    }
+
+    /// Palette index into `Theme.chartHex(dark:)`.
+    var chartColorIndex: Int {
+        switch self {
+        case .awake: 2  // Coral
+        case .rem: 5    // Plum
+        case .core: 0   // Teal
+        case .deep: 1   // Indigo
+        case .asleep: 1 // Indigo
+        }
+    }
+
+    @MainActor
+    func color(dark: Bool) -> Color {
+        let palette = Theme.chartHex(dark: dark)
+        let hex = palette[chartColorIndex % palette.count]
+        return Color(uiColor: UIColor(hex: hex) ?? .systemIndigo)
+    }
+}
+
+/// One non-overlapping chronological span in a night's Sleep Stages timeline.
+nonisolated struct SleepTimelineSegment: Equatable, Identifiable, Sendable {
+    let id: String
+    let stage: SleepTimelineStage
+    let start: Date
+    let end: Date
+
+    var durationSeconds: TimeInterval {
+        max(0, end.timeIntervalSince(start))
+    }
+
+    var durationMinutes: Int {
+        max(1, Int((durationSeconds / 60.0).rounded()))
+    }
+}
+
+/// Deduplicated, chronological Sleep Stages timeline for a single night's primary episode.
+nonisolated struct SleepTimeline: Equatable, Sendable {
+    let start: Date
+    let end: Date
+    let hasStages: Bool
+    let segments: [SleepTimelineSegment]
+
+    /// Y-axis rows ordered top to bottom as in Apple Health.
+    /// Includes an `"Asleep"` row when staged nights also contain unspecified or
+    /// multi-source conflicting intervals so timeline durations match totals exactly.
+    var stageRows: [String] {
+        guard hasStages else { return ["Awake", "Asleep"] }
+        if segments.contains(where: { $0.stage == .asleep }) {
+            return ["Awake", "REM", "Core", "Deep", "Asleep"]
+        }
+        return ["Awake", "REM", "Core", "Deep"]
+    }
+
+    /// Four evenly spaced clock ticks from bedtime through wake time.
+    var axisTickDates: [Date] {
+        let span = end.timeIntervalSince(start)
+        guard span > 60 else { return [start, end] }
+        return [
+            start,
+            start.addingTimeInterval(span / 3.0),
+            start.addingTimeInterval(span * 2.0 / 3.0),
+            end,
+        ]
+    }
+
+    /// Returns the segment covering `date`, falling back to the nearest segment when scrubbing across brief gaps.
+    func segment(at date: Date) -> SleepTimelineSegment? {
+        if let exact = segments.first(where: { date >= $0.start && date <= $0.end }) {
+            return exact
+        }
+        return segments.min { lhs, rhs in
+            let dl = min(abs(date.timeIntervalSince(lhs.start)), abs(date.timeIntervalSince(lhs.end)))
+            let dr = min(abs(date.timeIntervalSince(rhs.start)), abs(date.timeIntervalSince(rhs.end)))
+            return dl < dr
+        }
+    }
+}
+
 /// On-demand intraday series for a single Day in `MetricDetailView` (in-memory only).
 nonisolated struct DayIntradayData: Equatable, Sendable {
     let localDate: String
@@ -298,6 +394,31 @@ nonisolated struct DayIntradayData: Equatable, Sendable {
     let sleepHourlyMinutes: [ChartSlot]
     let sleepBreakdown: SleepBreakdown?
     let sleepIntervals: [SleepInterval]
+    let sleepTimeline: SleepTimeline?
+
+    init(
+        localDate: String,
+        hourlySteps: [ChartSlot],
+        hourlyActiveEnergy: [ChartSlot],
+        hourlyHeartRate: [ChartSlot],
+        minHeartRate: Double?,
+        maxHeartRate: Double?,
+        sleepHourlyMinutes: [ChartSlot],
+        sleepBreakdown: SleepBreakdown?,
+        sleepIntervals: [SleepInterval],
+        sleepTimeline: SleepTimeline? = nil
+    ) {
+        self.localDate = localDate
+        self.hourlySteps = hourlySteps
+        self.hourlyActiveEnergy = hourlyActiveEnergy
+        self.hourlyHeartRate = hourlyHeartRate
+        self.minHeartRate = minHeartRate
+        self.maxHeartRate = maxHeartRate
+        self.sleepHourlyMinutes = sleepHourlyMinutes
+        self.sleepBreakdown = sleepBreakdown
+        self.sleepIntervals = sleepIntervals
+        self.sleepTimeline = sleepTimeline
+    }
 
     static func empty(for localDate: String) -> DayIntradayData {
         DayIntradayData(
@@ -309,7 +430,8 @@ nonisolated struct DayIntradayData: Equatable, Sendable {
             maxHeartRate: nil,
             sleepHourlyMinutes: [],
             sleepBreakdown: nil,
-            sleepIntervals: []
+            sleepIntervals: [],
+            sleepTimeline: nil
         )
     }
 }
@@ -611,7 +733,8 @@ nonisolated struct HealthHistory: Equatable, Sendable {
     static func dayStats(
         for metric: HealthBentoMetric,
         day: DaySummary,
-        intraday: DayIntradayData
+        intraday: DayIntradayData,
+        zone: TimeZone = .current
     ) -> [MetricStatItem] {
         switch metric {
         case .sleep:
@@ -624,6 +747,13 @@ nonisolated struct HealthHistory: Equatable, Sendable {
                 ]
             }
             let total = (breakdown?.totalMinutes ?? day.sleepMinutes).map(formatSleep) ?? "–"
+            if let timeline = intraday.sleepTimeline {
+                return [
+                    MetricStatItem(title: "Total", value: total),
+                    MetricStatItem(title: "Bedtime", value: formatClockTime(timeline.start, zone: zone)),
+                    MetricStatItem(title: "Wake", value: formatClockTime(timeline.end, zone: zone)),
+                ]
+            }
             let awake = (breakdown?.awakeMinutes).flatMap { $0 > 0 ? formatSleep($0) : nil } ?? "–"
             return [
                 MetricStatItem(title: "Asleep", value: total),
@@ -908,13 +1038,12 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         )
     }
 
-    /// Buckets the primary sleep episode ending on `localDate` into clock-hour asleep minutes
-    /// (0...60 min per hour) for the Day sleep drill-down chart.
-    static func sleepHourlySlots(
+    /// Identifies the primary (longest) sleep episode whose wake-up falls on `localDate`.
+    private static func primarySleepEpisode(
         for localDate: String,
         from intervals: [SleepInterval],
         zone: TimeZone
-    ) -> (slots: [ChartSlot], breakdown: SleepBreakdown?) {
+    ) -> (spans: [(start: Date, end: Date)], start: Date, end: Date)? {
         let asleepSpans = intervals.compactMap { item -> (start: Date, end: Date)? in
             guard item.stage.isAsleep, item.end > item.start else { return nil }
             return (item.start, item.end)
@@ -931,8 +1060,121 @@ nonisolated struct HealthHistory: Equatable, Sendable {
             let epStart = primary.first?.start,
             let epEnd = primary.last?.end
         else {
+            return nil
+        }
+        return (primary, epStart, epEnd)
+    }
+
+    /// Resolves the primary sleep episode ending on `localDate` into non-overlapping
+    /// chronological stage spans for the Apple Health-style Day Sleep timeline.
+    static func sleepTimeline(
+        for localDate: String,
+        from intervals: [SleepInterval],
+        zone: TimeZone
+    ) -> SleepTimeline? {
+        guard let episode = primarySleepEpisode(for: localDate, from: intervals, zone: zone) else {
+            return nil
+        }
+        let epStart = episode.start
+        let epEnd = episode.end
+        let clamped: [SleepInterval] = intervals.compactMap { item in
+            guard item.stage != .inBed, item.stage != .unknown else { return nil }
+            let lo = max(item.start, epStart)
+            let hi = min(item.end, epEnd)
+            guard hi > lo else { return nil }
+            return SleepInterval(start: lo, end: hi, stage: item.stage)
+        }
+        guard !clamped.isEmpty else { return nil }
+
+        let hasStages = clamped.contains {
+            $0.stage == .deep || $0.stage == .rem || $0.stage == .core
+        }
+
+        var boundaries: Set<Date> = []
+        boundaries.reserveCapacity(clamped.count * 2)
+        for item in clamped {
+            boundaries.insert(item.start)
+            boundaries.insert(item.end)
+        }
+        let sorted = boundaries.sorted()
+        guard sorted.count >= 2 else { return nil }
+
+        var merged: [(stage: SleepTimelineStage, start: Date, end: Date)] = []
+        for idx in 0..<(sorted.count - 1) {
+            let lo = sorted[idx]
+            let hi = sorted[idx + 1]
+            guard hi > lo else { continue }
+
+            var hasAwake = false
+            var hasDeep = false
+            var hasRem = false
+            var hasCore = false
+            var hasUnspecified = false
+
+            for item in clamped where item.start < hi && item.end > lo {
+                switch item.stage {
+                case .awake: hasAwake = true
+                case .deep: hasDeep = true
+                case .rem: hasRem = true
+                case .core: hasCore = true
+                case .asleepUnspecified: hasUnspecified = true
+                case .inBed, .unknown: break
+                }
+            }
+
+            let specificCount = (hasDeep ? 1 : 0) + (hasRem ? 1 : 0) + (hasCore ? 1 : 0)
+            let resolved: SleepTimelineStage?
+            if specificCount == 1 {
+                if hasDeep {
+                    resolved = .deep
+                } else if hasRem {
+                    resolved = .rem
+                } else {
+                    resolved = .core
+                }
+            } else if specificCount > 1 || hasUnspecified {
+                // Multi-source conflicting stages and generic asleep stay unspecified
+                // (`Asleep`) so chart segments agree exactly with `sleepBreakdown` totals.
+                resolved = .asleep
+            } else if hasAwake {
+                resolved = .awake
+            } else {
+                resolved = nil
+            }
+
+            guard let stage = resolved else { continue }
+            if let last = merged.last, last.stage == stage, last.end == lo {
+                merged[merged.count - 1].end = hi
+            } else {
+                merged.append((stage, lo, hi))
+            }
+        }
+
+        guard !merged.isEmpty else { return nil }
+        let segments = merged.enumerated().map { idx, item in
+            SleepTimelineSegment(id: "sleep-seg-\(idx)", stage: item.stage, start: item.start, end: item.end)
+        }
+        return SleepTimeline(
+            start: segments.first?.start ?? epStart,
+            end: segments.last?.end ?? epEnd,
+            hasStages: hasStages,
+            segments: segments
+        )
+    }
+
+    /// Buckets the primary sleep episode ending on `localDate` into clock-hour asleep minutes
+    /// (0...60 min per hour) for the Day sleep drill-down chart.
+    static func sleepHourlySlots(
+        for localDate: String,
+        from intervals: [SleepInterval],
+        zone: TimeZone
+    ) -> (slots: [ChartSlot], breakdown: SleepBreakdown?) {
+        guard let episode = primarySleepEpisode(for: localDate, from: intervals, zone: zone) else {
             return ([], nil)
         }
+        let primary = episode.spans
+        let epStart = episode.start
+        let epEnd = episode.end
 
         let scoped = intervals.filter { $0.end > epStart && $0.start < epEnd }
         let breakdown = sleepBreakdown(from: scoped)
@@ -1320,6 +1562,21 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         default: return "\(h - 12) PM"
         }
     }
+
+    /// Formats a real clock timestamp such as `"11:30 PM"`, `"7:12 AM"`, or (when
+    /// `compactMinutes` is true and on the hour) `"2 AM"`.
+    static func formatClockTime(_ date: Date, zone: TimeZone, compactMinutes: Bool = false) -> String {
+        let cal = HealthDates.gregorian(in: zone)
+        let comps = cal.dateComponents([.hour, .minute], from: date)
+        let hour24 = ((comps.hour ?? 0) % 24 + 24) % 24
+        let minute = max(0, min(59, comps.minute ?? 0))
+        let period = hour24 < 12 ? "AM" : "PM"
+        let hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12
+        if compactMinutes && minute == 0 {
+            return "\(hour12) \(period)"
+        }
+        return String(format: "%d:%02d %@", hour12, minute, period)
+    }
 }
 
 // MARK: - In-Memory HealthKit Historical Queries
@@ -1386,6 +1643,7 @@ extension HealthReader {
 
         let (steps, energy, hr, intervals) = await (stepsMap, energyMap, hrResult, sleepSamples)
         let sleepSeries = HealthHistory.sleepHourlySlots(for: localDate, from: intervals, zone: zone)
+        let sleepTimeline = HealthHistory.sleepTimeline(for: localDate, from: intervals, zone: zone)
 
         return DayIntradayData(
             localDate: localDate,
@@ -1399,7 +1657,8 @@ extension HealthReader {
             maxHeartRate: hr.maxBpm,
             sleepHourlyMinutes: sleepSeries.slots,
             sleepBreakdown: sleepSeries.breakdown,
-            sleepIntervals: intervals
+            sleepIntervals: intervals,
+            sleepTimeline: sleepTimeline
         )
     }
 

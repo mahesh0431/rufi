@@ -51,7 +51,6 @@ extension Words {
         ("gemini-4-carbon", "Gemini 4 Carbon", "antigravity"), ("gemini-4-neon", "Gemini 4 Neon", "antigravity"),
     ]
     static let efforts = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "XHigh")]
-    static let effortWords = "Medium: careful answers at a good speed. Low is faster; High and XHigh think longer."
 
     static func model(_ id: String) -> String {
         models.first { $0.0 == id }?.1 ?? id

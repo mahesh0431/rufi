@@ -172,7 +172,6 @@ struct ChatBoxView: View {
                 ForEach(Words.efforts, id: \.0) { Text($0.1).tag($0.0) }
             }
             .pickerStyle(.inline)
-            Text(Words.effortWords)
         } label: {
             HStack(spacing: 4) {
                 if compact {

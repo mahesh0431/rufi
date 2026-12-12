@@ -55,8 +55,8 @@ final class ChatModel {
     private let door: Door
     private let person: String
     let pending: Pending
-    private let cache: ChatCache?
-    private let pairing: Pairing?
+    let cache: ChatCache?
+    let pairing: Pairing?
     /// Rufi couldn't be reached, or answered again.
     @ObservationIgnored var lost: () -> Void = {}
     @ObservationIgnored var reached: () -> Void = {}
@@ -227,6 +227,7 @@ final class ChatModel {
         heightsSave?.cancel()
         heightsSave = nil
         pages.invalidate()
+        VisualSnapshotter.shared.clearMemory()
         close()
         loading?.cancel()
         pause?.cancel()
@@ -273,6 +274,7 @@ final class ChatModel {
                     cacheSave?.cancel()
                     cacheSave = nil
                     pages.invalidate()
+                    VisualSnapshotter.shared.clearMemory()
                     cache?.clear()
                     return
                 }
