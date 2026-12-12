@@ -107,12 +107,17 @@ struct VisualCard: View {
     }
 
     /// Resolves a measured height while guarding against transient `0` collapses
-    /// on cached cards and `<= 1pt` layout jitter during scroll remounts.
+    /// during cold remount of a cached card and `<= 1pt` layout jitter. Once mounted
+    /// (`current != nil`), a settled `0` is accepted so an empty visual surfaces its
+    /// warning instead of holding a stale blank frame.
     static func resolvedHeight(said: Double, current: Double?, cached: Double?) -> (height: Double, persist: Bool)? {
         let drawn = Self.height(said)
         let existing = current ?? cached
-        if drawn == 0, let existing, existing > 0 {
-            return nil
+        if drawn == 0 {
+            if current == nil, let cached, cached > 0 {
+                return nil
+            }
+            return (0, false)
         }
         if let existing, abs(drawn - existing) <= 1 {
             return (existing, false)

@@ -115,9 +115,12 @@ struct VisualPagesTests {
         #expect(first.height == 420)
         #expect(first.persist == true)
 
-        // Transient 0 while remounting a cached card is ignored completely.
+        // Transient 0 while remounting a cached card (before first settled paint) is ignored.
         #expect(VisualCard.resolvedHeight(said: 0, current: nil, cached: 420) == nil)
-        #expect(VisualCard.resolvedHeight(said: 0, current: 420, cached: 420) == nil)
+        // Once mounted, a settled 0 (e.g. dark:hidden empty visual) surfaces the warning without overwriting cache.
+        let settledEmpty = try #require(VisualCard.resolvedHeight(said: 0, current: 420, cached: 420))
+        #expect(settledEmpty.height == 0)
+        #expect(settledEmpty.persist == false)
 
         // <= 1pt jitter keeps the existing stable baseline and avoids redundant cache writes.
         let jitter = try #require(VisualCard.resolvedHeight(said: 420.4, current: nil, cached: 420))
