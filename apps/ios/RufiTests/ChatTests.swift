@@ -784,8 +784,11 @@ struct ChatTests {
             to: overscrolledAfterClose, pinned: true, userScrolling: false, interactions: 1
         ) == .scrollToBottom)
 
-        // 5) Status-bar tap (upward scroll, viewport height unchanged): unpins.
+        // 5) Status-bar tap (upward scroll, viewport height unchanged): unpins even before any drag.
         let afterStatusBarTap = metrics(contentHeight: 2000, visibleMinY: 0, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 0
+        ) == .unpin)
         #expect(ChatView.keyboardScrollDecision(
             from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 1
         ) == .unpin)

@@ -408,15 +408,16 @@ struct ChatView: View {
             return .scrollToBottom
         }
 
-        if interactions == 0, pinned, now.contentHeight > 0, now.below > 2 {
-            return .scrollToBottom
-        }
-
         let grew = now.contentHeight > was.contentHeight
         let scrolledUp = now.visibleMinY < was.visibleMinY - 1
         if scrolledUp, now.below >= 40 {
             return .unpin
         }
+
+        if interactions == 0, pinned, now.contentHeight > 0, now.below > 2 {
+            return .scrollToBottom
+        }
+
         if !grew, now.below >= 40 {
             return .unpin
         }
