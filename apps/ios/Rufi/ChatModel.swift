@@ -430,7 +430,11 @@ final class ChatModel {
         if now {
             heightsSave?.cancel()
             heightsSave = nil
-            cache.saveHeights(heights, for: pairing)
+            let snapshot = heights
+            let expectedGeneration = cache.currentGeneration()
+            Task.detached(priority: .utility) {
+                cache.saveHeights(snapshot, for: pairing, expectedGeneration: expectedGeneration)
+            }
             return
         }
         guard heightsSave == nil else { return }
@@ -439,18 +443,26 @@ final class ChatModel {
             guard !Task.isCancelled else { return }
             heightsSave = nil
             guard !ended, !heights.isEmpty else { return }
-            cache.saveHeights(heights, for: pairing)
+            let snapshot = heights
+            let expectedGeneration = cache.currentGeneration()
+            Task.detached(priority: .utility) {
+                cache.saveHeights(snapshot, for: pairing, expectedGeneration: expectedGeneration)
+            }
         }
     }
 
-    /// Writes the current transcript to the cache: at once when idle or
-    /// closing, or after a brief pause while a reply streams.
+    /// Writes the current transcript to the cache off the main actor: at once
+    /// when idle or closing, or after a brief pause while a reply streams.
     private func saveCache(now: Bool) {
         guard !ended, status == .open, let cache, let pairing else { return }
         if now {
             cacheSave?.cancel()
             cacheSave = nil
-            if let page = transcript.page() { cache.save(page, for: pairing) }
+            guard let page = transcript.page() else { return }
+            let expectedGeneration = cache.currentGeneration()
+            Task.detached(priority: .utility) {
+                cache.save(page, for: pairing, expectedGeneration: expectedGeneration)
+            }
             return
         }
         guard cacheSave == nil else { return }
@@ -459,7 +471,10 @@ final class ChatModel {
             guard !Task.isCancelled else { return }
             cacheSave = nil
             guard !ended, status == .open, let page = transcript.page() else { return }
-            cache.save(page, for: pairing)
+            let expectedGeneration = cache.currentGeneration()
+            Task.detached(priority: .utility) {
+                cache.save(page, for: pairing, expectedGeneration: expectedGeneration)
+            }
         }
     }
 

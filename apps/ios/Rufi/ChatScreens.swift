@@ -246,7 +246,7 @@ struct ChatView: View {
         )
         .overlay(alignment: .top) {
             if !sheet {
-                TopBlurVeil(pageColor: shell.theme.page)
+                TopBlurVeil(pageColor: shell.theme.page, topInset: shell.topInset)
             }
         }
         .overlay {
@@ -456,9 +456,9 @@ struct ChatView: View {
         return .none
     }
 
-    /// Expands completed replies that contain top-level `rufi-visual` fences into
-    /// independent `LazyVStack` rows while keeping streaming replies and ordinary
-    /// lines unchanged.
+    /// Expands completed replies into independent block rows (splitting visuals,
+    /// tables, code blocks, and long prose chunks) while keeping streaming replies
+    /// and ordinary lines unchanged.
     static func transcriptRows(for transcript: Transcript, lines: [Transcript.Line]) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(lines.count)
@@ -466,13 +466,9 @@ struct ChatView: View {
             if case let .entry(id) = line,
                let entry = transcript.entries[id],
                (entry.kind == "reply" || (entry.kind == "question" && entry.question == nil)),
-               !transcript.streaming(entry),
-               entry.text.contains("rufi-visual") {
+               !transcript.streaming(entry) {
                 let blocks = ReplySplit.blocks(of: entry.text)
-                if blocks.contains(where: {
-                    if case .visual = $0 { return true }
-                    return false
-                }) {
+                if !blocks.isEmpty {
                     for (index, block) in blocks.enumerated() {
                         rows.append(.replyBlock(entryId: id, blockIndex: index, block: block))
                     }
@@ -565,37 +561,43 @@ struct ChatView: View {
 
 }
 
-/// Soft progressive top blur + canvas fade so scrolling messages dissolve smoothly
-/// beneath the status bar / Dynamic Island with no hard navigation bar boundary.
+/// Single-layer top blur + canvas fade strictly confined to the status bar /
+/// Dynamic Island safe area (`0.0 pt` below `topInset`).
 private struct TopBlurVeil: View {
     let pageColor: Color
+    let topInset: CGFloat
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black.opacity(0.85), location: 0.5),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-            LinearGradient(
-                stops: [
-                    .init(color: pageColor.opacity(0.85), location: 0),
-                    .init(color: pageColor.opacity(0.4), location: 0.55),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+        VStack(spacing: 0) {
+            if topInset > 0 {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        LinearGradient(
+                            stops: [
+                                .init(color: pageColor.opacity(0.84), location: 0),
+                                .init(color: pageColor.opacity(0.45), location: 0.68),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black.opacity(0.88), location: 0.72),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .frame(height: max(0, topInset))
+            }
+            Spacer(minLength: 0)
         }
-        .frame(height: 88)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
