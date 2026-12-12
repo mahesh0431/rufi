@@ -199,11 +199,17 @@ extension Words {
     /// raw MCP tool slugs, JSON schema paths, and shell commands while keeping
     /// exact raw details inside `StepDetails`.
     static func friendlyStep(_ entry: Entry) -> String {
-        friendlyStep(text: entry.text, detail: entry.detail, activity: entry.activity, status: entry.status)
+        if entry.kind == "reply" {
+            return entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return friendlyStep(text: entry.text, detail: entry.detail, activity: entry.activity, status: entry.status)
     }
 
     static func friendlyStep(_ step: Step) -> String {
-        friendlyStep(text: step.text, detail: step.detail, activity: step.activity, status: step.status)
+        if step.kind == "reply" {
+            return step.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return friendlyStep(text: step.text, detail: step.detail, activity: step.activity, status: step.status)
     }
 
     private enum StepState {

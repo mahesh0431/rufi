@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, Turn } from "@rufi/contracts";
-import { addOlder, apply, emptyTranscript, lines } from "./transcript-state.ts";
+import {
+  activityIds,
+  addOlder,
+  apply,
+  emptyTranscript,
+  lines,
+} from "./transcript-state.ts";
 
 const chat = { model: "gpt-6-astra", effort: "medium" as const, context: null };
 
@@ -136,17 +142,24 @@ describe("transcript-state lines Activity placement", () => {
     ]);
   });
 
-  it("keeps Activity above the reply even when a step arrives after the reply entry", () => {
+  it("folds intermediate pre-final replies into Activity in chronological order and leaves only the final reply outside", () => {
     const state = apply(emptyTranscript, {
       type: "snapshot",
       revision: 1,
       chat,
       entries: [
-        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
-        entry("e-reply", 2, "Hi there", { kind: "reply", status: "done" }),
-        entry("e-step", 3, "ls", {
+        entry("e-msg", 1, "Check my labs", { kind: "message", status: "done" }),
+        entry("e-reply-1", 2, "Let me check your lab results.", {
+          kind: "reply",
+          status: "done",
+        }),
+        entry("e-step", 3, "rufi.get_records", {
           kind: "activity",
-          activity: "command",
+          activity: "tool",
+          status: "done",
+        }),
+        entry("e-reply-2", 4, "Your TSH is 4.6 mIU/L.", {
+          kind: "reply",
           status: "done",
         }),
       ],
@@ -158,7 +171,62 @@ describe("transcript-state lines Activity placement", () => {
       ],
       before: null,
     });
-    expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
+    expect(lines(state)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-2",
+    ]);
+    expect(activityIds(state, "t-1")).toEqual(["e-reply-1", "e-step"]);
+  });
+
+  it("folds a reply into Activity as soon as a later step or reply arrives in the same turn", () => {
+    const midTurn = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+        entry("e-reply", 2, "Checking now.", { kind: "reply", status: "done" }),
+        entry("e-step", 3, "ls", {
+          kind: "activity",
+          activity: "command",
+          status: "done",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(lines(midTurn)).toEqual(["d:e-msg", "e:e-msg", "s:t-1"]);
+    expect(activityIds(midTurn, "t-1")).toEqual(["e-reply", "e-step"]);
+
+    const twoReplies = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
+        entry("e-reply-1", 2, "Working on it.", {
+          kind: "reply",
+          status: "done",
+        }),
+        entry("e-reply-2", 3, "All done.", { kind: "reply", status: "done" }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      before: null,
+    });
+    expect(lines(twoReplies)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-2",
+    ]);
+    expect(activityIds(twoReplies, "t-1")).toEqual(["e-reply-1"]);
   });
 
   it("places Activity above the reply when stepsGone is true and no steps remain", () => {

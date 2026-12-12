@@ -91,10 +91,11 @@ import { RetryButton } from "./reading.tsx";
 import { useSettings } from "./reads.ts";
 import { latestHeading } from "./thinking.ts";
 import {
+  activityIds,
   type Clock,
   clockOf,
+  foldedReplies,
   goingNow,
-  inActivity,
   lines,
   workingOf,
 } from "./transcript-state.ts";
@@ -335,10 +336,6 @@ function Reply({
     </div>
   );
 }
-
-/** An Activity line shows: thinking with no summary has nothing to show. */
-const shows = (entry: Entry) =>
-  entry.kind !== "reasoning" || entry.text.trim() !== "";
 
 /** Where a scrolling area is, how tall its content is, and how tall its view. */
 type View = { top: number; height: number; view: number };
@@ -875,18 +872,26 @@ function GeneratedPicture({
 }) {
   const references = useStore(
     live,
-    useShallow((state) => [
-      ...new Set(
-        state.order.flatMap((id) => {
-          const reply = state.entries[id];
-          if (reply?.kind !== "reply" || reply.turnId !== entry.turnId) {
-            return [];
-          }
-          const running = state.turns[entry.turnId ?? ""]?.status === "running";
-          return picturesIn(readableReply(reply.text, running));
-        }),
-      ),
-    ]),
+    useShallow((state) => {
+      const folded = foldedReplies(state);
+      return [
+        ...new Set(
+          state.order.flatMap((id) => {
+            const reply = state.entries[id];
+            if (
+              reply?.kind !== "reply" ||
+              reply.turnId !== entry.turnId ||
+              folded.has(id)
+            ) {
+              return [];
+            }
+            const running =
+              state.turns[entry.turnId ?? ""]?.status === "running";
+            return picturesIn(readableReply(reply.text, running));
+          }),
+        ),
+      ];
+    }),
   );
   return (
     <NativePicture
@@ -916,12 +921,7 @@ function ActivityView({
 }) {
   const ids = useStore(
     live,
-    useShallow((state) =>
-      state.order.filter((id) => {
-        const entry = state.entries[id];
-        return entry?.turnId === turnId && inActivity(entry) && shows(entry);
-      }),
-    ),
+    useShallow((state) => activityIds(state, turnId)),
   );
   const [failed, stopped] = useStore(
     live,
@@ -1077,7 +1077,7 @@ function StepView({ entry, details: path }: { entry: Shown; details: string }) {
   if (entry.agent !== undefined) {
     return <SubAgentLine id={entry.agent} reported={entry.text} />;
   }
-  if (entry.activity === "note") {
+  if (entry.activity === "note" || entry.kind === "reply") {
     return (
       // The AI's working words: in the steps' colour and at their text's
       // indent, so the answer stands out when it comes.

@@ -423,10 +423,28 @@ nonisolated struct Transcript: Equatable, Sendable {
         case ending(String)
     }
 
+    /// Reply entries in a turn that are followed later in the same turn by an
+    /// Activity step or another reply, so they fold into that turn's Activity.
+    func foldedReplyIDs() -> Set<String> {
+        var seenWork: Set<String> = []
+        var folded: Set<String> = []
+        for id in order.reversed() {
+            guard let entry = entries[id], let turn = entry.turnId, turns[turn] != nil else { continue }
+            if entry.kind == "reply", seenWork.contains(turn) {
+                folded.insert(id)
+            }
+            if entry.inActivity || entry.kind == "reply" {
+                seenWork.insert(turn)
+            }
+        }
+        return folded
+    }
+
     /// What it shows, in order: a turn's Activity always sits above its work
     /// (never jumping below the reply when the turn ends), or right after its
     /// last line before any work has started while running.
     func lines(calendar: Calendar = .current) -> [Line] {
+        let folded = foldedReplyIDs()
         var first: [String: String] = [:]
         var last: [String: String] = [:]
         var firstWork: [String: String] = [:]
@@ -438,7 +456,9 @@ nonisolated struct Transcript: Equatable, Sendable {
             if firstWork[turn] == nil, entry.kind != "message", entry.kind != "steer" {
                 firstWork[turn] = id
             }
-            if entry.inActivity, firstStep[turn] == nil { firstStep[turn] = id }
+            if (entry.inActivity || folded.contains(id)), entry.shows, firstStep[turn] == nil {
+                firstStep[turn] = id
+            }
         }
         var before: [String: [Line]] = [:]
         // "": before them all.
@@ -468,8 +488,9 @@ nonisolated struct Transcript: Equatable, Sendable {
         for id in order {
             guard let entry = entries[id] else { continue }
             shown += before[id] ?? []
-            // A step of a turn shows in its Activity.
-            if !(entry.inActivity && entry.turnId.flatMap { turns[$0] } != nil) {
+            // A step or folded intermediate reply of a turn shows in its Activity.
+            let isActivity = entry.inActivity || folded.contains(id)
+            if !(isActivity && entry.turnId.flatMap { turns[$0] } != nil) {
                 let today = Words.instant(entry.createdAt).map { calendar.dateComponents([.year, .month, .day], from: $0) }
                 if today != day { shown.append(.day(id)) }
                 day = today
@@ -488,16 +509,20 @@ nonisolated struct Transcript: Equatable, Sendable {
 
     /// A turn's steps its Activity shows, in order.
     func steps(of turn: String) -> [Entry] {
-        order.compactMap { entries[$0] }.filter { $0.turnId == turn && $0.inActivity && $0.shows }
+        let folded = foldedReplyIDs()
+        return order.compactMap { entries[$0] }.filter {
+            $0.turnId == turn && ($0.inActivity || folded.contains($0.id)) && $0.shows
+        }
     }
 
     /// All visible Activity steps grouped by `turnId` in transcript order, in one `O(N)` pass.
     func stepsByTurn() -> [String: [Entry]] {
+        let folded = foldedReplyIDs()
         var grouped: [String: [Entry]] = [:]
         for id in order {
             guard let entry = entries[id],
                   let turnId = entry.turnId,
-                  entry.inActivity,
+                  entry.inActivity || folded.contains(id),
                   entry.shows else { continue }
             grouped[turnId, default: []].append(entry)
         }

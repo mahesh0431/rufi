@@ -2155,6 +2155,79 @@ struct ChatTests {
         #expect(pruned.lines() == [.day("u-g"), .entry("u-g"), .activity("t-gone"), .entry("r-g")])
     }
 
+    @Test func intermediateRepliesFoldIntoActivityWhileSingleShotAndFinalStayOutside() {
+        // 1) [user, reply1, toolStep, reply2]: reply1 folds into Activity in order; only reply2 stays outside.
+        var multiStep = Transcript()
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Check my labs",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply1 = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: "Let me check your lab results.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let step = Entry(
+            id: "s-1", seq: 3, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply2 = Entry(
+            id: "r-2", seq: 4, turnId: "t-1", kind: "reply", text: "Your TSH is 4.6 mIU/L.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        multiStep.apply(.snapshot(Self.page(
+            entries: [user, reply1, step, reply2],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(multiStep.foldedReplyIDs() == ["r-1"])
+        #expect(multiStep.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-2")])
+        #expect(multiStep.steps(of: "t-1").map(\.id) == ["r-1", "s-1"])
+        #expect(multiStep.stepsByTurn()["t-1"]?.map(\.id) == ["r-1", "s-1"])
+        #expect(Words.friendlyStep(reply1) == "Let me check your lab results.")
+
+        // 2) [user, reply1] (single-shot): reply1 stays outside with no Activity row.
+        var singleShot = Transcript()
+        singleShot.apply(.snapshot(Self.page(
+            entries: [user, reply1],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(singleShot.foldedReplyIDs().isEmpty)
+        #expect(singleShot.lines() == [.day("u-1"), .entry("u-1"), .entry("r-1")])
+        #expect(singleShot.steps(of: "t-1").isEmpty)
+
+        // 3) [user, step1, reply1]: reply1 stays outside cleanly below Activity.
+        var stepThenReply = Transcript()
+        let stepFirst = Entry(
+            id: "s-first", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let finalReply = Entry(
+            id: "r-final", seq: 3, turnId: "t-1", kind: "reply", text: "All good.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        stepThenReply.apply(.snapshot(Self.page(
+            entries: [user, stepFirst, finalReply],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(stepThenReply.foldedReplyIDs().isEmpty)
+        #expect(stepThenReply.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-final")])
+        #expect(stepThenReply.steps(of: "t-1").map(\.id) == ["s-first"])
+    }
+
     @Test @MainActor func cellKindSwitchFromNativeToHostedOnCompletionReloadsVisibleCell() throws {
         let asha = Self.pairing()
         let pending = Pending(file: PendingTests.file())
