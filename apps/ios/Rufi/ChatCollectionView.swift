@@ -109,6 +109,7 @@ struct ChatCollectionRow: Identifiable {
         case complexMarkdown(entryId: String, blockIndex: Int, text: String, visualOffset: Int)
         case visual(entryId: String, blockIndex: Int, html: String, visualIndex: Int)
         case streamingVisualPlaceholder(entryId: String)
+        case activity(turn: Turn, steps: [Entry], running: Bool, unfolded: Bool, since: Date?)
         case line(Transcript.Line)
         case outgoing(ChatModel.Outgoing, away: Bool)
         case starting(Date)
@@ -125,7 +126,7 @@ struct ChatCollectionRow: Identifiable {
             case .nativeMarkdown: .nativeMarkdown
             case .visual: .visual
             case .streamingVisualPlaceholder: .streamingVisualPlaceholder
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting: .hosted
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting: .hosted
             }
         }
     }
@@ -750,7 +751,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 return LiveVisualCellView.totalHeight(forWebHeight: CGFloat(webHeight))
             case .streamingVisualPlaceholder:
                 return StreamingVisualPlaceholderCell.totalHeight
-            case .complexMarkdown, .line, .outgoing:
+            case .complexMarkdown, .activity, .line, .outgoing:
                 let key = HostMeasureKey(id: row.id, signature: row.signature, width: Int(contentWidth.rounded()))
                 if let cached = measuredHostHeights[key] {
                     return cached
@@ -887,7 +888,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 LiveVisualCollectionCell.reuseIdentifier
             case .streamingVisualPlaceholder:
                 StreamingVisualPlaceholderCell.reuseIdentifier
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting:
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 HostedRowCell.reuseIdentifier
             }
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: identifier, for: indexPath)
@@ -942,7 +943,7 @@ struct ChatCollectionView: UIViewRepresentable {
             case .streamingVisualPlaceholder:
                 break
 
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting:
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 guard let hostedCell = cell as? HostedRowCell else { return }
                 let rowID = row.id
                 let rowSignature = row.signature
@@ -1369,6 +1370,16 @@ private struct HostedRowRootView: View {
                 chat: chat
             )
             .equatable()
+        case let .activity(turn, steps, running, unfolded, since):
+            ActivityView(
+                turn: turn,
+                steps: steps,
+                running: running,
+                since: since,
+                unfolded: unfolded,
+                onToggle: { onToggleActivity(turn.id, running, !unfolded) },
+                open: onOpenStep
+            )
         case let .line(line):
             LineView(
                 line: line,

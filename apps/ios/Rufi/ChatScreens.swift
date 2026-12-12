@@ -62,15 +62,14 @@ struct ChatView: View {
 
     var body: some View {
         let transcript = chat.transcript
-        let lines = transcript.lines()
-        let stepsByTurn = transcript.stepsByTurn()
+        let projection = chat.projection()
+        let lines = projection.lines
+        let stepsByTurn = projection.stepsByTurn
         let outgoing = chat.outgoing
         let canLoadOlder = transcript.before != nil && chat.status == .open && !shell.away
         let live = chat.status == .open && !shell.away
-        let collectionRows = Self.collectionRows(
-            transcript: transcript,
-            lines: lines,
-            stepsByTurn: stepsByTurn,
+        let collectionRows = chat.collectionRows(
+            projection: projection,
             outgoing: outgoing,
             canLoadOlder: canLoadOlder,
             olderStatus: chat.older,
@@ -80,6 +79,7 @@ struct ChatView: View {
             activitySetting: chat.activity,
             activityToggles: activityToggles,
             clockKey: chat.clock?.key,
+            clockSince: chat.clock?.since,
             replyFlow: chat.replyFlow
         )
         let bottomKey = Self.bottomKey(
@@ -283,110 +283,288 @@ struct ChatView: View {
         activitySetting: String,
         activityToggles: [String: (running: Bool, open: Bool)] = [:],
         clockKey: String?,
+        clockSince: Date? = nil,
         replyFlow: ReplyFlow = .paragraphs
     ) -> [ChatCollectionRow] {
         let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
-        let baseRows = transcriptRows(for: transcript, lines: lines, live: live, replyFlow: replyFlow)
         var result: [ChatCollectionRow] = []
-        result.reserveCapacity(baseRows.count + outgoing.count + 2)
+        result.reserveCapacity(lines.count + outgoing.count + 2)
 
         if canLoadOlder {
-            var hasher = Hasher()
-            hasher.combine(olderStatus)
-            result.append(ChatCollectionRow(id: .earlier, signature: hasher.finalize(), payload: .earlier(olderStatus)))
+            result.append(earlierRow(status: olderStatus))
         }
 
-        for row in baseRows {
-            switch row {
-            case let .replyBlock(entryId, blockIndex, block):
-                let rowID = ChatCollectionRow.ID.replyBlock(entryId: entryId, blockIndex: blockIndex)
-                switch block {
-                case let .markdown(text, visualOffset):
-                    var hasher = Hasher()
-                    hasher.combine(text)
-                    hasher.combine(visualOffset)
-                    if MarkdownAttributedRenderer.canRenderNatively(text) {
-                        result.append(ChatCollectionRow(
-                            id: rowID,
-                            signature: hasher.finalize(),
-                            payload: .nativeMarkdown(entryId: entryId, blockIndex: blockIndex, text: text)
-                        ))
-                    } else {
-                        result.append(ChatCollectionRow(
-                            id: rowID,
-                            signature: hasher.finalize(),
-                            payload: .complexMarkdown(entryId: entryId, blockIndex: blockIndex, text: text, visualOffset: visualOffset)
-                        ))
-                    }
-                case let .visual(html, visualIndex):
-                    var hasher = Hasher()
-                    hasher.combine(html)
-                    hasher.combine(visualIndex)
-                    result.append(ChatCollectionRow(
-                        id: rowID,
-                        signature: hasher.finalize(),
-                        payload: .visual(entryId: entryId, blockIndex: blockIndex, html: html, visualIndex: visualIndex)
-                    ))
-                }
-
-            case let .streamingVisualPlaceholder(entryId):
-                result.append(ChatCollectionRow(
-                    id: .streamingVisualPlaceholder(entryId: entryId),
-                    signature: 1,
-                    payload: .streamingVisualPlaceholder(entryId: entryId)
-                ))
-
-            case let .line(line):
-                let sig = lineSignature(
-                    line,
-                    transcript: transcript,
-                    stepsByTurn: groupedSteps,
-                    live: live,
-                    activitySetting: activitySetting,
-                    activityToggles: activityToggles,
-                    clockKey: clockKey,
-                    replyFlow: replyFlow
-                )
-                result.append(ChatCollectionRow(id: .line(line), signature: sig, payload: .line(line)))
-            }
-        }
-
-        for message in outgoing {
-            var hasher = Hasher()
-            hasher.combine(message.text)
-            hasher.combine(message.state)
-            hasher.combine(away)
-            for chip in message.chips {
-                hasher.combine(chip.ref)
-                hasher.combine(chip.label)
-                hasher.combine(chip.deleted)
-            }
-            result.append(ChatCollectionRow(
-                id: .outgoing(message.id),
-                signature: hasher.finalize(),
-                payload: .outgoing(message, away: away)
+        for line in lines {
+            result.append(contentsOf: rows(
+                forLine: line,
+                transcript: transcript,
+                stepsByTurn: groupedSteps,
+                live: live,
+                activitySetting: activitySetting,
+                activityToggles: activityToggles,
+                clockKey: clockKey,
+                clockSince: clockSince,
+                replyFlow: replyFlow
             ))
         }
 
+        for message in outgoing {
+            result.append(outgoingRow(message, away: away))
+        }
+
         if let startingSince {
-            var hasher = Hasher()
-            hasher.combine(startingSince.timeIntervalSinceReferenceDate)
-            result.append(ChatCollectionRow(id: .starting, signature: hasher.finalize(), payload: .starting(startingSince)))
+            result.append(startingRow(since: startingSince))
         }
 
         return result
     }
 
-    private static func lineSignature(
-        _ line: Transcript.Line,
+    static func earlierRow(status: ChatModel.Older) -> ChatCollectionRow {
+        var hasher = Hasher()
+        hasher.combine(status)
+        return ChatCollectionRow(id: .earlier, signature: hasher.finalize(), payload: .earlier(status))
+    }
+
+    static func outgoingRow(_ message: ChatModel.Outgoing, away: Bool) -> ChatCollectionRow {
+        var hasher = Hasher()
+        hasher.combine(message.text)
+        hasher.combine(message.state)
+        hasher.combine(away)
+        for chip in message.chips {
+            hasher.combine(chip.ref)
+            hasher.combine(chip.label)
+            hasher.combine(chip.deleted)
+        }
+        return ChatCollectionRow(
+            id: .outgoing(message.id),
+            signature: hasher.finalize(),
+            payload: .outgoing(message, away: away)
+        )
+    }
+
+    static func startingRow(since: Date) -> ChatCollectionRow {
+        var hasher = Hasher()
+        hasher.combine(since.timeIntervalSinceReferenceDate)
+        return ChatCollectionRow(id: .starting, signature: hasher.finalize(), payload: .starting(since))
+    }
+
+    static func rows(
+        forLine line: Transcript.Line,
         transcript: Transcript,
         stepsByTurn: [String: [Entry]],
         live: Bool,
         activitySetting: String,
         activityToggles: [String: (running: Bool, open: Bool)],
         clockKey: String?,
+        clockSince: Date?,
         replyFlow: ReplyFlow
-    ) -> Int {
+    ) -> [ChatCollectionRow] {
+        switch line {
+        case let .entry(id):
+            if let entry = transcript.entries[id] {
+                return rows(
+                    forEntry: entry,
+                    isStreaming: transcript.streaming(entry),
+                    live: live,
+                    replyFlow: replyFlow
+                )
+            }
+            return [staticLineRow(line, transcript: transcript)]
+        case let .activity(id):
+            if let turn = transcript.turns[id] {
+                let running = live && turn.running
+                let unfolded = ActivityView.isUnfolded(
+                    turnId: id,
+                    running: running,
+                    shown: activitySetting,
+                    toggles: activityToggles
+                )
+                let steps = stepsByTurn[id] ?? []
+                let clockActive = clockKey == id
+                let since = clockActive ? clockSince : nil
+                return [activityRow(
+                    turn: turn,
+                    steps: steps,
+                    running: running,
+                    unfolded: unfolded,
+                    live: live,
+                    clockActive: clockActive,
+                    since: since
+                )]
+            }
+            return [staticLineRow(line, transcript: transcript)]
+        case .day, .model, .compacting, .compacted, .ending:
+            return [staticLineRow(line, transcript: transcript)]
+        }
+    }
+
+    static func rows(
+        forEntry entry: Entry,
+        isStreaming: Bool,
+        live: Bool,
+        replyFlow: ReplyFlow
+    ) -> [ChatCollectionRow] {
+        if entry.kind == "reply" || (entry.kind == "question" && entry.question == nil) {
+            let streamingReply = entry.kind == "reply" && isStreaming
+            if !streamingReply {
+                let blocks = ReplySplit.blocks(of: entry.text)
+                if !blocks.isEmpty {
+                    return replyBlockRows(entryId: entry.id, blocks: blocks, openVisual: false)
+                }
+            } else {
+                if live && replyFlow == .whole {
+                    return []
+                }
+                if (!live || replyFlow == .paragraphs),
+                   !ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: entry.text) {
+                    let openVisual = ReplyFlow.hasOpenVisualFence(in: entry.text)
+                    let visibleText = (!live && !openVisual)
+                        ? entry.text
+                        : ReplyFlow.finishedBlocks(entry.text)
+                    let blocks = ReplySplit.blocks(of: visibleText)
+                    return replyBlockRows(entryId: entry.id, blocks: blocks, openVisual: openVisual)
+                }
+            }
+        }
+        let line = Transcript.Line.entry(entry.id)
+        var hasher = Hasher()
+        hasher.combine(line)
+        hasher.combine(entry.kind)
+        hasher.combine(entry.text)
+        hasher.combine(entry.status)
+        hasher.combine(entry.updatedAt)
+        hasher.combine(isStreaming)
+        hasher.combine(live)
+        if isStreaming {
+            hasher.combine(replyFlow)
+        }
+        if let refs = entry.refs {
+            for chip in refs {
+                hasher.combine(chip.ref)
+                hasher.combine(chip.label)
+                hasher.combine(chip.deleted)
+            }
+        }
+        if let link = entry.link {
+            hasher.combine(link.document)
+            hasher.combine(link.action)
+        }
+        if let from = entry.from {
+            hasher.combine(from.title)
+            hasher.combine(from.about)
+        }
+        return [ChatCollectionRow(id: .line(line), signature: hasher.finalize(), payload: .line(line))]
+    }
+
+    private static func replyBlockRows(
+        entryId: String,
+        blocks: [ReplyBlock],
+        openVisual: Bool
+    ) -> [ChatCollectionRow] {
+        var rows: [ChatCollectionRow] = []
+        rows.reserveCapacity(blocks.count + (openVisual ? 1 : 0))
+        for (blockIndex, block) in blocks.enumerated() {
+            let rowID = ChatCollectionRow.ID.replyBlock(entryId: entryId, blockIndex: blockIndex)
+            switch block {
+            case let .markdown(text, visualOffset):
+                var hasher = Hasher()
+                hasher.combine(text)
+                hasher.combine(visualOffset)
+                if MarkdownAttributedRenderer.canRenderNatively(text) {
+                    rows.append(ChatCollectionRow(
+                        id: rowID,
+                        signature: hasher.finalize(),
+                        payload: .nativeMarkdown(entryId: entryId, blockIndex: blockIndex, text: text)
+                    ))
+                } else {
+                    rows.append(ChatCollectionRow(
+                        id: rowID,
+                        signature: hasher.finalize(),
+                        payload: .complexMarkdown(entryId: entryId, blockIndex: blockIndex, text: text, visualOffset: visualOffset)
+                    ))
+                }
+            case let .visual(html, visualIndex):
+                var hasher = Hasher()
+                hasher.combine(html)
+                hasher.combine(visualIndex)
+                rows.append(ChatCollectionRow(
+                    id: rowID,
+                    signature: hasher.finalize(),
+                    payload: .visual(entryId: entryId, blockIndex: blockIndex, html: html, visualIndex: visualIndex)
+                ))
+            }
+        }
+        if openVisual {
+            rows.append(ChatCollectionRow(
+                id: .streamingVisualPlaceholder(entryId: entryId),
+                signature: 1,
+                payload: .streamingVisualPlaceholder(entryId: entryId)
+            ))
+        }
+        return rows
+    }
+
+    static func activityRow(
+        turn: Turn,
+        steps: [Entry],
+        running: Bool,
+        unfolded: Bool,
+        live: Bool,
+        clockActive: Bool,
+        since: Date?
+    ) -> ChatCollectionRow {
+        let line = Transcript.Line.activity(turn.id)
+        var hasher = Hasher()
+        hasher.combine(line)
+        hasher.combine(unfolded)
+        hasher.combine(turn.status)
+        hasher.combine(turn.endedAt)
+        hasher.combine(turn.stepsGone)
+        hasher.combine(live)
+        hasher.combine(clockActive)
+        if running, let since {
+            hasher.combine(since.timeIntervalSinceReferenceDate)
+        }
+        hasher.combine(steps.count)
+        if !unfolded {
+            if running {
+                if let newest = steps.last {
+                    let summary = newest.kind == "reasoning"
+                        ? Words.heading(newest.text)
+                        : Words.friendlyStep(newest)
+                    hasher.combine(summary)
+                }
+            } else {
+                hasher.combine(Words.activity(turn, steps: steps))
+            }
+        } else {
+            if !running {
+                hasher.combine(Words.activity(turn, steps: steps))
+            }
+            for step in steps {
+                hasher.combine(step.id)
+                hasher.combine(step.kind)
+                hasher.combine(step.status)
+                if let agent = step.agent {
+                    hasher.combine(agent)
+                    hasher.combine(step.text)
+                } else if step.kind == "reasoning" {
+                    hasher.combine(Words.heading(step.text))
+                } else if step.activity == "note" || step.kind == "reply" {
+                    hasher.combine(step.text)
+                } else {
+                    hasher.combine(Words.friendlyStep(step))
+                }
+            }
+        }
+        return ChatCollectionRow(
+            id: .line(line),
+            signature: hasher.finalize(),
+            payload: .activity(turn: turn, steps: steps, running: running, unfolded: unfolded, since: since)
+        )
+    }
+
+    static func staticLineRow(_ line: Transcript.Line, transcript: Transcript) -> ChatCollectionRow {
         var hasher = Hasher()
         hasher.combine(line)
         switch line {
@@ -399,85 +577,8 @@ struct ChatView: View {
                 hasher.combine(turn.before?.model)
                 hasher.combine(turn.before?.effort)
             }
-        case .compacting, .compacted:
+        case .compacting, .compacted, .entry, .activity:
             break
-        case let .entry(id):
-            if let entry = transcript.entries[id] {
-                let isStreaming = transcript.streaming(entry)
-                hasher.combine(entry.kind)
-                hasher.combine(entry.text)
-                hasher.combine(entry.status)
-                hasher.combine(entry.updatedAt)
-                hasher.combine(isStreaming)
-                hasher.combine(live)
-                if isStreaming {
-                    hasher.combine(replyFlow)
-                }
-                if let refs = entry.refs {
-                    for chip in refs {
-                        hasher.combine(chip.ref)
-                        hasher.combine(chip.label)
-                        hasher.combine(chip.deleted)
-                    }
-                }
-                if let link = entry.link {
-                    hasher.combine(link.document)
-                    hasher.combine(link.action)
-                }
-                if let from = entry.from {
-                    hasher.combine(from.title)
-                    hasher.combine(from.about)
-                }
-            }
-        case let .activity(id):
-            if let turn = transcript.turns[id] {
-                let running = live && turn.running
-                let unfolded = ActivityView.isUnfolded(
-                    turnId: id,
-                    running: running,
-                    shown: activitySetting,
-                    toggles: activityToggles
-                )
-                let steps = stepsByTurn[id] ?? []
-                hasher.combine(unfolded)
-                hasher.combine(turn.status)
-                hasher.combine(turn.endedAt)
-                hasher.combine(turn.stepsGone)
-                hasher.combine(live)
-                hasher.combine(clockKey == id)
-                hasher.combine(steps.count)
-                if !unfolded {
-                    if running {
-                        if let newest = steps.last {
-                            let summary = newest.kind == "reasoning"
-                                ? Words.heading(newest.text)
-                                : Words.friendlyStep(newest)
-                            hasher.combine(summary)
-                        }
-                    } else {
-                        hasher.combine(Words.activity(turn, steps: steps))
-                    }
-                } else {
-                    if !running {
-                        hasher.combine(Words.activity(turn, steps: steps))
-                    }
-                    for step in steps {
-                        hasher.combine(step.id)
-                        hasher.combine(step.kind)
-                        hasher.combine(step.status)
-                        if let agent = step.agent {
-                            hasher.combine(agent)
-                            hasher.combine(step.text)
-                        } else if step.kind == "reasoning" {
-                            hasher.combine(Words.heading(step.text))
-                        } else if step.activity == "note" || step.kind == "reply" {
-                            hasher.combine(step.text)
-                        } else {
-                            hasher.combine(Words.friendlyStep(step))
-                        }
-                    }
-                }
-            }
         case let .ending(id):
             if let turn = transcript.turns[id] {
                 hasher.combine(turn.status)
@@ -486,7 +587,7 @@ struct ChatView: View {
                 hasher.combine(turn.resetsAt)
             }
         }
-        return hasher.finalize()
+        return ChatCollectionRow(id: .line(line), signature: hasher.finalize(), payload: .line(line))
     }
 
     static func bottomKey(
@@ -589,6 +690,7 @@ struct LineView: View {
     let shell: Shell
     let chat: ChatModel
     let sheet: Bool
+    var activitySteps: [Entry]? = nil
     var activityToggles: [String: (running: Bool, open: Bool)] = [:]
     var onToggleActivity: (String, Bool, Bool) -> Void = { _, _, _ in }
     let open: (Step) -> Void
@@ -618,7 +720,7 @@ struct LineView: View {
                     shown: chat.activity,
                     toggles: activityToggles
                 )
-                ActivityView(turn: turn, steps: transcript.steps(of: id), running: running,
+                ActivityView(turn: turn, steps: activitySteps ?? chat.steps(for: id), running: running,
                              since: chat.clock?.key == id ? chat.clock?.since : nil,
                              unfolded: unfolded,
                              onToggle: { onToggleActivity(id, running, !unfolded) },
