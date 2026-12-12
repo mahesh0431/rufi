@@ -416,7 +416,7 @@ export function prepareChartConfig(
   return { type, data, options };
 }
 
-/** Detects whether a chart's sole parent container specifies an explicit CSS height. */
+/** Detects whether a chart's sole parent container specifies an explicit CSS height (excluding padding). */
 function hasExplicitParentHeight(box: HTMLElement | null): boolean {
   const parent = box?.parentElement;
   if (
@@ -429,10 +429,22 @@ function hasExplicitParentHeight(box: HTMLElement | null): boolean {
   }
   const prevDisplay = box.style.display;
   box.style.display = "none";
-  const measured = parent.clientHeight;
+  const style = getComputedStyle(parent);
+  const contentHeight =
+    parent.clientHeight -
+    (Number.parseFloat(style.paddingTop) || 0) -
+    (Number.parseFloat(style.paddingBottom) || 0);
   box.style.display = prevDisplay;
-  return measured > 0;
+  return contentHeight > 1;
 }
+
+const drawnLayout = new WeakMap<
+  HTMLCanvasElement,
+  { fixedHeight: boolean; width: number }
+>();
+let layoutObserver: ResizeObserver | undefined;
+let headObserver: MutationObserver | undefined;
+let syncFrame = 0;
 
 /** One chart, from its canvas's JSON. */
 function chartOn(
@@ -448,8 +460,12 @@ function chartOn(
   if (box) {
     box.style.height = fixedHeight ? "100%" : "";
   }
-  const containerWidth =
-    box && box.clientWidth > 0 ? box.clientWidth : viewportWidth;
+  const measuredWidth = box && box.clientWidth > 0 ? box.clientWidth : 0;
+  drawnLayout.set(canvas, {
+    fixedHeight,
+    width: Math.round(measuredWidth),
+  });
+  const containerWidth = measuredWidth > 0 ? measuredWidth : viewportWidth;
   const { type, data, options } = prepareChartConfig(
     given,
     theme,
@@ -470,6 +486,74 @@ function chartOn(
   new Chart(canvas, { type, data, options } as never);
 }
 
+function currentTheme(viewportWidth: number | undefined): ChartTheme {
+  const rawTheme = themeAt(document.body);
+  return isNarrowViewport(viewportWidth)
+    ? { ...rawTheme, size: Math.max(DEFAULT_SIZE, rawTheme.size) }
+    : rawTheme;
+}
+
+/** Re-evaluates charts whose container width changed or gained an explicit Tailwind height. */
+function syncChartLayouts(): void {
+  syncFrame = 0;
+  const viewportWidth =
+    typeof window !== "undefined" ? window.innerWidth : undefined;
+  let theme: ChartTheme | undefined;
+  for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+    "canvas[data-rufi-chart]",
+  )) {
+    const box = canvas.parentElement;
+    const prev = drawnLayout.get(canvas);
+    const nextFixed = hasExplicitParentHeight(box);
+    const nextWidth = Math.round(
+      box && box.clientWidth > 0 ? box.clientWidth : 0,
+    );
+    const needsRedraw =
+      prev === undefined ||
+      nextFixed !== prev.fixedHeight ||
+      (!nextFixed && Math.abs(nextWidth - prev.width) >= 2);
+    if (!needsRedraw) continue;
+    try {
+      if (theme === undefined) {
+        theme = currentTheme(viewportWidth);
+        themeCharts(theme);
+      }
+      Chart.getChart(canvas)?.destroy();
+      chartOn(canvas, theme, viewportWidth);
+    } catch (error) {
+      reportError(error);
+    }
+  }
+}
+
+function scheduleLayoutSync(): void {
+  if (syncFrame !== 0 || typeof requestAnimationFrame !== "function") return;
+  syncFrame = requestAnimationFrame(syncChartLayouts);
+}
+
+function watchChartContainers(): void {
+  if (typeof ResizeObserver === "function") {
+    layoutObserver?.disconnect();
+    layoutObserver = new ResizeObserver(scheduleLayoutSync);
+    for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+      "canvas[data-rufi-chart]",
+    )) {
+      const box = canvas.parentElement;
+      if (box) layoutObserver.observe(box);
+      const parent = box?.parentElement;
+      if (parent && parent !== document.body) layoutObserver.observe(parent);
+    }
+  }
+  if (headObserver === undefined && typeof MutationObserver === "function") {
+    headObserver = new MutationObserver(scheduleLayoutSync);
+    headObserver.observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+}
+
 /**
  * Draws every chart in the visual, in the theme as it is now: once it is in
  * the body (the frame's page calls it), and again on a new theme.
@@ -477,10 +561,7 @@ function chartOn(
 export function draw(): void {
   const viewportWidth =
     typeof window !== "undefined" ? window.innerWidth : undefined;
-  const rawTheme = themeAt(document.body);
-  const theme = isNarrowViewport(viewportWidth)
-    ? { ...rawTheme, size: Math.max(DEFAULT_SIZE, rawTheme.size) }
-    : rawTheme;
+  const theme = currentTheme(viewportWidth);
   themeCharts(theme);
   for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
     "canvas[data-rufi-chart]",
@@ -492,6 +573,7 @@ export function draw(): void {
       reportError(error);
     }
   }
+  watchChartContainers();
 }
 
 // A new theme: the card script has painted it (its listener came first), so
