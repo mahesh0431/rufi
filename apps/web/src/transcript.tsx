@@ -14,7 +14,7 @@
 // moment you send until the reply ends, one working line shows the AI is at
 // it, with a timer: Thinking, until the reply's first step, then its
 // Activity, a calm one-line summary while the AI works and once the reply
-// ends (or open when Settings says Always show); a click opens or folds it. It is plain
+// ends (or open when Settings says Always open); a click opens or folds it. It is plain
 // content in the chat, never a box of its own. The chat opens at the latest
 // page; older pages load as you scroll up, and the view stays where it is.
 // Each entry reads only itself from the live store, so a streaming reply
@@ -68,7 +68,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/shallow";
-import { MiddleCut, StepDetails, took } from "./activity.tsx";
+import { StepDetails, took } from "./activity.tsx";
 import { boxFor } from "./boxes.ts";
 import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
@@ -90,11 +90,13 @@ import { ApiError, read } from "./api.ts";
 import { RetryButton } from "./reading.tsx";
 import { useSettings } from "./reads.ts";
 import { latestHeading } from "./thinking.ts";
+import { friendlyStep } from "./step-words.ts";
 import {
+  activityIds,
   type Clock,
   clockOf,
+  foldedReplies,
   goingNow,
-  inActivity,
   lines,
   workingOf,
 } from "./transcript-state.ts";
@@ -335,10 +337,6 @@ function Reply({
     </div>
   );
 }
-
-/** An Activity line shows: thinking with no summary has nothing to show. */
-const shows = (entry: Entry) =>
-  entry.kind !== "reasoning" || entry.text.trim() !== "";
 
 /** Where a scrolling area is, how tall its content is, and how tall its view. */
 type View = { top: number; height: number; view: number };
@@ -875,18 +873,26 @@ function GeneratedPicture({
 }) {
   const references = useStore(
     live,
-    useShallow((state) => [
-      ...new Set(
-        state.order.flatMap((id) => {
-          const reply = state.entries[id];
-          if (reply?.kind !== "reply" || reply.turnId !== entry.turnId) {
-            return [];
-          }
-          const running = state.turns[entry.turnId ?? ""]?.status === "running";
-          return picturesIn(readableReply(reply.text, running));
-        }),
-      ),
-    ]),
+    useShallow((state) => {
+      const folded = foldedReplies(state);
+      return [
+        ...new Set(
+          state.order.flatMap((id) => {
+            const reply = state.entries[id];
+            if (
+              reply?.kind !== "reply" ||
+              reply.turnId !== entry.turnId ||
+              folded.has(id)
+            ) {
+              return [];
+            }
+            const running =
+              state.turns[entry.turnId ?? ""]?.status === "running";
+            return picturesIn(readableReply(reply.text, running));
+          }),
+        ),
+      ];
+    }),
   );
   return (
     <NativePicture
@@ -902,7 +908,7 @@ const steps = (n: number) => `${String(n)} ${n === 1 ? "step" : "steps"}`;
 /**
  * A reply's Activity: a calm one-line summary by default while the AI works
  * and once the reply ended, expanding on click to show its lines in order
- * ("always show" starts open). A click opens or folds it; that choice holds
+ * ("Always open" starts open). A click opens or folds it; that choice holds
  * until the reply ends, and is this page's own. While the reply runs it
  * shows its timer, and before its first step it is the Thinking line,
  * whatever the setting. Once it ended, no line when there is nothing to show.
@@ -916,12 +922,7 @@ function ActivityView({
 }) {
   const ids = useStore(
     live,
-    useShallow((state) =>
-      state.order.filter((id) => {
-        const entry = state.entries[id];
-        return entry?.turnId === turnId && inActivity(entry) && shows(entry);
-      }),
-    ),
+    useShallow((state) => activityIds(state, turnId)),
   );
   const [failed, stopped] = useStore(
     live,
@@ -967,7 +968,10 @@ function ActivityView({
   const latestText =
     newest === undefined
       ? ""
-      : (newest.kind === "reasoning" ? latestHeading(newest.text) : newest.text)
+      : (newest.kind === "reasoning"
+          ? latestHeading(newest.text)
+          : friendlyStep(newest)
+        )
           .replace(/\s+/g, " ")
           .trim();
   return (
@@ -977,7 +981,7 @@ function ActivityView({
           <button
             type="button"
             aria-expanded={open}
-            aria-controls={list}
+            aria-controls={open ? list : undefined}
             onClick={() => {
               choose({ open: !open, running });
             }}
@@ -998,15 +1002,7 @@ function ActivityView({
             {running && !open && latestText !== "" && (
               <>
                 <span className="shrink-0">{" · "}</span>
-                <span
-                  className={`min-w-0 truncate ${
-                    newest?.kind === "activity" && newest.activity !== "note"
-                      ? "font-mono text-xs"
-                      : ""
-                  }`}
-                >
-                  {latestText}
-                </span>
+                <span className="min-w-0 truncate">{latestText}</span>
               </>
             )}
           </button>
@@ -1077,7 +1073,7 @@ function StepView({ entry, details: path }: { entry: Shown; details: string }) {
   if (entry.agent !== undefined) {
     return <SubAgentLine id={entry.agent} reported={entry.text} />;
   }
-  if (entry.activity === "note") {
+  if (entry.activity === "note" || entry.kind === "reply") {
     return (
       // The AI's working words: in the steps' colour and at their text's
       // indent, so the answer stands out when it comes.
@@ -1111,27 +1107,21 @@ function StepView({ entry, details: path }: { entry: Shown; details: string }) {
       </details>
     );
   }
+  const label = friendlyStep(entry);
   return (
     <div data-entry={id} className="min-w-0 text-muted">
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={details}
-        title={entry.text}
+        aria-controls={open ? details : undefined}
+        title={label}
         onClick={() => {
           setOpen(!open);
         }}
         className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left hover:text-ink"
       >
         <ActivityIcon status={entry.status} />
-        <MiddleCut
-          text={
-            entry.detail === null
-              ? entry.text
-              : `${entry.text} · ${entry.detail}`
-          }
-          mono
-        />
+        <span className="min-w-0 truncate">{label}</span>
       </button>
       {open && (
         <div
@@ -1176,7 +1166,10 @@ function SubAgentLine({ id, reported }: { id: string; reported: string }) {
     <div data-agent={id} className="min-w-0 text-muted">
       <button
         type="button"
-        {...(below && { "aria-expanded": open, "aria-controls": log })}
+        {...(below && {
+          "aria-expanded": open,
+          ...(open && { "aria-controls": log }),
+        })}
         onClick={() => {
           if (below) setOpen(!open);
           else openAgent(personId, id, title);

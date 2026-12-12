@@ -13,6 +13,7 @@ import type {
   Turn,
 } from "@rufi/contracts";
 import { dayOf } from "./dates.ts";
+import { isInternalPlumbing } from "./step-words.ts";
 
 export interface Transcript {
   /** Last revision received on the live stream (never advanced by older pages). */
@@ -247,7 +248,7 @@ const cut = (turn: Turn) =>
  * notes and its steps; not a compaction (a quiet line of its own) or a
  * picture the reply shows.
  */
-export const inActivity = (entry: Entry) =>
+const inActivity = (entry: Entry) =>
   entry.kind === "reasoning" ||
   (entry.kind === "activity" &&
     entry.activity !== "compaction" &&
@@ -256,6 +257,106 @@ export const inActivity = (entry: Entry) =>
       entry.status === "done" &&
       entry.detail !== null
     ));
+
+/**
+ * An Activity line shows: thinking with a summary, and any other step except
+ * internal read-only tool-schema or skill-file plumbing reads.
+ */
+const shows = (entry: Entry) =>
+  entry.kind === "reasoning"
+    ? entry.text.trim() !== ""
+    : !isInternalPlumbing(entry);
+
+/**
+ * Chronological order for entries within a turn: `createdAt` first (so steps
+ * with fractional server `seq` values still sort after the text that preceded
+ * them), breaking ties by `seq`.
+ */
+const compareChrono = (a: Entry, b: Entry): number =>
+  a.createdAt < b.createdAt
+    ? -1
+    : a.createdAt > b.createdAt
+      ? 1
+      : a.seq - b.seq;
+
+/**
+ * Intermediate replies in a turn that fold into its Activity: any `reply`
+ * followed chronologically in the same turn by a visible Activity step or
+ * another `reply`. Preserves replies immediately preceding a `question` card
+ * and ignores hidden plumbing / blank reasoning entries.
+ */
+export function foldedReplies(
+  state: Pick<Transcript, "order" | "entries" | "turns">,
+): Set<string> {
+  const byTurn = new Map<string, Entry[]>();
+  for (const id of state.order) {
+    const entry = state.entries[id];
+    if (!entry?.turnId || !(entry.turnId in state.turns)) continue;
+    const list = byTurn.get(entry.turnId);
+    if (list) list.push(entry);
+    else byTurn.set(entry.turnId, [entry]);
+  }
+  const folded = new Set<string>();
+  for (const [turnId, entries] of byTurn.entries()) {
+    const running = state.turns[turnId]?.status === "running";
+    entries.sort(compareChrono);
+    let seenLaterReply = false;
+    let seenLaterStep = false;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i];
+      if (!entry) continue;
+      if (entry.kind === "question") {
+        // The server promotes text immediately before a question into a reply
+        // so the reader keeps its context while answering the card.
+        seenLaterReply = false;
+        seenLaterStep = false;
+        continue;
+      }
+      if (entry.kind === "reply") {
+        // Never fold the final reply of a completed turn; while running, a
+        // reply followed by a visible step folds until either a newer reply
+        // arrives or the turn finishes without one.
+        if (seenLaterReply || (running && seenLaterStep)) {
+          folded.add(entry.id);
+        }
+        seenLaterReply = true;
+      } else if (inActivity(entry) && shows(entry)) {
+        seenLaterStep = true;
+      }
+    }
+  }
+  return folded;
+}
+
+/** Whether an entry belongs inside its turn's Activity (including folded replies). */
+function inTurnActivity(
+  state: Pick<Transcript, "order" | "entries" | "turns">,
+  entry: Entry,
+  folded?: ReadonlySet<string>,
+): boolean {
+  return inActivity(entry) || (folded ?? foldedReplies(state)).has(entry.id);
+}
+
+/** Visible Activity entry ids for a turn, in chronological order. */
+export function activityIds(
+  state: Pick<Transcript, "order" | "entries" | "turns">,
+  turnId: string,
+): string[] {
+  const folded = foldedReplies(state);
+  const items: Entry[] = [];
+  for (const id of state.order) {
+    const entry = state.entries[id];
+    if (
+      entry?.turnId === turnId &&
+      inTurnActivity(state, entry, folded) &&
+      shows(entry)
+    ) {
+      items.push(entry);
+    }
+  }
+  items.sort(compareChrono);
+  return items.map((entry) => entry.id);
+}
 
 /**
  * What the transcript shows, in order, each as a key: "d:" a day's line
@@ -268,6 +369,7 @@ export const inActivity = (entry: Entry) =>
  */
 export function lines(state: Transcript): string[] {
   const { order, entries } = state;
+  const folded = foldedReplies(state);
   const first = new Map<string, string>();
   const last = new Map<string, string>();
   const firstActivityAnchor = new Map<string, string>();
@@ -277,9 +379,10 @@ export function lines(state: Transcript): string[] {
     if (!entry?.turnId) continue;
     if (!first.has(entry.turnId)) first.set(entry.turnId, id);
     last.set(entry.turnId, id);
-    if (inActivity(entry)) hasStep.add(entry.turnId);
+    const partOfActivity = inTurnActivity(state, entry, folded);
+    if (partOfActivity && shows(entry)) hasStep.add(entry.turnId);
     if (
-      (inActivity(entry) || entry.kind === "reply") &&
+      (partOfActivity || entry.kind === "reply") &&
       !firstActivityAnchor.has(entry.turnId)
     ) {
       firstActivityAnchor.set(entry.turnId, id);
@@ -332,8 +435,8 @@ export function lines(state: Transcript): string[] {
     if (!entry) continue;
     shown.push(...(before.get(id) ?? []));
     // A line of a turn's Activity shows in it.
-    const stepOf = entry.turnId !== null && state.turns[entry.turnId];
-    if (!(stepOf && inActivity(entry))) {
+    const stepOf = entry.turnId !== null && Boolean(state.turns[entry.turnId]);
+    if (!(stepOf && inTurnActivity(state, entry, folded))) {
       const today = dayOf(entry.createdAt);
       if (today !== day) shown.push(`d:${id}`);
       day = today;

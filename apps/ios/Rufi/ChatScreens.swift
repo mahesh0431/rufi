@@ -968,7 +968,7 @@ struct ActivityView: View {
 /// are read when it opens.
 struct Step: Identifiable, Equatable {
     let id: String
-    /// activity or reasoning.
+    /// activity, reasoning, or folded reply.
     let kind: String
     let text: String
     let activity: String?
@@ -1017,7 +1017,7 @@ struct StepView: View {
             .buttonStyle(.plain)
             .font(.subheadline)
             .foregroundStyle(.secondary)
-        } else if step.activity == "note" {
+        } else if step.activity == "note" || step.kind == "reply" {
             RufiMarkdown(text: step.text, muted: true).padding(.leading, 19)
         } else {
             Button { open(step) } label: {
