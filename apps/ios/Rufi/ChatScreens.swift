@@ -337,10 +337,13 @@ struct ChatView: View {
             hasher.combine(chip.label)
             hasher.combine(chip.deleted)
         }
+        let isPlain = message.chips.isEmpty
+            && !(message.state == .pending && away)
+            && !message.text.isEmpty
         return ChatCollectionRow(
             id: .outgoing(message.id),
             signature: hasher.finalize(),
-            payload: .outgoing(message, away: away)
+            payload: isPlain ? .plainMessageBubble(text: message.text) : .outgoing(message, away: away)
         )
     }
 
@@ -455,6 +458,15 @@ struct ChatView: View {
             hasher.combine(from.title)
             hasher.combine(from.about)
         }
+        if (entry.kind == "message" || entry.kind == "steer"),
+           (entry.refs ?? []).isEmpty,
+           !entry.text.isEmpty {
+            return [ChatCollectionRow(
+                id: .line(line),
+                signature: hasher.finalize(),
+                payload: .plainMessageBubble(text: entry.text)
+            )]
+        }
         return [ChatCollectionRow(id: .line(line), signature: hasher.finalize(), payload: .line(line))]
     }
 
@@ -528,8 +540,10 @@ struct ChatView: View {
             hasher.combine(since.timeIntervalSinceReferenceDate)
         }
         hasher.combine(steps.count)
+        let collapsedLabel: String?
         if !unfolded {
             if running {
+                collapsedLabel = nil
                 if let newest = steps.last {
                     let summary = newest.kind == "reasoning"
                         ? Words.heading(newest.text)
@@ -537,9 +551,12 @@ struct ChatView: View {
                     hasher.combine(summary)
                 }
             } else {
-                hasher.combine(Words.activity(turn, steps: steps))
+                let label = Words.activity(turn, steps: steps)
+                hasher.combine(label)
+                collapsedLabel = steps.isEmpty ? nil : label
             }
         } else {
+            collapsedLabel = nil
             if !running {
                 hasher.combine(Words.activity(turn, steps: steps))
             }
@@ -559,10 +576,15 @@ struct ChatView: View {
                 }
             }
         }
+        let payload: ChatCollectionRow.Payload = if let collapsedLabel {
+            .collapsedActivity(turnId: turn.id, label: collapsedLabel)
+        } else {
+            .activity(turn: turn, steps: steps, running: running, unfolded: unfolded, since: since)
+        }
         return ChatCollectionRow(
             id: .line(line),
             signature: hasher.finalize(),
-            payload: .activity(turn: turn, steps: steps, running: running, unfolded: unfolded, since: since)
+            payload: payload
         )
     }
 
@@ -571,7 +593,16 @@ struct ChatView: View {
         hasher.combine(line)
         switch line {
         case let .day(id):
-            hasher.combine(transcript.entries[id]?.createdAt)
+            if let entry = transcript.entries[id] {
+                let words = Words.dayLine(entry.createdAt)
+                hasher.combine(entry.createdAt)
+                hasher.combine(words)
+                return ChatCollectionRow(
+                    id: .line(line),
+                    signature: hasher.finalize(),
+                    payload: .dayDivider(words: words)
+                )
+            }
         case let .model(id):
             if let turn = transcript.turns[id] {
                 hasher.combine(turn.model)

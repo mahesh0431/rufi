@@ -105,6 +105,9 @@ struct ChatCollectionRow: Identifiable {
 
     enum Payload {
         case earlier(ChatModel.Older)
+        case dayDivider(words: String)
+        case plainMessageBubble(text: String)
+        case collapsedActivity(turnId: String, label: String)
         case nativeMarkdown(entryId: String, blockIndex: Int, text: String)
         case complexMarkdown(entryId: String, blockIndex: Int, text: String, visualOffset: Int)
         case visual(entryId: String, blockIndex: Int, html: String, visualIndex: Int)
@@ -115,6 +118,9 @@ struct ChatCollectionRow: Identifiable {
         case starting(Date)
 
         enum CellKind: Equatable {
+            case dayDivider
+            case plainMessageBubble
+            case collapsedActivity
             case nativeMarkdown
             case visual
             case streamingVisualPlaceholder
@@ -123,6 +129,9 @@ struct ChatCollectionRow: Identifiable {
 
         var cellKind: CellKind {
             switch self {
+            case .dayDivider: .dayDivider
+            case .plainMessageBubble: .plainMessageBubble
+            case .collapsedActivity: .collapsedActivity
             case .nativeMarkdown: .nativeMarkdown
             case .visual: .visual
             case .streamingVisualPlaceholder: .streamingVisualPlaceholder
@@ -467,6 +476,9 @@ struct ChatCollectionView: UIViewRepresentable {
             collectionView.prefetchDataSource = self
             collectionView.delegate = self
 
+            collectionView.register(DayDividerCell.self, forCellWithReuseIdentifier: DayDividerCell.reuseIdentifier)
+            collectionView.register(PlainMessageBubbleCell.self, forCellWithReuseIdentifier: PlainMessageBubbleCell.reuseIdentifier)
+            collectionView.register(CollapsedActivityCell.self, forCellWithReuseIdentifier: CollapsedActivityCell.reuseIdentifier)
             collectionView.register(NativeMarkdownCell.self, forCellWithReuseIdentifier: NativeMarkdownCell.reuseIdentifier)
             collectionView.register(LiveVisualCollectionCell.self, forCellWithReuseIdentifier: LiveVisualCollectionCell.reuseIdentifier)
             collectionView.register(
@@ -838,6 +850,16 @@ struct ChatCollectionView: UIViewRepresentable {
                 return 24
             case .starting:
                 return 24
+            case .dayDivider:
+                return DayDividerCell.height(contentSizeCategory: parent.contentSizeCategory)
+            case let .plainMessageBubble(text):
+                return PlainMessageBubbleCell.measureSize(
+                    text: text,
+                    contentWidth: contentWidth,
+                    contentSizeCategory: parent.contentSizeCategory
+                ).height
+            case .collapsedActivity:
+                return CollapsedActivityCell.height(contentSizeCategory: parent.contentSizeCategory)
             case let .nativeMarkdown(_, _, text):
                 let attributed = MarkdownAttributedRenderer.render(
                     text,
@@ -1105,6 +1127,12 @@ struct ChatCollectionView: UIViewRepresentable {
             let row = rows[indexPath.item]
             let contentWidth = max(0, collectionView.bounds.width - ChatTranscriptLayout.horizontalPadding * 2)
             let identifier: String = switch row.payload {
+            case .dayDivider:
+                DayDividerCell.reuseIdentifier
+            case .plainMessageBubble:
+                PlainMessageBubbleCell.reuseIdentifier
+            case .collapsedActivity:
+                CollapsedActivityCell.reuseIdentifier
             case .nativeMarkdown:
                 NativeMarkdownCell.reuseIdentifier
             case .visual:
@@ -1121,6 +1149,40 @@ struct ChatCollectionView: UIViewRepresentable {
 
         private func configure(cell: UICollectionViewCell, with row: ChatCollectionRow, contentWidth: CGFloat) {
             switch row.payload {
+            case let .dayDivider(words):
+                guard let dayCell = cell as? DayDividerCell else { return }
+                dayCell.configure(
+                    words: words,
+                    dark: parent.dark,
+                    contentSizeCategory: parent.contentSizeCategory
+                )
+
+            case let .plainMessageBubble(text):
+                guard let bubbleCell = cell as? PlainMessageBubbleCell else { return }
+                let bubbleSize = PlainMessageBubbleCell.measureSize(
+                    text: text,
+                    contentWidth: contentWidth,
+                    contentSizeCategory: parent.contentSizeCategory
+                )
+                bubbleCell.configure(
+                    text: text,
+                    bubbleSize: bubbleSize,
+                    theme: parent.shell.theme,
+                    dark: parent.dark,
+                    contentSizeCategory: parent.contentSizeCategory
+                )
+
+            case let .collapsedActivity(turnId, label):
+                guard let activityCell = cell as? CollapsedActivityCell else { return }
+                activityCell.configure(
+                    label: label,
+                    dark: parent.dark,
+                    contentSizeCategory: parent.contentSizeCategory,
+                    onTap: { [weak self] in
+                        self?.parent.onToggleActivity(turnId, false, true)
+                    }
+                )
+
             case let .nativeMarkdown(_, _, text):
                 guard let mdCell = cell as? NativeMarkdownCell else { return }
                 let attributed = MarkdownAttributedRenderer.render(
@@ -1338,10 +1400,449 @@ final class ChatUICollectionView: UICollectionView {
     }
 }
 
+/// Pure UIKit day divider matching `DayLine`: two 0.5pt hairline separators flanking
+/// a centered `.caption1` secondary label. Constant single-line height, zero SwiftUI hosting.
+@MainActor
+final class DayDividerCell: UICollectionViewCell {
+    static let reuseIdentifier = "day-divider"
+    static let spacing: CGFloat = 10
+    static let lineHeight: CGFloat = 0.5
+
+    let label = UILabel()
+    private let leftLine = UIView()
+    private let rightLine = UIView()
+
+    private var configuredWords: String?
+    private var configuredDark: Bool?
+    private var configuredCategory: UIContentSizeCategory?
+
+    static func height(contentSizeCategory: UIContentSizeCategory) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        return max(18, ceil(font.lineHeight) + 2)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        clipsToBounds = true
+
+        leftLine.isUserInteractionEnabled = false
+        leftLine.isAccessibilityElement = false
+        rightLine.isUserInteractionEnabled = false
+        rightLine.isAccessibilityElement = false
+
+        label.textAlignment = .center
+        label.numberOfLines = 1
+        label.adjustsFontForContentSizeCategory = false
+
+        contentView.addSubview(leftLine)
+        contentView.addSubview(rightLine)
+        contentView.addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(words: String, dark: Bool, contentSizeCategory: UIContentSizeCategory) {
+        if configuredWords == words,
+           configuredDark == dark,
+           configuredCategory == contentSizeCategory {
+            return
+        }
+        let textChanged = configuredWords != words
+        let appearanceChanged = configuredDark != dark
+        let categoryChanged = configuredCategory != contentSizeCategory
+
+        configuredWords = words
+        configuredDark = dark
+        configuredCategory = contentSizeCategory
+
+        if textChanged {
+            label.text = words
+        }
+        if categoryChanged {
+            let sizeTraits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            label.font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: sizeTraits)
+        }
+        if appearanceChanged {
+            let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            let separatorColor = UIColor.separator.resolvedColor(with: styleTraits)
+            leftLine.backgroundColor = separatorColor
+            rightLine.backgroundColor = separatorColor
+            label.textColor = UIColor.secondaryLabel.resolvedColor(with: styleTraits)
+        }
+        if textChanged || categoryChanged {
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let fit = label.sizeThatFits(CGSize(width: bounds.width, height: bounds.height))
+        let labelW = min(bounds.width, ceil(fit.width))
+        let labelH = min(bounds.height, ceil(fit.height))
+        let labelX = floor((bounds.width - labelW) * 0.5)
+        let labelY = floor((bounds.height - labelH) * 0.5)
+        label.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+
+        let lineY = bounds.midY - Self.lineHeight * 0.5
+        let leftW = max(0, labelX - Self.spacing)
+        let rightX = labelX + labelW + Self.spacing
+        let rightW = max(0, bounds.width - rightX)
+        leftLine.frame = CGRect(x: 0, y: lineY, width: leftW, height: Self.lineHeight)
+        rightLine.frame = CGRect(x: rightX, y: lineY, width: rightW, height: Self.lineHeight)
+    }
+}
+
+/// Pure UIKit right-aligned user message bubble matching `MessageBubble` for plain text
+/// messages without chips, quotes, or a pending caption. Exact cached sizing, native
+/// text selection, zero SwiftUI hosting.
+@MainActor
+final class PlainMessageBubbleCell: UICollectionViewCell {
+    static let reuseIdentifier = "plain-message-bubble"
+    static let horizontalPadding: CGFloat = 12
+    static let verticalPadding: CGFloat = 8
+    static let cornerRadius: CGFloat = 16
+    static let leadingInset: CGFloat = 48
+
+    private struct SizeCacheKey: Hashable {
+        let text: String
+        let width: Int
+        let category: UIContentSizeCategory
+    }
+
+    private static var sizeCache: [SizeCacheKey: CGSize] = [:]
+    private static let maxSizeCacheEntries = 512
+
+    private let bubbleView = UIView()
+    let textView = UITextView(usingTextLayoutManager: false)
+
+    private var configuredText: String?
+    private var configuredDark: Bool?
+    private var configuredCategory: UIContentSizeCategory?
+    private var bubbleSize: CGSize = .zero
+
+    static func maxBubbleWidth(for contentWidth: CGFloat) -> CGFloat {
+        guard contentWidth > 0 else { return 0 }
+        return max(1, contentWidth - min(leadingInset, contentWidth * 0.5))
+    }
+
+    static func measureSize(
+        text: String,
+        contentWidth: CGFloat,
+        contentSizeCategory: UIContentSizeCategory
+    ) -> CGSize {
+        guard contentWidth > 0 else {
+            return CGSize(width: 44, height: 36)
+        }
+        let widthToken = Int(contentWidth.rounded())
+        let key = SizeCacheKey(text: text, width: widthToken, category: contentSizeCategory)
+        if let cached = sizeCache[key] {
+            return cached
+        }
+
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let maxBubbleW = maxBubbleWidth(for: contentWidth)
+        let maxTextW = max(1, maxBubbleW - horizontalPadding * 2)
+
+        let measuredString = (text.hasSuffix("\n") ? text + " " : text) as NSString
+        let rect = measuredString.boundingRect(
+            with: CGSize(width: maxTextW, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        let textW = min(maxTextW, ceil(rect.width) + 1)
+        let textH = max(ceil(font.lineHeight), ceil(rect.height))
+        let size = CGSize(
+            width: min(maxBubbleW, textW + horizontalPadding * 2),
+            height: textH + verticalPadding * 2
+        )
+
+        if sizeCache.count >= maxSizeCacheEntries {
+            sizeCache.removeAll(keepingCapacity: true)
+        }
+        sizeCache[key] = size
+        return size
+    }
+
+    static func clearSizeCache() {
+        sizeCache.removeAll(keepingCapacity: true)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        clipsToBounds = true
+
+        bubbleView.layer.cornerRadius = Self.cornerRadius
+        bubbleView.layer.cornerCurve = .continuous
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isScrollEnabled = false
+        textView.backgroundColor = .clear
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        textView.dataDetectorTypes = []
+        textView.adjustsFontForContentSizeCategory = false
+
+        bubbleView.addSubview(textView)
+        contentView.addSubview(bubbleView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        text: String,
+        bubbleSize: CGSize,
+        theme: Theme,
+        dark: Bool,
+        contentSizeCategory: UIContentSizeCategory
+    ) {
+        let sizeChanged = abs(self.bubbleSize.width - bubbleSize.width) > 0.5
+            || abs(self.bubbleSize.height - bubbleSize.height) > 0.5
+        if configuredText == text,
+           configuredDark == dark,
+           configuredCategory == contentSizeCategory,
+           !sizeChanged {
+            return
+        }
+        let textChanged = configuredText != text
+        let appearanceChanged = configuredDark != dark
+        let categoryChanged = configuredCategory != contentSizeCategory
+
+        configuredText = text
+        configuredDark = dark
+        configuredCategory = contentSizeCategory
+        self.bubbleSize = bubbleSize
+
+        if categoryChanged {
+            let sizeTraits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            textView.font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: sizeTraits)
+        }
+        if appearanceChanged {
+            let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            bubbleView.backgroundColor = theme.uiAccentSoft.resolvedColor(with: styleTraits)
+            textView.textColor = theme.uiInk.resolvedColor(with: styleTraits)
+        }
+        if textChanged {
+            textView.text = text
+        }
+        if textChanged || categoryChanged || sizeChanged {
+            setNeedsLayout()
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        textView.selectedTextRange = nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let maxW = Self.maxBubbleWidth(for: bounds.width)
+        let bubbleW = min(maxW, bubbleSize.width > 0 ? bubbleSize.width : maxW)
+        let bubbleH = bounds.height
+        let bubbleFrame = CGRect(
+            x: max(0, bounds.width - bubbleW),
+            y: 0,
+            width: bubbleW,
+            height: bubbleH
+        )
+        if bubbleView.frame != bubbleFrame {
+            bubbleView.frame = bubbleFrame
+        }
+        let textFrame = CGRect(
+            x: Self.horizontalPadding,
+            y: Self.verticalPadding,
+            width: max(0, bubbleW - Self.horizontalPadding * 2),
+            height: max(0, bubbleH - Self.verticalPadding * 2)
+        )
+        if textView.frame != textFrame {
+            textView.frame = textFrame
+        }
+    }
+}
+
+/// Pure UIKit single-line collapsed Activity header matching completed `ActivityView`:
+/// `chevron.right` (`.caption1.semibold`) + `Words.activity(...)` (`.subheadline`, `.secondary`).
+/// Tapping flips the turn open into an expanded `HostedRowCell`.
+@MainActor
+final class CollapsedActivityCell: UICollectionViewCell {
+    static let reuseIdentifier = "collapsed-activity"
+    private static let spacing: CGFloat = 6
+    private static var chevronImageCache: [UIContentSizeCategory: UIImage] = [:]
+
+    private final class TapButton: UIControl {
+        let chevronView = UIImageView()
+        let titleLabel = UILabel()
+
+        override var isHighlighted: Bool {
+            didSet {
+                alpha = isHighlighted ? 0.45 : 1.0
+            }
+        }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+
+            chevronView.contentMode = .scaleAspectFit
+            chevronView.isUserInteractionEnabled = false
+            chevronView.isAccessibilityElement = false
+
+            titleLabel.numberOfLines = 1
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.isUserInteractionEnabled = false
+            titleLabel.isAccessibilityElement = false
+            titleLabel.adjustsFontForContentSizeCategory = false
+
+            addSubview(chevronView)
+            addSubview(titleLabel)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let bounds = self.bounds
+            let chevronSize = chevronView.image?.size ?? CGSize(width: 8, height: 12)
+            let chevronW = ceil(chevronSize.width)
+            let chevronH = ceil(chevronSize.height)
+            let chevronY = floor((bounds.height - chevronH) * 0.5)
+            chevronView.frame = CGRect(x: 0, y: chevronY, width: chevronW, height: chevronH)
+
+            let labelX = chevronW + CollapsedActivityCell.spacing
+            let maxLabelW = max(0, bounds.width - labelX)
+            let labelFit = titleLabel.sizeThatFits(CGSize(width: maxLabelW, height: bounds.height))
+            let labelW = min(maxLabelW, ceil(labelFit.width))
+            let labelH = min(bounds.height, ceil(labelFit.height))
+            let labelY = floor((bounds.height - labelH) * 0.5)
+            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+        }
+    }
+
+    private let button = TapButton()
+    private var configuredLabel: String?
+    private var configuredDark: Bool?
+    private var configuredCategory: UIContentSizeCategory?
+    private var onTap: (() -> Void)?
+
+    var labelText: String? { button.titleLabel.text }
+
+    static func height(contentSizeCategory: UIContentSizeCategory) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        return max(24, ceil(font.lineHeight) + 4)
+    }
+
+    private static func chevronImage(for contentSizeCategory: UIContentSizeCategory) -> UIImage? {
+        if let cached = chevronImageCache[contentSizeCategory] {
+            return cached
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let captionBase = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        let chevronFont = UIFont.systemFont(ofSize: captionBase.pointSize, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(font: chevronFont)
+        guard let image = UIImage(systemName: "chevron.right", withConfiguration: config)?
+            .withRenderingMode(.alwaysTemplate) else {
+            return nil
+        }
+        chevronImageCache[contentSizeCategory] = image
+        return image
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        clipsToBounds = true
+        button.addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+        contentView.addSubview(button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        label: String,
+        dark: Bool,
+        contentSizeCategory: UIContentSizeCategory,
+        onTap: @escaping () -> Void
+    ) {
+        self.onTap = onTap
+        if configuredLabel == label,
+           configuredDark == dark,
+           configuredCategory == contentSizeCategory {
+            return
+        }
+        let textChanged = configuredLabel != label
+        let appearanceChanged = configuredDark != dark
+        let categoryChanged = configuredCategory != contentSizeCategory
+
+        configuredLabel = label
+        configuredDark = dark
+        configuredCategory = contentSizeCategory
+
+        if textChanged {
+            button.titleLabel.text = label
+            button.accessibilityLabel = label
+        }
+        if categoryChanged {
+            let sizeTraits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            button.titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: sizeTraits)
+            button.chevronView.image = Self.chevronImage(for: contentSizeCategory)
+        }
+        if appearanceChanged {
+            let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            let secondary = UIColor.secondaryLabel.resolvedColor(with: styleTraits)
+            button.titleLabel.textColor = secondary
+            button.chevronView.tintColor = secondary
+        }
+        if textChanged || categoryChanged {
+            button.setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if button.frame != contentView.bounds {
+            button.frame = contentView.bounds
+        }
+    }
+
+    @objc private func handleTap() {
+        onTap?()
+    }
+
+    func triggerTap() {
+        handleTap()
+    }
+}
+
 /// Native `UITextView` cell for Markdown prose blocks (instant measurement, native
 /// text selection, VoiceOver, and Rufi link safety).
 @MainActor
-private final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate {
+final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate {
     static let reuseIdentifier = "native-markdown"
 
     private let textView = UITextView(frame: .zero)
@@ -1493,7 +1994,7 @@ private final class StreamingVisualPlaceholderCell: UICollectionViewCell {
 /// Reusable `UICollectionViewCell` hosting SwiftUI rows via `UIHostingConfiguration`
 /// (complex Markdown tables/code blocks, bubbles, dividers, activity, receipts, word-flow streaming replies).
 @MainActor
-private final class HostedRowCell: UICollectionViewCell {
+final class HostedRowCell: UICollectionViewCell {
     static let reuseIdentifier = "hosted-row"
 
     private(set) var configuredID: ChatCollectionRow.ID?
@@ -1512,7 +2013,7 @@ private final class HostedRowCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(id: ChatCollectionRow.ID, signature: Int, width: Int, makeView: () -> HostedRowRootView) {
+    fileprivate func configure(id: ChatCollectionRow.ID, signature: Int, width: Int, makeView: () -> HostedRowRootView) {
         if configuredID == id, configuredSignature == signature, configuredWidth == width {
             return
         }
@@ -1623,7 +2124,7 @@ private struct HostedRowRootView: View {
             .equatable()
         case let .starting(since):
             ThinkingLine(since: since)
-        case .nativeMarkdown, .visual, .streamingVisualPlaceholder:
+        case .dayDivider, .plainMessageBubble, .collapsedActivity, .nativeMarkdown, .visual, .streamingVisualPlaceholder:
             EmptyView()
         }
     }
