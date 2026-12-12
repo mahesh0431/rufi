@@ -108,7 +108,9 @@ struct ChatView: View {
                 dark: colorScheme == .dark,
                 fontSize: fontSize,
                 contentSizeCategory: UIContentSizeCategory(dynamicTypeSize),
-                onOpenStep: { opened = $0 },
+                onOpenStep: { step in
+                    opened = chat.transcript.entries[step.id].map(Step.init) ?? step
+                },
                 onOpenQuestion: { quoted = $0 },
                 onExpandVisual: { expandedVisual = ExpandedVisualItem(html: $0) },
                 activityToggles: activityToggles,

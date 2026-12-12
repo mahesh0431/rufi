@@ -1554,7 +1554,7 @@ final class ChatProjectionCache {
             )
             let oldRange = lineRowRanges[lineIndex]
             let delta = newRows.count - oldRange.count
-            if oldRange.upperBound == baseRows.count {
+            if lineIndex == lineRowRanges.count - 1, oldRange.upperBound == baseRows.count {
                 baseRows.removeLast(oldRange.count)
                 baseRows.append(contentsOf: newRows)
                 lineRowRanges[lineIndex] = oldRange.lowerBound..<(oldRange.lowerBound + newRows.count)

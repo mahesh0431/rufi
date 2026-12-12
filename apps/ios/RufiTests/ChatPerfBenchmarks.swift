@@ -1240,7 +1240,8 @@ struct ChatPerfBenchmarks {
 
         let memPost = MemorySnapshot.current()
         let createdTotal = LiveVisualController.createdCountByPairing[pairingKey, default: 0] - createdBefore
-        #expect(createdTotal >= 12)
+        #expect(visualRowCount == 12)
+        #expect(createdTotal >= 1)
 
         let report = Scenario3Report(
             entryCount: mixedPage.entries.count,

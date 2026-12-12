@@ -3152,6 +3152,76 @@ struct ChatTests {
         }
     }
 
+    @Test @MainActor func rowCacheShiftsTrailingEmptyRangesWhenEarlierEntryGrows() throws {
+        let pairing = Self.pairing(folder: "trailing-empty-range")
+        let chat = ChatModel(
+            door: Door(origin: pairing.origin, key: "a-key"),
+            person: pairing.person.id,
+            pending: Pending(file: PendingTests.file()),
+            cache: nil,
+            pairing: pairing
+        )
+        defer { chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Check options",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let fallbackQuestion = Entry(
+            id: "q-1", seq: 2, turnId: "t-1", kind: "question", text: "Short fallback",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let unfinishedReply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Still typing first line",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.snapshot(Self.page(entries: [user, fallbackQuestion, unfinishedReply], turns: [Self.turn(id: "t-1", status: "running")], before: nil)), first: true)
+
+        func cachedRows() -> [ChatCollectionRow] {
+            let proj = chat.projection()
+            return chat.collectionRows(
+                projection: proj, outgoing: [], canLoadOlder: false, olderStatus: .idle,
+                startingSince: nil, away: false, live: true, activitySetting: "working",
+                clockKey: "t-1", clockSince: nil, replyFlow: .paragraphs
+            )
+        }
+        func freshRows() -> [ChatCollectionRow] {
+            let proj = chat.transcript.projected()
+            return ChatView.collectionRows(
+                transcript: chat.transcript, lines: proj.lines, stepsByTurn: proj.stepsByTurn,
+                outgoing: [], canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+                away: false, live: true, activitySetting: "working", clockKey: "t-1", replyFlow: .paragraphs
+            )
+        }
+
+        // Prime cache: q-1 has 1 block, r-1 is trailing with 0 rendered rows.
+        #expect(cachedRows().map(\.id) == freshRows().map(\.id))
+
+        // Grow q-1 from 1 block to 2 blocks while r-1 still has 0 rendered rows.
+        let expandedQuestion = Entry(
+            id: "q-1", seq: 2, turnId: "t-1", kind: "question",
+            text: "First block.\n\n```rufi-visual\n<div>card</div>\n```",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 2, entries: [expandedQuestion], turns: [], chat: nil), first: false)
+        #expect(cachedRows().map(\.id) == freshRows().map(\.id))
+
+        // Now r-1 finishes its first paragraph: it must appear AFTER both q-1 blocks, never spliced between them.
+        chat.take(.delta(revision: 3, entryId: "r-1", text: ".\n\nNext line", updatedAt: "2026-10-10T09:00:04Z", status: "running"), first: false)
+        let afterGrow = cachedRows()
+        let expected = freshRows()
+        #expect(afterGrow.map(\.id) == expected.map(\.id))
+        #expect(afterGrow.last?.id == .replyBlock(entryId: "r-1", blockIndex: 0))
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
