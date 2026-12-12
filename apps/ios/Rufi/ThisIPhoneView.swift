@@ -11,6 +11,7 @@ struct ThisIPhoneView: View {
     @State private var unpairing = false
     @State private var signingIn = false
     @AppStorage(Appearance.stored) private var appearance = Appearance.system
+    @AppStorage(ChatBoxView.showContextUsedKey) private var showContextUsed = false
     /// Whether iOS lets Rufi ring: unknown until read.
     @State private var notifications: UNAuthorizationStatus?
 
@@ -63,6 +64,10 @@ struct ThisIPhoneView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                }
+
+                Section("Chat") {
+                    Toggle("Show context used", isOn: $showContextUsed)
                 }
 
                 Section("AI") {

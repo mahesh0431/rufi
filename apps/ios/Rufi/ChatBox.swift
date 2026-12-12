@@ -5,10 +5,13 @@ import SwiftUI
 /// - Focused or typing: expanded pill with multiline text field above `+`, `Model · Effort ▾`,
 ///   context `%` ring, and send button.
 struct ChatBoxView: View {
+    static let showContextUsedKey = "rufi.showContextUsed"
+
     let shell: Shell
     let chat: ChatModel
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
+    @AppStorage(Self.showContextUsedKey) private var showContextUsed = false
     @FocusState private var focused: Bool
     @State private var lit = false
     @State private var meter = false
@@ -50,7 +53,7 @@ struct ChatBoxView: View {
                     HStack(spacing: 8) {
                         if !away {
                             modelPill(compact: !expanded)
-                            if expanded, let used { meter(used) }
+                            if expanded, showContextUsed, let used { meter(used) }
                         }
                         send()
                     }

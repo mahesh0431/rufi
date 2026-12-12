@@ -13,7 +13,8 @@ type Chosen =
   | "activity"
   | "replyFlow"
   | "whileReplying"
-  | "agentAccess";
+  | "agentAccess"
+  | "showContext";
 
 /**
  * A setting's chosen value, shown at once when a new one is picked, and the
@@ -76,13 +77,13 @@ export function SettingChoice<K extends Chosen>({
         >
           {choices.map((choice) => (
             <label
-              key={choice.value}
+              key={String(choice.value)}
               className="relative rounded-md px-3 py-0.5 text-muted has-checked:bg-surface has-checked:text-ink has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-accent"
             >
               <input
                 type="radio"
                 name={setting}
-                value={choice.value}
+                value={String(choice.value)}
                 checked={chosen === choice.value}
                 onChange={() => {
                   pick(choice.value);
