@@ -55,10 +55,6 @@ const chooseModel = (personId: string, model: string) =>
 const chooseEffort = (personId: string, effort: Effort) =>
   request("PUT", `${chatPath(personId)}/effort`, { effort });
 
-/** What the effort menu says under its choices. */
-const EFFORT_WORDS =
-  "Medium: careful answers at a good speed. Low is faster; High and XHigh think longer.";
-
 export function ModelMenu({
   live,
   personId,
@@ -162,9 +158,6 @@ export function ModelMenu({
                   </Menu.RadioItem>
                 ))}
               </Menu.RadioGroup>
-              <p className="px-2 pt-1.5 pb-1 text-xs text-muted">
-                {EFFORT_WORDS}
-              </p>
             </Menu.Group>
           </Menu.Popup>
         </Menu.Positioner>
