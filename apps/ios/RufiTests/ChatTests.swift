@@ -933,9 +933,18 @@ struct ChatTests {
         let rows3 = ChatView.collectionRows(
             transcript: shell.chat.transcript, lines: lines3, outgoing: [],
             canLoadOlder: false, olderStatus: .idle, startingSince: nil,
-            away: false, live: true, activitySetting: "working", clockKey: "t-2"
+            away: false, live: true, activitySetting: "working", clockKey: "t-2",
+            replyFlow: shell.chat.replyFlow
         )
-        let key3 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines3, outgoing: [], starting: false)
+        #expect(!rows3.contains {
+            if case .replyBlock(entryId: "r-2", _) = $0.id { return true }
+            if case .line(.entry("r-2")) = $0.id { return true }
+            return false
+        })
+        let key3 = ChatView.bottomKey(
+            transcript: shell.chat.transcript, lines: lines3, outgoing: [], starting: false,
+            live: true, replyFlow: shell.chat.replyFlow
+        )
         coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows3, bottomKey: key3))
         let heightBeforeStatusFlip = layout.contentSize.height
 
@@ -950,10 +959,14 @@ struct ChatTests {
         let rows4 = ChatView.collectionRows(
             transcript: shell.chat.transcript, lines: lines4, outgoing: [],
             canLoadOlder: false, olderStatus: .idle, startingSince: nil,
-            away: false, live: true, activitySetting: "working", clockKey: "t-2"
+            away: false, live: true, activitySetting: "working", clockKey: "t-2",
+            replyFlow: shell.chat.replyFlow
         )
-        let key4 = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines4, outgoing: [], starting: false)
-        #expect(key4 == key3)
+        let key4 = ChatView.bottomKey(
+            transcript: shell.chat.transcript, lines: lines4, outgoing: [], starting: false,
+            live: true, replyFlow: shell.chat.replyFlow
+        )
+        #expect(ChatBottomKey.advanced(from: key3, to: key4))
         coordinator.applyUpdate(makeView(transcript: shell.chat.transcript, rows: rows4, bottomKey: key4))
 
         #expect(layout.contentSize.height > heightBeforeStatusFlip)
@@ -1483,7 +1496,8 @@ struct ChatTests {
         """
         #expect(ReplySplit.blocks(of: withRef) == [.markdown(withRef, visualOffset: 0)])
 
-        // Completed reply splits in transcriptRows; streaming reply stays a single `.line`.
+        // Completed reply splits into all 5 rows; streaming reply splits finished blocks
+        // in `.paragraphs` mode, stays `.line` in `.words` mode, and hides in `.whole` mode.
         var transcript = Transcript()
         let doneReply = Entry(
             id: "r-done", seq: 2, turnId: "t-done", kind: "reply", text: multiVisual,
@@ -1503,16 +1517,248 @@ struct ChatTests {
             before: nil
         )))
         let lines = transcript.lines()
-        let rows = ChatView.transcriptRows(for: transcript, lines: lines)
 
-        let doneRows = rows.filter {
+        let paragraphRows = ChatView.transcriptRows(for: transcript, lines: lines, live: true, replyFlow: .paragraphs)
+        let doneRows = paragraphRows.filter {
             if case .replyBlock(entryId: "r-done", _, _) = $0 { return true }
             return false
         }
+        let liveParagraphRows = paragraphRows.filter {
+            if case .replyBlock(entryId: "r-live", _, _) = $0 { return true }
+            return false
+        }
         #expect(doneRows.count == 5)
-        #expect(rows.contains(.line(.entry("m-1"))))
-        #expect(rows.contains(.line(.entry("r-live"))))
-        #expect(!rows.contains(.line(.entry("r-done"))))
+        #expect(liveParagraphRows.count == 4)
+        #expect(paragraphRows.contains(.line(.entry("m-1"))))
+        #expect(!paragraphRows.contains(.line(.entry("r-live"))))
+        #expect(!paragraphRows.contains(.line(.entry("r-done"))))
+
+        let wordRows = ChatView.transcriptRows(for: transcript, lines: lines, live: true, replyFlow: .words)
+        #expect(wordRows.contains(.line(.entry("r-live"))))
+
+        let wholeRows = ChatView.transcriptRows(for: transcript, lines: lines, live: true, replyFlow: .whole)
+        #expect(!wholeRows.contains {
+            switch $0 {
+            case .line(.entry("r-live")), .replyBlock(entryId: "r-live", _, _), .streamingVisualPlaceholder(entryId: "r-live"):
+                return true
+            default:
+                return false
+            }
+        })
+    }
+
+    @Test func paragraphStreamingAvoidsChurnDuringMidParagraphAndOpenVisualDeltas() throws {
+        // Fence-aware open visual detection.
+        #expect(!ReplyFlow.hasOpenVisualFence(in: "Plain text without fences"))
+        #expect(!ReplyFlow.hasOpenVisualFence(in: "```swift\n// mentions rufi-visual\nlet x = 1\n```"))
+        #expect(!ReplyFlow.hasOpenVisualFence(in: "Intro.\n\n```rufi-visual\n<div>done</div>\n```"))
+        #expect(ReplyFlow.hasOpenVisualFence(in: "Intro.\n\n```rufi-visual\n<div>still streaming"))
+        #expect(!ReplyFlow.hasOpenVisualFence(in: "Intro.\n\n```rufi-visual\n<div>done</div>\n```\n\nTrailing prose"))
+
+        // Link reference definition outside fences keeps finishedBlocks safe, while Tailwind variants inside visuals do not.
+        let withOutsideRef = "See [labs].\n\nSecond paragraph.\n\n[labs]: https://example.com"
+        #expect(ReplyFlow.finishedBlocks(withOutsideRef).isEmpty)
+
+        var transcript = Transcript()
+        let step = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let replyStart = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your labs",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        transcript.apply(.snapshot(Self.page(
+            entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "How are my labs?"), step, replyStart],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )))
+
+        func snapshotState(live: Bool = true, replyFlow: ReplyFlow = .paragraphs) -> (
+            rows: [ChatCollectionRow],
+            signatures: [(ChatCollectionRow.ID, Int)],
+            bottomKey: ChatBottomKey
+        ) {
+            let lines = transcript.lines()
+            let rows = ChatView.collectionRows(
+                transcript: transcript,
+                lines: lines,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: live,
+                activitySetting: "working",
+                clockKey: "t-1",
+                replyFlow: replyFlow
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: transcript,
+                lines: lines,
+                outgoing: [],
+                starting: false,
+                live: live,
+                replyFlow: replyFlow
+            )
+            return (rows, rows.map { ($0.id, $0.signature) }, bottomKey)
+        }
+
+        // 1) Mid-paragraph deltas in the first unfinished paragraph emit zero reply rows and zero churn.
+        let s1 = snapshotState()
+        #expect(!s1.rows.contains {
+            switch $0.id {
+            case .replyBlock(entryId: "r-1", _), .streamingVisualPlaceholder(entryId: "r-1"), .line(.entry("r-1")):
+                return true
+            default:
+                return false
+            }
+        })
+        transcript.apply(.delta(revision: 2, entryId: "r-1", text: " look steady this quarter.", updatedAt: "2026-10-10T09:00:03Z", status: "running"))
+        let s2 = snapshotState()
+        #expect(s2.signatures.map(\.0) == s1.signatures.map(\.0))
+        #expect(s2.signatures.map(\.1) == s1.signatures.map(\.1))
+        #expect(s2.bottomKey == s1.bottomKey)
+
+        // 2) Finishing paragraph 1 and streaming tokens inside paragraph 2 emits block 0 once, then zero churn.
+        transcript.apply(.delta(revision: 3, entryId: "r-1", text: "\n\nHere", updatedAt: "2026-10-10T09:00:04Z", status: "running"))
+        let p1Done = snapshotState()
+        #expect(ChatBottomKey.advanced(from: s2.bottomKey, to: p1Done.bottomKey))
+        let p1Block = try #require(p1Done.rows.first { $0.id == .replyBlock(entryId: "r-1", blockIndex: 0) })
+        if case let .nativeMarkdown(_, _, text) = p1Block.payload {
+            #expect(text == "Your labs look steady this quarter.")
+        } else {
+            Issue.record("Expected nativeMarkdown row for finished paragraph 1")
+        }
+
+        transcript.apply(.delta(revision: 4, entryId: "r-1", text: " is your HbA1c chart", updatedAt: "2026-10-10T09:00:05Z", status: "running"))
+        let p2Mid1 = snapshotState()
+        transcript.apply(.delta(revision: 5, entryId: "r-1", text: " over the past year:", updatedAt: "2026-10-10T09:00:06Z", status: "running"))
+        let p2Mid2 = snapshotState()
+        #expect(p2Mid1.signatures.map(\.0) == p1Done.signatures.map(\.0))
+        #expect(p2Mid1.signatures.map(\.1) == p1Done.signatures.map(\.1))
+        #expect(p2Mid2.signatures.map(\.0) == p1Done.signatures.map(\.0))
+        #expect(p2Mid2.signatures.map(\.1) == p1Done.signatures.map(\.1))
+        #expect(p2Mid1.bottomKey == p1Done.bottomKey)
+        #expect(p2Mid2.bottomKey == p1Done.bottomKey)
+
+        // 3) Opening a `rufi-visual` fence emits one constant-signature placeholder row; streaming HTML tokens causes zero churn.
+        transcript.apply(.delta(revision: 6, entryId: "r-1", text: "\n\n```rufi-visual\n<div class=\"p-3\">", updatedAt: "2026-10-10T09:00:07Z", status: "running"))
+        let openVis1 = snapshotState()
+        #expect(ChatBottomKey.advanced(from: p2Mid2.bottomKey, to: openVis1.bottomKey))
+        #expect(openVis1.rows.last?.id == .streamingVisualPlaceholder(entryId: "r-1"))
+
+        for (offset, chunk) in ["<canvas id=\"c\"></canvas>", "<script>const pts=[5.7,5.6];</script>", "<span>5.6%</span>"].enumerated() {
+            transcript.apply(.delta(
+                revision: 7 + offset,
+                entryId: "r-1",
+                text: chunk,
+                updatedAt: "2026-10-10T09:00:0\(8 + offset)Z",
+                status: "running"
+            ))
+            let openVisNext = snapshotState()
+            #expect(openVisNext.signatures.map(\.0) == openVis1.signatures.map(\.0))
+            #expect(openVisNext.signatures.map(\.1) == openVis1.signatures.map(\.1))
+            #expect(openVisNext.bottomKey == openVis1.bottomKey)
+        }
+
+        // Verify pure UIKit placeholder height (VisualCard.waiting + 8 = 168pt) with zero hosted height measurements for reply rows.
+        let asha = Self.pairing()
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: Pending(file: PendingTests.file()),
+            outbox: Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json")),
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+        let placeholderView = ChatCollectionView(
+            shell: shell,
+            chat: shell.chat,
+            sheet: false,
+            rows: openVis1.rows,
+            bottomKey: openVis1.bottomKey,
+            canLoadOlder: false,
+            topInset: 59,
+            bottomInset: 100,
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            onOpenStep: { _ in },
+            onOpenQuestion: { _ in },
+            onExpandVisual: { _ in }
+        )
+        let coordinator = placeholderView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        coordinator.applyUpdate(placeholderView)
+        let layout = try #require(coordinator.layout)
+        #expect(layout.frame(for: .streamingVisualPlaceholder(entryId: "r-1"))?.height == CGFloat(VisualCard.waiting) + 8)
+
+        // 4) Closing the visual fence replaces the placeholder with a native `.visual` row while preserving earlier blocks.
+        transcript.apply(.delta(revision: 10, entryId: "r-1", text: "</div>\n```", updatedAt: "2026-10-10T09:00:12Z", status: "running"))
+        let closedVis = snapshotState()
+        #expect(ChatBottomKey.advanced(from: openVis1.bottomKey, to: closedVis.bottomKey))
+        #expect(!closedVis.rows.contains { $0.id == .streamingVisualPlaceholder(entryId: "r-1") })
+        let visualRow = try #require(closedVis.rows.first {
+            if case .visual(entryId: "r-1", _, _, _) = $0.payload { return true }
+            return false
+        })
+        let textRowBeforeDone = try #require(closedVis.rows.first { $0.id == .replyBlock(entryId: "r-1", blockIndex: 0) })
+
+        // 5) Streaming a trailing paragraph and then completing the reply preserves earlier `.replyBlock` IDs & signatures verbatim.
+        transcript.apply(.delta(revision: 11, entryId: "r-1", text: "\n\nKeep up the routine.", updatedAt: "2026-10-10T09:00:13Z", status: "running"))
+        let beforeFinish = snapshotState()
+        #expect(beforeFinish.signatures.map(\.0) == closedVis.signatures.map(\.0))
+        #expect(beforeFinish.signatures.map(\.1) == closedVis.signatures.map(\.1))
+
+        // Cached offline (`!live`) view never hides the trailing non-visual partial sentence.
+        let cachedOffline = snapshotState(live: false)
+        #expect(cachedOffline.rows.contains {
+            if case let .nativeMarkdown(entryId: "r-1", _, text) = $0.payload {
+                return text == "Keep up the routine."
+            }
+            return false
+        })
+
+        // `.whole` mode emits zero rows while streaming and keeps bottomKey length at 0.
+        let wholeStreaming = snapshotState(live: true, replyFlow: .whole)
+        #expect(!wholeStreaming.rows.contains {
+            switch $0.id {
+            case .replyBlock(entryId: "r-1", _), .streamingVisualPlaceholder(entryId: "r-1"), .line(.entry("r-1")):
+                return true
+            default:
+                return false
+            }
+        })
+        #expect(wholeStreaming.bottomKey.lastLineLength == 0)
+
+        // Completing the reply preserves earlier block IDs & signatures (including the live `.visual` row).
+        transcript.apply(.delta(revision: 12, entryId: "r-1", text: "", updatedAt: "2026-10-10T09:00:14Z", status: "done"))
+        let finished = snapshotState()
+        let textRowAfterDone = try #require(finished.rows.first { $0.id == textRowBeforeDone.id })
+        let visualRowAfterDone = try #require(finished.rows.first { $0.id == visualRow.id })
+        #expect(textRowAfterDone.signature == textRowBeforeDone.signature)
+        #expect(visualRowAfterDone.signature == visualRow.signature)
+        #expect(finished.rows.contains {
+            if case let .nativeMarkdown(entryId: "r-1", _, text) = $0.payload {
+                return text == "Keep up the routine."
+            }
+            return false
+        })
+
+        // `.whole` mode expands cleanly on completion to the exact same rows.
+        let wholeFinished = snapshotState(live: true, replyFlow: .whole)
+        #expect(wholeFinished.signatures.map(\.0) == finished.signatures.map(\.0))
+        #expect(wholeFinished.signatures.map(\.1) == finished.signatures.map(\.1))
     }
 
     @Test func replyFlowSplitBlocksIgnoresTailwindVariantsInsideFencedVisuals() {
