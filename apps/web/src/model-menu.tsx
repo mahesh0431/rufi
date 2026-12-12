@@ -1,26 +1,26 @@
 // The chat's model and effort, chosen in its box: one button that says
-// both, and one menu with Rufi's four models, then the effort. A provider
-// that isn't signed in shows its models greyed, with a line that signs in.
-// Choosing keeps the menu open, to set both in one go; a click outside, the
-// button again or Esc closes it. Both are kept for the chat. Both apply from the next reply, in the same
-// AI thread.
+// both, and one menu with the signed-in providers' models, then the effort.
+// Signed-out providers are hidden unless one owns the chat's current model
+// (shown disabled so the active selection stays visible). Choosing keeps the
+// menu open, to set both in one go; a click outside, the button again or Esc
+// closes it. Both are kept for the chat and apply from the next reply, in the
+// same AI thread.
 import { Menu } from "@base-ui/react/menu";
 import {
   DEFAULT_EFFORT,
   defaultModelFor,
   type Effort,
   EFFORTS,
-  MODELS,
   modelOf,
-  type Provider,
 } from "@rufi/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronDown, LogIn } from "lucide-react";
-import { createContext, Fragment, type RefObject, useContext } from "react";
+import { createContext, type RefObject, useContext } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { request } from "./api.ts";
 import { chatPath, type Live } from "./live.ts";
+import { pickerModels } from "./model-picker.ts";
 import { useStatus } from "./reads.ts";
 import { ICON } from "./ui.tsx";
 
@@ -40,13 +40,6 @@ const EFFORT_NAMES: Record<Effort, string> = {
 /** An effort's name on screen; one Rufi doesn't know, as it is. */
 export const effortName = (effort: string) =>
   effort in EFFORT_NAMES ? EFFORT_NAMES[effort as Effort] : effort;
-
-/** The line that signs a provider in, under its models. */
-const SIGN_IN: Record<Provider, string> = {
-  codex: "Sign in with ChatGPT",
-  claude: "Sign in to Claude",
-  antigravity: "Sign in to Antigravity",
-};
 
 const POPUP =
   "z-30 w-72 rounded-xl bg-surface/95 p-1.5 shadow-menu backdrop-blur-xl outline-none";
@@ -79,16 +72,16 @@ export function ModelMenu({
   const menus = useContext(Menus);
   const navigate = useNavigate();
   const status = useStatus().data;
-  // Until the sign-ins are read, every model shows as it can run.
-  const out = (provider: Provider) =>
-    status !== undefined && status[provider].state !== "signed_in";
   const chosen = useStore(live, (state) => state.chat);
   // With none chosen yet, the first signed-in model (else MODELS[0]).
   const current = chosen?.model ?? defaultModelFor(status).id;
   const name = modelOf(current)?.name ?? current;
   const effort = chosen?.effort ?? DEFAULT_EFFORT;
   const shownEffort = effortName(effort);
-  const providers = [...new Set(MODELS.map((m) => m.provider))];
+  const items = pickerModels(status, chosen?.model);
+  const anySignedIn =
+    status === undefined ||
+    Object.values(status).some((p) => p.state === "signed_in");
 
   return (
     // Not modal: a click outside closes the menu and reaches the page, so
@@ -111,43 +104,41 @@ export function ModelMenu({
           <Menu.Popup className={POPUP}>
             <Menu.Group>
               <Menu.GroupLabel className={LABEL}>Model</Menu.GroupLabel>
-              <Menu.RadioGroup
-                value={current}
-                onValueChange={(next: string) => {
-                  if (next === current) return;
-                  void act(() => chooseModel(personId, next));
-                }}
-              >
-                {providers.map((provider) => (
-                  <Fragment key={provider}>
-                    {MODELS.filter((m) => m.provider === provider).map((m) => (
-                      <Menu.RadioItem
-                        key={m.id}
-                        value={m.id}
-                        closeOnClick={false}
-                        disabled={out(provider)}
-                        className={`${ITEM} data-[disabled]:text-muted`}
-                      >
-                        <span className="grid size-4 place-items-center text-accent">
-                          <Menu.RadioItemIndicator>
-                            <Check size={ICON} aria-hidden />
-                          </Menu.RadioItemIndicator>
-                        </span>
-                        {m.name}
-                      </Menu.RadioItem>
-                    ))}
-                    {out(provider) && (
-                      <Menu.Item
-                        className={`${ITEM} text-accent-ink`}
-                        onClick={() => void navigate({ to: "/sign-in" })}
-                      >
-                        <LogIn size={ICON} aria-hidden />
-                        {SIGN_IN[provider]}
-                      </Menu.Item>
-                    )}
-                  </Fragment>
-                ))}
-              </Menu.RadioGroup>
+              {items.length > 0 && (
+                <Menu.RadioGroup
+                  value={current}
+                  onValueChange={(next: string) => {
+                    if (next === current) return;
+                    void act(() => chooseModel(personId, next));
+                  }}
+                >
+                  {items.map((m) => (
+                    <Menu.RadioItem
+                      key={m.id}
+                      value={m.id}
+                      closeOnClick={false}
+                      disabled={m.disabled}
+                      className={`${ITEM} data-[disabled]:text-muted`}
+                    >
+                      <span className="grid size-4 place-items-center text-accent">
+                        <Menu.RadioItemIndicator>
+                          <Check size={ICON} aria-hidden />
+                        </Menu.RadioItemIndicator>
+                      </span>
+                      {m.name}
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.RadioGroup>
+              )}
+              {!anySignedIn && (
+                <Menu.Item
+                  className={`${ITEM} text-accent-ink`}
+                  onClick={() => void navigate({ to: "/sign-in" })}
+                >
+                  <LogIn size={ICON} aria-hidden />
+                  Sign in
+                </Menu.Item>
+              )}
             </Menu.Group>
             <Menu.Separator className="my-1 h-px bg-line" />
             <Menu.Group>
