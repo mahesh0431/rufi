@@ -5,6 +5,7 @@ import {
   addOlder,
   apply,
   emptyTranscript,
+  foldedReplies,
   lines,
 } from "./transcript-state.ts";
 
@@ -354,5 +355,146 @@ describe("transcript-state lines Activity placement", () => {
       before: null,
     });
     expect(lines(noEntriesYet)).toEqual(["d:e-prev", "e:e-prev", "s:t-1"]);
+  });
+
+  it("preserves promoted replies before a question, handles fractional step seqs chronologically, and ignores trailing hidden steps", () => {
+    // 1) Reply immediately before a question stays visible even when a later reply follows in the same turn.
+    const withQuestion = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Book a visit", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-note", 2, "Checking your record first.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-q", 3, "Which clinic suits you?", {
+          kind: "question",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-after", 4, "ok: saved", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", { status: "completed", endedAt: "2026-10-01T09:00:04Z" }),
+      ],
+      before: null,
+    });
+    expect([...foldedReplies(withQuestion)]).toEqual([]);
+    expect(lines(withQuestion)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "e:e-note",
+      "e:e-q",
+      "e:e-after",
+    ]);
+
+    // 2) Server fractional step seq (1.000003) created AFTER intro reply (seq 2) folds intro both while running and completed, in chronological order.
+    const fractionalRunning = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Compare sleep", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-step", 1.000003, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "running",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-intro", 2, "Let me check your sleep first.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect([...foldedReplies(fractionalRunning)]).toEqual(["e-intro"]);
+    expect(activityIds(fractionalRunning, "t-1")).toEqual([
+      "e-intro",
+      "e-step",
+    ]);
+    expect(lines(fractionalRunning)).toEqual(["d:e-msg", "e:e-msg", "s:t-1"]);
+
+    const fractionalDone = apply(fractionalRunning, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry("e-step", 1.000003, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-final", 3, "Your average sleep is 7h 20m.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", { status: "completed", endedAt: "2026-10-01T09:00:05Z" }),
+      ],
+    });
+    expect([...foldedReplies(fractionalDone)]).toEqual(["e-intro"]);
+    expect(activityIds(fractionalDone, "t-1")).toEqual(["e-intro", "e-step"]);
+    expect(lines(fractionalDone)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-final",
+    ]);
+
+    // 3) Trailing hidden plumbing step or blank reasoning AFTER the only reply never folds the answer.
+    const trailingHidden = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hi", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reply", 2, "Hello!", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-skill", 3, "Read /skills/health/SKILL.md", {
+          kind: "activity",
+          activity: "other",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-blank", 4, "   ", {
+          kind: "reasoning",
+          status: "done",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", { status: "completed", endedAt: "2026-10-01T09:00:04Z" }),
+      ],
+      before: null,
+    });
+    expect([...foldedReplies(trailingHidden)]).toEqual([]);
+    expect(lines(trailingHidden)).toEqual(["d:e-msg", "e:e-msg", "e:e-reply"]);
   });
 });

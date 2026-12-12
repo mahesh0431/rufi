@@ -2301,6 +2301,87 @@ struct ChatTests {
         #expect(mixed.steps(of: "t-1").map(\.id) == ["s-1", "f-1"])
         #expect(mixed.stepsByTurn()["t-1"]?.map(\.id) == ["s-1", "f-1"])
         #expect(mixed.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1")])
+
+        // Trailing hidden plumbing or blank reasoning AFTER the only reply never folds the answer.
+        let trailingSkill = Entry(
+            id: "k-after", seq: 8, turnId: "t-1", kind: "activity",
+            text: "Read /skills/health/SKILL.md", activity: "other", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:07Z", updatedAt: "2026-10-10T09:00:07Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let trailingBlank = Entry(
+            id: "b-after", seq: 9, turnId: "t-1", kind: "reasoning",
+            text: "  ", activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:08Z", updatedAt: "2026-10-10T09:00:08Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        var afterOnly = Transcript()
+        afterOnly.apply(.snapshot(Self.page(
+            entries: [user, reply, trailingSkill, trailingBlank],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(afterOnly.foldedReplyIDs().isEmpty)
+        #expect(afterOnly.lines() == [.day("u-1"), .entry("u-1"), .entry("r-1")])
+
+        // Fractional server step seq (1.000003) created after intro reply (seq 2) folds chronologically.
+        let intro = Entry(
+            id: "r-intro", seq: 2, turnId: "t-1", kind: "reply", text: "Let me check.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let fractionalStep = Entry(
+            id: "s-frac", seq: 1.000003, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let finalAnswer = Entry(
+            id: "r-final", seq: 3, turnId: "t-1", kind: "reply", text: "All clear.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        var fractional = Transcript()
+        fractional.apply(.snapshot(Self.page(
+            entries: [user, fractionalStep, intro],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )))
+        #expect(fractional.foldedReplyIDs() == ["r-intro"])
+        #expect(fractional.steps(of: "t-1").map(\.id) == ["r-intro", "s-frac"])
+        fractional.apply(.update(
+            revision: 2,
+            entries: [finalAnswer],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            chat: nil
+        ))
+        #expect(fractional.foldedReplyIDs() == ["r-intro"])
+        #expect(fractional.steps(of: "t-1").map(\.id) == ["r-intro", "s-frac"])
+        #expect(fractional.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-final")])
+
+        // Question card protects the reply immediately before it.
+        let question = Entry(
+            id: "q-1", seq: 3, turnId: "t-1", kind: "question", text: "Which clinic?",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let afterQ = Entry(
+            id: "r-afterq", seq: 4, turnId: "t-1", kind: "reply", text: "ok: saved",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        var withQ = Transcript()
+        withQ.apply(.snapshot(Self.page(
+            entries: [user, intro, question, afterQ],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            before: nil
+        )))
+        #expect(withQ.foldedReplyIDs().isEmpty)
+        #expect(withQ.lines() == [.day("u-1"), .entry("u-1"), .entry("r-intro"), .entry("q-1"), .entry("r-afterq")])
     }
 
     @Test @MainActor func cellKindSwitchFromNativeToHostedOnCompletionReloadsVisibleCell() throws {
