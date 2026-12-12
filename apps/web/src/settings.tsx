@@ -311,17 +311,20 @@ function GroupOptions({ group }: { group: Group }) {
                     Activity
                   </div>
                   <p className="mt-0.5 text-xs text-muted">
-                    When the AI's steps stay open under each reply.
+                    Start each reply's steps folded to one line above it, or
+                    open.
                   </p>
                 </div>
                 <SettingChoice
                   setting="activity"
                   label="Activity"
                   labelledBy="activity"
+                  normalize={(value) =>
+                    value === "hidden" ? "working" : value
+                  }
                   choices={[
-                    { value: "working", label: "Show while working" },
-                    { value: "shown", label: "Always show" },
-                    { value: "hidden", label: "Always hide" },
+                    { value: "working", label: "Collapsed" },
+                    { value: "shown", label: "Always open" },
                   ]}
                 />
               </div>

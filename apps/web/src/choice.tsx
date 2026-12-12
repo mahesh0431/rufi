@@ -57,15 +57,18 @@ export function SettingChoice<K extends Chosen>({
   choices,
   label,
   labelledBy,
+  normalize,
 }: {
   setting: K;
   choices: readonly { value: Settings[K]; label: string }[];
   label: string;
   labelledBy?: string | undefined;
+  normalize?: ((value: Settings[K]) => Settings[K]) | undefined;
 }) {
   const own = useId();
   const { chosen, pick, error } = useChoice(setting);
   if (chosen === undefined) return null;
+  const current = normalize ? normalize(chosen) : chosen;
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-3">
@@ -84,7 +87,7 @@ export function SettingChoice<K extends Chosen>({
                 type="radio"
                 name={setting}
                 value={String(choice.value)}
-                checked={chosen === choice.value}
+                checked={current === choice.value}
                 onChange={() => {
                   pick(choice.value);
                 }}

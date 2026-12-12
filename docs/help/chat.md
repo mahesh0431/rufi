@@ -77,7 +77,7 @@ When you delete a document (see [Documents](documents.md#delete-a-document)), it
 
 - **Your messages**, on the right, with the chips you added to them.
 - **The AI's replies**, which appear as the AI writes them. Replies can have lists, tables and charts, and the pictures the AI makes (see [How a reply looks](#how-a-reply-looks)). Links to web pages open in your browser, outside Rufi. A link to a page of Rufi, such as a document the AI read, opens that page here in Rufi. A reply never shows a picture from the internet.
-- **Activity**, under an answer: what the AI did for that reply, folded into one line, such as "Activity · 12 steps · 1 failed · 1m 36s". Click it to open it. While the AI works, it is open, and you can read along. See [Activity](#activity).
+- **Activity**, above an answer: what the AI did for that reply, folded into one line while it works ("Working · 0:12 · Checked health record") and once it finishes ("Activity · 12 steps · 1 failed · 1m 36s"). Click it to open or fold it. See [Activity](#activity).
 - **Receipts**, with a tick, each time the AI saved something to your health record: "Saved", then one line for each change. A save from a document starts with where it came from, such as "Saved from Sunrise Labs August.pdf", and the AI says in its reply what it saved; when the list is long, click **Show what was saved** to see it. Rufi writes the receipts. See [Changing your health record](#changing-your-health-record).
 - **A visit brief's line**, with a page sign and **Open**, when the AI made a brief for you. Rufi writes it. See [Visit brief](visit-brief.md).
 - **Rufi's lines**, with a bell and "Rufi" above them, when something happened outside the chat. Rufi writes them, never the AI, and they are never your words. See [Rufi's lines](#rufis-lines).
@@ -86,11 +86,11 @@ When you delete a document (see [Documents](documents.md#delete-a-document)), it
 
 ## Activity
 
-Activity shows what the AI did for a reply, as the AI's agent reported it. Rufi doesn't put it in other words.
+Activity shows what the AI did for a reply, in plain words, and opens to everything the agent reported.
 
-- **The AI's notes**, in full, such as "I'll check your fasting glucose and HbA1c first." The AI writes these while it works. They are part of Activity, not answers. When the AI then asks you with a question card, the notes it wrote just before asking are its answer: they show in the chat, not in Activity.
+- **The AI's notes**, in full, such as "I'll check your fasting glucose and HbA1c first." The AI writes these while it works, including any notes written before a later step or the final answer. They are part of Activity, not answers. When the AI then asks you with a question card, the notes it wrote just before asking are its answer: they show in the chat, not in Activity.
 - **The AI's thinking**, as the headings the AI service sends, such as "Comparing the reports", in their place among the steps. Click a heading to read the AI's whole summary, also when the line is cut on a narrow screen. On Codex, Claude and Antigravity, the summary shows as the AI writes it, and once it's whole it shows as the AI finished it. If you stop the reply while the AI thinks, what showed stays. When the AI service sends nothing, there is no line.
-- **The steps**, each as it was reported: a command the AI ran, with its exit code; one of Rufi's tools, such as `rufi.get_records`, with what the AI asked for; the files the AI changed; a web search. A long step is cut in the middle, so the start and the file name show. A tick means it was done. Other signs mean it is running, it failed, or it stopped.
+- **The steps**, in plain words: checking your health record, reading a document, running analysis, updating files, or searching the web. Internal reads of tool schemas and skills stay out of the way. A tick means it was done; other signs mean it is running, it failed, or it stopped.
 
 Click a step to open everything the agent reported about it: for a command, the whole command, its folder, its exit code, how long it took and what it printed; for a tool, what the AI sent and what came back. When a tool gave the AI a page of one of your documents, such as `rufi.get_documents` with a page, what came back starts with that page's image, small, as the AI got it; a page of a document you deleted says so instead. Long output shows 12 lines, then **Show all**. A step from before Rufi kept these says "Rufi kept no details for this step."
 
@@ -98,13 +98,12 @@ Click a step to open everything the agent reported about it: for a command, the 
 
 From the moment you send until the reply ends, one line under your message shows that the AI is working, with a timer. Until the AI's first step it says "Thinking · 0:03", with Rufi thinking: the AI may take a few seconds to start, more at a higher effort or in a long chat. This line shows whatever the Activity setting says. Then it becomes the reply's Activity.
 
-While the AI works, Activity is open, says "Activity · working", how many steps and the timer, such as "Activity · working · 3 steps · 0:12", and grows as the AI goes. When the answer comes, it folds into one line under the answer: how many steps, how many failed or stopped, and how long the reply took. Click the line to fold or open it at any time, also while the AI works. When you fold it while the AI works, its line says "Working", how many steps, the timer and the newest step.
+Activity stays above the answer while the AI works and once it finishes. By default it starts folded to one line: "Working", the timer, and the newest step while the AI works, then "Activity", how many steps, how many failed or stopped, and how long the reply took once the reply ends. Click the line to open or fold it at any time; open while working, it says "Activity · working", how many steps, and the timer, and grows as the AI goes.
 
-Choose how Activity opens in [Settings › Chat](rufi:/settings/chat) › **Activity**:
+Choose how Activity opens in [Settings › AI & Chat](rufi:/settings/ai) › **More chat options** › **Activity**:
 
-- **Show while working** (the start): open while the AI works, folded when the answer comes.
-- **Always show**: open while the AI works, and still open after the answer.
-- **Always hide**: folded. While the AI works, one line says "Working", how many steps, and the newest step.
+- **Collapsed** (the start): folded to one line above the reply while the AI works and once it finishes.
+- **Always open**: open while the AI works, and still open after the answer.
 
 In each one, you can still fold or open a reply's Activity yourself. That holds on this page until the reply ends; after a reload, Activity follows the setting again. Another tab or window shows the same steps and folds by itself.
 
@@ -195,7 +194,7 @@ If your health record changes while the AI answers, for example because the AI s
 
 When it matters, the answer says where something comes from: your health record, read in this reply or earlier in the chat; a document you sent that isn't saved to your record yet; the web, with a link; or general knowledge.
 
-To see what the AI read, open [Activity](#activity): each read of your health record is a step there, such as `rufi.get_records`, with what the AI asked for and what came back. If the answer and Activity don't agree, ask the AI.
+To see what the AI read, open [Activity](#activity): each read of your health record is a step there, such as "Checked health record", which opens to what the AI asked for and what came back. If the answer and Activity don't agree, ask the AI.
 
 Anything that changes what an answer means, such as only two readings or a missing month, is in the answer itself.
 

@@ -14,7 +14,7 @@
 // moment you send until the reply ends, one working line shows the AI is at
 // it, with a timer: Thinking, until the reply's first step, then its
 // Activity, a calm one-line summary while the AI works and once the reply
-// ends (or open when Settings says Always show); a click opens or folds it. It is plain
+// ends (or open when Settings says Always open); a click opens or folds it. It is plain
 // content in the chat, never a box of its own. The chat opens at the latest
 // page; older pages load as you scroll up, and the view stays where it is.
 // Each entry reads only itself from the live store, so a streaming reply
@@ -908,7 +908,7 @@ const steps = (n: number) => `${String(n)} ${n === 1 ? "step" : "steps"}`;
 /**
  * A reply's Activity: a calm one-line summary by default while the AI works
  * and once the reply ended, expanding on click to show its lines in order
- * ("always show" starts open). A click opens or folds it; that choice holds
+ * ("Always open" starts open). A click opens or folds it; that choice holds
  * until the reply ends, and is this page's own. While the reply runs it
  * shows its timer, and before its first step it is the Thinking line,
  * whatever the setting. Once it ended, no line when there is nothing to show.
@@ -981,7 +981,7 @@ function ActivityView({
           <button
             type="button"
             aria-expanded={open}
-            aria-controls={list}
+            aria-controls={open ? list : undefined}
             onClick={() => {
               choose({ open: !open, running });
             }}
@@ -1166,7 +1166,10 @@ function SubAgentLine({ id, reported }: { id: string; reported: string }) {
     <div data-agent={id} className="min-w-0 text-muted">
       <button
         type="button"
-        {...(below && { "aria-expanded": open, "aria-controls": log })}
+        {...(below && {
+          "aria-expanded": open,
+          ...(open && { "aria-controls": log }),
+        })}
         onClick={() => {
           if (below) setOpen(!open);
           else openAgent(personId, id, title);
