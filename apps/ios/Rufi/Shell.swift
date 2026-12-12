@@ -539,6 +539,10 @@ final class Shell {
         original = originals.first
     }
 
+    func dismissKeyboard() {
+        clearComposerFocus()
+    }
+
     private func clearComposerFocus() {
         guard composerFocused else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
