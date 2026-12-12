@@ -518,7 +518,10 @@ describe("HTTP gzip negotiation and Hono header preservation", () => {
 });
 
 describe("thinking and note stream coalescing", () => {
-  function openHarness() {
+  function openHarness(options?: {
+    transcripts?: Transcripts;
+    onStop?: () => void;
+  }) {
     let capturedHost: RufiAiHost | undefined;
     const stubAgent: RufiAi = {
       provider: "codex",
@@ -535,12 +538,15 @@ describe("thinking and note stream coalescing", () => {
       steer: () => undefined,
       release: () => undefined,
       signedOut: () => Promise.resolve([]),
-      stop: () => Promise.resolve(),
+      stop: () => {
+        options?.onStop?.();
+        return Promise.resolve();
+      },
       cut: () => Promise.resolve(),
       close: () => Promise.resolve(),
     };
     const c = openChat({
-      transcripts: tx,
+      transcripts: options?.transcripts ?? tx,
       queue: chatQueue(store),
       signIn: () =>
         Promise.resolve({ state: "signed_in", account: null, text: null }),
@@ -817,8 +823,8 @@ describe("thinking and note stream coalescing", () => {
         end: { status: "completed" },
       });
 
-      // Everything flushes immediately without waiting 100 ms.
-      await sleep(30);
+      // Everything flushes synchronously in the save chain without waiting 100 ms.
+      await host.saved();
 
       const sequence = emitted.map((change) => {
         const turn = change.turns[0];
@@ -853,6 +859,72 @@ describe("thinking and note stream coalescing", () => {
       expect(emitted).toHaveLength(countAtEnd);
     } finally {
       unsubscribe();
+      await chat.close();
+    }
+  });
+
+  it("stops the agent immediately without waiting behind an unrelated chat save", async () => {
+    store.db.exec(`
+      INSERT INTO people (id, display_name)
+      VALUES ('p-other', 'Rohan Fictional');
+      INSERT INTO chats (id, person_id, thread_id, model, created_at)
+      VALUES ('c-other', 'p-other', 'thr-other', 'gpt-6-astra', '2026-12-12T00:00:00Z');
+      UPDATE chats SET thread_id = 'thr-stop', model = 'gpt-6-astra' WHERE id = 'c-asha';
+    `);
+
+    let releaseOtherSave!: () => void;
+    const otherSaveGate = new Promise<void>((resolve) => {
+      releaseOtherSave = resolve;
+    });
+    let otherSaveStarted!: () => void;
+    const otherSaveStartedPromise = new Promise<void>((resolve) => {
+      otherSaveStarted = resolve;
+    });
+
+    const gatedTx: Transcripts = {
+      ...tx,
+      show: async (chat, turn, entry) => {
+        if (chat.id === "c-other") {
+          otherSaveStarted();
+          await otherSaveGate;
+        }
+        return tx.show(chat, turn, entry);
+      },
+    };
+
+    let stopCalledAt: number | null = null;
+    let releasedAt: number | null = null;
+    const { chat, host } = openHarness({
+      transcripts: gatedTx,
+      onStop: () => {
+        stopCalledAt = Date.now();
+      },
+    });
+
+    try {
+      // Block the global save chain on an unrelated chat.
+      host.onEvent({
+        threadId: "thr-other",
+        type: "thinking",
+        turnId: "turn-other",
+        itemId: "think-other",
+        position: 1,
+        delta: "Busy in another chat",
+      });
+      await otherSaveStartedPromise;
+
+      const stopPromise = chat.stop(chatRow);
+      // Give the stop call a microtask tick to invoke agent.stop before releasing the other save.
+      await sleep(15);
+      expect(stopCalledAt).not.toBeNull();
+      expect(releasedAt).toBeNull();
+
+      releasedAt = Date.now();
+      releaseOtherSave();
+      await stopPromise;
+      expect(stopCalledAt).toBeLessThanOrEqual(releasedAt);
+    } finally {
+      releaseOtherSave();
       await chat.close();
     }
   });

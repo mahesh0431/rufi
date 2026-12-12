@@ -253,8 +253,10 @@ struct DoorTests {
             .queue,
         ])
 
-        // 2. Cancelling or exiting the consumer immediately cancels the detached reader.
+        // 2. Cancelling the consumer while suspended awaiting the next line
+        //    propagates structured cancellation straight into the upstream byte stream.
         let (neverEndingBytes, byteContinuation) = AsyncStream<UInt8>.makeStream()
+        let (gotPingStream, gotPingContinuation) = AsyncStream<Void>.makeStream()
         let (cancelledStream, cancelledContinuation) = AsyncStream<Void>.makeStream()
         byteContinuation.onTermination = { _ in
             cancelledContinuation.yield(())
@@ -267,16 +269,31 @@ struct DoorTests {
         let decodedStream = Door.decodeStreamLines(from: neverEndingBytes)
         let consumer = Task {
             for try await line in decodedStream {
-                if line == .ping { break }
+                if line == .ping {
+                    gotPingContinuation.yield(())
+                    gotPingContinuation.finish()
+                }
             }
         }
-        try await consumer.value
+        for await _ in gotPingStream { break }
+        // Yield briefly so the consumer suspends awaiting the next line, then cancel it.
+        await Task.yield()
+        consumer.cancel()
 
-        var readerCancelled = false
-        for await _ in cancelledStream {
-            readerCancelled = true
-            break
+        let readerCancelled = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await _ in cancelledStream { return true }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(2))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
         }
+        _ = await consumer.result
         #expect(readerCancelled)
     }
 }

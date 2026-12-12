@@ -794,8 +794,8 @@ export function chat(deps: ChatDeps) {
      */
     stop: async (chat: ChatRow) => {
       for (const op of acting.get(chat.id) ?? []) op.abort();
-      await enqueueFlushSteps(chat.id);
       await agent.stop(await latest(chat));
+      await enqueueFlushSteps(chat.id);
     },
 
     // Each change is Rufi's first, then Rufi AI's queue's by the same id.
