@@ -156,6 +156,8 @@ final class ChatModel {
     @ObservationIgnored private var streamBuffer: [StreamLine] = []
     /// Short timer (~120ms) flushing `streamBuffer` in one batch.
     @ObservationIgnored private var streamFlushTask: Task<Void, Never>?
+    /// Memoized transcript projection and incremental row cache.
+    @ObservationIgnored private let projectionCache = ChatProjectionCache()
 
     private static let streamCoalesceDelay: Duration = .milliseconds(120)
 
@@ -235,6 +237,7 @@ final class ChatModel {
         heightsSave?.cancel()
         heightsSave = nil
         pages.invalidate()
+        projectionCache.reset()
         LiveVisualPool.shared.clear(pairing: pairing)
         close()
         loading?.cancel()
@@ -283,6 +286,7 @@ final class ChatModel {
                 guard let bytes = try await door.chat(for: person, since: since) else {
                     cancelStreamFlush()
                     transcript = Transcript()
+                    projectionCache.reset()
                     status = .missing
                     cached = false
                     cacheSave?.cancel()
@@ -766,8 +770,13 @@ final class ChatModel {
     /// has it; the working clock follows.
     private func settle() {
         placeRefusedAnswers()
-        let known = Set(transcript.entries.keys).union(queue.map(\.id))
-        if accepted.contains(where: { known.contains($0.id) }) { accepted.removeAll { known.contains($0.id) } }
+        if !accepted.isEmpty {
+            let entries = transcript.entries
+            let queued = queue.isEmpty ? Set<String>() : Set(queue.map(\.id))
+            if accepted.contains(where: { entries[$0.id] != nil || queued.contains($0.id) }) {
+                accepted.removeAll { entries[$0.id] != nil || queued.contains($0.id) }
+            }
+        }
         let key: String?
         var since = Date.now
         if !readOnly, let turn = transcript.running {
@@ -1201,4 +1210,550 @@ final class ChatModel {
 
     /// The line is Codex's signed-out refusal: Sign in opens the device-code sheet.
     var canSignInCodex: Bool { Words.isCodexSignedOut(line) }
+
+    // MARK: - Memoized Projection & Row Cache
+
+    /// Single-pass transcript projection cached across unchanged ticks and
+    /// incrementally patched across in-place content edits.
+    func projection(calendar: Calendar = .current) -> Transcript.Projection {
+        projectionCache.projection(for: transcript, calendar: calendar)
+    }
+
+    /// Pre-grouped visible Activity steps for `turnId` from the cached projection.
+    func steps(for turnId: String, calendar: Calendar = .current) -> [Entry] {
+        projection(calendar: calendar).stepsByTurn[turnId] ?? []
+    }
+
+    /// Flat `ChatCollectionRow` models cached across unchanged ticks and
+    /// incrementally updated for streaming deltas and thinking updates.
+    func collectionRows(
+        projection: Transcript.Projection? = nil,
+        calendar: Calendar = .current,
+        outgoing: [ChatModel.Outgoing],
+        canLoadOlder: Bool,
+        olderStatus: ChatModel.Older,
+        startingSince: Date?,
+        away: Bool,
+        live: Bool,
+        activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)] = [:],
+        clockKey: String?,
+        clockSince: Date? = nil,
+        replyFlow: ReplyFlow = .paragraphs
+    ) -> [ChatCollectionRow] {
+        let activeProjection = projection ?? self.projection(calendar: calendar)
+        return projectionCache.collectionRows(
+            transcript: transcript,
+            projection: activeProjection,
+            calendar: calendar,
+            outgoing: outgoing,
+            canLoadOlder: canLoadOlder,
+            olderStatus: olderStatus,
+            startingSince: startingSince,
+            away: away,
+            live: live,
+            activitySetting: activitySetting,
+            activityToggles: activityToggles,
+            clockKey: clockKey,
+            clockSince: clockSince,
+            replyFlow: replyFlow
+        )
+    }
+}
+
+/// Memoizes `Transcript.Projection` and flat `[ChatCollectionRow]` models for one
+/// `ChatModel`, providing O(1) reuse on quiet updates, O(1) patching on streaming
+/// content deltas / thinking updates, and bounded per-entry / per-activity row
+/// reuse across structural updates (reconnect, pagination, Activity toggle).
+@MainActor
+final class ChatProjectionCache {
+    private static let maxRowCacheEntries = 512
+
+    private struct CalendarKey: Equatable {
+        let identifier: Calendar.Identifier
+        let timeZoneIdentifier: String
+
+        init(_ calendar: Calendar) {
+            self.identifier = calendar.identifier
+            self.timeZoneIdentifier = calendar.timeZone.identifier
+        }
+    }
+
+    private struct ActivityToggleState: Equatable {
+        let running: Bool
+        let open: Bool
+    }
+
+    private struct BaseRowsKey: Equatable {
+        let window: Int
+        let structureVersion: UInt64
+        let calendar: CalendarKey
+        let live: Bool
+        let activitySetting: String
+        let activityToggles: [String: ActivityToggleState]
+        let clockKey: String?
+        let clockSinceSeconds: Double?
+        let replyFlow: ReplyFlow
+    }
+
+    private struct WrapperKey: Equatable {
+        let outgoing: [ChatModel.Outgoing]
+        let canLoadOlder: Bool
+        let olderStatus: ChatModel.Older
+        let startingSinceSeconds: Double?
+        let away: Bool
+    }
+
+    private struct CachedEntryRows {
+        let entry: Entry
+        let isStreaming: Bool
+        let live: Bool
+        let replyFlow: ReplyFlow
+        let rows: [ChatCollectionRow]
+    }
+
+    private struct CachedActivityRow {
+        let turn: Turn
+        let steps: [Entry]
+        let running: Bool
+        let unfolded: Bool
+        let live: Bool
+        let clockActive: Bool
+        let sinceSeconds: Double?
+        let row: ChatCollectionRow
+    }
+
+    // Projection cache state.
+    private var cachedProjection: Transcript.Projection?
+    private var projWindow = -1
+    private var projStructureVersion: UInt64 = .max
+    private var projMutationVersion: UInt64 = .max
+    private var projCalendarKey: CalendarKey?
+
+    // Incremental base-row and full-row cache state.
+    private var baseRows: [ChatCollectionRow] = []
+    private var lineRowRanges: [Range<Int>] = []
+    private var lineIndexByEntryID: [String: Int] = [:]
+    private var lineIndexByActivityTurnID: [String: Int] = [:]
+    private var baseRowsKey: BaseRowsKey?
+    private var baseMutationVersion: UInt64 = .max
+
+    private var cachedFullRows: [ChatCollectionRow]?
+    private var lastWrapperKey: WrapperKey?
+
+    // Bounded per-entry and per-turn row caches reused across structural rebuilds.
+    private var entryRowCache: [String: CachedEntryRows] = [:]
+    private var activityRowCache: [String: CachedActivityRow] = [:]
+
+    func reset() {
+        cachedProjection = nil
+        projWindow = -1
+        projStructureVersion = .max
+        projMutationVersion = .max
+        projCalendarKey = nil
+
+        baseRows.removeAll(keepingCapacity: false)
+        lineRowRanges.removeAll(keepingCapacity: false)
+        lineIndexByEntryID.removeAll(keepingCapacity: false)
+        lineIndexByActivityTurnID.removeAll(keepingCapacity: false)
+        baseRowsKey = nil
+        baseMutationVersion = .max
+
+        cachedFullRows = nil
+        lastWrapperKey = nil
+
+        entryRowCache.removeAll(keepingCapacity: false)
+        activityRowCache.removeAll(keepingCapacity: false)
+    }
+
+    func projection(for transcript: Transcript, calendar: Calendar) -> Transcript.Projection {
+        let calKey = CalendarKey(calendar)
+        if let cached = cachedProjection,
+           projWindow == transcript.window,
+           projStructureVersion == transcript.structureVersion,
+           projMutationVersion == transcript.mutationVersion,
+           projCalendarKey == calKey {
+            return cached
+        }
+
+        if let cached = cachedProjection,
+           projWindow == transcript.window,
+           projStructureVersion == transcript.structureVersion,
+           projCalendarKey == calKey,
+           transcript.mutationVersion > projMutationVersion {
+            var stepsByTurn = cached.stepsByTurn
+            var stepsChanged = false
+            for edit in transcript.recentContentEdits where edit.version > projMutationVersion {
+                guard let entry = transcript.entries[edit.entryId],
+                      let turnId = entry.turnId,
+                      entry.inActivity || cached.foldedReplyIDs.contains(edit.entryId),
+                      entry.shows else { continue }
+                if var list = stepsByTurn[turnId],
+                   let idx = list.firstIndex(where: { $0.id == edit.entryId }) {
+                    list[idx] = entry
+                    stepsByTurn[turnId] = list
+                    stepsChanged = true
+                }
+            }
+            let next = stepsChanged
+                ? Transcript.Projection(
+                    lines: cached.lines,
+                    stepsByTurn: stepsByTurn,
+                    foldedReplyIDs: cached.foldedReplyIDs
+                )
+                : cached
+            cachedProjection = next
+            projMutationVersion = transcript.mutationVersion
+            return next
+        }
+
+        let fresh = transcript.projected(calendar: calendar)
+        cachedProjection = fresh
+        projWindow = transcript.window
+        projStructureVersion = transcript.structureVersion
+        projMutationVersion = transcript.mutationVersion
+        projCalendarKey = calKey
+        return fresh
+    }
+
+    func collectionRows(
+        transcript: Transcript,
+        projection: Transcript.Projection,
+        calendar: Calendar,
+        outgoing: [ChatModel.Outgoing],
+        canLoadOlder: Bool,
+        olderStatus: ChatModel.Older,
+        startingSince: Date?,
+        away: Bool,
+        live: Bool,
+        activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)],
+        clockKey: String?,
+        clockSince: Date?,
+        replyFlow: ReplyFlow
+    ) -> [ChatCollectionRow] {
+        let toggleStates: [String: ActivityToggleState] = activityToggles.isEmpty
+            ? [:]
+            : activityToggles.mapValues { ActivityToggleState(running: $0.running, open: $0.open) }
+        let activityClockSinceSeconds: Double? = (clockKey != nil && clockKey != "starting")
+            ? clockSince?.timeIntervalSinceReferenceDate
+            : nil
+        let baseKey = BaseRowsKey(
+            window: transcript.window,
+            structureVersion: transcript.structureVersion,
+            calendar: CalendarKey(calendar),
+            live: live,
+            activitySetting: activitySetting,
+            activityToggles: toggleStates,
+            clockKey: clockKey,
+            clockSinceSeconds: activityClockSinceSeconds,
+            replyFlow: replyFlow
+        )
+        let wrapperKey = WrapperKey(
+            outgoing: outgoing,
+            canLoadOlder: canLoadOlder,
+            olderStatus: olderStatus,
+            startingSinceSeconds: startingSince?.timeIntervalSinceReferenceDate,
+            away: away
+        )
+
+        // Fast path 1: nothing changed since the previous build.
+        if let cachedFullRows,
+           baseRowsKey == baseKey,
+           baseMutationVersion == transcript.mutationVersion,
+           lastWrapperKey == wrapperKey {
+            return cachedFullRows
+        }
+
+        // Fast path 2: structure & view settings unchanged; patch only dirty entries/activities.
+        if baseRowsKey == baseKey,
+           lineRowRanges.count == projection.lines.count,
+           transcript.mutationVersion >= baseMutationVersion {
+            if transcript.mutationVersion > baseMutationVersion {
+                for edit in transcript.recentContentEdits where edit.version > baseMutationVersion {
+                    patchDirtyEntry(
+                        entryId: edit.entryId,
+                        transcript: transcript,
+                        projection: projection,
+                        live: live,
+                        activitySetting: activitySetting,
+                        activityToggles: activityToggles,
+                        clockKey: clockKey,
+                        clockSince: clockSince,
+                        replyFlow: replyFlow
+                    )
+                }
+                baseMutationVersion = transcript.mutationVersion
+            }
+            let full = wrapRows(
+                baseRows,
+                outgoing: outgoing,
+                canLoadOlder: canLoadOlder,
+                olderStatus: olderStatus,
+                startingSince: startingSince,
+                away: away
+            )
+            cachedFullRows = full
+            lastWrapperKey = wrapperKey
+            return full
+        }
+
+        // Full base-row rebuild, reusing per-entry and per-activity row caches for untouched items.
+        rebuildBaseRows(
+            transcript: transcript,
+            projection: projection,
+            live: live,
+            activitySetting: activitySetting,
+            activityToggles: activityToggles,
+            clockKey: clockKey,
+            clockSince: clockSince,
+            replyFlow: replyFlow
+        )
+        baseRowsKey = baseKey
+        baseMutationVersion = transcript.mutationVersion
+
+        let full = wrapRows(
+            baseRows,
+            outgoing: outgoing,
+            canLoadOlder: canLoadOlder,
+            olderStatus: olderStatus,
+            startingSince: startingSince,
+            away: away
+        )
+        cachedFullRows = full
+        lastWrapperKey = wrapperKey
+        return full
+    }
+
+    private func patchDirtyEntry(
+        entryId: String,
+        transcript: Transcript,
+        projection: Transcript.Projection,
+        live: Bool,
+        activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)],
+        clockKey: String?,
+        clockSince: Date?,
+        replyFlow: ReplyFlow
+    ) {
+        if let lineIndex = lineIndexByEntryID[entryId],
+           let entry = transcript.entries[entryId] {
+            let isStreaming = transcript.streaming(entry)
+            let newRows = ChatView.rows(
+                forEntry: entry,
+                isStreaming: isStreaming,
+                live: live,
+                replyFlow: replyFlow
+            )
+            entryRowCache[entryId] = CachedEntryRows(
+                entry: entry,
+                isStreaming: isStreaming,
+                live: live,
+                replyFlow: replyFlow,
+                rows: newRows
+            )
+            let oldRange = lineRowRanges[lineIndex]
+            let delta = newRows.count - oldRange.count
+            if lineIndex == lineRowRanges.count - 1, oldRange.upperBound == baseRows.count {
+                baseRows.removeLast(oldRange.count)
+                baseRows.append(contentsOf: newRows)
+                lineRowRanges[lineIndex] = oldRange.lowerBound..<(oldRange.lowerBound + newRows.count)
+            } else {
+                baseRows.replaceSubrange(oldRange, with: newRows)
+                lineRowRanges[lineIndex] = oldRange.lowerBound..<(oldRange.lowerBound + newRows.count)
+                if delta != 0 {
+                    for i in (lineIndex + 1)..<lineRowRanges.count {
+                        let range = lineRowRanges[i]
+                        lineRowRanges[i] = (range.lowerBound + delta)..<(range.upperBound + delta)
+                    }
+                }
+            }
+            return
+        }
+
+        if let entry = transcript.entries[entryId],
+           let turnId = entry.turnId,
+           let lineIndex = lineIndexByActivityTurnID[turnId],
+           let turn = transcript.turns[turnId] {
+            let running = live && turn.running
+            let unfolded = ActivityView.isUnfolded(
+                turnId: turnId,
+                running: running,
+                shown: activitySetting,
+                toggles: activityToggles
+            )
+            let steps = projection.stepsByTurn[turnId] ?? []
+            let clockActive = clockKey == turnId
+            let since = clockActive ? clockSince : nil
+            let updated = ChatView.activityRow(
+                turn: turn,
+                steps: steps,
+                running: running,
+                unfolded: unfolded,
+                live: live,
+                clockActive: clockActive,
+                since: since
+            )
+            activityRowCache[turnId] = CachedActivityRow(
+                turn: turn,
+                steps: steps,
+                running: running,
+                unfolded: unfolded,
+                live: live,
+                clockActive: clockActive,
+                sinceSeconds: (running && clockActive) ? since?.timeIntervalSinceReferenceDate : nil,
+                row: updated
+            )
+            let rowIndex = lineRowRanges[lineIndex].lowerBound
+            baseRows[rowIndex] = updated
+        }
+    }
+
+    private func rebuildBaseRows(
+        transcript: Transcript,
+        projection: Transcript.Projection,
+        live: Bool,
+        activitySetting: String,
+        activityToggles: [String: (running: Bool, open: Bool)],
+        clockKey: String?,
+        clockSince: Date?,
+        replyFlow: ReplyFlow
+    ) {
+        let lines = projection.lines
+        let stepsByTurn = projection.stepsByTurn
+
+        baseRows.removeAll(keepingCapacity: true)
+        baseRows.reserveCapacity(lines.count)
+        lineRowRanges.removeAll(keepingCapacity: true)
+        lineRowRanges.reserveCapacity(lines.count)
+        lineIndexByEntryID.removeAll(keepingCapacity: true)
+        lineIndexByActivityTurnID.removeAll(keepingCapacity: true)
+
+        for (lineIndex, line) in lines.enumerated() {
+            let start = baseRows.count
+            switch line {
+            case let .entry(id):
+                lineIndexByEntryID[id] = lineIndex
+                if let entry = transcript.entries[id] {
+                    let isStreaming = transcript.streaming(entry)
+                    if let cached = entryRowCache[id],
+                       cached.entry == entry,
+                       cached.isStreaming == isStreaming,
+                       cached.live == live,
+                       cached.replyFlow == replyFlow {
+                        baseRows.append(contentsOf: cached.rows)
+                    } else {
+                        let built = ChatView.rows(
+                            forEntry: entry,
+                            isStreaming: isStreaming,
+                            live: live,
+                            replyFlow: replyFlow
+                        )
+                        entryRowCache[id] = CachedEntryRows(
+                            entry: entry,
+                            isStreaming: isStreaming,
+                            live: live,
+                            replyFlow: replyFlow,
+                            rows: built
+                        )
+                        baseRows.append(contentsOf: built)
+                    }
+                } else {
+                    baseRows.append(ChatView.staticLineRow(line, transcript: transcript))
+                }
+
+            case let .activity(id):
+                lineIndexByActivityTurnID[id] = lineIndex
+                if let turn = transcript.turns[id] {
+                    let running = live && turn.running
+                    let unfolded = ActivityView.isUnfolded(
+                        turnId: id,
+                        running: running,
+                        shown: activitySetting,
+                        toggles: activityToggles
+                    )
+                    let steps = stepsByTurn[id] ?? []
+                    let clockActive = clockKey == id
+                    let since = clockActive ? clockSince : nil
+                    let sinceSeconds = (running && clockActive) ? since?.timeIntervalSinceReferenceDate : nil
+                    if let cached = activityRowCache[id],
+                       cached.turn == turn,
+                       cached.steps == steps,
+                       cached.running == running,
+                       cached.unfolded == unfolded,
+                       cached.live == live,
+                       cached.clockActive == clockActive,
+                       cached.sinceSeconds == sinceSeconds {
+                        baseRows.append(cached.row)
+                    } else {
+                        let built = ChatView.activityRow(
+                            turn: turn,
+                            steps: steps,
+                            running: running,
+                            unfolded: unfolded,
+                            live: live,
+                            clockActive: clockActive,
+                            since: since
+                        )
+                        activityRowCache[id] = CachedActivityRow(
+                            turn: turn,
+                            steps: steps,
+                            running: running,
+                            unfolded: unfolded,
+                            live: live,
+                            clockActive: clockActive,
+                            sinceSeconds: sinceSeconds,
+                            row: built
+                        )
+                        baseRows.append(built)
+                    }
+                } else {
+                    baseRows.append(ChatView.staticLineRow(line, transcript: transcript))
+                }
+
+            case .day, .model, .compacting, .compacted, .ending:
+                baseRows.append(ChatView.staticLineRow(line, transcript: transcript))
+            }
+            lineRowRanges.append(start..<baseRows.count)
+        }
+
+        if entryRowCache.count > Self.maxRowCacheEntries {
+            entryRowCache = entryRowCache.filter { transcript.entries[$0.key] != nil }
+            if entryRowCache.count > Self.maxRowCacheEntries {
+                entryRowCache.removeAll(keepingCapacity: true)
+            }
+        }
+        if activityRowCache.count > Self.maxRowCacheEntries {
+            activityRowCache = activityRowCache.filter { transcript.turns[$0.key] != nil }
+            if activityRowCache.count > Self.maxRowCacheEntries {
+                activityRowCache.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+
+    private func wrapRows(
+        _ base: [ChatCollectionRow],
+        outgoing: [ChatModel.Outgoing],
+        canLoadOlder: Bool,
+        olderStatus: ChatModel.Older,
+        startingSince: Date?,
+        away: Bool
+    ) -> [ChatCollectionRow] {
+        if !canLoadOlder && outgoing.isEmpty && startingSince == nil {
+            return base
+        }
+        var result: [ChatCollectionRow] = []
+        result.reserveCapacity(base.count + outgoing.count + 2)
+        if canLoadOlder {
+            result.append(ChatView.earlierRow(status: olderStatus))
+        }
+        result.append(contentsOf: base)
+        for message in outgoing {
+            result.append(ChatView.outgoingRow(message, away: away))
+        }
+        if let startingSince {
+            result.append(ChatView.startingRow(since: startingSince))
+        }
+        return result
+    }
 }

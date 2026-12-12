@@ -109,6 +109,7 @@ struct ChatCollectionRow: Identifiable {
         case complexMarkdown(entryId: String, blockIndex: Int, text: String, visualOffset: Int)
         case visual(entryId: String, blockIndex: Int, html: String, visualIndex: Int)
         case streamingVisualPlaceholder(entryId: String)
+        case activity(turn: Turn, steps: [Entry], running: Bool, unfolded: Bool, since: Date?)
         case line(Transcript.Line)
         case outgoing(ChatModel.Outgoing, away: Bool)
         case starting(Date)
@@ -125,7 +126,7 @@ struct ChatCollectionRow: Identifiable {
             case .nativeMarkdown: .nativeMarkdown
             case .visual: .visual
             case .streamingVisualPlaceholder: .streamingVisualPlaceholder
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting: .hosted
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting: .hosted
             }
         }
     }
@@ -165,6 +166,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     private var attributesCache: [UICollectionViewLayoutAttributes] = []
     private(set) var contentSize: CGSize = .zero
     private(set) var lastLayoutWidth: CGFloat = 0
+    private var pendingUpdate: (rowIDs: [ChatCollectionRow.ID], updatedHeights: [ChatCollectionRow.ID: CGFloat], width: CGFloat)?
 
     var contentWidth: CGFloat {
         max(0, lastLayoutWidth - Self.horizontalPadding * 2)
@@ -175,7 +177,34 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         return frames[index]
     }
 
+    /// Stages a layout update to be committed in `prepare()` during
+    /// `UICollectionView.performBatchUpdates`, keeping old layout attributes
+    /// aligned with UIKit's pre-update data model until the insert commits.
+    func stageUpdate(
+        rowIDs: [ChatCollectionRow.ID],
+        updatedHeights: [ChatCollectionRow.ID: CGFloat],
+        width: CGFloat
+    ) {
+        pendingUpdate = (rowIDs, updatedHeights, width)
+    }
+
+    func commitPendingUpdateIfNeeded() {
+        guard let pending = pendingUpdate else { return }
+        pendingUpdate = nil
+        applyUpdate(rowIDs: pending.rowIDs, updatedHeights: pending.updatedHeights, width: pending.width)
+    }
+
     func update(
+        rowIDs: [ChatCollectionRow.ID],
+        updatedHeights: [ChatCollectionRow.ID: CGFloat],
+        width: CGFloat
+    ) {
+        pendingUpdate = nil
+        applyUpdate(rowIDs: rowIDs, updatedHeights: updatedHeights, width: width)
+        invalidateLayout()
+    }
+
+    private func applyUpdate(
         rowIDs: [ChatCollectionRow.ID],
         updatedHeights: [ChatCollectionRow.ID: CGFloat],
         width: CGFloat
@@ -197,7 +226,11 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         }
         heights = nextHeights
         rebuildFrames()
-        invalidateLayout()
+    }
+
+    override func prepare() {
+        super.prepare()
+        commitPendingUpdateIfNeeded()
     }
 
     @discardableResult
@@ -622,11 +655,14 @@ struct ChatCollectionView: UIViewRepresentable {
                 && newIDs.count > oldIDs.count
                 && Array(newIDs.prefix(oldIDs.count)) == oldIDs
                 && samePrefixCellKinds
+                && layout.rowIDs == oldIDs
+                && collectionView.numberOfItems(inSection: 0) == oldIDs.count
 
-            rows = nextRows
-            signatureByID = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
+            let nextSignatures = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
 
             if sameIDs {
+                rows = nextRows
+                signatureByID = nextSignatures
                 // Fast path: streaming delta or in-place update without reloadData().
                 UIView.performWithoutAnimation {
                     for index in changedIndices {
@@ -647,10 +683,17 @@ struct ChatCollectionView: UIViewRepresentable {
 
             if pureAppend {
                 // Fast path: appending new messages/bubbles at the bottom without disturbing mounted cells.
+                // Stage layout changes for `prepare()` inside `performBatchUpdates` so UIKit never sees
+                // new index paths before `insertItems(at:)` updates its internal section count.
                 let insertedPaths = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
                 UIView.performWithoutAnimation {
-                    layout.update(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
-                    collectionView.insertItems(at: insertedPaths)
+                    collectionView.performBatchUpdates({
+                        self.rows = nextRows
+                        self.signatureByID = nextSignatures
+                        layout.stageUpdate(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
+                        collectionView.insertItems(at: insertedPaths)
+                    })
+                    layout.commitPendingUpdateIfNeeded()
                     // Also update any pre-existing visible rows whose signature changed.
                     for index in changedIndices where index < oldIDs.count {
                         let indexPath = IndexPath(item: index, section: 0)
@@ -663,6 +706,9 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
                 return
             }
+
+            rows = nextRows
+            signatureByID = nextSignatures
 
             // General update or prepend (loadOlder / snapshot replacement).
             UIView.performWithoutAnimation {
@@ -750,7 +796,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 return LiveVisualCellView.totalHeight(forWebHeight: CGFloat(webHeight))
             case .streamingVisualPlaceholder:
                 return StreamingVisualPlaceholderCell.totalHeight
-            case .complexMarkdown, .line, .outgoing:
+            case .complexMarkdown, .activity, .line, .outgoing:
                 let key = HostMeasureKey(id: row.id, signature: row.signature, width: Int(contentWidth.rounded()))
                 if let cached = measuredHostHeights[key] {
                     return cached
@@ -887,7 +933,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 LiveVisualCollectionCell.reuseIdentifier
             case .streamingVisualPlaceholder:
                 StreamingVisualPlaceholderCell.reuseIdentifier
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting:
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 HostedRowCell.reuseIdentifier
             }
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: identifier, for: indexPath)
@@ -942,7 +988,7 @@ struct ChatCollectionView: UIViewRepresentable {
             case .streamingVisualPlaceholder:
                 break
 
-            case .earlier, .complexMarkdown, .line, .outgoing, .starting:
+            case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 guard let hostedCell = cell as? HostedRowCell else { return }
                 let rowID = row.id
                 let rowSignature = row.signature
@@ -1369,6 +1415,16 @@ private struct HostedRowRootView: View {
                 chat: chat
             )
             .equatable()
+        case let .activity(turn, steps, running, unfolded, since):
+            ActivityView(
+                turn: turn,
+                steps: steps,
+                running: running,
+                since: since,
+                unfolded: unfolded,
+                onToggle: { onToggleActivity(turn.id, running, !unfolded) },
+                open: onOpenStep
+            )
         case let .line(line):
             LineView(
                 line: line,

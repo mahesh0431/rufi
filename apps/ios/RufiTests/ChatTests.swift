@@ -2861,6 +2861,367 @@ struct ChatTests {
         #expect(batched.transcript.running == nil)
     }
 
+    @Test func dayComponentsCacheHonorsCalendarAndTimeZoneChanges() throws {
+        // 2026-12-01T20:00:00Z is Dec 1 in UTC, but Dec 2 in Asia/Kolkata (+05:30).
+        let iso = "2026-12-01T20:00:00.000Z"
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        var kolkata = Calendar(identifier: .gregorian)
+        kolkata.timeZone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        var buddhistUTC = Calendar(identifier: .buddhist)
+        buddhistUTC.timeZone = try #require(TimeZone(identifier: "UTC"))
+
+        let utcParts = try #require(Words.dayComponents(for: iso, calendar: utc))
+        let kolkataParts = try #require(Words.dayComponents(for: iso, calendar: kolkata))
+        let buddhistParts = try #require(Words.dayComponents(for: iso, calendar: buddhistUTC))
+
+        #expect(utcParts.year == 2026 && utcParts.month == 12 && utcParts.day == 1)
+        #expect(kolkataParts.year == 2026 && kolkataParts.month == 12 && kolkataParts.day == 2)
+        #expect(buddhistParts.year == 2569 && buddhistParts.month == 12 && buddhistParts.day == 1)
+        // Repeated lookups stay identical across timezones and invalid strings.
+        #expect(Words.dayComponents(for: iso, calendar: utc) == utcParts)
+        #expect(Words.dayComponents(for: iso, calendar: kolkata) == kolkataParts)
+        #expect(Words.dayComponents(for: "not-an-iso", calendar: utc) == nil)
+    }
+
+    @Test @MainActor func chatModelIncrementalProjectionAndRowCacheMatchUncachedAcrossAllMutations() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        var kolkata = Calendar(identifier: .gregorian)
+        kolkata.timeZone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+
+        let door = Door(origin: URL(string: "https://chat-proj-cache.test")!, key: "a-key")
+        let chat = ChatModel(door: door, person: "asha", pending: Pending(file: PendingTests.file()))
+        defer { chat.end() }
+
+        func verifyMatchesUncached(
+            calendar: Calendar = utc,
+            activityToggles: [String: (running: Bool, open: Bool)] = [:],
+            canLoadOlder: Bool = false
+        ) {
+            let cachedProj = chat.projection(calendar: calendar)
+            let freshProj = chat.transcript.projected(calendar: calendar)
+            #expect(cachedProj == freshProj)
+            #expect(cachedProj.lines == chat.transcript.lines(calendar: calendar))
+            #expect(cachedProj.stepsByTurn == chat.transcript.stepsByTurn())
+            #expect(cachedProj.foldedReplyIDs == chat.transcript.foldedReplyIDs())
+
+            let clockKey = chat.clock?.key ?? chat.transcript.running?.id
+            let clockSince = chat.clock?.since
+            let cachedRows = chat.collectionRows(
+                projection: cachedProj,
+                calendar: calendar,
+                outgoing: chat.outgoing,
+                canLoadOlder: canLoadOlder,
+                olderStatus: chat.older,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: chat.activity,
+                activityToggles: activityToggles,
+                clockKey: clockKey,
+                clockSince: clockSince,
+                replyFlow: chat.replyFlow
+            )
+            let freshRows = ChatView.collectionRows(
+                transcript: chat.transcript,
+                lines: freshProj.lines,
+                stepsByTurn: freshProj.stepsByTurn,
+                outgoing: chat.outgoing,
+                canLoadOlder: canLoadOlder,
+                olderStatus: chat.older,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: chat.activity,
+                activityToggles: activityToggles,
+                clockKey: clockKey,
+                clockSince: clockSince,
+                replyFlow: chat.replyFlow
+            )
+            #expect(cachedRows.map(\.id) == freshRows.map(\.id))
+            #expect(cachedRows.map(\.signature) == freshRows.map(\.signature))
+            for (lhs, rhs) in zip(cachedRows, freshRows) {
+                if case let .activity(lTurn, lSteps, lRun, lOpen, _) = lhs.payload,
+                   case let .activity(rTurn, rSteps, rRun, rOpen, _) = rhs.payload {
+                    #expect(lTurn == rTurn)
+                    #expect(lSteps == rSteps)
+                    #expect(lRun == rRun)
+                    #expect(lOpen == rOpen)
+                }
+            }
+        }
+
+        // 1) Opening snapshot spanning midnight UTC with a running turn.
+        let m1 = Entry(
+            id: "m-1", seq: 1, turnId: "t-1", kind: "message", text: "Hello",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-12-01T20:00:00.000Z", updatedAt: "2026-12-01T20:00:00.000Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let r1 = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: "Done reply.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-12-01T20:01:00.000Z", updatedAt: "2026-12-01T20:01:00.000Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let m2 = Entry(
+            id: "m-2", seq: 3, turnId: "t-2", kind: "message", text: "Next check",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-12-02T00:05:00.000Z", updatedAt: "2026-12-02T00:05:00.000Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let r2 = Entry(
+            id: "r-2", seq: 4, turnId: "t-2", kind: "reply", text: "",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-12-02T00:06:00.000Z", updatedAt: "2026-12-02T00:06:00.000Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let t1 = Turn(
+            id: "t-1", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
+            endReason: nil, endText: nil, resetsAt: nil,
+            startedAt: "2026-12-01T20:00:00.000Z", endedAt: "2026-12-01T20:01:00.000Z", stepsGone: nil
+        )
+        let t2 = Turn(
+            id: "t-2", model: "gpt-6-astra", effort: "medium", before: nil, status: "running",
+            endReason: nil, endText: nil, resetsAt: nil,
+            startedAt: "2026-12-02T00:05:00.000Z", endedAt: nil, stepsGone: nil
+        )
+        chat.take(.snapshot(Self.page(entries: [m1, r1, m2, r2], turns: [t1, t2], before: 1)), first: true)
+        verifyMatchesUncached(calendar: utc, canLoadOlder: true)
+        // Quiet repeat & timezone change (Dec 1 20:00Z + Dec 2 00:05Z are same day in Asia/Kolkata!).
+        verifyMatchesUncached(calendar: utc, canLoadOlder: true)
+        verifyMatchesUncached(calendar: kolkata, canLoadOlder: true)
+        #expect(chat.projection(calendar: utc).lines.filter { if case .day = $0 { return true }; return false }.count == 2)
+        #expect(chat.projection(calendar: kolkata).lines.filter { if case .day = $0 { return true }; return false }.count == 1)
+
+        // 2) Blank reasoning -> non-blank reasoning (structural transition) -> body-only update -> heading change.
+        let blankThink = Entry(
+            id: "t-2.aQ", seq: 3.5, turnId: "t-2", kind: "reasoning", text: "   ",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-12-02T00:05:10.000Z", updatedAt: "2026-12-02T00:05:10.000Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 2, entries: [blankThink], turns: [], chat: nil), first: false)
+        verifyMatchesUncached()
+        #expect(chat.steps(for: "t-2").isEmpty)
+
+        var thinkPhase1 = blankThink
+        thinkPhase1.text = "**Checking labs**\nFirst detail"
+        thinkPhase1.updatedAt = "2026-12-02T00:05:15.000Z"
+        chat.take(.update(revision: 3, entries: [thinkPhase1], turns: [], chat: nil), first: false)
+        verifyMatchesUncached()
+        #expect(chat.steps(for: "t-2").count == 1)
+
+        var thinkBodyOnly = thinkPhase1
+        thinkBodyOnly.text += "\nMore detail under same heading"
+        thinkBodyOnly.updatedAt = "2026-12-02T00:05:20.000Z"
+        let structBeforeBody = chat.transcript.structureVersion
+        chat.take(.update(revision: 4, entries: [thinkBodyOnly], turns: [], chat: nil), first: false)
+        #expect(chat.transcript.structureVersion == structBeforeBody)
+        verifyMatchesUncached()
+        verifyMatchesUncached(activityToggles: ["t-2": (running: true, open: true)])
+
+        var thinkPhase2 = thinkBodyOnly
+        thinkPhase2.text += "\n\n**Summarizing trends**\nWrapping up"
+        thinkPhase2.updatedAt = "2026-12-02T00:05:25.000Z"
+        chat.take(.update(revision: 5, entries: [thinkPhase2], turns: [], chat: nil), first: false)
+        #expect(chat.transcript.structureVersion == structBeforeBody)
+        verifyMatchesUncached()
+        verifyMatchesUncached(activityToggles: ["t-2": (running: true, open: true)])
+
+        // 3) Streaming reply deltas (content-only edits growing paragraph rows at the tail).
+        let structBeforeDelta = chat.transcript.structureVersion
+        chat.take(.delta(revision: 6, entryId: "r-2", text: "First paragraph.\n\n", updatedAt: "2026-12-02T00:06:05.000Z", status: "running"), first: false)
+        #expect(chat.transcript.structureVersion == structBeforeDelta)
+        verifyMatchesUncached()
+
+        chat.take(.delta(revision: 7, entryId: "r-2", text: "Second paragraph.\n\n```rufi-visual\n<div>chart</div>", updatedAt: "2026-12-02T00:06:10.000Z", status: "running"), first: false)
+        verifyMatchesUncached()
+
+        chat.take(.delta(revision: 8, entryId: "r-2", text: "\n```", updatedAt: "2026-12-02T00:06:15.000Z", status: "done"), first: false)
+        verifyMatchesUncached()
+
+        // 4) Turn completion updates structure & cached Activity row.
+        let t2Done = Turn(
+            id: "t-2", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
+            endReason: nil, endText: nil, resetsAt: nil,
+            startedAt: "2026-12-02T00:05:00.000Z", endedAt: "2026-12-02T00:06:15.000Z", stepsGone: nil
+        )
+        chat.take(.update(revision: 9, entries: [], turns: [t2Done], chat: nil), first: false)
+        #expect(chat.transcript.structureVersion > structBeforeDelta)
+        verifyMatchesUncached()
+    }
+
+    @Test @MainActor func pureAppendInsertsNewReplyBlocksInSyncWithCollectionView() throws {
+        let pairing = Self.pairing(folder: "pure-append-test")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: PendingTests.file())
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let msg = Entry(
+            id: "m-1", seq: 1, turnId: "t-1", kind: "message", text: "Show trend summary",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let reply = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: "First paragraph.\n\nSecond paragraph still writing",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(entries: [msg, reply], turns: [Self.turn(id: "t-1", status: "running")], before: nil)), first: true)
+
+        func buildView() -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                clockKey: shell.chat.clock?.key,
+                clockSince: shell.chat.clock?.since,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: shell.chat.transcript,
+                lines: proj.lines,
+                stepsByTurn: proj.stepsByTurn,
+                outgoing: [],
+                starting: false,
+                live: true,
+                replyFlow: .paragraphs
+            )
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+            return (view, rows)
+        }
+
+        let (initialView, initialRows) = buildView()
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        #expect(collectionView.numberOfItems(inSection: 0) == initialRows.count)
+        #expect(layout.rowIDs.count == initialRows.count)
+
+        // Append enough text to finish additional prose blocks (triggers pureAppend).
+        let longChunk = "\n\n" + String(repeating: "Fictional steady trend note for paragraph two. ", count: 14) + "\n\nTrailing block"
+        shell.chat.take(.delta(revision: 2, entryId: "r-1", text: longChunk, updatedAt: "2026-10-10T09:00:02Z", status: "running"), first: false)
+        let (appendedView, appendedRows) = buildView()
+        #expect(appendedRows.count > initialRows.count)
+        coordinator.applyUpdate(appendedView)
+        collectionView.layoutIfNeeded()
+
+        #expect(collectionView.numberOfItems(inSection: 0) == appendedRows.count)
+        #expect(layout.rowIDs == appendedRows.map(\.id))
+        for i in 1..<layout.frames.count {
+            #expect(layout.frames[i - 1].maxY + ChatTranscriptLayout.rowSpacing <= layout.frames[i].minY + 0.5)
+        }
+    }
+
+    @Test @MainActor func rowCacheShiftsTrailingEmptyRangesWhenEarlierEntryGrows() throws {
+        let pairing = Self.pairing(folder: "trailing-empty-range")
+        let chat = ChatModel(
+            door: Door(origin: pairing.origin, key: "a-key"),
+            person: pairing.person.id,
+            pending: Pending(file: PendingTests.file()),
+            cache: nil,
+            pairing: pairing
+        )
+        defer { chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Check options",
+            activity: nil, detail: nil, status: nil,
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let fallbackQuestion = Entry(
+            id: "q-1", seq: 2, turnId: "t-1", kind: "question", text: "Short fallback",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let unfinishedReply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Still typing first line",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.snapshot(Self.page(entries: [user, fallbackQuestion, unfinishedReply], turns: [Self.turn(id: "t-1", status: "running")], before: nil)), first: true)
+
+        func cachedRows() -> [ChatCollectionRow] {
+            let proj = chat.projection()
+            return chat.collectionRows(
+                projection: proj, outgoing: [], canLoadOlder: false, olderStatus: .idle,
+                startingSince: nil, away: false, live: true, activitySetting: "working",
+                clockKey: "t-1", clockSince: nil, replyFlow: .paragraphs
+            )
+        }
+        func freshRows() -> [ChatCollectionRow] {
+            let proj = chat.transcript.projected()
+            return ChatView.collectionRows(
+                transcript: chat.transcript, lines: proj.lines, stepsByTurn: proj.stepsByTurn,
+                outgoing: [], canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+                away: false, live: true, activitySetting: "working", clockKey: "t-1", replyFlow: .paragraphs
+            )
+        }
+
+        // Prime cache: q-1 has 1 block, r-1 is trailing with 0 rendered rows.
+        #expect(cachedRows().map(\.id) == freshRows().map(\.id))
+
+        // Grow q-1 from 1 block to 2 blocks while r-1 still has 0 rendered rows.
+        let expandedQuestion = Entry(
+            id: "q-1", seq: 2, turnId: "t-1", kind: "question",
+            text: "First block.\n\n```rufi-visual\n<div>card</div>\n```",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 2, entries: [expandedQuestion], turns: [], chat: nil), first: false)
+        #expect(cachedRows().map(\.id) == freshRows().map(\.id))
+
+        // Now r-1 finishes its first paragraph: it must appear AFTER both q-1 blocks, never spliced between them.
+        chat.take(.delta(revision: 3, entryId: "r-1", text: ".\n\nNext line", updatedAt: "2026-10-10T09:00:04Z", status: "running"), first: false)
+        let afterGrow = cachedRows()
+        let expected = freshRows()
+        #expect(afterGrow.map(\.id) == expected.map(\.id))
+        #expect(afterGrow.last?.id == .replyBlock(entryId: "r-1", blockIndex: 0))
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

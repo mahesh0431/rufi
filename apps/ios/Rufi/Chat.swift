@@ -322,6 +322,23 @@ nonisolated struct AgentLog: Decodable, Equatable, Sendable {
 /// entry and turn keeps the chat's revision it was read at, so a read that
 /// comes late never replaces a newer one.
 nonisolated struct Transcript: Equatable, Sendable {
+    /// Entry modified by an in-place content edit (text/status/updatedAt/answer)
+    /// without altering transcript ordering or structural visibility.
+    struct ContentEdit: Sendable {
+        var version: UInt64
+        let entryId: String
+    }
+
+    /// Single-pass projection of the transcript: visible lines, grouped Activity
+    /// steps per turn, and intermediate reply IDs folded into Activity.
+    struct Projection: Equatable, Sendable {
+        let lines: [Line]
+        let stepsByTurn: [String: [Entry]]
+        let foldedReplyIDs: Set<String>
+    }
+
+    private static let maxTrackedContentEdits = 64
+
     /// Last revision received on the live stream (never advanced by older pages).
     private(set) var streamRevision = 0
     var revision: Int { streamRevision }
@@ -335,6 +352,24 @@ nonisolated struct Transcript: Equatable, Sendable {
     private(set) var before: Int?
     /// One more with each snapshot: an older page asked for before it is dropped.
     private(set) var window = 0
+    /// Monotonic counter incremented on every mutation to `entries`, `order`, or `turns`.
+    private(set) var mutationVersion: UInt64 = 0
+    /// Monotonic counter incremented whenever transcript structure (ordering, turn
+    /// membership, visibility, or compaction state) changes.
+    private(set) var structureVersion: UInt64 = 0
+    /// Bounded log of entry IDs touched by content-only edits since `structureVersion`.
+    private(set) var recentContentEdits: [ContentEdit] = []
+
+    static func == (lhs: Transcript, rhs: Transcript) -> Bool {
+        lhs.streamRevision == rhs.streamRevision
+            && lhs.chat == rhs.chat
+            && lhs.entries == rhs.entries
+            && lhs.order == rhs.order
+            && lhs.turns == rhs.turns
+            && lhs.seen == rhs.seen
+            && lhs.before == rhs.before
+            && lhs.window == rhs.window
+    }
 
     /// A stream line: a snapshot replaces it all; an update replaces
     /// entries and turns by id.
@@ -350,6 +385,9 @@ nonisolated struct Transcript: Equatable, Sendable {
                               uniquingKeysWith: { $1 })
             before = page.before
             window += 1
+            mutationVersion &+= 1
+            structureVersion &+= 1
+            recentContentEdits.removeAll(keepingCapacity: true)
         case let .update(revision, entries, turns, chat):
             streamRevision = max(streamRevision, revision)
             merge(entries, turns, revision)
@@ -357,11 +395,24 @@ nonisolated struct Transcript: Equatable, Sendable {
         case let .delta(revision, entryId, text, updatedAt, status):
             streamRevision = max(streamRevision, revision)
             guard (seen[entryId] ?? -1) < revision, var entry = entries[entryId] else { return }
+            let oldInActivity = entry.inActivity
+            let oldShows = entry.shows
+            let oldStatus = entry.status
             entry.text += text
             entry.updatedAt = updatedAt
             if let status { entry.status = status }
             entries[entryId] = entry
             seen[entryId] = revision
+            mutationVersion &+= 1
+            let sameStructure = oldInActivity == entry.inActivity
+                && oldShows == entry.shows
+                && (entry.activity != "compaction" || oldStatus == entry.status)
+            if sameStructure {
+                recordContentEdits([entryId])
+            } else {
+                structureVersion &+= 1
+                recentContentEdits.removeAll(keepingCapacity: true)
+            }
         case let .caughtUp(revision):
             streamRevision = max(streamRevision, revision)
         default:
@@ -393,16 +444,63 @@ nonisolated struct Transcript: Equatable, Sendable {
         let known = seen
         let fresh = { (id: String) in (known[id] ?? -1) <= revision }
         var added = false
+        var structureChanged = false
+        var contentEditedIDs: [String] = []
         for entry in entries where fresh(entry.id) {
-            if self.entries[entry.id] == nil { added = true }
+            if let existing = self.entries[entry.id] {
+                if existing != entry {
+                    let sameStructure = existing.seq == entry.seq
+                        && existing.turnId == entry.turnId
+                        && existing.kind == entry.kind
+                        && existing.activity == entry.activity
+                        && existing.detail == entry.detail
+                        && existing.createdAt == entry.createdAt
+                        && existing.inActivity == entry.inActivity
+                        && existing.shows == entry.shows
+                        && (existing.activity != "compaction" || existing.status == entry.status)
+                    if sameStructure {
+                        contentEditedIDs.append(entry.id)
+                    } else {
+                        structureChanged = true
+                    }
+                }
+            } else {
+                added = true
+                structureChanged = true
+            }
             self.entries[entry.id] = entry
             seen[entry.id] = revision
         }
         for turn in turns where fresh(turn.id) {
+            if self.turns[turn.id] != turn {
+                structureChanged = true
+            }
             self.turns[turn.id] = turn
             seen[turn.id] = revision
         }
         if added { order = Self.ordered(Array(self.entries.values)) }
+        if structureChanged {
+            mutationVersion &+= 1
+            structureVersion &+= 1
+            recentContentEdits.removeAll(keepingCapacity: true)
+        } else if !contentEditedIDs.isEmpty {
+            mutationVersion &+= 1
+            recordContentEdits(contentEditedIDs)
+        }
+    }
+
+    private mutating func recordContentEdits(_ entryIDs: [String]) {
+        for entryId in entryIDs {
+            if let index = recentContentEdits.lastIndex(where: { $0.entryId == entryId }) {
+                recentContentEdits[index].version = mutationVersion
+            } else if recentContentEdits.count < Self.maxTrackedContentEdits {
+                recentContentEdits.append(ContentEdit(version: mutationVersion, entryId: entryId))
+            } else {
+                structureVersion &+= 1
+                recentContentEdits.removeAll(keepingCapacity: true)
+                return
+            }
+        }
     }
 
     private static func ordered(_ entries: [Entry]) -> [String] {
@@ -435,50 +533,27 @@ nonisolated struct Transcript: Equatable, Sendable {
         return a.seq < b.seq
     }
 
-    /// Reply entries in a turn that are followed chronologically in the same
-    /// turn by a visible Activity step or another reply, so they fold into
-    /// that turn's Activity. Preserves replies directly before a question card
-    /// and ignores hidden plumbing / blank reasoning entries.
-    func foldedReplyIDs() -> Set<String> {
-        var byTurn: [String: [Entry]] = [:]
-        for id in order {
-            guard let entry = entries[id], let turn = entry.turnId, turns[turn] != nil else { continue }
-            byTurn[turn, default: []].append(entry)
-        }
-        var folded: Set<String> = []
-        for (turnId, var list) in byTurn {
-            let running = turns[turnId]?.running == true
-            list.sort(by: Self.isEarlier)
-            var seenLaterReply = false
-            var seenLaterStep = false
-            for entry in list.reversed() {
-                if entry.kind == "question" {
-                    seenLaterReply = false
-                    seenLaterStep = false
-                    continue
-                }
-                if entry.kind == "reply" {
-                    if seenLaterReply || (running && seenLaterStep) {
-                        folded.insert(entry.id)
-                    }
-                    seenLaterReply = true
-                } else if entry.inActivity, entry.shows {
-                    seenLaterStep = true
-                }
-            }
-        }
-        return folded
+    private struct TurnActivitySummary {
+        let folded: Set<String>
+        let stepsByTurn: [String: [Entry]]
+        let first: [String: String]
+        let last: [String: String]
+        let firstWork: [String: String]
     }
 
-    /// What it shows, in order: a turn's Activity always sits above its work
-    /// (never jumping below the reply when the turn ends), or right after its
-    /// last line before any work has started while running.
-    func lines(calendar: Calendar = .current) -> [Line] {
-        let folded = foldedReplyIDs()
+    /// Groups entries by turn in a single pass, skipping redundant sorts when
+    /// entries are already chronologically ordered, and computes both folded
+    /// intermediate replies and grouped Activity steps together.
+    private func summarizeTurnActivity() -> TurnActivitySummary {
+        var byTurn: [String: [Entry]] = [:]
+        byTurn.reserveCapacity(turns.count)
         var first: [String: String] = [:]
+        first.reserveCapacity(turns.count)
         var last: [String: String] = [:]
+        last.reserveCapacity(turns.count)
         var firstWork: [String: String] = [:]
-        var firstStep: [String: String] = [:]
+        firstWork.reserveCapacity(turns.count)
+
         for id in order {
             guard let entry = entries[id], let turn = entry.turnId else { continue }
             if first[turn] == nil { first[turn] = id }
@@ -486,15 +561,78 @@ nonisolated struct Transcript: Equatable, Sendable {
             if firstWork[turn] == nil, entry.kind != "message", entry.kind != "steer" {
                 firstWork[turn] = id
             }
-            if (entry.inActivity || folded.contains(id)), entry.shows, firstStep[turn] == nil {
-                firstStep[turn] = id
+            byTurn[turn, default: []].append(entry)
+        }
+
+        var folded: Set<String> = []
+        var stepsByTurn: [String: [Entry]] = [:]
+        stepsByTurn.reserveCapacity(turns.count)
+
+        for (turnId, var list) in byTurn {
+            if list.count >= 2 {
+                var needsSort = false
+                for i in 1..<list.count where Self.isEarlier(list[i], list[i - 1]) {
+                    needsSort = true
+                    break
+                }
+                if needsSort {
+                    list.sort(by: Self.isEarlier)
+                }
+            }
+            if let turn = turns[turnId] {
+                let running = turn.running
+                var seenLaterReply = false
+                var seenLaterStep = false
+                for entry in list.reversed() {
+                    if entry.kind == "question" {
+                        seenLaterReply = false
+                        seenLaterStep = false
+                        continue
+                    }
+                    if entry.kind == "reply" {
+                        if seenLaterReply || (running && seenLaterStep) {
+                            folded.insert(entry.id)
+                        }
+                        seenLaterReply = true
+                    } else if entry.inActivity, entry.shows {
+                        seenLaterStep = true
+                    }
+                }
+            }
+            var steps: [Entry] = []
+            for entry in list where (entry.inActivity || folded.contains(entry.id)) && entry.shows {
+                steps.append(entry)
+            }
+            if !steps.isEmpty {
+                stepsByTurn[turnId] = steps
             }
         }
+
+        return TurnActivitySummary(
+            folded: folded,
+            stepsByTurn: stepsByTurn,
+            first: first,
+            last: last,
+            firstWork: firstWork
+        )
+    }
+
+    /// Computes visible transcript lines, per-turn Activity steps, and folded
+    /// intermediate reply IDs in a single pass.
+    func projected(calendar: Calendar = .current) -> Projection {
+        let summary = summarizeTurnActivity()
+        let folded = summary.folded
+        let stepsByTurn = summary.stepsByTurn
+
         var before: [String: [Line]] = [:]
         // "": before them all.
         var after: [String: [Line]] = [:]
-        for turn in turns.values.sorted(by: { $0.startedAt < $1.startedAt }) {
-            guard let opens = first[turn.id], let closes = last[turn.id] else {
+        let sortedTurns = turns.count <= 1
+            ? Array(turns.values)
+            : turns.values.sorted(by: { $0.startedAt < $1.startedAt })
+
+        for turn in sortedTurns {
+            guard let opens = summary.first[turn.id], let closes = summary.last[turn.id] else {
                 // Nothing of it was stored: its lines go where it started.
                 let at = order.last { (entries[$0]?.createdAt ?? "") <= turn.startedAt } ?? ""
                 if turn.modelChanged { after[at, default: []].append(.model(turn.id)) }
@@ -503,9 +641,9 @@ nonisolated struct Transcript: Equatable, Sendable {
                 continue
             }
             if turn.modelChanged { before[opens, default: []].append(.model(turn.id)) }
-            let hasActivity = firstStep[turn.id] != nil || turn.stepsGone == true || turn.running
+            let hasActivity = stepsByTurn[turn.id] != nil || turn.stepsGone == true || turn.running
             if hasActivity {
-                if let work = firstWork[turn.id] {
+                if let work = summary.firstWork[turn.id] {
                     before[work, default: []].append(.activity(turn.id))
                 } else if turn.running {
                     after[closes, default: []].append(.activity(turn.id))
@@ -513,15 +651,17 @@ nonisolated struct Transcript: Equatable, Sendable {
             }
             if turn.cut { after[closes, default: []].append(.ending(turn.id)) }
         }
+
         var shown = after[""] ?? []
+        shown.reserveCapacity(order.count)
         var day: DateComponents?
         for id in order {
             guard let entry = entries[id] else { continue }
-            shown += before[id] ?? []
+            if let prefix = before[id] { shown.append(contentsOf: prefix) }
             // A step or folded intermediate reply of a turn shows in its Activity.
             let isActivity = entry.inActivity || folded.contains(id)
             if !(isActivity && entry.turnId.flatMap { turns[$0] } != nil) {
-                let today = Words.instant(entry.createdAt).map { calendar.dateComponents([.year, .month, .day], from: $0) }
+                let today = Words.dayComponents(for: entry.createdAt, calendar: calendar)
                 if today != day { shown.append(.day(id)) }
                 day = today
                 if entry.activity == "compaction" {
@@ -532,34 +672,35 @@ nonisolated struct Transcript: Equatable, Sendable {
                     shown.append(.entry(id))
                 }
             }
-            shown += after[id] ?? []
+            if let suffix = after[id] { shown.append(contentsOf: suffix) }
         }
-        return shown
+
+        return Projection(lines: shown, stepsByTurn: stepsByTurn, foldedReplyIDs: folded)
+    }
+
+    /// Reply entries in a turn that are followed chronologically in the same
+    /// turn by a visible Activity step or another reply, so they fold into
+    /// that turn's Activity. Preserves replies directly before a question card
+    /// and ignores hidden plumbing / blank reasoning entries.
+    func foldedReplyIDs() -> Set<String> {
+        summarizeTurnActivity().folded
+    }
+
+    /// What it shows, in order: a turn's Activity always sits above its work
+    /// (never jumping below the reply when the turn ends), or right after its
+    /// last line before any work has started while running.
+    func lines(calendar: Calendar = .current) -> [Line] {
+        projected(calendar: calendar).lines
     }
 
     /// A turn's steps its Activity shows, in chronological order.
     func steps(of turn: String) -> [Entry] {
-        let folded = foldedReplyIDs()
-        return order.compactMap { entries[$0] }
-            .filter { $0.turnId == turn && ($0.inActivity || folded.contains($0.id)) && $0.shows }
-            .sorted(by: Self.isEarlier)
+        summarizeTurnActivity().stepsByTurn[turn] ?? []
     }
 
     /// All visible Activity steps grouped by `turnId` in chronological order.
     func stepsByTurn() -> [String: [Entry]] {
-        let folded = foldedReplyIDs()
-        var grouped: [String: [Entry]] = [:]
-        for id in order {
-            guard let entry = entries[id],
-                  let turnId = entry.turnId,
-                  entry.inActivity || folded.contains(id),
-                  entry.shows else { continue }
-            grouped[turnId, default: []].append(entry)
-        }
-        for turnId in grouped.keys {
-            grouped[turnId]?.sort(by: Self.isEarlier)
-        }
-        return grouped
+        summarizeTurnActivity().stepsByTurn
     }
 
     /// A reply still coming: its turn runs, and it isn't whole yet.

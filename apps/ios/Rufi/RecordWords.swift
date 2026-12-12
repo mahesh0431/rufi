@@ -80,9 +80,17 @@ nonisolated enum Words {
 
     private final class ISO8601Parser: @unchecked Sendable {
         static let shared = ISO8601Parser()
+        private static let maxCachedEntries = 2048
+
+        private enum CachedDate {
+            case valid(Date)
+            case invalid
+        }
+
         private let lock = NSLock()
         private let fractional: ISO8601DateFormatter
         private let whole: ISO8601DateFormatter
+        private var cache: [String: CachedDate] = [:]
 
         init() {
             let fractional = ISO8601DateFormatter()
@@ -95,17 +103,75 @@ nonisolated enum Words {
 
         func parse(_ iso: String) -> Date? {
             lock.withLock {
-                if iso.contains(".") {
-                    return fractional.date(from: iso) ?? whole.date(from: iso)
+                if let cached = cache[iso] {
+                    switch cached {
+                    case let .valid(date): return date
+                    case .invalid: return nil
+                    }
                 }
-                return whole.date(from: iso) ?? fractional.date(from: iso)
+                let parsed: Date? = if iso.contains(".") {
+                    fractional.date(from: iso) ?? whole.date(from: iso)
+                } else {
+                    whole.date(from: iso) ?? fractional.date(from: iso)
+                }
+                if cache.count >= Self.maxCachedEntries {
+                    cache.removeAll(keepingCapacity: true)
+                }
+                cache[iso] = parsed.map(CachedDate.valid) ?? .invalid
+                return parsed
             }
+        }
+    }
+
+    private final class DayComponentsCache: @unchecked Sendable {
+        static let shared = DayComponentsCache()
+        private static let maxCachedEntries = 2048
+
+        private struct Key: Hashable {
+            let iso: String
+            let calendarIdentifier: Calendar.Identifier
+            let timeZoneIdentifier: String
+        }
+
+        private enum CachedValue {
+            case some(DateComponents)
+            case none
+        }
+
+        private let lock = NSLock()
+        private var cache: [Key: CachedValue] = [:]
+
+        func components(for iso: String, calendar: Calendar) -> DateComponents? {
+            let key = Key(
+                iso: iso,
+                calendarIdentifier: calendar.identifier,
+                timeZoneIdentifier: calendar.timeZone.identifier
+            )
+            if let cached = lock.withLock({ cache[key] }) {
+                switch cached {
+                case let .some(parts): return parts
+                case .none: return nil
+                }
+            }
+            let computed = Words.instant(iso).map { calendar.dateComponents([.year, .month, .day], from: $0) }
+            lock.withLock {
+                if cache.count >= Self.maxCachedEntries {
+                    cache.removeAll(keepingCapacity: true)
+                }
+                cache[key] = computed.map(CachedValue.some) ?? .none
+            }
+            return computed
         }
     }
 
     /// An ISO time.
     static func instant(_ iso: String) -> Date? {
         ISO8601Parser.shared.parse(iso)
+    }
+
+    /// Cached Gregorian/local calendar day components (`year`, `month`, `day`) for an ISO timestamp.
+    static func dayComponents(for iso: String, calendar: Calendar = .current) -> DateComponents? {
+        DayComponentsCache.shared.components(for: iso, calendar: calendar)
     }
 
     /// "at 18:30 on 4 Oct 2026", in this phone's time zone.
