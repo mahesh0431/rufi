@@ -165,21 +165,23 @@ struct VisualPagesTests {
         #expect(c1Again === c1)
         #expect(c1.webView.scrollView.isScrollEnabled == false)
 
-        // Adding a 4th visual evicts the LRU entry (k2, since k1 was just touched).
+        // Prefer evicting detached offscreen views before attached visible views.
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 358, height: 200))
+        host.addSubview(c2.webView)
         _ = pool.acquire(key: k4, html: "<div>four</div>", theme: Card.light, pages: pages)
         #expect(pool.count == 3)
         #expect(pool.contains(k1))
-        #expect(!pool.contains(k2))
-        #expect(pool.contains(k3))
+        #expect(pool.contains(k2))
+        #expect(!pool.contains(k3))
         #expect(pool.contains(k4))
-        _ = c2
+        c2.webView.removeFromSuperview()
         _ = c3
 
-        // Complete wipe on clear() guarantees pairing isolation.
+        // Complete wipe on clear() guarantees pairing isolation and removes views.
         pool.clear()
         #expect(pool.count == 0)
         #expect(!pool.contains(k1))
-        #expect(!pool.contains(k3))
+        #expect(!pool.contains(k2))
         #expect(!pool.contains(k4))
     }
 

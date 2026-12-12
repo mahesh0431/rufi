@@ -1,6 +1,7 @@
 import Foundation
 import MarkdownUI
 import Testing
+import UIKit
 @testable import Rufi
 
 /// Reply links stay within the paired person's pages, an unknown question card
@@ -704,6 +705,285 @@ struct ChatTests {
         #expect(before.first == .day("e-2"))
         #expect(after.first == .day("e-1"))
         #expect(after.contains(.entry("e-2")))
+    }
+
+    @Test func chatAnchorMathPreservesZeroDriftAcrossResizesPrependAndKeyboard() {
+        // 1) Above-viewport row growth shifts contentOffset.y by exact +deltaHeight (0.0pt visible drift).
+        let aboveBeforeY: CGFloat = 600
+        let topInset: CGFloat = 59
+        let landmarkContentY: CGFloat = 720 // visible at 720 - 600 = 120pt
+        let delta: CGFloat = 185.5
+        let adjustedAbove = ChatAnchorMath.adjustedOffsetForRowHeightChange(
+            currentOffsetY: aboveBeforeY,
+            topInset: topInset,
+            viewportHeight: 852,
+            contentHeightBefore: 2400,
+            changedRowMaxYBefore: 420,
+            deltaHeight: delta
+        )
+        #expect(adjustedAbove == aboveBeforeY + delta)
+        #expect((landmarkContentY + delta) - adjustedAbove == landmarkContentY - aboveBeforeY)
+
+        // 2) Below-viewport or in-viewport row growth leaves contentOffset.y untouched.
+        let adjustedBelow = ChatAnchorMath.adjustedOffsetForRowHeightChange(
+            currentOffsetY: aboveBeforeY,
+            topInset: topInset,
+            viewportHeight: 852,
+            contentHeightBefore: 2400,
+            changedRowMaxYBefore: 900,
+            deltaHeight: 240
+        )
+        #expect(adjustedBelow == aboveBeforeY)
+
+        // 3) Prepending older history preserves exact fractional pixel position of the anchor row.
+        let beforeOffset: CGFloat = 12.375
+        let anchorBefore: CGFloat = 48.25
+        let anchorAfter: CGFloat = 916.75
+        let prependedOffset = ChatAnchorMath.adjustedOffsetForPrepend(
+            anchorTopBefore: anchorBefore,
+            anchorTopAfter: anchorAfter,
+            currentOffsetY: beforeOffset
+        )
+        #expect(prependedOffset == 880.875)
+        #expect((anchorAfter - prependedOffset) == (anchorBefore - beforeOffset))
+
+        // 4) Keyboard shrink: pinned stays locked to bottom; unpinned shifts UP by shrink delta and clamps.
+        let pinnedOnOpen = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 1268,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: true
+        )
+        #expect(pinnedOnOpen == CGFloat(1568))
+
+        let pinnedOnClose = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: pinnedOnOpen,
+            topInset: 59,
+            bottomInsetBefore: 420,
+            bottomInsetAfter: 120,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: true
+        )
+        #expect(pinnedOnClose == CGFloat(1268))
+
+        let unpinnedOnOpen = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 341,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedOnOpen == CGFloat(641))
+
+        // Unpinned near bottom clamps cleanly to maxOffsetY without overscrolling.
+        let unpinnedClamped = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 100,
+            topInset: 59,
+            bottomInsetBefore: 120,
+            bottomInsetAfter: 420,
+            contentHeight: 600,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedClamped == CGFloat(168))
+
+        // Unpinned when keyboard closes stays put unless overscrolled past the new bottom.
+        let unpinnedOnClose = ChatAnchorMath.adjustedOffsetForViewportShrink(
+            currentOffsetY: 641,
+            topInset: 59,
+            bottomInsetBefore: 420,
+            bottomInsetAfter: 120,
+            contentHeight: 2000,
+            viewportHeight: 852,
+            pinned: false
+        )
+        #expect(unpinnedOnClose == CGFloat(641))
+    }
+
+    @Test func replySplitHandlesTailwindVariantsInsideVisualsLongProseAndOutsideLinkRefs() {
+        // Tailwind arbitrary variants (`[&>tr]:border-b`) inside a rufi-visual fence must NOT abort splitting.
+        let withTailwind = """
+        Here is your lipid breakdown:
+
+        ```rufi-visual
+        <table class="w-full [&>tr]:border-b [&_td:last-child]:text-right">
+          <tr><td>LDL</td><td>98</td></tr>
+        </table>
+        ```
+
+        Follow up in 3 months.
+        """
+        let tailwindBlocks = ReplySplit.blocks(of: withTailwind)
+        #expect(tailwindBlocks.count == 3)
+        #expect(tailwindBlocks[0] == .markdown("Here is your lipid breakdown:", visualOffset: 0))
+        if case let .visual(html, index) = tailwindBlocks[1] {
+            #expect(index == 0)
+            #expect(html.contains("[&>tr]:border-b"))
+        } else {
+            Issue.record("Expected standalone .visual block for Tailwind visual")
+        }
+        #expect(tailwindBlocks[2] == .markdown("Follow up in 3 months.", visualOffset: 1))
+
+        // Long Markdown-only prose replies split cleanly into granular chunks + standalone tables/code blocks.
+        let paragraph = String(repeating: "Your fasting glucose and HbA1c readings stayed steady over the past quarter. ", count: 4)
+        let longProse = """
+        \(paragraph)
+
+        \(paragraph)
+
+        | Test | Value |
+        | --- | --- |
+        | HbA1c | 5.6 % |
+
+        \(paragraph)
+
+        ```json
+        {"status": "steady"}
+        ```
+
+        \(paragraph)
+        """
+        let proseBlocks = ReplySplit.blocks(of: longProse)
+        #expect(proseBlocks.count >= 5)
+        #expect(proseBlocks.contains { block in
+            if case let .markdown(text, _) = block { return text.contains("| HbA1c | 5.6 % |") }
+            return false
+        })
+        #expect(proseBlocks.contains { block in
+            if case let .markdown(text, _) = block { return text.contains("```json") }
+            return false
+        })
+
+        // Multiline Markdown link reference definitions outside fenced blocks still keep the reply whole.
+        let multilineRef = """
+        Read [the
+        report].
+
+        ```rufi-visual
+        <div class="[&>p]:mt-2">Chart</div>
+        ```
+
+        [the
+        report]: https://example.com
+        """
+        #expect(ReplySplit.blocks(of: multilineRef) == [.markdown(multilineRef, visualOffset: 0)])
+    }
+
+    @Test func wordsInstantParsesFractionalAndWholeSecondISO8601Timestamps() throws {
+        let fractional = try #require(Words.instant("2026-10-10T09:30:15.000Z"))
+        let whole = try #require(Words.instant("2026-10-10T09:30:15Z"))
+        #expect(abs(fractional.timeIntervalSince(whole)) < 0.001)
+
+        let millis = try #require(Words.instant("2026-10-10T09:30:15.500Z"))
+        #expect(abs(millis.timeIntervalSince(whole) - 0.5) < 0.001)
+
+        let offset = try #require(Words.instant("2026-10-10T15:00:15.000+05:30"))
+        #expect(abs(offset.timeIntervalSince(whole)) < 0.001)
+
+        #expect(Words.instant("not-a-timestamp") == nil)
+    }
+
+    @Test func markdownAttributedRendererStylesProseAndEnforcesLinkSafety() {
+        let theme = Rufi.Theme()
+        let markdown = """
+        ## Lab Summary
+
+        Your **HbA1c** and _fasting glucose_ look `steady`.
+
+        - See [Report](rufi:/documents/doc-1)
+        - Reference [Clinic](https://example.com/labs)
+        - Blocked [Settings](rufi:/settings/chat), [Escape](rufi:/../ravi/chat), [Mail](mailto:a@example.com), [File](file:///tmp/x)
+        """
+        #expect(MarkdownAttributedRenderer.canRenderNatively(markdown))
+        #expect(!MarkdownAttributedRenderer.canRenderNatively("| A | B |\n| - | - |\n| 1 | 2 |"))
+        #expect(!MarkdownAttributedRenderer.canRenderNatively("```swift\nlet x = 1\n```"))
+
+        let attributed = MarkdownAttributedRenderer.render(
+            markdown,
+            theme: theme,
+            dark: false,
+            fontSize: 17,
+            person: "asha"
+        )
+        let plain = attributed.string
+        #expect(plain.contains("Lab Summary"))
+        #expect(plain.contains("HbA1c"))
+        #expect(plain.contains("fasting glucose"))
+        #expect(plain.contains("steady"))
+        #expect(plain.contains("•\tSee Report"))
+
+        // Collect all `.link` attributes in the rendered NSAttributedString.
+        var renderedLinks: [(text: String, url: URL)] = []
+        attributed.enumerateAttribute(.link, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
+            if let url = value as? URL {
+                renderedLinks.append(((plain as NSString).substring(with: range), url))
+            }
+        }
+        #expect(renderedLinks.count == 2)
+        #expect(renderedLinks.contains { $0.text == "Report" && $0.url.absoluteString == "rufi:/documents/doc-1" })
+        #expect(renderedLinks.contains { $0.text == "Clinic" && $0.url.absoluteString == "https://example.com/labs" })
+
+        // Disallowed links appear as plain text with zero `.link` attribute.
+        #expect(plain.contains("Settings"))
+        #expect(plain.contains("Escape"))
+        #expect(plain.contains("Mail"))
+        #expect(plain.contains("File"))
+
+        // Bold & inline code attributes are applied and height measures cleanly.
+        let hba1cRange = (plain as NSString).range(of: "HbA1c")
+        let hba1cFont = attributed.attribute(.font, at: hba1cRange.location, effectiveRange: nil) as? UIFont
+        #expect(hba1cFont != nil)
+        let codeRange = (plain as NSString).range(of: "steady")
+        let codeBg = attributed.attribute(.backgroundColor, at: codeRange.location, effectiveRange: nil) as? UIColor
+        #expect(codeBg != nil)
+        #expect(MarkdownAttributedRenderer.measure(attributed, width: 358) > 40)
+
+        // When links == false, zero links are clickable.
+        let noLinks = MarkdownAttributedRenderer.render(
+            markdown,
+            theme: theme,
+            dark: true,
+            fontSize: 17,
+            person: "asha",
+            links: false
+        )
+        var disabledLinkCount = 0
+        noLinks.enumerateAttribute(.link, in: NSRange(location: 0, length: noLinks.length)) { value, _, _ in
+            if value != nil { disabledLinkCount += 1 }
+        }
+        #expect(disabledLinkCount == 0)
+    }
+
+    @Test func chatCacheGenerationGuardPreventsDetachedResurrectionAfterClear() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chat-cache-gen-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = Self.pairing()
+        let page = Self.page(entries: [Self.entry(id: "m-1", seq: 1, kind: "message", text: "Hello")], turns: [], before: nil)
+
+        let beforeClear = cache.currentGeneration()
+        cache.clear()
+        let afterClear = cache.currentGeneration()
+        #expect(afterClear > beforeClear)
+
+        // Stale generation writes (from detached background tasks queued before clear) are dropped cleanly.
+        #expect(cache.save(page, for: asha, expectedGeneration: beforeClear) == false)
+        #expect(cache.saveHeights(["h-1": 320], for: asha, expectedGeneration: beforeClear) == false)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(cache.load(for: asha) == nil)
+        #expect(cache.loadHeights(for: asha).isEmpty)
+
+        // Fresh generation writes succeed normally.
+        #expect(cache.save(page, for: asha, expectedGeneration: afterClear) == true)
+        #expect(cache.saveHeights(["h-1": 320], for: asha, expectedGeneration: afterClear) == true)
+        #expect(cache.load(for: asha)?.entries.map(\.id) == ["m-1"])
+        #expect(cache.loadHeights(for: asha) == ["h-1": 320])
     }
 
     @Test func pickerModelsHidesSignedOutProvidersExceptActiveSelection() {
