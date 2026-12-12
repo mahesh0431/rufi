@@ -348,8 +348,14 @@ nonisolated struct SleepTimeline: Equatable, Sendable {
     let segments: [SleepTimelineSegment]
 
     /// Y-axis rows ordered top to bottom as in Apple Health.
+    /// Includes an `"Asleep"` row when staged nights also contain unspecified or
+    /// multi-source conflicting intervals so timeline durations match totals exactly.
     var stageRows: [String] {
-        hasStages ? ["Awake", "REM", "Core", "Deep"] : ["Awake", "Asleep"]
+        guard hasStages else { return ["Awake", "Asleep"] }
+        if segments.contains(where: { $0.stage == .asleep }) {
+            return ["Awake", "REM", "Core", "Deep", "Asleep"]
+        }
+        return ["Awake", "REM", "Core", "Deep"]
     }
 
     /// Four evenly spaced clock ticks from bedtime through wake time.
@@ -1116,27 +1122,24 @@ nonisolated struct HealthHistory: Equatable, Sendable {
                 }
             }
 
+            let specificCount = (hasDeep ? 1 : 0) + (hasRem ? 1 : 0) + (hasCore ? 1 : 0)
             let resolved: SleepTimelineStage?
-            if hasStages {
-                if hasAwake {
-                    resolved = .awake
-                } else if hasDeep {
+            if specificCount == 1 {
+                if hasDeep {
                     resolved = .deep
                 } else if hasRem {
                     resolved = .rem
-                } else if hasCore || hasUnspecified {
+                } else {
                     resolved = .core
-                } else {
-                    resolved = nil
                 }
+            } else if specificCount > 1 || hasUnspecified {
+                // Multi-source conflicting stages and generic asleep stay unspecified
+                // (`Asleep`) so chart segments agree exactly with `sleepBreakdown` totals.
+                resolved = .asleep
+            } else if hasAwake {
+                resolved = .awake
             } else {
-                if hasAwake {
-                    resolved = .awake
-                } else if hasUnspecified {
-                    resolved = .asleep
-                } else {
-                    resolved = nil
-                }
+                resolved = nil
             }
 
             guard let stage = resolved else { continue }

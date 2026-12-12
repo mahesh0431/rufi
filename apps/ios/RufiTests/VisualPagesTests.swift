@@ -173,16 +173,44 @@ struct VisualPagesTests {
         cache.saveSnapshotData(bytes, forKey: key, for: asha)
         #expect(cache.loadSnapshotData(forKey: key, for: asha) == bytes)
 
-        // Reading as another pairing returns nil and prunes the foreign pairing's snapshots.
+        // Reading as another pairing is strictly read-only: returns nil without mutating Asha's disk scope.
         #expect(cache.loadSnapshotData(forKey: key, for: ravi) == nil)
+        #expect(cache.loadSnapshotData(forKey: key, for: asha) == bytes)
+
+        // Writing for the new pairing prunes foreign pairing scopes.
+        let raviKey = VisualSnapshotter.cacheKey(
+            html: "<p>Ravi chart</p>", width: 358, colorScheme: .light,
+            dynamicTypeSize: .large, displayScale: 3, pairing: ravi
+        )
+        cache.saveSnapshotData(bytes, forKey: raviKey, for: ravi)
+        #expect(cache.loadSnapshotData(forKey: raviKey, for: ravi) == bytes)
         #expect(cache.loadSnapshotData(forKey: key, for: asha) == nil)
 
-        // Re-save and verify full wipe on `cache.clear()`.
-        cache.saveSnapshotData(bytes, forKey: key, for: asha)
-        #expect(cache.loadSnapshotData(forKey: key, for: asha) == bytes)
+        // A late detached write whose generation predates `clear()` never resurrects data or deletes new data.
+        let beforeClear = cache.currentSnapshotGeneration()
         cache.clear()
         #expect(!FileManager.default.fileExists(atPath: folder.path))
-        #expect(cache.loadSnapshotData(forKey: key, for: asha) == nil)
+        #expect(cache.saveSnapshotData(bytes, forKey: raviKey, for: ravi, expectedGeneration: beforeClear) == false)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(cache.loadSnapshotData(forKey: raviKey, for: ravi) == nil)
+
+        // Bounded LRU disk eviction removes oldest snapshots once count cap is exceeded.
+        let afterClear = cache.currentSnapshotGeneration()
+        for i in 0..<4 {
+            #expect(cache.saveSnapshotData(
+                Data(repeating: UInt8(i), count: 16),
+                forKey: "snap-\(i)",
+                for: asha,
+                expectedGeneration: afterClear,
+                maxCount: 2,
+                maxBytes: 1024
+            ))
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(cache.loadSnapshotData(forKey: "snap-0", for: asha) == nil)
+        #expect(cache.loadSnapshotData(forKey: "snap-1", for: asha) == nil)
+        #expect(cache.loadSnapshotData(forKey: "snap-2", for: asha) != nil)
+        #expect(cache.loadSnapshotData(forKey: "snap-3", for: asha) != nil)
     }
 
     @Test func offscreenSnapshotterCapturesRetinaImageAndClearsMemoryOnUnpair() async throws {

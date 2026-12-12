@@ -38,7 +38,6 @@ struct VisualCard: View {
     private struct RenderTaskID: Equatable {
         let cacheKey: String?
         let loads: Int
-        let reaches: Int
     }
 
     var body: some View {
@@ -150,7 +149,12 @@ struct VisualCard: View {
             VisualSnapshotter.shared.recordWidth(measured)
         }
         .padding(.bottom, 8)
-        .task(id: RenderTaskID(cacheKey: cacheKey, loads: loads, reaches: failed ? chat.reaches : 0)) {
+        .onChange(of: chat.reaches) { _, _ in
+            if failed {
+                loads += 1
+            }
+        }
+        .task(id: RenderTaskID(cacheKey: cacheKey, loads: loads)) {
             guard let cacheKey, resolvedWidth > 0 else { return }
             if let memoryHit = VisualSnapshotter.shared.cachedMemory(forKey: cacheKey) {
                 loaded = LoadedSnapshot(cacheKey: cacheKey, result: memoryHit)
@@ -275,7 +279,17 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
         let displayScale: CGFloat
         let cache: ChatCache?
         let pairing: Pairing?
+        let cacheGeneration: Int?
         let generation: Int
+
+        var waiterKey: WaiterKey {
+            WaiterKey(generation: generation, cacheKey: cacheKey)
+        }
+    }
+
+    private struct WaiterKey: Hashable {
+        let generation: Int
+        let cacheKey: String
     }
 
     private enum HeightEvent {
@@ -304,6 +318,11 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             let owner = owners.removeValue(forKey: id) ?? current
             owner?.webView(webView, stop: task)
         }
+
+        func reset() {
+            current = nil
+            owners.removeAll()
+        }
     }
 
     /// Holds the snapshotter weakly: the web view keeps its script message handlers.
@@ -323,6 +342,7 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let memoryBudgetBytes = 40 * 1024 * 1024
     private static let settleTimeout: Duration = .seconds(3)
     private static let navigationTimeout: Duration = .seconds(10)
+    private static let captureTimeout: Duration = .seconds(3)
 
     private let memoryCache: NSCache<NSString, CachedSnapshot> = {
         let cache = NSCache<NSString, CachedSnapshot>()
@@ -339,11 +359,12 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var hostWindow: UIWindow?
     private var generation = 0
     private var queue: [RenderJob] = []
-    private var waiters: [String: [CheckedContinuation<VisualSnapshotResult, any Error>]] = [:]
+    private var waiters: [WaiterKey: [CheckedContinuation<VisualSnapshotResult, any Error>]] = [:]
     private var processing = false
 
     // Active render job callbacks.
     private var onNavFinish: ((Result<Void, any Error>) -> Void)?
+    private var onCaptureAbort: ((any Error) -> Void)?
     private var eventContinuation: AsyncStream<HeightEvent>.Continuation?
 
     override init() {
@@ -402,10 +423,13 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         onNavFinish?(.failure(CancellationError()))
         onNavFinish = nil
+        onCaptureAbort?(CancellationError())
+        onCaptureAbort = nil
         eventContinuation?.yield(.failed)
         eventContinuation?.finish()
         eventContinuation = nil
-        schemeProxy.current = nil
+        tearDownWebView()
+        schemeProxy.reset()
         hostWindow?.isHidden = true
     }
 
@@ -451,7 +475,7 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
 
-        // 3. Offscreen WebKit render (coalesced per cache key, serialized across queue).
+        // 3. Offscreen WebKit render (coalesced per generation + cache key, serialized across queue).
         let job = RenderJob(
             cacheKey: key,
             html: html,
@@ -461,6 +485,7 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             displayScale: max(1, displayScale),
             cache: cache,
             pairing: pairing,
+            cacheGeneration: cache?.currentSnapshotGeneration(),
             generation: run
         )
         return try await enqueue(job)
@@ -468,10 +493,11 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func enqueue(_ job: RenderJob) async throws -> VisualSnapshotResult {
         try await withCheckedThrowingContinuation { continuation in
-            if waiters[job.cacheKey] != nil {
-                waiters[job.cacheKey]?.append(continuation)
+            let waiterKey = job.waiterKey
+            if waiters[waiterKey] != nil {
+                waiters[waiterKey]?.append(continuation)
             } else {
-                waiters[job.cacheKey] = [continuation]
+                waiters[waiterKey] = [continuation]
                 queue.append(job)
             }
             if !processing {
@@ -486,40 +512,47 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func drainQueue() async {
         while !queue.isEmpty {
             let job = queue.removeFirst()
+            let waiterKey = job.waiterKey
             guard job.generation == generation else {
-                resumeWaiters(forKey: job.cacheKey, with: .failure(CancellationError()))
+                resumeWaiters(for: waiterKey, with: .failure(CancellationError()))
                 continue
             }
             if let hit = cachedMemory(forKey: job.cacheKey) {
-                resumeWaiters(forKey: job.cacheKey, with: .success(hit))
+                resumeWaiters(for: waiterKey, with: .success(hit))
                 continue
             }
             do {
                 let result = try await renderWithRetry(job)
                 guard job.generation == generation else {
-                    resumeWaiters(forKey: job.cacheKey, with: .failure(CancellationError()))
+                    resumeWaiters(for: waiterKey, with: .failure(CancellationError()))
                     continue
                 }
                 storeInMemory(result, forKey: job.cacheKey)
                 if !result.broken, let image = result.image, let cache = job.cache, let pairing = job.pairing {
                     let key = job.cacheKey
+                    let expectedGeneration = job.cacheGeneration
                     Task.detached(priority: .utility) {
                         if let png = image.pngData() {
-                            cache.saveSnapshotData(png, forKey: key, for: pairing)
+                            cache.saveSnapshotData(
+                                png,
+                                forKey: key,
+                                for: pairing,
+                                expectedGeneration: expectedGeneration
+                            )
                         }
                     }
                 }
-                resumeWaiters(forKey: job.cacheKey, with: .success(result))
+                resumeWaiters(for: waiterKey, with: .success(result))
             } catch {
-                resumeWaiters(forKey: job.cacheKey, with: .failure(error))
+                resumeWaiters(for: waiterKey, with: .failure(error))
             }
         }
-        schemeProxy.current = nil
+        schemeProxy.reset()
         hostWindow?.isHidden = true
         processing = false
     }
 
-    private func resumeWaiters(forKey key: String, with result: Result<VisualSnapshotResult, any Error>) {
+    private func resumeWaiters(for key: WaiterKey, with result: Result<VisualSnapshotResult, any Error>) {
         guard let list = waiters.removeValue(forKey: key) else { return }
         for continuation in list {
             continuation.resume(with: result)
@@ -549,6 +582,7 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
         let view = ensureWebView()
         resizeHost(width: job.width, height: 100, webView: view)
         schemeProxy.current = job.pages
+        defer { schemeProxy.reset() }
 
         // 1. Load visual-card.html cleanly (resets iframe listener for each visual).
         try await loadCardPage(in: view)
@@ -617,18 +651,60 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             return VisualSnapshotResult(image: nil, height: 0, broken: broken)
         }
 
-        // 3. Resize offscreen WebView to full clamped height and wait for layout/paint.
+        // 3. Resize offscreen WebView to full clamped height and capture with a hard deadline
+        // so background suspension or a stalled WebKit process never blocks the serial queue.
         resizeHost(width: job.width, height: finalHeight, webView: view)
-        await settleFrames(in: view)
-        guard job.generation == generation else { throw CancellationError() }
+        do {
+            let image = try await settleAndCapture(in: view, width: job.width, height: finalHeight)
+            guard job.generation == generation else { throw CancellationError() }
+            return VisualSnapshotResult(image: image, height: finalHeight, broken: broken)
+        } catch {
+            tearDownWebView()
+            throw error
+        }
+    }
 
-        // 4. Capture Retina snapshot at exact logical width and height.
-        let config = WKSnapshotConfiguration()
-        config.rect = CGRect(x: 0, y: 0, width: job.width, height: finalHeight)
-        config.snapshotWidth = NSNumber(value: Double(job.width))
-        config.afterScreenUpdates = true
-        let image = try await view.takeSnapshot(configuration: config)
-        return VisualSnapshotResult(image: image, height: finalHeight, broken: broken)
+    private func settleAndCapture(in view: WKWebView, width: CGFloat, height: CGFloat) async throws -> UIImage {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UIImage, any Error>) in
+            var settled = false
+            let finish: (Result<UIImage, any Error>) -> Void = { [weak self] result in
+                guard !settled else { return }
+                settled = true
+                self?.onCaptureAbort = nil
+                continuation.resume(with: result)
+            }
+            let timeout = Task {
+                try? await Task.sleep(for: Self.captureTimeout)
+                guard !Task.isCancelled else { return }
+                finish(.failure(SnapshotError.timedOut))
+            }
+            onCaptureAbort = { error in
+                timeout.cancel()
+                finish(.failure(error))
+            }
+            Task { @MainActor in
+                view.layoutIfNeeded()
+                _ = try? await view.callAsyncJavaScript(
+                    "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
+                    arguments: [:],
+                    in: nil,
+                    contentWorld: .page
+                )
+                guard !settled else { return }
+                let config = WKSnapshotConfiguration()
+                config.rect = CGRect(x: 0, y: 0, width: width, height: height)
+                config.snapshotWidth = NSNumber(value: Double(width))
+                config.afterScreenUpdates = true
+                do {
+                    let image = try await view.takeSnapshot(configuration: config)
+                    timeout.cancel()
+                    finish(.success(image))
+                } catch {
+                    timeout.cancel()
+                    finish(.failure(error))
+                }
+            }
+        }
     }
 
     private func loadCardPage(in view: WKWebView) async throws {
@@ -652,16 +728,6 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             view.stopLoading()
             view.load(URLRequest(url: VisualPages.card))
         }
-    }
-
-    private func settleFrames(in view: WKWebView) async {
-        view.layoutIfNeeded()
-        _ = try? await view.callAsyncJavaScript(
-            "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
-        )
     }
 
     private func ensureWebView() -> WKWebView {
@@ -690,6 +756,7 @@ final class VisualSnapshotter: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.removeFromSuperview()
         }
         webView = nil
+        schemeProxy.reset()
     }
 
     private func resizeHost(width: CGFloat, height: CGFloat, webView: WKWebView) {

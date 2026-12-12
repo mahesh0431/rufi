@@ -9,6 +9,25 @@ nonisolated struct ChatCache: Sendable {
     static let shared = ChatCache(folder: URL.applicationSupportDirectory.appending(path: "ChatCache"))
 
     private static let version = 1
+    /// Bounded LRU disk budget for pairing-scoped visual snapshot PNGs.
+    static let maxSnapshotCount = 64
+    static let maxSnapshotBytes = 32 * 1024 * 1024
+
+    /// Process-wide lock and monotonic wipe generation per cache folder so detached
+    /// PNG writes never resurrect data after `clear()` or delete a newer pairing's files.
+    private final class SnapshotCoordinator: @unchecked Sendable {
+        static let shared = SnapshotCoordinator()
+        private let lock = NSLock()
+        private var generations: [String: Int] = [:]
+
+        func currentGeneration(for folderPath: String) -> Int {
+            lock.withLock { generations[folderPath, default: 0] }
+        }
+
+        func withLock<T>(_ body: (inout [String: Int]) -> T) -> T {
+            lock.withLock { body(&generations) }
+        }
+    }
 
     private struct Scoped<Value: Codable>: Codable {
         let version: Int
@@ -59,33 +78,101 @@ nonisolated struct ChatCache: Sendable {
         save(heights, to: heightsFile, for: pairing)
     }
 
-    /// Reads a cached visual snapshot PNG scoped to `pairing`. Any snapshot
-    /// directory belonging to another pairing is removed immediately.
-    func loadSnapshotData(forKey key: String, for pairing: Pairing) -> Data? {
-        let scope = Self.pairingScopeHash(for: pairing)
-        pruneForeignSnapshotScopes(keeping: scope)
-        let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
-        return try? Data(contentsOf: file)
+    /// Monotonic generation for this cache folder; increments on every `clear()`.
+    func currentSnapshotGeneration() -> Int {
+        SnapshotCoordinator.shared.currentGeneration(for: folder.standardizedFileURL.path)
     }
 
-    /// Persists a visual snapshot PNG scoped to `pairing`, excluded from backups.
-    func saveSnapshotData(_ data: Data, forKey key: String, for pairing: Pairing) {
+    /// Reads a cached visual snapshot PNG scoped to `pairing` without modifying disk.
+    func loadSnapshotData(forKey key: String, for pairing: Pairing) -> Data? {
         let scope = Self.pairingScopeHash(for: pairing)
-        pruneForeignSnapshotScopes(keeping: scope)
         let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
-        try? Self.write(data, to: file)
+        return SnapshotCoordinator.shared.withLock { _ in
+            try? Data(contentsOf: file)
+        }
+    }
+
+    /// Persists a visual snapshot PNG scoped to `pairing`, excluded from backups,
+    /// serialized against `clear()`, and bounded by `maxSnapshotCount` / `maxSnapshotBytes`.
+    /// When `expectedGeneration` is provided and no longer matches the folder's current
+    /// generation (e.g. `clear()` ran while encoding), the write is dropped cleanly.
+    @discardableResult
+    func saveSnapshotData(
+        _ data: Data,
+        forKey key: String,
+        for pairing: Pairing,
+        expectedGeneration: Int? = nil,
+        maxCount: Int = ChatCache.maxSnapshotCount,
+        maxBytes: Int = ChatCache.maxSnapshotBytes
+    ) -> Bool {
+        let folderPath = folder.standardizedFileURL.path
+        let scope = Self.pairingScopeHash(for: pairing)
+        let scopeFolder = snapshotsFolder.appending(path: scope)
+        let file = scopeFolder.appending(path: "\(key).png")
+        return SnapshotCoordinator.shared.withLock { generations in
+            let current = generations[folderPath, default: 0]
+            if let expectedGeneration, expectedGeneration != current {
+                return false
+            }
+            pruneForeignSnapshotScopes(keeping: scope)
+            do {
+                try Self.write(data, to: file)
+                evictExcessSnapshots(in: scopeFolder, keeping: file.lastPathComponent, maxCount: maxCount, maxBytes: maxBytes)
+                return true
+            } catch {
+                return false
+            }
+        }
     }
 
     /// Removes one cached visual snapshot PNG scoped to `pairing`.
     func removeSnapshot(forKey key: String, for pairing: Pairing) {
         let scope = Self.pairingScopeHash(for: pairing)
         let file = snapshotsFolder.appending(path: scope).appending(path: "\(key).png")
-        try? FileManager.default.removeItem(at: file)
+        SnapshotCoordinator.shared.withLock { _ in
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Removes the whole cache folder, including kept visual pages, heights, and snapshots.
     func clear() {
-        try? FileManager.default.removeItem(at: folder)
+        let folderPath = folder.standardizedFileURL.path
+        SnapshotCoordinator.shared.withLock { generations in
+            generations[folderPath, default: 0] += 1
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    private func evictExcessSnapshots(in scopeFolder: URL, keeping newestName: String, maxCount: Int, maxBytes: Int) {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: scopeFolder,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        struct Entry {
+            let url: URL
+            let modified: Date
+            let size: Int
+        }
+        var entries: [Entry] = urls.compactMap { url in
+            guard url.pathExtension == "png" else { return nil }
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return Entry(
+                url: url,
+                modified: values?.contentModificationDate ?? .distantPast,
+                size: values?.fileSize ?? 0
+            )
+        }
+        entries.sort { $0.modified < $1.modified }
+        var totalCount = entries.count
+        var totalBytes = entries.reduce(0) { $0 + $1.size }
+        for entry in entries {
+            guard totalCount > maxCount || totalBytes > maxBytes else { break }
+            if entry.url.lastPathComponent == newestName && totalCount <= 1 { continue }
+            try? FileManager.default.removeItem(at: entry.url)
+            totalCount -= 1
+            totalBytes -= entry.size
+        }
     }
 
     private static func pairingScopeHash(for pairing: Pairing) -> String {

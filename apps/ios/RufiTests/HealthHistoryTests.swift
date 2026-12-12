@@ -432,18 +432,28 @@ struct HealthHistoryTests {
     }
 
     @Test func sleepTimelineResolvesMultiSourceOverlapsChronologicallyWithoutOverlap() throws {
-        // Watch reports staged night; iPhone overlaps generic asleepUnspecified;
-        // Ring overlaps a Deep span inside Watch's Core; Watch logs a brief Awake bout.
+        // Watch reports staged Core night; Ring overlaps a Deep span inside Watch's Core
+        // (ambiguous -> unspecified `Asleep`, matching `sleepBreakdown` totals); Watch logs a brief Awake bout.
         let intervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 6, 0), stage: .core),
-            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 5, 45), stage: .asleepUnspecified),
+            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 3, 0), stage: .core),
+            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 2, 45), stage: .asleepUnspecified),
             SleepInterval(start: date(2026, 12, 12, 0, 0), end: date(2026, 12, 12, 1, 30), stage: .deep),
             SleepInterval(start: date(2026, 12, 12, 3, 0), end: date(2026, 12, 12, 3, 15), stage: .awake),
+            SleepInterval(start: date(2026, 12, 12, 3, 15), end: date(2026, 12, 12, 6, 0), stage: .core),
         ]
 
         let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: intervals, zone: utc))
+        let breakdown = try #require(HealthHistory.sleepBreakdown(from: intervals))
         #expect(timeline.hasStages == true)
-        #expect(timeline.segments.map(\.stage) == [.core, .deep, .core, .awake, .core])
+        #expect(timeline.stageRows == ["Awake", "REM", "Core", "Deep", "Asleep"])
+        #expect(timeline.segments.map(\.stage) == [.core, .asleep, .core, .awake, .core])
+
+        let timelineCoreMin = Int((timeline.segments.filter { $0.stage == .core }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
+        let timelineDeepMin = Int((timeline.segments.filter { $0.stage == .deep }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
+        let timelineAsleepMin = Int((timeline.segments.filter { $0.stage == .asleep }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
+        #expect(timelineCoreMin == breakdown.coreMinutes)
+        #expect(timelineDeepMin == breakdown.deepMinutes)
+        #expect(timelineAsleepMin == breakdown.unspecifiedMinutes)
 
         for idx in 0..<(timeline.segments.count - 1) {
             #expect(timeline.segments[idx].end <= timeline.segments[idx + 1].start)
