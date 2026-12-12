@@ -159,25 +159,53 @@ enum ReplyFlow: String {
         return SplitBlocks(completed: completed, live: String(liveSlice))
     }
 
+    private static let finishedCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 512 * 1024
+        return cache
+    }()
+
+    /// True when `text` ends inside an unclosed `rufi-visual` fenced code block.
+    static func hasOpenVisualFence(in text: String) -> Bool {
+        guard text.contains("rufi-visual") else { return false }
+        return Visuals.scan(text).last?.whole == false
+    }
+
     /// The reply's blocks that are whole: every top-level block before the
     /// last, plus the last block itself when it is a closed `rufi-visual`
     /// fenced code block. "" while the first unfinished block is being written.
     static func finishedBlocks(_ text: String) -> String {
-        guard !text.isEmpty, let document = parseDocument(text) else { return "" }
-        defer { cmark_node_free(document) }
-        guard let last = cmark_node_last_child(document) else { return "" }
-        let starts = lineStarts(in: text)
-        if isClosedVisual(last, in: text, lineStarts: starts) {
-            var whole = text[...]
-            while whole.last?.isWhitespace == true { whole.removeLast() }
-            return String(whole)
+        guard !text.isEmpty else { return "" }
+        let key = text as NSString
+        if let cached = finishedCache.object(forKey: key) {
+            return cached as String
         }
-        let start = Int(cmark_node_get_start_line(last))
-        let zeroBased = max(0, start - 1)
-        let cut = zeroBased < starts.count ? starts[zeroBased] : text.endIndex
-        var finished = text[..<cut]
-        while finished.last?.isWhitespace == true { finished.removeLast() }
-        return String(finished)
+        let result: String
+        if let document = parseDocument(text) {
+            defer { cmark_node_free(document) }
+            if let last = cmark_node_last_child(document) {
+                let starts = lineStarts(in: text)
+                if isClosedVisual(last, in: text, lineStarts: starts) {
+                    var whole = text[...]
+                    while whole.last?.isWhitespace == true { whole.removeLast() }
+                    result = String(whole)
+                } else {
+                    let start = Int(cmark_node_get_start_line(last))
+                    let zeroBased = max(0, start - 1)
+                    let cut = zeroBased < starts.count ? starts[zeroBased] : text.endIndex
+                    var finished = text[..<cut]
+                    while finished.last?.isWhitespace == true { finished.removeLast() }
+                    result = String(finished)
+                }
+            } else {
+                result = ""
+            }
+        } else {
+            result = ""
+        }
+        finishedCache.setObject(result as NSString, forKey: key, cost: max(1, text.utf8.count))
+        return result
     }
 
     /// Where the last whole word up to `upTo` (in UTF-16) ends: just before

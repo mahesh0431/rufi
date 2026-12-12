@@ -98,6 +98,7 @@ struct ChatCollectionRow: Identifiable {
         case earlier
         case line(Transcript.Line)
         case replyBlock(entryId: String, blockIndex: Int)
+        case streamingVisualPlaceholder(entryId: String)
         case outgoing(String)
         case starting
     }
@@ -107,9 +108,26 @@ struct ChatCollectionRow: Identifiable {
         case nativeMarkdown(entryId: String, blockIndex: Int, text: String)
         case complexMarkdown(entryId: String, blockIndex: Int, text: String, visualOffset: Int)
         case visual(entryId: String, blockIndex: Int, html: String, visualIndex: Int)
+        case streamingVisualPlaceholder(entryId: String)
         case line(Transcript.Line)
         case outgoing(ChatModel.Outgoing, away: Bool)
         case starting(Date)
+
+        enum CellKind: Equatable {
+            case nativeMarkdown
+            case visual
+            case streamingVisualPlaceholder
+            case hosted
+        }
+
+        var cellKind: CellKind {
+            switch self {
+            case .nativeMarkdown: .nativeMarkdown
+            case .visual: .visual
+            case .streamingVisualPlaceholder: .streamingVisualPlaceholder
+            case .earlier, .complexMarkdown, .line, .outgoing, .starting: .hosted
+            }
+        }
     }
 
     let id: ID
@@ -124,7 +142,7 @@ struct ChatCollectionRow: Identifiable {
         case let .line(line):
             if case .day = line { return false }
             return true
-        case .replyBlock, .outgoing:
+        case .replyBlock, .streamingVisualPlaceholder, .outgoing:
             return true
         }
     }
@@ -363,6 +381,10 @@ struct ChatCollectionView: UIViewRepresentable {
 
             collectionView.register(NativeMarkdownCell.self, forCellWithReuseIdentifier: NativeMarkdownCell.reuseIdentifier)
             collectionView.register(LiveVisualCollectionCell.self, forCellWithReuseIdentifier: LiveVisualCollectionCell.reuseIdentifier)
+            collectionView.register(
+                StreamingVisualPlaceholderCell.self,
+                forCellWithReuseIdentifier: StreamingVisualPlaceholderCell.reuseIdentifier
+            )
             collectionView.register(HostedRowCell.self, forCellWithReuseIdentifier: HostedRowCell.reuseIdentifier)
 
             let tap = UITapGestureRecognizer(target: self, action: #selector(Coordinator.handleBackgroundTap))
@@ -591,8 +613,13 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
             }
 
-            let sameIDs = !forceReloadAll && (oldIDs == newIDs)
-            let pureAppend = !forceReloadAll && !oldIDs.isEmpty && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+            let samePrefixCellKinds = zip(rows, nextRows).allSatisfy { $0.payload.cellKind == $1.payload.cellKind }
+            let sameIDs = !forceReloadAll && (oldIDs == newIDs) && samePrefixCellKinds
+            let pureAppend = !forceReloadAll
+                && !oldIDs.isEmpty
+                && newIDs.count > oldIDs.count
+                && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+                && samePrefixCellKinds
 
             rows = nextRows
             signatureByID = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
@@ -637,6 +664,15 @@ struct ChatCollectionView: UIViewRepresentable {
 
             // General update or prepend (loadOlder / snapshot replacement).
             UIView.performWithoutAnimation {
+                for cell in collectionView.visibleCells {
+                    if let visualCell = cell as? LiveVisualCollectionCell {
+                        visualCell.visualView.detach()
+                    } else if let hostedCell = cell as? HostedRowCell,
+                              let cellID = hostedCell.configuredID,
+                              !survivingIDs.contains(cellID) {
+                        hostedCell.releaseConfiguration()
+                    }
+                }
                 layout.update(rowIDs: newIDs, updatedHeights: updatedHeights, width: width)
                 collectionView.reloadData()
                 collectionView.layoutIfNeeded()
@@ -710,6 +746,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 )
                 let webHeight = parent.chat.heights[heightKey].map { VisualCard.height($0) } ?? VisualCard.waiting
                 return LiveVisualCellView.totalHeight(forWebHeight: CGFloat(webHeight))
+            case .streamingVisualPlaceholder:
+                return StreamingVisualPlaceholderCell.totalHeight
             case .complexMarkdown, .line, .outgoing:
                 let key = HostMeasureKey(id: row.id, signature: row.signature, width: Int(contentWidth.rounded()))
                 if let cached = measuredHostHeights[key] {
@@ -843,6 +881,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 NativeMarkdownCell.reuseIdentifier
             case .visual:
                 LiveVisualCollectionCell.reuseIdentifier
+            case .streamingVisualPlaceholder:
+                StreamingVisualPlaceholderCell.reuseIdentifier
             case .earlier, .complexMarkdown, .line, .outgoing, .starting:
                 HostedRowCell.reuseIdentifier
             }
@@ -894,6 +934,9 @@ struct ChatCollectionView: UIViewRepresentable {
                         self?.handleRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: nextHeight)
                     }
                 )
+
+            case .streamingVisualPlaceholder:
+                break
 
             case .earlier, .complexMarkdown, .line, .outgoing, .starting:
                 guard let hostedCell = cell as? HostedRowCell else { return }
@@ -1177,13 +1220,52 @@ private final class LiveVisualCollectionCell: UICollectionViewCell {
     }
 }
 
+/// Pure UIKit placeholder cell shown while a `rufi-visual` fenced block is still
+/// streaming: fixed height, zero SwiftUI hosting, zero `WKWebView`.
+@MainActor
+private final class StreamingVisualPlaceholderCell: UICollectionViewCell {
+    static let reuseIdentifier = "streaming-visual-placeholder"
+    static let bottomPadding: CGFloat = 8
+    static let totalHeight: CGFloat = CGFloat(VisualCard.waiting) + bottomPadding
+
+    private let cardView = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        cardView.backgroundColor = .quaternarySystemFill
+        cardView.layer.cornerRadius = 12
+        cardView.layer.cornerCurve = .continuous
+        contentView.addSubview(cardView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let cardFrame = CGRect(
+            x: 0,
+            y: 0,
+            width: contentView.bounds.width,
+            height: max(0, contentView.bounds.height - Self.bottomPadding)
+        )
+        if cardView.frame != cardFrame {
+            cardView.frame = cardFrame
+        }
+    }
+}
+
 /// Reusable `UICollectionViewCell` hosting SwiftUI rows via `UIHostingConfiguration`
-/// (complex Markdown tables/code blocks, bubbles, dividers, activity, receipts, streaming replies).
+/// (complex Markdown tables/code blocks, bubbles, dividers, activity, receipts, word-flow streaming replies).
 @MainActor
 private final class HostedRowCell: UICollectionViewCell {
     static let reuseIdentifier = "hosted-row"
 
-    private var configuredID: ChatCollectionRow.ID?
+    private(set) var configuredID: ChatCollectionRow.ID?
     private var configuredSignature: Int?
     private var configuredWidth: Int?
 
@@ -1213,12 +1295,16 @@ private final class HostedRowCell: UICollectionViewCell {
         .margins(.all, 0)
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
+    func releaseConfiguration() {
         configuredID = nil
         configuredSignature = nil
         configuredWidth = nil
         contentConfiguration = nil
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        releaseConfiguration()
     }
 }
 
@@ -1285,7 +1371,7 @@ private struct HostedRowRootView: View {
             .equatable()
         case let .starting(since):
             ThinkingLine(since: since)
-        case .nativeMarkdown, .visual:
+        case .nativeMarkdown, .visual, .streamingVisualPlaceholder:
             EmptyView()
         }
     }
