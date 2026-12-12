@@ -1,5 +1,6 @@
 import Foundation
 import MarkdownUI
+import SwiftUI
 import Testing
 import UIKit
 @testable import Rufi
@@ -7,6 +8,7 @@ import UIKit
 /// Reply links stay within the paired person's pages, an unknown question card
 /// kind still reads as its words, and a late answer after unpairing keeps nothing.
 @MainActor
+@Suite(.serialized)
 struct ChatTests {
     init() {
         Door.standIn = StandInDoor.self
@@ -1511,6 +1513,329 @@ struct ChatTests {
         #expect(rows.contains(.line(.entry("m-1"))))
         #expect(rows.contains(.line(.entry("r-live"))))
         #expect(!rows.contains(.line(.entry("r-done"))))
+    }
+
+    @Test func replyFlowSplitBlocksIgnoresTailwindVariantsInsideFencedVisuals() {
+        let base = """
+        Here is your panel summary.
+
+        ```rufi-visual
+        <table class="w-full [&>tr]:border-b [&_td:last-child]:text-right">
+          <tr><td>LDL</td><td>96</td></tr>
+        </table>
+        ```
+
+        Next section:
+
+        ```rufi-visual
+        <div class="p-3">Streaming chart
+        """
+        let split1 = ReplyFlow.splitBlocks(base)
+        #expect(split1.completed.count == 3)
+        #expect(split1.completed[0] == "Here is your panel summary.")
+        #expect(split1.completed[1].contains("[&>tr]:border-b"))
+        #expect(split1.completed[2] == "Next section:")
+        #expect(split1.live.contains("Streaming chart"))
+
+        // Appending deltas inside the trailing open visual preserves earlier completed blocks verbatim.
+        let split2 = ReplyFlow.splitBlocks(base + "\n<span>More data</span>")
+        #expect(split2.completed == split1.completed)
+        #expect(split2.live.contains("More data"))
+
+        // A real link reference definition outside fenced blocks still falls back to a single block.
+        let withOutsideRef = """
+        See [labs].
+
+        ```rufi-visual
+        <div class="[&>tr]:border-b">Chart</div>
+        ```
+
+        [labs]: https://example.com
+        """
+        let refSplit = ReplyFlow.splitBlocks(withOutsideRef)
+        #expect(refSplit.completed.isEmpty)
+        #expect(refSplit.live == withOutsideRef)
+    }
+
+    @Test func reconnectReachesBumpPreservesMeasuredHostHeightsAndVisibleCells() async throws {
+        let host = "reconnect-heights-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: host) { request in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/api/people/asha/chat/stream"):
+                return (200, #"{"type":"caught_up","revision":1}"# + "\n")
+            case ("GET", "/api/people/asha/chat/draft"):
+                return (200, #"{"text":"","refs":[]}"#)
+            case ("GET", "/api/people/asha/chat/queue"):
+                return (200, #"{"items":[]}"#)
+            case ("GET", "/api/people/asha/chat/agents"):
+                return (200, #"{"agents":[]}"#)
+            default:
+                return (200, #"{}"#)
+            }
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let asha = Pairing(
+            origin: URL(string: "https://\(host)")!,
+            app: "app-asha",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Asha's Mac",
+            folder: "folder-reconnect"
+        )
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer {
+            shell.chat.end()
+            LiveVisualPool.shared.clear(pairing: asha)
+        }
+
+        let entries = [
+            Self.entry(id: "m-1", seq: 1, kind: "message", text: "Show my table"),
+            Entry(
+                id: "r-1", seq: 2, turnId: "t-1", kind: "reply",
+                text: "| Test | Value |\n| --- | --- |\n| HbA1c | 5.6 % |",
+                activity: nil, detail: nil, status: "done",
+                createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:05Z",
+                refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+            ),
+        ]
+        shell.chat.take(.snapshot(Self.page(entries: entries, turns: [Self.turn(id: "t-1", status: "completed")], before: nil)))
+        let lines = shell.chat.transcript.lines()
+        let rows = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: nil
+        )
+        let bottomKey = ChatView.bottomKey(transcript: shell.chat.transcript, lines: lines, outgoing: [], starting: false)
+
+        func makeView() -> ChatCollectionView {
+            ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+        }
+
+        let firstView = makeView()
+        let coordinator = firstView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(firstView)
+
+        let cachedBefore = coordinator.cachedHostedHeightCount
+        #expect(cachedBefore >= 2)
+        let visibleBefore = Set(collectionView.indexPathsForVisibleItems)
+
+        // Open the stream against StandInDoor so `chat.reaches` increments through production code.
+        shell.chat.open()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while shell.chat.reaches == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        shell.chat.close()
+        #expect(shell.chat.reaches >= 1)
+
+        coordinator.applyUpdate(makeView())
+        #expect(coordinator.cachedHostedHeightCount == cachedBefore)
+        #expect(Set(collectionView.indexPathsForVisibleItems) == visibleBefore)
+    }
+
+    @Test func cachedStreamingReplyColdOpenAndLiveDeltasMountExactVisualControllersWithoutFreezing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "cold-open-stream-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let asha = Self.pairing(folder: "folder-cold-open-\(UUID().uuidString)")
+        let pairingKey = LiveVisualPool.pairingKey(for: asha)
+        LiveVisualPool.shared.clear(pairing: asha)
+        defer { LiveVisualPool.shared.clear(pairing: asha) }
+
+        // Seed fixture visual pages into ChatCache so cold-open serves real visual-card/frame HTML from disk.
+        struct ServedPage: Decodable {
+            let headers: [String: String]
+            let body: String
+        }
+        let fixtureURL = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/visual-pages.json")
+        let fixturePages = try JSONDecoder().decode([String: ServedPage].self, from: Data(contentsOf: fixtureURL))
+        let cardFixture = try #require(fixturePages["/visual-card.html"])
+        let frameFixture = try #require(fixturePages["/visual-frame.html"])
+        cache.saveVisual(
+            VisualPages.Page(headers: cardFixture.headers, body: Data(cardFixture.body.utf8)),
+            named: "visual-card.html.json",
+            for: asha
+        )
+        cache.saveVisual(
+            VisualPages.Page(headers: frameFixture.headers, body: Data(frameFixture.body.utf8)),
+            named: "visual-frame.html.json",
+            for: asha
+        )
+
+        let streamingText = """
+        Section 1 summary.
+
+        ```rufi-visual
+        <div id="v1" style="height:80px">Visual One</div>
+        ```
+
+        Section 2 lipid table:
+
+        ```rufi-visual
+        <table id="v2" class="w-full [&>tr]:border-b" style="height:96px"><tr><td>LDL</td><td>98</td></tr></table>
+        ```
+
+        Section 3 trend:
+
+        ```rufi-visual
+        <div id="v3" style="height:112px">Visual Three</div>
+        ```
+
+        Section 4 in progress:
+
+        ```rufi-visual
+        <div id="v4" style="height:88px">Streaming Fourth
+        """
+
+        let cachedPage = Self.page(
+            entries: [
+                Self.entry(id: "m-1", seq: 1, kind: "message", text: "Show my latest labs"),
+                Entry(
+                    id: "r-stream", seq: 2, turnId: "t-stream", kind: "reply", text: streamingText,
+                    activity: nil, detail: nil, status: "running",
+                    createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:05Z",
+                    refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+                ),
+            ],
+            turns: [Self.turn(id: "t-stream", status: "running")],
+            before: nil
+        )
+        cache.save(cachedPage, for: asha)
+
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: cache,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+        #expect(shell.chat.cached == true)
+        #expect(shell.chat.transcript.streaming(try #require(shell.chat.transcript.entries["r-stream"])))
+
+        let createdStart = LiveVisualController.createdCountByPairing[pairingKey, default: 0]
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: ChatView(shell: shell, chat: shell.chat).environment(shell.theme))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController = nil
+            window.isHidden = true
+        }
+
+        let layoutStart = ContinuousClock.now
+        window.layoutIfNeeded()
+        let firstLayoutDuration = ContinuousClock.now - layoutStart
+        #expect(firstLayoutDuration < .seconds(10))
+
+        // Wait for all 3 closed visuals to render and report positive measured heights.
+        let measureDeadline = ContinuousClock.now + .seconds(20)
+        while shell.chat.heights.count < 3, ContinuousClock.now < measureDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(shell.chat.heights.count == 3)
+        #expect(shell.chat.heights.values.allSatisfy { $0 > 0 })
+        #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] - createdStart == 3)
+
+        func mountedVisualControllers(in root: UIView) -> [ObjectIdentifier] {
+            var ids: [ObjectIdentifier] = []
+            var queue: [UIView] = [root]
+            while !queue.isEmpty {
+                let view = queue.removeFirst()
+                if let cell = view as? LiveVisualCellView, let ctrl = cell.currentController {
+                    ids.append(ObjectIdentifier(ctrl))
+                }
+                queue.append(contentsOf: view.subviews)
+            }
+            return ids
+        }
+
+        let initialControllerIDs = Set(mountedVisualControllers(in: window))
+        #expect(initialControllerIDs.count == 3)
+
+        // Switch to live word-flow streaming and deliver 5 live deltas: 4 inside the open 4th fence,
+        // then a 5th delta closing the 4th fence.
+        shell.chat.pages.preferDisk = { true }
+        shell.chat.apply(Door.Settings(colour: "sage", activity: "working", whileReplying: "steer", replyFlow: "words"))
+        shell.chat.take(.caughtUp(revision: 1))
+
+        let openDeltas = [
+            " <span>part 1</span>",
+            " <span>part 2</span>",
+            " <span>part 3</span>",
+            " <span>part 4</span>",
+        ]
+        for (offset, chunk) in openDeltas.enumerated() {
+            shell.chat.take(.delta(
+                revision: 2 + offset,
+                entryId: "r-stream",
+                text: chunk,
+                updatedAt: "2026-10-10T09:00:0\(6 + offset)Z",
+                status: "running"
+            ))
+            try await Task.sleep(for: .milliseconds(80))
+            window.layoutIfNeeded()
+        }
+
+        // All 3 earlier closed visuals keep their exact controller identities with zero extra allocations.
+        #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] - createdStart == 3)
+        #expect(Set(mountedVisualControllers(in: window)) == initialControllerIDs)
+
+        // 5th delta closes the 4th rufi-visual fence.
+        shell.chat.take(.delta(
+            revision: 6,
+            entryId: "r-stream",
+            text: "</div>\n```\n\nAll four sections ready.",
+            updatedAt: "2026-10-10T09:00:12Z",
+            status: "running"
+        ))
+
+        let fourthDeadline = ContinuousClock.now + .seconds(20)
+        while shell.chat.heights.count < 4, ContinuousClock.now < fourthDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(shell.chat.heights.count == 4)
+        #expect(LiveVisualController.createdCountByPairing[pairingKey, default: 0] - createdStart == 4)
+        let finalControllerIDs = Set(mountedVisualControllers(in: window))
+        #expect(initialControllerIDs.isSubset(of: finalControllerIDs))
+        #expect(finalControllerIDs.count == 4)
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#

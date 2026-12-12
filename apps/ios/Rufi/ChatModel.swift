@@ -227,7 +227,7 @@ final class ChatModel {
         heightsSave?.cancel()
         heightsSave = nil
         pages.invalidate()
-        LiveVisualPool.shared.clear()
+        LiveVisualPool.shared.clear(pairing: pairing)
         close()
         loading?.cancel()
         pause?.cancel()
@@ -277,7 +277,7 @@ final class ChatModel {
                     heightsSave = nil
                     heights = [:]
                     pages.invalidate()
-                    LiveVisualPool.shared.clear()
+                    LiveVisualPool.shared.clear(pairing: pairing)
                     cache?.clear()
                     return
                 }

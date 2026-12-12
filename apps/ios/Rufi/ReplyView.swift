@@ -18,6 +18,7 @@ struct ReplyView: View {
     /// starts, the words the reply holds show at once.
     @State private var pace = WordPace()
     @State private var shown: Int?
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
 
     var body: some View {
         let flow = streaming && animate ? chat.replyFlow : nil
@@ -30,10 +31,14 @@ struct ReplyView: View {
         // One view in every way, so a card drawn while the reply is written
         // stays as it is when the reply ends.
         if !text.isEmpty {
-            ReplyText(text: text, incomplete: streaming, id: entry.id, chat: chat)
-                .task(id: flow == .words ? entry.text : nil) {
-                    if flow == .words { await flowWords() }
-                }
+            if isMeasuringRow {
+                ReplyText(text: text, incomplete: streaming, id: entry.id, chat: chat)
+            } else {
+                ReplyText(text: text, incomplete: streaming, id: entry.id, chat: chat)
+                    .task(id: flow == .words ? entry.text : nil) {
+                        if flow == .words { await flowWords() }
+                    }
+            }
         }
     }
 
