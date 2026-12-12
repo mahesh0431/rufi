@@ -76,6 +76,8 @@ export function prepareChartConfig(
   viewportWidth: number | undefined = typeof window !== "undefined"
     ? window.innerWidth
     : undefined,
+  inlineIos: boolean = typeof document !== "undefined" &&
+    document.documentElement.dataset["framed"] === "ios",
 ): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
@@ -121,8 +123,14 @@ export function prepareChartConfig(
     ...(isObject(legend["labels"]) ? legend["labels"] : {}),
     usePointStyle: true,
   };
+  if (inlineIos) {
+    // Keep deliberate clicks (e.g. legend toggles) and all other HTML interactions
+    // working while preventing touchstart/touchmove scrolls from sticking tooltips.
+    options["events"] = ["click"];
+  }
   plugins["tooltip"] = {
     ...(isObject(plugins["tooltip"]) ? plugins["tooltip"] : {}),
+    ...(inlineIos ? { enabled: false } : {}),
     filter: (item: { raw: unknown }) => textOf(item.raw) !== undefined,
     callbacks,
   };
