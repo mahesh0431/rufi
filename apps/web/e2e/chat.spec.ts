@@ -161,3 +161,94 @@ test("Markdown in a reply: tables and web links work, Rufi's own links open in p
   await expect(page.getByRole("heading", { name: "Follow-ups" })).toBeVisible();
   expect(page.context().pages()).toHaveLength(1);
 });
+
+test("Activity stays pinned above the reply, defaults to a collapsed 1-line summary while running and finished, and expands on click", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi, {
+    scenario: {
+      answer: "All looks good.",
+      reasoning: ["**Checking medications**\nReviewing current list."],
+    },
+  });
+  await opener(chat(page)).click();
+
+  // While running: collapsed 1-line Working · <clock> · <latest step>, expands on click.
+  await box(chat(page)).fill("hang check my meds");
+  await box(chat(page)).press("Enter");
+
+  const transcript = log(chat(page));
+  const runningActivity = transcript.locator("[data-activity]").first();
+  const runningToggle = runningActivity.getByRole("button").first();
+  await expect(runningToggle).toBeVisible({ timeout: FIRST_TURN_MS });
+  await expect(runningToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(runningToggle).toHaveText(
+    /^Working · \d+:\d{2} · Checking medications$/,
+  );
+  await expect(
+    runningActivity.getByRole("list", { name: "Activity" }),
+  ).toHaveCount(0);
+
+  await runningToggle.click();
+  await expect(runningToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    runningActivity.getByRole("list", { name: "Activity" }),
+  ).toContainText("Checking medications");
+
+  // Stop the hanging turn cleanly before sending a turn that finishes.
+  await chat(page).getByRole("button", { name: "Stop" }).click();
+  await expect(runningToggle).toContainText(/^Activity · /, {
+    timeout: FIRST_TURN_MS,
+  });
+
+  // Completed turn: Activity stays above the reply, starts collapsed, expands on click, and stays above after reload.
+  await box(chat(page)).fill("finished check");
+  await box(chat(page)).press("Enter");
+
+  const reply = transcript.locator("[data-reply]").last();
+  await expect(reply).toHaveText("All looks good.", {
+    timeout: FIRST_TURN_MS,
+  });
+
+  const completedActivity = transcript.locator("[data-activity]").last();
+  const completedToggle = completedActivity.getByRole("button").first();
+  await expect(completedToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    completedActivity.getByRole("list", { name: "Activity" }),
+  ).toHaveCount(0);
+
+  const isAboveReply = () =>
+    transcript.evaluate((container) => {
+      const activity = [...container.querySelectorAll("[data-activity]")].at(
+        -1,
+      );
+      const lastReply = [...container.querySelectorAll("[data-reply]")].at(-1);
+      if (!activity || !lastReply) return false;
+      return Boolean(
+        activity.compareDocumentPosition(lastReply) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+
+  expect(await isAboveReply()).toBe(true);
+
+  await completedToggle.click();
+  await expect(completedToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    completedActivity.getByRole("list", { name: "Activity" }),
+  ).toContainText("Checking medications");
+
+  await page.reload();
+  await opener(chat(page)).click();
+  await expect(reply).toHaveText("All looks good.", {
+    timeout: FIRST_TURN_MS,
+  });
+  expect(await isAboveReply()).toBe(true);
+  await expect(completedToggle).toHaveAttribute("aria-expanded", "false");
+  await completedToggle.click();
+  await expect(completedToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    completedActivity.getByRole("list", { name: "Activity" }),
+  ).toContainText("Checking medications");
+});

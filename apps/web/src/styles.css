@@ -112,6 +112,11 @@ body {
   padding-left: 12px;
   color: var(--muted);
 }
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 14px 0;
+}
 
 /* The AI's replies, its thinking's summaries, its agents' words and its
    question cards' details: Markdown at the chat's size. */
@@ -183,6 +188,11 @@ body {
     border-left: 3px solid var(--line);
     padding-left: 10px;
     color: var(--muted);
+  }
+  :is(.reply, .thought, .note, .agent-words, .card-details) hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 14px 0;
   }
 }
 

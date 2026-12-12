@@ -1,6 +1,6 @@
 // The chat's transcript as the core stored it: your messages, the AI's
 // replies in Markdown, with their visuals (visual.tsx) and the pictures they
-// show (files.tsx), each picture the AI generated, and under each
+// show (files.tsx), each picture the AI generated, and above each
 // answer its Activity; Rufi's receipt for
 // each save to the record, Rufi's own event lines (never your words), the
 // line of each visit brief, which opens it, and how a reply ended when it
@@ -13,8 +13,8 @@
 // each step opening to all the agent gave about it (activity.tsx). From the
 // moment you send until the reply ends, one working line shows the AI is at
 // it, with a timer: Thinking, until the reply's first step, then its
-// Activity, open and live while the AI works; once the reply ended it folds into one line,
-// as the Activity setting says; a click folds or opens it. It is plain
+// Activity, a calm one-line summary while the AI works and once the reply
+// ends (or open when Settings says Always show); a click opens or folds it. It is plain
 // content in the chat, never a box of its own. The chat opens at the latest
 // page; older pages load as you scroll up, and the view stays where it is.
 // Each entry reads only itself from the live store, so a streaming reply
@@ -900,13 +900,12 @@ function GeneratedPicture({
 const steps = (n: number) => `${String(n)} ${n === 1 ? "step" : "steps"}`;
 
 /**
- * A reply's Activity: its lines in order, open while the AI works and folded
- * into one line once the reply ended, as the Activity setting says ("always
- * show": open after too; "always hide": one working line, then folded). A
- * click folds or opens it; that choice holds until the reply ends, and is
- * this page's own. While the reply runs it shows its timer, and before its
- * first step it is the Thinking line, whatever the setting. Once it ended,
- * no line when there is nothing to show.
+ * A reply's Activity: a calm one-line summary by default while the AI works
+ * and once the reply ended, expanding on click to show its lines in order
+ * ("always show" starts open). A click opens or folds it; that choice holds
+ * until the reply ends, and is this page's own. While the reply runs it
+ * shows its timer, and before its first step it is the Thinking line,
+ * whatever the setting. Once it ended, no line when there is nothing to show.
  */
 function ActivityView({
   live,
@@ -945,21 +944,18 @@ function ActivityView({
     return <ThinkingLine since={since} />;
   }
   if (!turn || (ids.length === 0 && !gone)) return null;
-  const open =
-    chosen?.running === running
-      ? chosen.open
-      : running
-        ? setting !== "hidden"
-        : setting === "shown";
+  const open = chosen?.running === running ? chosen.open : setting === "shown";
   // A crash's end is a restart's time, not when the reply stopped.
   const end =
     turn.status === "interrupted" && turn.endReason === null
       ? null
       : turn.endedAt;
   const label = running
-    ? [open ? "Activity · working" : "Working", steps(ids.length), elapsed]
-        .filter(Boolean)
-        .join(" · ")
+    ? open
+      ? ["Activity · working", steps(ids.length), elapsed]
+          .filter(Boolean)
+          .join(" · ")
+      : ["Working", elapsed].filter(Boolean).join(" · ")
     : [
         `Activity · ${steps(ids.length)}`,
         failed > 0 && `${String(failed)} failed`,
@@ -968,6 +964,12 @@ function ActivityView({
       ]
         .filter(Boolean)
         .join(" · ");
+  const latestText =
+    newest === undefined
+      ? ""
+      : (newest.kind === "reasoning" ? latestHeading(newest.text) : newest.text)
+          .replace(/\s+/g, " ")
+          .trim();
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-activity={turnId}>
       <div className="flex min-w-0 items-center gap-4">
@@ -993,15 +995,19 @@ function ActivityView({
               />
             )}
             <span className="shrink-0 tabular-nums">{label}</span>
-            {running && !open && newest && (
-              <MiddleCut
-                text={
-                  newest.kind === "reasoning"
-                    ? latestHeading(newest.text)
-                    : newest.text
-                }
-                mono={newest.kind === "activity" && newest.activity !== "note"}
-              />
+            {running && !open && latestText !== "" && (
+              <>
+                <span className="shrink-0">{" · "}</span>
+                <span
+                  className={`min-w-0 truncate ${
+                    newest?.kind === "activity" && newest.activity !== "note"
+                      ? "font-mono text-xs"
+                      : ""
+                  }`}
+                >
+                  {latestText}
+                </span>
+              </>
             )}
           </button>
         )}

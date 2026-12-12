@@ -261,26 +261,28 @@ export const inActivity = (entry: Entry) =>
  * What the transcript shows, in order, each as a key: "d:" a day's line
  * before an entry, "m:" the model or effort changed for a turn, "k:" a compaction
  * running, "c:" a compaction completed, "e:" an entry, "s:" a turn's
- * Activity, "x:" how a turn ended. A turn's Activity takes the place of its
- * first line while it runs, or comes after its last one before it has a
- * step (its working line), and sits under its answer once it ended, also
- * when its steps are gone. Keys, so the list draws again only when what it
- * shows changes.
+ * Activity, "x:" how a turn ended. A turn's Activity stays above its reply:
+ * at its first step, before its reply while running or when its steps are
+ * gone, or after its last entry before it has a step or reply. Keys, so the
+ * list draws again only when what it shows changes.
  */
 export function lines(state: Transcript): string[] {
   const { order, entries } = state;
   const first = new Map<string, string>();
   const last = new Map<string, string>();
-  const lastReply = new Map<string, string>();
-  const firstStep = new Map<string, string>();
+  const firstActivityAnchor = new Map<string, string>();
+  const hasStep = new Set<string>();
   for (const id of order) {
     const entry = entries[id];
     if (!entry?.turnId) continue;
     if (!first.has(entry.turnId)) first.set(entry.turnId, id);
     last.set(entry.turnId, id);
-    if (entry.kind === "reply") lastReply.set(entry.turnId, id);
-    if (inActivity(entry) && !firstStep.has(entry.turnId)) {
-      firstStep.set(entry.turnId, id);
+    if (inActivity(entry)) hasStep.add(entry.turnId);
+    if (
+      (inActivity(entry) || entry.kind === "reply") &&
+      !firstActivityAnchor.has(entry.turnId)
+    ) {
+      firstActivityAnchor.set(entry.turnId, id);
     }
   }
   /** Lines before an entry, and after one ("": before them all). */
@@ -307,15 +309,20 @@ export function lines(state: Transcript): string[] {
       continue;
     }
     if (modelChanged(turn)) add(before, opens, `m:${turn.id}`);
-    const step = firstStep.get(turn.id);
-    const answer = lastReply.get(turn.id);
-    if (turn.status !== "running" && answer !== undefined) {
-      // Its steps went with the agent database: its Activity says so.
-      if (step !== undefined || turn.stepsGone === true) {
-        add(after, answer, `s:${turn.id}`);
+    const anchor = firstActivityAnchor.get(turn.id);
+    if (anchor !== undefined) {
+      if (
+        hasStep.has(turn.id) ||
+        turn.status === "running" ||
+        turn.stepsGone === true
+      ) {
+        // Keep Activity pinned above the reply while running, when finished,
+        // and when its steps went with the agent database.
+        add(before, anchor, `s:${turn.id}`);
       }
-    } else if (step !== undefined) add(before, step, `s:${turn.id}`);
-    else if (turn.status === "running") add(after, closes, `s:${turn.id}`);
+    } else if (turn.status === "running") {
+      add(after, closes, `s:${turn.id}`);
+    }
     if (cut(turn)) add(after, closes, `x:${turn.id}`);
   }
   const shown = [...(after.get("") ?? [])];
