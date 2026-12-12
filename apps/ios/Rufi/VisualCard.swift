@@ -15,6 +15,8 @@ struct VisualCard: View {
     @Environment(Theme.self) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
+    @Environment(\.measuringRowWidth) private var measuringRowWidth
     @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
 
     @State private var width: CGFloat = 0
@@ -29,43 +31,50 @@ struct VisualCard: View {
     var body: some View {
         let dark = scheme == .dark
         let category = UIContentSizeCategory(dynamicTypeSize)
-        let effectiveWidth = width > 0 ? width : 358
+        let proposedMeasureWidth = isMeasuringRow ? measuringRowWidth.flatMap { $0 > 0 ? $0 : nil } : nil
+        let effectiveWidth = proposedMeasureWidth ?? (width > 0 ? width : 358)
         let heightKey = Self.heightKey(html: html, width: effectiveWidth, dark: dark, contentSizeCategory: category)
         let remembered = chat.heights[heightKey].map { Self.height($0) }
         let displayHeight = height ?? LiveVisualCellView.totalHeight(forWebHeight: remembered ?? Self.waiting)
 
-        LiveVisualRepresentable(
-            html: html,
-            visualKey: key,
-            width: effectiveWidth,
-            theme: theme,
-            dark: dark,
-            fontSize: fontSize,
-            contentSizeCategory: category,
-            reaches: chat.reaches,
-            chat: chat,
-            onExpand: { expanded = true },
-            onHeightChange: { next in
-                if height == nil || abs((height ?? 0) - next) > 1 {
-                    height = next
+        if isMeasuringRow {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: displayHeight)
+        } else {
+            LiveVisualRepresentable(
+                html: html,
+                visualKey: key,
+                width: effectiveWidth,
+                theme: theme,
+                dark: dark,
+                fontSize: fontSize,
+                contentSizeCategory: category,
+                reaches: chat.reaches,
+                chat: chat,
+                onExpand: { expanded = true },
+                onHeightChange: { next in
+                    if height == nil || abs((height ?? 0) - next) > 1 {
+                        height = next
+                    }
+                }
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: displayHeight)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { measured in
+                if measured > 0, width != measured {
+                    width = measured
                 }
             }
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: displayHeight)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { measured in
-            if measured > 0, width != measured {
-                width = measured
+            .sheet(isPresented: $expanded) {
+                ExpandedVisualSheet(html: html, pages: chat.pages)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
-        }
-        .sheet(isPresented: $expanded) {
-            ExpandedVisualSheet(html: html, pages: chat.pages)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .onChange(of: chat.status) { _, next in
-            if next == .missing {
-                expanded = false
+            .onChange(of: chat.status) { _, next in
+                if next == .missing {
+                    expanded = false
+                }
             }
         }
     }
@@ -360,6 +369,8 @@ final class LiveVisualPool {
 @MainActor
 final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let store = WKWebsiteDataStore.nonPersistent()
+    /// Monotonic count of `LiveVisualController` allocations for diagnostics and regression tests.
+    static var createdCount = 0
 
     let key: LiveVisualPool.Key
     let html: String
@@ -410,6 +421,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.allowsLinkPreview = false
         self.webView = view
+        Self.createdCount += 1
         super.init()
         configuration.userContentController.add(Relay(self), contentWorld: .page, name: "card")
         view.navigationDelegate = self
@@ -448,6 +460,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         hasFailed = false
         isBroken = false
         isReady = false
+        armLoadTimeout()
         webView.load(URLRequest(url: VisualPages.card))
     }
 
@@ -503,7 +516,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         loadTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: timeout)
             guard let self, !Task.isCancelled, !self.isTornDown, self.loadToken == token else { return }
-            guard self.measuredHeight == nil, !self.isBroken, !self.hasFailed else { return }
+            guard self.measuredHeight == nil, !self.hasFailed else { return }
             self.loadTimeoutTask = nil
             self.isReady = false
             self.hasFailed = true
@@ -577,11 +590,14 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         cancelLoadTimeout()
         loadToken += 1
         isReady = false
+        measuredHeight = nil
+        shownThemeJSON = nil
         if restarted {
             hasFailed = true
             onFailed?()
         } else {
             restarted = true
+            armLoadTimeout()
             webView.load(URLRequest(url: VisualPages.card))
         }
     }
@@ -599,7 +615,9 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
             measuredHeight = height
             onHeight?(height)
         case "rufi-visual-broken":
-            cancelLoadTimeout()
+            if measuredHeight != nil {
+                cancelLoadTimeout()
+            }
             isBroken = true
             onBroken?()
         default:
@@ -673,6 +691,7 @@ final class LiveVisualCellView: UIView {
     var zeroSettleDelay: Duration = .milliseconds(400)
 
     var isAttached: Bool { controller != nil }
+    var currentController: LiveVisualController? { controller }
     private var ownerID: ObjectIdentifier { ObjectIdentifier(self) }
 
     override init(frame: CGRect) {
@@ -788,30 +807,35 @@ final class LiveVisualCellView: UIView {
             dark: dark,
             contentSizeCategory: contentSizeCategory
         )
-        let sameController = (self.poolKey == nextPoolKey && self.controller != nil && self.controller?.isTornDown == false)
-        self.poolKey = nextPoolKey
-        self.heightKey = nextHeightKey
-
         let visualTheme = theme.visual(dark: dark, fontSize: fontSize, framed: true)
-        let acquired = LiveVisualPool.shared.acquire(
-            key: nextPoolKey,
-            html: html,
-            theme: visualTheme,
-            pages: chat.pages,
-            owner: ownerID
-        )
-
-        if !sameController || self.controller !== acquired {
+        let acquired: LiveVisualController
+        if let existing = self.controller,
+           self.poolKey == nextPoolKey,
+           !existing.isTornDown,
+           existing.ownerContainer == ownerID {
+            acquired = existing
+            existing.updateTheme(visualTheme)
+        } else {
+            let next = LiveVisualPool.shared.acquire(
+                key: nextPoolKey,
+                html: html,
+                theme: visualTheme,
+                pages: chat.pages,
+                owner: ownerID
+            )
             zeroSettleTask?.cancel()
             zeroSettleTask = nil
-            if let previous = self.controller, previous !== acquired {
+            if let previous = self.controller, previous !== next {
                 LiveVisualPool.shared.release(previous, owner: ownerID)
             }
-            self.controller = acquired
+            self.controller = next
             self.activeWebHeight = nil
             self.isEmptyVisual = false
             self.lastFailedReaches = nil
+            acquired = next
         }
+        self.poolKey = nextPoolKey
+        self.heightKey = nextHeightKey
 
         attachWebView(of: acquired)
         bindCallbacks(of: acquired, reaches: reaches)
@@ -822,7 +846,7 @@ final class LiveVisualCellView: UIView {
         }
 
         if let measured = acquired.measuredHeight {
-            applyMeasuredHeight(measured, notifyLayout: true)
+            applyMeasuredHeight(measured, notifyLayout: true, deferHeightNotification: true)
         } else {
             let cached = chat.heights[nextHeightKey]
             let displayWebHeight = cached.map { VisualCard.height($0) } ?? VisualCard.waiting
@@ -880,7 +904,7 @@ final class LiveVisualCellView: UIView {
         )
     }
 
-    func applyMeasuredHeight(_ said: Double, notifyLayout: Bool) {
+    func applyMeasuredHeight(_ said: Double, notifyLayout: Bool, deferHeightNotification: Bool = false) {
         guard let heightKey, let chat else { return }
         let cached = chat.heights[heightKey]
         guard let resolved = VisualCard.resolvedHeight(said: said, current: activeWebHeight, cached: cached) else {
@@ -892,9 +916,17 @@ final class LiveVisualCellView: UIView {
         activeWebHeight = resolved.height
         isEmptyVisual = resolved.height <= 0
         if resolved.persist {
-            chat.rememberHeight(resolved.height, for: heightKey)
+            if deferHeightNotification {
+                let keyToSave = heightKey
+                let heightToSave = resolved.height
+                Task { @MainActor [weak chat] in
+                    chat?.rememberHeight(heightToSave, for: keyToSave)
+                }
+            } else {
+                chat.rememberHeight(resolved.height, for: heightKey)
+            }
         }
-        handleStateChange(notifyLayout: notifyLayout)
+        handleStateChange(notifyLayout: notifyLayout, deferHeightNotification: deferHeightNotification)
     }
 
     private func scheduleZeroSettle(expectedController: LiveVisualController?) {
@@ -915,12 +947,23 @@ final class LiveVisualCellView: UIView {
         }
     }
 
-    private func handleStateChange(notifyLayout: Bool = true) {
+    private func handleStateChange(notifyLayout: Bool = true, deferHeightNotification: Bool = false) {
         updateStateViews()
         let nextTotal = computedTotalHeight()
         if notifyLayout, abs(nextTotal - currentReportedTotalHeight) > 1 {
             currentReportedTotalHeight = nextTotal
-            onHeightChange?(nextTotal)
+            if deferHeightNotification {
+                let expectedPoolKey = poolKey
+                let expectedHeightKey = heightKey
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.poolKey == expectedPoolKey,
+                          self.heightKey == expectedHeightKey else { return }
+                    self.onHeightChange?(self.currentReportedTotalHeight)
+                }
+            } else {
+                onHeightChange?(nextTotal)
+            }
         } else if currentReportedTotalHeight == 0 {
             currentReportedTotalHeight = nextTotal
         }
@@ -1142,6 +1185,8 @@ struct CardView: UIViewRepresentable {
     let ended: () -> Void
 
     private static let store = WKWebsiteDataStore.nonPersistent()
+    /// Monotonic count of `LiveVisualController` allocations for diagnostics and regression tests.
+    static var createdCount = 0
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)

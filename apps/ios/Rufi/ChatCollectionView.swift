@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    /// True while `ChatCollectionView` measures a hosted SwiftUI row offscreen.
+    @Entry var isMeasuringRow = false
+    /// Proposed content width while measuring a hosted SwiftUI row offscreen.
+    @Entry var measuringRowWidth: CGFloat? = nil
+}
+
 /// Pure, deterministic scroll-anchor calculations for the upright `UICollectionView`
 /// chat engine so resizing rows, prepending older history, and keyboard transitions
 /// keep visible content locked with `0.0 pt` drift.
@@ -674,7 +681,10 @@ struct ChatCollectionView: UIViewRepresentable {
 
         private func measureHostedRow(_ row: ChatCollectionRow, contentWidth: CGFloat) -> CGFloat {
             guard contentWidth > 0 else { return 44 }
+            defer { hostSizer.rootView = AnyView(EmptyView()) }
             let view = makeHostedSwiftUIView(for: row, reportHeight: nil)
+                .environment(\.isMeasuringRow, true)
+                .environment(\.measuringRowWidth, contentWidth)
             hostSizer.rootView = AnyView(view)
             let fit = hostSizer.sizeThatFits(in: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude))
             return max(16, fit.height.rounded(.up))
@@ -1113,6 +1123,7 @@ private final class HostedRowCell: UICollectionViewCell {
         configuredID = nil
         configuredSignature = nil
         configuredWidth = nil
+        contentConfiguration = nil
     }
 }
 

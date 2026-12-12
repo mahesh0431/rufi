@@ -775,17 +775,26 @@ struct QuietLine: View, Equatable {
 /// The dog thinking, and for how long: "Thinking · 0:12".
 struct ThinkingLine: View {
     let since: Date
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 8) {
-                Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
-                let seconds = context.date.timeIntervalSince(since)
-                Text(seconds >= 1 ? "Thinking · \(Words.clock(seconds))" : "Thinking")
+        if isMeasuringRow {
+            content(now: .now)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                content(now: context.date)
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
         }
+    }
+
+    private func content(now: Date) -> some View {
+        HStack(spacing: 8) {
+            Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
+            let seconds = now.timeIntervalSince(since)
+            Text(seconds >= 1 ? "Thinking · \(Words.clock(seconds))" : "Thinking")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -803,6 +812,7 @@ private struct ActivityView: View {
     let open: (Step) -> Void
     /// Tapped, while the reply ran as it does now.
     @State private var tapped: (running: Bool, open: Bool)?
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
 
     var body: some View {
         let unfolded = tapped.flatMap { $0.running == running ? $0.open : nil }
@@ -818,7 +828,7 @@ private struct ActivityView: View {
                 Button {
                     tapped = (running, !unfolded)
                 } label: {
-                    if running {
+                    if running, !isMeasuringRow {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             header(unfolded: unfolded, now: context.date)
                         }
