@@ -260,6 +260,209 @@ struct VisualPagesTests {
 
         pool.release(c2, owner: owner2)
         #expect(c2.isTornDown)
+
+        // Repeated LiveVisualCellView.configure calls on a concurrent second owner keep the
+        // exact same controller and WKWebView identity across width/theme changes with zero allocations.
+        let cellPairing = ChatTests.pairing(person: "asha", folder: "folder-concurrent-\(UUID().uuidString)")
+        let cellPairingKey = LiveVisualPool.pairingKey(for: cellPairing)
+        LiveVisualPool.shared.clear(pairing: cellPairing)
+        defer { LiveVisualPool.shared.clear(pairing: cellPairing) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-concurrent-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ChatCache(folder: folder)
+        let servedPages = try Self.served()
+        if let cardPage = servedPages["/visual-card.html"] {
+            cache.saveVisual(cardPage, named: "visual-card.html.json", for: cellPairing)
+        }
+        if let framePage = servedPages["/visual-frame.html"] {
+            cache.saveVisual(framePage, named: "visual-frame.html.json", for: cellPairing)
+        }
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(
+            door: Door(origin: cellPairing.origin, key: "a-key"),
+            person: cellPairing.person.id,
+            pending: pending,
+            cache: cache,
+            pairing: cellPairing
+        )
+        chat.pages.preferDisk = { true }
+        defer { chat.end() }
+
+        let html = #"<div class="p-2 [&>tr]:border-b" style="height:140px">Concurrent</div>"#
+        let cell1 = LiveVisualCellView(frame: CGRect(x: 0, y: 0, width: 358, height: 200))
+        let cell2 = LiveVisualCellView(frame: CGRect(x: 0, y: 0, width: 358, height: 200))
+        defer {
+            cell1.detach()
+            cell2.detach()
+        }
+
+        cell1.configure(
+            html: html,
+            visualKey: "e-dup-cell:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { _ in }
+        )
+        let cell1Controller = try #require(cell1.currentController)
+
+        let createdBeforeCell2 = LiveVisualController.createdCountByPairing[cellPairingKey, default: 0]
+        var cell2ReportedHeights: [CGFloat] = []
+        cell2.configure(
+            html: html,
+            visualKey: "e-dup-cell:0",
+            width: 358,
+            theme: Theme(),
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            reaches: 0,
+            chat: chat,
+            onExpand: {},
+            onHeightChange: { cell2ReportedHeights.append($0) }
+        )
+        let cell2Controller = try #require(cell2.currentController)
+        let cell2WebView = cell2Controller.webView
+        #expect(cell2Controller !== cell1Controller)
+        #expect(cell2WebView !== cell1Controller.webView)
+        #expect(LiveVisualController.createdCountByPairing[cellPairingKey, default: 0] == createdBeforeCell2 + 1)
+
+        // Repeated reconfigurations (same width, changed width, changed theme & font size)
+        // retain the exact same controller and WKWebView without allocating overflow replacements.
+        let countAfterInitialCell2 = LiveVisualController.createdCountByPairing[cellPairingKey, default: 0]
+        var latestCell2Heights: [CGFloat] = []
+        for (width, dark, fontSize) in [(CGFloat(358), false, CGFloat(17)), (CGFloat(390), false, CGFloat(17)), (CGFloat(408), true, CGFloat(19))] {
+            cell2.configure(
+                html: html,
+                visualKey: "e-dup-cell:0",
+                width: width,
+                theme: Theme(),
+                dark: dark,
+                fontSize: fontSize,
+                contentSizeCategory: .large,
+                reaches: 0,
+                chat: chat,
+                onExpand: {},
+                onHeightChange: { latestCell2Heights.append($0) }
+            )
+            #expect(cell2.currentController === cell2Controller)
+            #expect(cell2.currentController?.webView === cell2WebView)
+            #expect(LiveVisualController.createdCountByPairing[cellPairingKey, default: 0] == countAfterInitialCell2)
+        }
+
+        // Callbacks remain bound to the latest reconfiguration and survive cell1 detaching.
+        cell1.detach()
+        #expect(!cell2Controller.isTornDown)
+        cell2Controller.onHeight?(260)
+        #expect(latestCell2Heights.last == LiveVisualCellView.totalHeight(forWebHeight: 260))
+
+        cell2.detach()
+        #expect(cell2Controller.isTornDown)
+    }
+
+    @Test func loadTimeoutFiresBeforeDidFinishAndBrokenWarningDoesNotCancelPendingHeightTimeout() async throws {
+        let asha = ChatTests.pairing(person: "asha")
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        // (a) Navigation that stalls before didFinish still times out and fails cleanly.
+        let stalledPages = VisualPages { _ in
+            try await Task.sleep(for: .seconds(60))
+            throw CancellationError()
+        }
+        let stalledKey = LiveVisualPool.key(pairing: asha, visualKey: "e-stalled:0", html: "<div>stalled</div>")
+        let stalledController = LiveVisualController(
+            key: stalledKey,
+            html: "<div>stalled</div>",
+            theme: Card.light,
+            pages: stalledPages,
+            firstResultTimeout: .milliseconds(250)
+        )
+        defer {
+            stalledController.tearDown()
+            stalledPages.invalidate()
+        }
+        var stalledFailed = false
+        stalledController.onFailed = { stalledFailed = true }
+        stalledController.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        window.addSubview(stalledController.webView)
+        stalledController.startLoading()
+
+        let stalledDeadline = ContinuousClock.now + .seconds(10)
+        while !stalledController.hasFailed, ContinuousClock.now < stalledDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(stalledController.hasFailed)
+        #expect(stalledFailed)
+        #expect(!stalledController.isReady)
+        stalledController.webView.removeFromSuperview()
+
+        // (b) Receiving `rufi-visual-broken` with no height does NOT cancel the pending height timeout.
+        let brokenOnlyHTML = """
+        <!doctype html>
+        <html>
+        <body>
+        <script>
+        window.rufiCard = {
+            show() {
+                window.webkit.messageHandlers.card.postMessage({ type: "rufi-visual-broken" });
+            },
+            theme() {}
+        };
+        </script>
+        </body>
+        </html>
+        """
+        let brokenOnlyPages = VisualPages { path in
+            guard path == "/visual-card.html" else { throw URLError(.fileDoesNotExist) }
+            return VisualPages.Page(
+                headers: ["Content-Type": "text/html; charset=utf-8"],
+                body: Data(brokenOnlyHTML.utf8)
+            )
+        }
+        let brokenKey = LiveVisualPool.key(pairing: asha, visualKey: "e-broken-no-height:0", html: "<div>broken</div>")
+        let brokenController = LiveVisualController(
+            key: brokenKey,
+            html: "<div>broken</div>",
+            theme: Card.light,
+            pages: brokenOnlyPages,
+            firstResultTimeout: .seconds(1)
+        )
+        defer {
+            brokenController.tearDown()
+            brokenOnlyPages.invalidate()
+        }
+        var brokenFired = false
+        var brokenTimedOut = false
+        brokenController.onBroken = { brokenFired = true }
+        brokenController.onFailed = { brokenTimedOut = true }
+        brokenController.webView.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        window.addSubview(brokenController.webView)
+        brokenController.startLoading()
+
+        let brokenMessageDeadline = ContinuousClock.now + .seconds(10)
+        while !brokenController.isBroken, ContinuousClock.now < brokenMessageDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(brokenController.isBroken)
+        #expect(brokenFired)
+        #expect(brokenController.measuredHeight == nil)
+        #expect(!brokenController.hasFailed)
+
+        let brokenDeadline = ContinuousClock.now + .seconds(10)
+        while !brokenController.hasFailed, ContinuousClock.now < brokenDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(brokenController.hasFailed)
+        #expect(brokenTimedOut)
     }
 
     @Test func missingInnerFrameTimesOutToFailedAndSettledZeroSurfacesEmptyReload() async throws {
@@ -312,7 +515,7 @@ struct VisualPagesTests {
         cellView.zeroSettleDelay = .milliseconds(50)
         defer {
             cellView.detach()
-            LiveVisualPool.shared.clear()
+            LiveVisualPool.shared.clear(pairing: asha)
         }
         cellView.configure(
             html: html,

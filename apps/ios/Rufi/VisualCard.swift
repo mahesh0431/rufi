@@ -370,6 +370,31 @@ final class LiveVisualPool {
         }
     }
 
+    /// Tears down all pooled and active overflow `WKWebView`s for a specific pairing
+    /// (or all controllers when `pairing == nil`).
+    func clear(pairing: Pairing?) {
+        guard let pairing else {
+            clear()
+            return
+        }
+        let targetKey = Self.pairingKey(for: pairing)
+        let matchingKeys = entries.keys.filter { $0.pairingKey == targetKey }
+        for key in matchingKeys {
+            if let controller = entries.removeValue(forKey: key) {
+                controller.tearDown()
+            }
+        }
+        order.removeAll { $0.pairingKey == targetKey }
+        overflowControllers.removeAll { weakRef in
+            guard let controller = weakRef.value else { return true }
+            if controller.key.pairingKey == targetKey {
+                controller.tearDown()
+                return true
+            }
+            return false
+        }
+    }
+
     /// Tears down all pooled and active overflow `WKWebView`s immediately (called on unpair / chat end / missing chat).
     func clear() {
         let all = Array(entries.values) + overflowControllers.compactMap(\.value)
@@ -411,6 +436,8 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let store = WKWebsiteDataStore.nonPersistent()
     /// Monotonic count of `LiveVisualController` allocations for diagnostics and regression tests.
     static var createdCount = 0
+    /// Monotonic count of `LiveVisualController` allocations scoped by `pairingKey`.
+    static var createdCountByPairing: [String: Int] = [:]
 
     let key: LiveVisualPool.Key
     let html: String
@@ -462,6 +489,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.allowsLinkPreview = false
         self.webView = view
         Self.createdCount += 1
+        Self.createdCountByPairing[key.pairingKey, default: 0] += 1
         super.init()
         configuration.userContentController.add(Relay(self), contentWorld: .page, name: "card")
         view.navigationDelegate = self
@@ -1227,6 +1255,8 @@ struct CardView: UIViewRepresentable {
     private static let store = WKWebsiteDataStore.nonPersistent()
     /// Monotonic count of `LiveVisualController` allocations for diagnostics and regression tests.
     static var createdCount = 0
+    /// Monotonic count of `LiveVisualController` allocations scoped by `pairingKey`.
+    static var createdCountByPairing: [String: Int] = [:]
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
