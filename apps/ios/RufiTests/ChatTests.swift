@@ -807,6 +807,31 @@ struct ChatTests {
         ) == .scrollToBottom)
     }
 
+    @Test func pickerModelsHidesSignedOutProvidersExceptActiveSelection() {
+        // Only Antigravity signed in, new chat: shows only Antigravity models.
+        let onlyAntigravity = ChatBoxView.pickerModels(signedIn: ["antigravity"], currentModel: nil)
+        #expect(onlyAntigravity == [
+            .init(id: "gemini-4-carbon", name: "Gemini 4 Carbon", available: true),
+            .init(id: "gemini-4-neon", name: "Gemini 4 Neon", available: true),
+        ])
+
+        // Only Antigravity signed in, chat previously used Claude Opus: keeps only Opus disabled + Antigravity enabled.
+        let activeSignedOut = ChatBoxView.pickerModels(signedIn: ["antigravity"], currentModel: "claude-opus-5-5")
+        #expect(activeSignedOut == [
+            .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", available: false),
+            .init(id: "gemini-4-carbon", name: "Gemini 4 Carbon", available: true),
+            .init(id: "gemini-4-neon", name: "Gemini 4 Neon", available: true),
+        ])
+
+        // Nothing signed in, no model chosen: empty list (menu falls back to Sign in with ChatGPT).
+        #expect(ChatBoxView.pickerModels(signedIn: [], currentModel: nil).isEmpty)
+
+        // Nothing signed in, chat had an active model: shows only that disabled model.
+        #expect(ChatBoxView.pickerModels(signedIn: [], currentModel: "gpt-6-astra") == [
+            .init(id: "gpt-6-astra", name: "GPT-6-Astra", available: false),
+        ])
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
