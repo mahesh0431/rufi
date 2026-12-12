@@ -108,48 +108,31 @@ struct VisualPagesTests {
         #expect(style["bodyOverflow"] == "hidden")
         #expect((card.heights.last ?? 0) >= 1000)
         #expect(VisualCard.height(card.heights.last ?? 0) == (card.heights.last ?? 0).rounded(.up))
-        #expect(VisualCard.height(3000) == VisualCard.maxInlineSnapshotHeight)
-        #expect(VisualCard.maxInlineSnapshotHeight == 2400)
+        #expect(VisualCard.height(3000) == VisualCard.maxInlineHeight)
+        #expect(VisualCard.maxInlineHeight == 2400)
     }
 
-    @Test func snapshotCacheKeyIsolatesInputsAndClampsUpTo2400Pt() {
-        let asha = ChatTests.pairing(person: "asha")
-        let ravi = ChatTests.pairing(person: "ravi")
-
-        let base = VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358.2, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
+    @Test func heightKeyIsolatesInputsAndClampsUpTo2400Pt() {
+        let base = VisualCard.heightKey(
+            html: "<div>chart</div>", width: 358.2, dark: false, contentSizeCategory: .large
         )
-        let sameRoundedWidth = VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358.4, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
+        let sameRoundedWidth = VisualCard.heightKey(
+            html: "<div>chart</div>", width: 358.4, dark: false, contentSizeCategory: .large
         )
         #expect(base == sameRoundedWidth)
 
-        // Changing HTML, width, color scheme, Dynamic Type, scale, or pairing produces a distinct key.
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>updated</div>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
+        // Changing HTML, width, color scheme, or Dynamic Type produces a distinct key.
+        #expect(base != VisualCard.heightKey(
+            html: "<div>updated</div>", width: 358, dark: false, contentSizeCategory: .large
         ))
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 390, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
+        #expect(base != VisualCard.heightKey(
+            html: "<div>chart</div>", width: 390, dark: false, contentSizeCategory: .large
         ))
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358, colorScheme: .dark,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
+        #expect(base != VisualCard.heightKey(
+            html: "<div>chart</div>", width: 358, dark: true, contentSizeCategory: .large
         ))
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .xxLarge, displayScale: 3, pairing: asha
-        ))
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 2, pairing: asha
-        ))
-        #expect(base != VisualSnapshotter.cacheKey(
-            html: "<div>chart</div>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: ravi
+        #expect(base != VisualCard.heightKey(
+            html: "<div>chart</div>", width: 358, dark: false, contentSizeCategory: .extraExtraLarge
         ))
 
         // Height clamps cleanly up to 2400pt without the old 800pt cutoff.
@@ -158,102 +141,46 @@ struct VisualPagesTests {
         #expect(VisualCard.height(2800) == 2400)
     }
 
-    @Test func snapshotDiskCacheIsolatesPairingsAndWipesOnClear() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-snap-cache-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let cache = ChatCache(folder: folder)
+    @Test func liveVisualPoolReusesControllersEvictsLRUAndWipesOnClear() throws {
+        let pages = try Self.pages()
+        let pool = LiveVisualPool(capacity: 3)
+        defer { pool.clear() }
         let asha = ChatTests.pairing(person: "asha")
         let ravi = ChatTests.pairing(person: "ravi")
-        let key = VisualSnapshotter.cacheKey(
-            html: "<p>Asha chart</p>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
-        )
-        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
-        cache.saveSnapshotData(bytes, forKey: key, for: asha)
-        #expect(cache.loadSnapshotData(forKey: key, for: asha) == bytes)
+        let k1 = LiveVisualPool.key(pairing: asha, visualKey: "e-1:0", html: "<div>one</div>")
+        let k2 = LiveVisualPool.key(pairing: asha, visualKey: "e-2:0", html: "<div>two</div>")
+        let k3 = LiveVisualPool.key(pairing: asha, visualKey: "e-3:0", html: "<div>three</div>")
+        let k4 = LiveVisualPool.key(pairing: asha, visualKey: "e-4:0", html: "<div>four</div>")
+        let raviK1 = LiveVisualPool.key(pairing: ravi, visualKey: "e-1:0", html: "<div>one</div>")
+        #expect(k1 != raviK1)
 
-        // Reading as another pairing is strictly read-only: returns nil without mutating Asha's disk scope.
-        #expect(cache.loadSnapshotData(forKey: key, for: ravi) == nil)
-        #expect(cache.loadSnapshotData(forKey: key, for: asha) == bytes)
+        let c1 = pool.acquire(key: k1, html: "<div>one</div>", theme: Card.light, pages: pages)
+        let c2 = pool.acquire(key: k2, html: "<div>two</div>", theme: Card.light, pages: pages)
+        let c3 = pool.acquire(key: k3, html: "<div>three</div>", theme: Card.light, pages: pages)
+        #expect(pool.count == 3)
 
-        // Writing for the new pairing prunes foreign pairing scopes.
-        let raviKey = VisualSnapshotter.cacheKey(
-            html: "<p>Ravi chart</p>", width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: ravi
-        )
-        cache.saveSnapshotData(bytes, forKey: raviKey, for: ravi)
-        #expect(cache.loadSnapshotData(forKey: raviKey, for: ravi) == bytes)
-        #expect(cache.loadSnapshotData(forKey: key, for: asha) == nil)
+        // Hit reuse returns the exact same live controller instance without recreation.
+        let c1Again = pool.acquire(key: k1, html: "<div>one</div>", theme: Card.light, pages: pages)
+        #expect(c1Again === c1)
+        #expect(c1.webView.scrollView.isScrollEnabled == false)
 
-        // A late detached write whose generation predates `clear()` never resurrects data or deletes new data.
-        let beforeClear = cache.currentSnapshotGeneration()
-        cache.clear()
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
-        #expect(cache.saveSnapshotData(bytes, forKey: raviKey, for: ravi, expectedGeneration: beforeClear) == false)
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
-        #expect(cache.loadSnapshotData(forKey: raviKey, for: ravi) == nil)
+        // Adding a 4th visual evicts the LRU entry (k2, since k1 was just touched).
+        _ = pool.acquire(key: k4, html: "<div>four</div>", theme: Card.light, pages: pages)
+        #expect(pool.count == 3)
+        #expect(pool.contains(k1))
+        #expect(!pool.contains(k2))
+        #expect(pool.contains(k3))
+        #expect(pool.contains(k4))
+        _ = c2
+        _ = c3
 
-        // Bounded LRU disk eviction removes oldest snapshots once count cap is exceeded.
-        let afterClear = cache.currentSnapshotGeneration()
-        for i in 0..<4 {
-            #expect(cache.saveSnapshotData(
-                Data(repeating: UInt8(i), count: 16),
-                forKey: "snap-\(i)",
-                for: asha,
-                expectedGeneration: afterClear,
-                maxCount: 2,
-                maxBytes: 1024
-            ))
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        #expect(cache.loadSnapshotData(forKey: "snap-0", for: asha) == nil)
-        #expect(cache.loadSnapshotData(forKey: "snap-1", for: asha) == nil)
-        #expect(cache.loadSnapshotData(forKey: "snap-2", for: asha) != nil)
-        #expect(cache.loadSnapshotData(forKey: "snap-3", for: asha) != nil)
-    }
-
-    @Test func offscreenSnapshotterCapturesRetinaImageAndClearsMemoryOnUnpair() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "visual-snap-render-\(UUID())")
-        defer {
-            VisualSnapshotter.shared.clearMemory()
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let cache = ChatCache(folder: folder)
-        let asha = ChatTests.pairing(person: "asha")
-        let html = #"<div class="rufi-card" style="height:220px">Scorecard</div>"#
-        let theme: [String: Any] = [
-            "scheme": "light",
-            "fontSize": "17px",
-            "framed": "ios",
-            "variables": ["--ink": "#2e2e32", "--card-bg": "#ffffff", "--line": "#e5e7eb"],
-        ]
-        let pages = try Self.pages()
-        let result = try await VisualSnapshotter.shared.snapshot(
-            html: html,
-            theme: theme,
-            pages: pages,
-            width: 358,
-            colorScheme: .light,
-            dynamicTypeSize: .large,
-            displayScale: 3,
-            cache: cache,
-            pairing: asha
-        )
-        let image = try #require(result.image)
-        #expect(result.height >= 220)
-        #expect(!result.broken)
-        #expect(image.size.width > 300)
-        #expect(image.size.height >= 220)
-
-        let key = VisualSnapshotter.cacheKey(
-            html: html, width: 358, colorScheme: .light,
-            dynamicTypeSize: .large, displayScale: 3, pairing: asha
-        )
-        #expect(VisualSnapshotter.shared.cachedMemory(forKey: key)?.image != nil)
-
-        VisualSnapshotter.shared.clearMemory()
-        #expect(VisualSnapshotter.shared.cachedMemory(forKey: key) == nil)
+        // Complete wipe on clear() guarantees pairing isolation.
+        pool.clear()
+        #expect(pool.count == 0)
+        #expect(!pool.contains(k1))
+        #expect(!pool.contains(k3))
+        #expect(!pool.contains(k4))
     }
 
     @Test func resolvedHeightGuardsAgainstCachedZeroCollapseAndSubPointJitter() throws {

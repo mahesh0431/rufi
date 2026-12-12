@@ -227,7 +227,7 @@ final class ChatModel {
         heightsSave?.cancel()
         heightsSave = nil
         pages.invalidate()
-        VisualSnapshotter.shared.clearMemory()
+        LiveVisualPool.shared.clear()
         close()
         loading?.cancel()
         pause?.cancel()
@@ -274,7 +274,7 @@ final class ChatModel {
                     cacheSave?.cancel()
                     cacheSave = nil
                     pages.invalidate()
-                    VisualSnapshotter.shared.clearMemory()
+                    LiveVisualPool.shared.clear()
                     cache?.clear()
                     return
                 }
