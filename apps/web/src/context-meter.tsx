@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import type { Live } from "./live.ts";
 import { Menus } from "./model-menu.tsx";
+import { useSettings } from "./reads.ts";
 
 /** The ring's radius in its 36-unit box, and its length. */
 const R = 14;
@@ -27,8 +28,9 @@ const CONTEXT_WORDS =
 
 export function ContextMeter({ live }: { live: StoreApi<Live> }) {
   const menus = useContext(Menus);
+  const showContext = useSettings().data?.showContext ?? false;
   const context = useStore(live, (state) => state.chat?.context ?? null);
-  if (context === null) return null;
+  if (!showContext || context === null) return null;
   const used = contextUsed(context);
   const title = `Context used: ${String(used)}%`;
   return (

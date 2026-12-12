@@ -5,10 +5,13 @@ import SwiftUI
 /// - Focused or typing: expanded pill with multiline text field above `+`, `Model · Effort ▾`,
 ///   context `%` ring, and send button.
 struct ChatBoxView: View {
+    static let showContextUsedKey = "rufi.showContextUsed"
+
     let shell: Shell
     let chat: ChatModel
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
+    @AppStorage(Self.showContextUsedKey) private var showContextUsed = false
     @FocusState private var focused: Bool
     @State private var lit = false
     @State private var meter = false
@@ -50,7 +53,7 @@ struct ChatBoxView: View {
                     HStack(spacing: 8) {
                         if !away {
                             modelPill(compact: !expanded)
-                            if expanded, let used { meter(used) }
+                            if expanded, showContextUsed, let used { meter(used) }
                         }
                         send()
                     }
@@ -125,29 +128,46 @@ struct ChatBoxView: View {
         }
     }
 
-    /// The model and the effort, from the next reply; a model whose
-    /// provider is signed out on the Mac can't be chosen.
+    struct PickerModel: Equatable {
+        let id: String
+        let name: String
+        let available: Bool
+    }
+
+    /// Models shown in the picker: every signed-in provider's models, plus the
+    /// chat's currently selected model (disabled) if its provider signed out.
+    static func pickerModels(signedIn: Set<String>, currentModel: String?) -> [PickerModel] {
+        Words.models.compactMap { id, name, provider in
+            if signedIn.contains(provider) {
+                return PickerModel(id: id, name: name, available: true)
+            }
+            if id == currentModel {
+                return PickerModel(id: id, name: name, available: false)
+            }
+            return nil
+        }
+    }
+
+    /// The model and the effort, from the next reply; only signed-in providers'
+    /// models show (plus the chat's active model disabled if its provider signed out).
     private func modelPill(compact: Bool) -> some View {
         let info = chat.transcript.chat
         let available = Words.models.filter { chat.signedIn.contains($0.2) }
         let model = info?.model ?? available.first?.0 ?? Words.models[0].0
         let effort = info?.effort ?? "medium"
-        let macOnlySignIn = [
-            ("claude", "Sign in to Claude on your Mac"),
-            ("antigravity", "Sign in to Antigravity on your Mac"),
-        ]
-            .filter { !chat.signedIn.contains($0.0) }.map(\.1)
+        let items = Self.pickerModels(signedIn: chat.signedIn, currentModel: info?.model)
         return Menu {
-            Picker("Model", selection: Binding { model } set: { id in Task { await chat.choose("model", id) } }) {
-                ForEach(Words.models, id: \.0) { item in
-                    Text(item.1).tag(item.0).selectionDisabled(!chat.signedIn.contains(item.2))
+            if !items.isEmpty {
+                Picker("Model", selection: Binding { model } set: { id in Task { await chat.choose("model", id) } }) {
+                    ForEach(items, id: \.id) { item in
+                        Text(item.name).tag(item.id).selectionDisabled(!item.available)
+                    }
                 }
+                .pickerStyle(.inline)
             }
-            .pickerStyle(.inline)
-            if !chat.signedIn.contains("codex"), let signIn {
+            if available.isEmpty, let signIn {
                 Button("Sign in with ChatGPT", systemImage: "key", action: signIn)
             }
-            ForEach(macOnlySignIn, id: \.self) { Text($0) }
             Picker("Effort", selection: Binding { effort } set: { id in Task { await chat.choose("effort", id) } }) {
                 ForEach(Words.efforts, id: \.0) { Text($0.1).tag($0.0) }
             }

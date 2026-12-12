@@ -299,7 +299,7 @@ function GroupOptions({ group }: { group: Group }) {
 
           <Disclosure
             title="More chat options"
-            summary="Activity visibility, Steer vs Queue"
+            summary="Activity visibility, Steer vs Queue, Context used"
           >
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -344,6 +344,28 @@ function GroupOptions({ group }: { group: Group }) {
                   choices={[
                     { value: "steer", label: "Steer" },
                     { value: "queue", label: "Queue" },
+                  ]}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="show-context"
+                    className="text-[0.8125rem] font-semibold text-ink"
+                  >
+                    Context used
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Show how much of the AI's memory this chat uses.
+                  </p>
+                </div>
+                <SettingChoice
+                  setting="showContext"
+                  label="Context used"
+                  labelledBy="show-context"
+                  choices={[
+                    { value: false, label: "Off" },
+                    { value: true, label: "On" },
                   ]}
                 />
               </div>

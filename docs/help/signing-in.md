@@ -17,7 +17,7 @@ Rufi waits up to 5 minutes for you, for one sign-in at a time. If the sign-in do
 
 ### Sign in to ChatGPT from a paired iPhone
 
-If Codex (ChatGPT) signs out while you are away from your Mac, you can sign back in from a paired iPhone: tap **Sign in** in **This iPhone** › **AI** or on a message waiting for sign-in, or **Sign in with ChatGPT** in the chat's model menu. Rufi on your Mac starts ChatGPT's device code sign-in and shows a one-time code on your iPhone; tap **Copy code & open ChatGPT** and enter the code in your browser. ChatGPT's **Device code sign-in** setting must be on in ChatGPT **Settings › Security** (for a managed or workspace ChatGPT account, a workspace admin may also need to enable it). Claude and Antigravity sign in on your Mac only.
+If Codex (ChatGPT) signs out while you are away from your Mac, you can sign back in from a paired iPhone: tap **Sign in** in **Profile** › **AI** or on a message waiting for sign-in (or **Sign in with ChatGPT** in the chat's model menu when no provider is signed in). Rufi on your Mac starts ChatGPT's device code sign-in and shows a one-time code on your iPhone; tap **Copy code & open ChatGPT** and enter the code in your browser. ChatGPT's **Device code sign-in** setting must be on in ChatGPT **Settings › Security** (for a managed or workspace ChatGPT account, a workspace admin may also need to enable it). Claude and Antigravity sign in on your Mac only.
 
 ## Your sign-in in Settings
 
@@ -29,7 +29,7 @@ If Codex (ChatGPT) signs out while you are away from your Mac, you can sign back
 - Not signed in: click **Sign in**, as above.
 - When Rufi can't ask Codex, Claude or Antigravity, for example because Claude or `agy` isn't installed on your Mac, it shows why.
 
-Each one's two models can be chosen in the chat's model menu once it is signed in; until then they show greyed there. A chat on one of Claude's models needs only Claude's sign-in, a chat on one of Antigravity's only Antigravity's, and a chat on one of Codex's only Codex's.
+Each signed-in provider's models appear in the chat's model menu; providers that aren't signed in are hidden there (except the chat's active model, shown disabled, if its provider later signed out). A chat on one of Claude's models needs only Claude's sign-in, a chat on one of Antigravity's only Antigravity's, and a chat on one of Codex's only Codex's.
 
 ## Sign in from the terminal
 

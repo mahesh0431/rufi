@@ -287,6 +287,12 @@ export function api(deps: ApiDeps): App {
     if (changed.whileReplying !== undefined) {
       await transcripts.saveSetting("while_replying", changed.whileReplying);
     }
+    if (changed.showContext !== undefined) {
+      await transcripts.saveSetting(
+        "show_context",
+        changed.showContext ? "true" : "false",
+      );
+    }
     if (changed.continuesAfterRestart !== undefined) {
       await transcripts.saveSetting(
         CONTINUES_SETTING,
@@ -566,6 +572,7 @@ export function settingsReads(
       whileReplying: Schema.decodeUnknownOption(WhileReplying)(
         await transcripts.setting("while_replying"),
       ).pipe(Option.getOrElse(() => "steer" as const)),
+      showContext: (await transcripts.setting("show_context")) === "true",
       continuesAfterRestart: await continuesAfterRestart(transcripts.setting),
       emergencyRegion: known?.region ?? null,
       emergency: known ? { name: known.name, number: known.number } : null,

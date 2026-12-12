@@ -727,6 +727,114 @@ struct ChatTests {
         ))
     }
 
+    @Test func keyboardScrollDecisionShiftsContentUpAndDistinguishesStatusBarTap() {
+        func metrics(
+            contentHeight: CGFloat,
+            visibleMinY: CGFloat,
+            visibleHeight: CGFloat,
+            topInset: CGFloat = 59,
+            bottomInset: CGFloat = 120
+        ) -> ChatView.ScrollMetrics {
+            ChatView.ScrollMetrics(
+                contentHeight: contentHeight,
+                visibleMinY: visibleMinY,
+                visibleHeight: visibleHeight,
+                visibleMaxY: visibleMinY + visibleHeight,
+                contentOffsetY: visibleMinY - topInset,
+                topInset: topInset,
+                bottomInset: bottomInset,
+                topOffset: visibleMinY
+            )
+        }
+
+        // 1) Keyboard opens while pinned at bottom: stays pinned and scrolls to bottom.
+        let pinnedBefore = metrics(contentHeight: 2000, visibleMinY: 1350, visibleHeight: 650)
+        let pinnedAfter = metrics(contentHeight: 2000, visibleMinY: 1350, visibleHeight: 350, bottomInset: 420)
+        #expect(ChatView.keyboardScrollDecision(
+            from: pinnedBefore, to: pinnedAfter, pinned: true, userScrolling: false, interactions: 1
+        ) == .scrollToBottom)
+
+        // 2) Keyboard opens while unpinned (reading earlier history): shifts UP by shrink delta.
+        let unpinnedBefore = metrics(contentHeight: 2000, visibleMinY: 400, visibleHeight: 650)
+        let unpinnedAfter = metrics(contentHeight: 2000, visibleMinY: 400, visibleHeight: 350, bottomInset: 420)
+        #expect(ChatView.keyboardScrollDecision(
+            from: unpinnedBefore, to: unpinnedAfter, pinned: false, userScrolling: false, interactions: 2
+        ) == .shiftToY(700))
+
+        // 3) Keyboard opens while unpinned near bottom: clamps to maxOffsetY so it never overscrolls past bottom.
+        let nearBottomBefore = metrics(contentHeight: 600, visibleMinY: 100, visibleHeight: 500)
+        let nearBottomAfter = metrics(contentHeight: 600, visibleMinY: 100, visibleHeight: 250)
+        // shrink = 250 -> 100 + 250 = 350, maxOffsetY = 600 - 250 = 350; now try shrink exceeding remaining space:
+        let clampBefore = metrics(contentHeight: 450, visibleMinY: 0, visibleHeight: 500)
+        let clampAfter = metrics(contentHeight: 450, visibleMinY: 0, visibleHeight: 250)
+        #expect(ChatView.keyboardScrollDecision(
+            from: nearBottomBefore, to: nearBottomAfter, pinned: false, userScrolling: false, interactions: 1
+        ) == .shiftToY(350))
+        #expect(ChatView.keyboardScrollDecision(
+            from: clampBefore, to: clampAfter, pinned: false, userScrolling: false, interactions: 1
+        ) == .shiftToY(200))
+
+        // 4) Keyboard closes (viewport grows): never unpins; recovers only if overscrolled below content.
+        #expect(ChatView.keyboardScrollDecision(
+            from: pinnedAfter, to: pinnedBefore, pinned: true, userScrolling: false, interactions: 1
+        ) == .none)
+        let overscrolledAfterClose = metrics(contentHeight: 2000, visibleMinY: 1650, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: metrics(contentHeight: 2000, visibleMinY: 1650, visibleHeight: 350),
+            to: overscrolledAfterClose, pinned: true, userScrolling: false, interactions: 1
+        ) == .scrollToBottom)
+
+        // 5) Status-bar tap (upward scroll, viewport height unchanged): unpins even before any drag.
+        let afterStatusBarTap = metrics(contentHeight: 2000, visibleMinY: 0, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 0
+        ) == .unpin)
+        #expect(ChatView.keyboardScrollDecision(
+            from: pinnedBefore, to: afterStatusBarTap, pinned: true, userScrolling: false, interactions: 1
+        ) == .unpin)
+
+        // 6) Cold-open overscroll below content recovers; short chat at top does not false-trigger.
+        let coldOverscroll = metrics(contentHeight: 2000, visibleMinY: 2100, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: coldOverscroll, to: coldOverscroll, pinned: true, userScrolling: false, interactions: 0
+        ) == .scrollToBottom)
+        let shortChatAtTop = metrics(contentHeight: 200, visibleMinY: 0, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: shortChatAtTop, to: shortChatAtTop, pinned: true, userScrolling: false, interactions: 0
+        ) == .none)
+
+        // 7) Initial cold-open layout settle before any interaction re-anchors to bottom.
+        let coldUnsettled = metrics(contentHeight: 2000, visibleMinY: 1200, visibleHeight: 650)
+        #expect(ChatView.keyboardScrollDecision(
+            from: coldUnsettled, to: coldUnsettled, pinned: true, userScrolling: false, interactions: 0
+        ) == .scrollToBottom)
+    }
+
+    @Test func pickerModelsHidesSignedOutProvidersExceptActiveSelection() {
+        // Only Antigravity signed in, new chat: shows only Antigravity models.
+        let onlyAntigravity = ChatBoxView.pickerModels(signedIn: ["antigravity"], currentModel: nil)
+        #expect(onlyAntigravity == [
+            .init(id: "gemini-4-carbon", name: "Gemini 4 Carbon", available: true),
+            .init(id: "gemini-4-neon", name: "Gemini 4 Neon", available: true),
+        ])
+
+        // Only Antigravity signed in, chat previously used Claude Opus: keeps only Opus disabled + Antigravity enabled.
+        let activeSignedOut = ChatBoxView.pickerModels(signedIn: ["antigravity"], currentModel: "claude-opus-5-5")
+        #expect(activeSignedOut == [
+            .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", available: false),
+            .init(id: "gemini-4-carbon", name: "Gemini 4 Carbon", available: true),
+            .init(id: "gemini-4-neon", name: "Gemini 4 Neon", available: true),
+        ])
+
+        // Nothing signed in, no model chosen: empty list (menu falls back to Sign in with ChatGPT).
+        #expect(ChatBoxView.pickerModels(signedIn: [], currentModel: nil).isEmpty)
+
+        // Nothing signed in, chat had an active model: shows only that disabled model.
+        #expect(ChatBoxView.pickerModels(signedIn: [], currentModel: "gpt-6-astra") == [
+            .init(id: "gpt-6-astra", name: "GPT-6-Astra", available: false),
+        ])
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

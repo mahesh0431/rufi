@@ -8,13 +8,37 @@ struct ChatView: View {
     let chat: ChatModel
     /// Shown as a sheet over a page.
     var sheet = false
-    @State private var position = ScrollPosition(edge: .bottom)
-    private struct ScrollMetrics: Equatable {
+    private nonisolated enum ScrollTarget: Hashable, Sendable {
+        case line(Transcript.Line)
+        case bottom
+    }
+
+    @State private var position = ScrollPosition(idType: ScrollTarget.self)
+
+    struct ScrollMetrics: Equatable {
         let contentHeight: CGFloat
+        let visibleMinY: CGFloat
+        let visibleHeight: CGFloat
         let visibleMaxY: CGFloat
+        let contentOffsetY: CGFloat
+        let topInset: CGFloat
+        let bottomInset: CGFloat
         let topOffset: CGFloat
 
         var below: CGFloat { contentHeight - visibleMaxY }
+
+        /// True when the viewport is scrolled below the end of the content into
+        /// blank space (not merely because short content doesn't fill the screen).
+        var isOverscrolledBelow: Bool {
+            contentHeight > 0 && below < -2 && topOffset > max(0, contentHeight - visibleHeight) + 2
+        }
+    }
+
+    enum KeyboardScrollDecision: Equatable {
+        case none
+        case unpin
+        case scrollToBottom
+        case shiftToY(CGFloat)
     }
 
     /// Identity and size of the bottommost transcript content, so only
@@ -72,7 +96,7 @@ struct ChatView: View {
                 if transcript.before != nil, chat.status == .open, !shell.away { earlier }
                 ForEach(lines, id: \.self) { line in
                     LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
-                        .id(line)
+                        .id(ScrollTarget.line(line))
                 }
                 ForEach(outgoing) { message in
                     MessageBubble(text: message.text, chips: message.chips,
@@ -80,6 +104,7 @@ struct ChatView: View {
                         .equatable()
                 }
                 if chat.clock?.key == "starting" { ThinkingLine(since: chat.clock?.since ?? .now) }
+                Color.clear.frame(height: 1).id(ScrollTarget.bottom)
             }
             .scrollTargetLayout()
             .padding(.horizontal, 16)
@@ -92,11 +117,29 @@ struct ChatView: View {
             if lastBottomKey == nil {
                 lastBottomKey = bottomKey
             }
+            if !lines.isEmpty, scrollTracker.interactions == 0 {
+                scrollToBottom()
+            }
+        }
+        .onChange(of: chat.status) { _, status in
+            if status == .open, pinned, !userScrolling, scrollTracker.interactions == 0, !lines.isEmpty {
+                scrollToBottom()
+            }
+        }
+        .onChange(of: shell.composerFocused) { _, focused in
+            if focused, pinned, !userScrolling {
+                scrollToBottom()
+            }
         }
         .onScrollGeometryChange(for: ScrollMetrics.self) {
             ScrollMetrics(
                 contentHeight: $0.contentSize.height,
+                visibleMinY: $0.visibleRect.minY,
+                visibleHeight: $0.visibleRect.height,
                 visibleMaxY: $0.visibleRect.maxY,
+                contentOffsetY: $0.contentOffset.y,
+                topInset: $0.contentInsets.top,
+                bottomInset: $0.contentInsets.bottom,
                 topOffset: $0.contentOffset.y + $0.contentInsets.top
             )
         } action: { was, now in
@@ -105,11 +148,26 @@ struct ChatView: View {
             let grew = now.contentHeight > was.contentHeight
             if userScrolling {
                 if pinned { pinned = false }
-            } else if now.visibleMaxY < was.visibleMaxY - 1, now.below >= 40 {
-                // Viewport moved upward away from the bottom (e.g., status-bar tap).
+                return
+            }
+
+            switch Self.keyboardScrollDecision(
+                from: was,
+                to: now,
+                pinned: pinned,
+                userScrolling: userScrolling,
+                interactions: scrollTracker.interactions
+            ) {
+            case .scrollToBottom:
+                scrollToBottom()
+                return
+            case let .shiftToY(targetY):
+                scrollToY(targetY)
+                return
+            case .unpin:
                 if pinned { pinned = false }
-            } else if !grew, now.below >= 40 {
-                if pinned { pinned = false }
+            case .none:
+                break
             }
 
             guard grew else { return }
@@ -119,7 +177,7 @@ struct ChatView: View {
             }
             if (advanced || pendingBottomScroll), pinned, !userScrolling {
                 if pendingBottomScroll { pendingBottomScroll = false }
-                position.scrollTo(edge: .bottom)
+                scrollToBottom()
             }
         }
         .onScrollPhaseChange { _, phase in
@@ -139,13 +197,21 @@ struct ChatView: View {
             let previous = lastBottomKey ?? old
             if Self.bottomAdvanced(from: previous, to: now), pinned, !userScrolling {
                 armBottomScroll(for: now)
-                position.scrollTo(edge: .bottom)
+                scrollToBottom()
             } else {
                 lastBottomKey = now
                 if pendingBottomScroll { pendingBottomScroll = false }
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                if shell.composerFocused {
+                    shell.dismissKeyboard()
+                }
+            }
+        )
         .overlay(alignment: .top) {
             if !sheet {
                 TopBlurVeil(pageColor: shell.theme.page)
@@ -202,7 +268,7 @@ struct ChatView: View {
         .onChange(of: chat.sends) {
             pinned = true
             armBottomScroll(for: bottomKey)
-            position.scrollTo(edge: .bottom)
+            scrollToBottom()
         }
         .environment(\.openURL, OpenURLAction { url in
             switch ReplyLink.of(url, person: shell.pairing.person.id) {
@@ -276,8 +342,86 @@ struct ChatView: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            position.scrollTo(id: anchor, anchor: .top)
+            position.scrollTo(id: ScrollTarget.line(anchor), anchor: .top)
         }
+    }
+
+    private func scrollToBottom(animated: Bool = false) {
+        if animated {
+            position.scrollTo(id: ScrollTarget.bottom, anchor: .bottom)
+        } else {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                position.scrollTo(id: ScrollTarget.bottom, anchor: .bottom)
+            }
+        }
+    }
+
+    private func scrollToY(_ y: CGFloat) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            position.scrollTo(y: y)
+        }
+    }
+
+    /// Decides how scroll position should respond to a non-user geometry change:
+    /// - Viewport shrank from bottom (keyboard opened or composer expanded):
+    ///   never unpin; keep pinned chats at the bottom, or shift unpinned history
+    ///   up by the shrink delta so the keyboard doesn't cover what the user is reading.
+    /// - Viewport grew from bottom (keyboard closed): never unpin; recover only if overscrolled.
+    /// - Overscrolled past bottom or initial cold-open layout settle: re-anchor to bottom.
+    /// - Upward scroll away from bottom (e.g., status-bar tap): unpin.
+    static func keyboardScrollDecision(
+        from was: ScrollMetrics,
+        to now: ScrollMetrics,
+        pinned: Bool,
+        userScrolling: Bool,
+        interactions: Int
+    ) -> KeyboardScrollDecision {
+        guard !userScrolling else { return .none }
+
+        let viewportShrank = was.visibleHeight > 0
+            && was.visibleHeight - now.visibleHeight > 1
+            && abs(now.visibleMinY - was.visibleMinY) < 2
+        if viewportShrank {
+            if pinned {
+                return .scrollToBottom
+            }
+            guard now.contentHeight > 0 else { return .none }
+            let shrink = was.visibleHeight - now.visibleHeight
+            let minOffsetY: CGFloat = 0
+            let maxOffsetY = max(minOffsetY, now.contentHeight - now.visibleHeight)
+            let targetY = min(maxOffsetY, max(minOffsetY, now.topOffset + shrink))
+            return abs(targetY - now.topOffset) > 0.5 ? .shiftToY(targetY) : .none
+        }
+
+        let viewportGrew = was.visibleHeight > 0
+            && now.visibleHeight - was.visibleHeight > 1
+            && abs(now.visibleMinY - was.visibleMinY) < 2
+        if viewportGrew {
+            return now.isOverscrolledBelow ? .scrollToBottom : .none
+        }
+
+        if now.isOverscrolledBelow {
+            return .scrollToBottom
+        }
+
+        let grew = now.contentHeight > was.contentHeight
+        let scrolledUp = now.visibleMinY < was.visibleMinY - 1
+        if scrolledUp, now.below >= 40 {
+            return .unpin
+        }
+
+        if interactions == 0, pinned, now.contentHeight > 0, now.below > 2 {
+            return .scrollToBottom
+        }
+
+        if !grew, now.below >= 40 {
+            return .unpin
+        }
+        return .none
     }
 
     /// Picks the first non-divider content line so prepending older same-day
