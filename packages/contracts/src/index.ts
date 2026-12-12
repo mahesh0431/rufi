@@ -623,6 +623,8 @@ export const Settings = Schema.Struct({
   replyFlow: ReplyFlow,
   /** What Enter does while a reply runs. */
   whileReplying: WhileReplying,
+  /** Whether the chat shows the AI context-used ring (off until turned on). */
+  showContext: Schema.Boolean,
   /** The chosen region; null when none is chosen. */
   emergencyRegion: Schema.NullOr(Schema.String),
   emergency: Schema.NullOr(
@@ -836,6 +838,7 @@ export const SaveSettings = Schema.Struct({
   activity: Schema.optionalKey(ActivityShown),
   replyFlow: Schema.optionalKey(ReplyFlow),
   whileReplying: Schema.optionalKey(WhileReplying),
+  showContext: Schema.optionalKey(Schema.Boolean),
   /** A region code Rufi knows, such as "IN"; null clears it. */
   emergencyRegion: Schema.optionalKey(Schema.NullOr(Line(10))),
   /** How many restarts in a row Rufi carries on a reply that ran: 0 to 10. */

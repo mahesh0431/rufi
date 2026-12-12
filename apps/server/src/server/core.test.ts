@@ -1257,4 +1257,30 @@ describe("AI access setting over the API", () => {
     expect(back.body["agentAccess"]).toBe("sandboxed");
     expect(seenAccess).toEqual(["sandboxed", "full", "full", "sandboxed"]);
   });
+
+  it("showContext defaults to false and persists true/false via PUT /api/settings", async () => {
+    const first = await start();
+    const page = await session(first);
+    expect((await page.api("GET", "/api/settings")).body["showContext"]).toBe(
+      false,
+    );
+
+    const enabled = await page.api("PUT", "/api/settings", {
+      showContext: true,
+    });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body["showContext"]).toBe(true);
+    expect((await page.api("GET", "/api/settings")).body["showContext"]).toBe(
+      true,
+    );
+
+    const disabled = await page.api("PUT", "/api/settings", {
+      showContext: false,
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body["showContext"]).toBe(false);
+    expect((await page.api("GET", "/api/settings")).body["showContext"]).toBe(
+      false,
+    );
+  });
 });
