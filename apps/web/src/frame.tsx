@@ -336,7 +336,7 @@ export function Frame() {
       >
         <header
           data-toolbar=""
-          className="absolute inset-x-0 top-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 px-5"
+          className="absolute top-0 right-2 left-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 pr-3 pl-5"
         >
           {showTopTitle && (
             <h1 className="truncate text-[0.875rem] font-semibold">
@@ -548,7 +548,6 @@ function NotificationsPopover({
   personId?: string;
   openFollowUps: number;
 }) {
-  const [open, setOpen] = useState(false);
   const status = useStatus().data;
   const items: NotificationItem[] = [];
 
@@ -588,6 +587,12 @@ function NotificationsPopover({
   }
 
   if (items.length === 0) return null;
+
+  return <NotificationsPopoverTrigger items={items} />;
+}
+
+function NotificationsPopoverTrigger({ items }: { items: NotificationItem[] }) {
+  const [open, setOpen] = useState(false);
 
   const label =
     items.length === 1

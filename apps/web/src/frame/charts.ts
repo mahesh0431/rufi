@@ -152,25 +152,45 @@ function isColourKey(key: string, parentKey?: string): boolean {
   return parentKey === "fill" && (key === "above" || key === "below");
 }
 
-function resolveColourValue(value: unknown, resolve: TokenResolver): unknown {
+function resolveColourValue(
+  value: unknown,
+  resolve: TokenResolver,
+  theme: ChartTheme,
+): { resolved: unknown; unset: boolean } {
   if (typeof value === "string") {
-    return resolveCssVars(value, resolve);
+    const next = resolveCssVars(value, resolve);
+    if (/var\(/i.test(next)) {
+      return { resolved: undefined, unset: true };
+    }
+    return { resolved: next, unset: false };
   }
   if (Array.isArray(value)) {
-    return value.map((item: unknown): unknown =>
-      typeof item === "string" ? resolveCssVars(item, resolve) : item,
-    );
+    const palette = theme.series.length > 0 ? theme.series : [theme.accent];
+    return {
+      resolved: value.map((item: unknown, idx): unknown => {
+        if (typeof item !== "string") return item;
+        const next = resolveCssVars(item, resolve);
+        if (/var\(/i.test(next)) {
+          return palette[idx % palette.length];
+        }
+        return next;
+      }),
+      unset: false,
+    };
   }
-  return value;
+  return { resolved: value, unset: false };
 }
 
 /**
  * Recursively resolves CSS custom properties inside Chart.js colour/style
  * fields while leaving data points, labels, and text properties untouched.
+ * Unresolved scalar tokens without fallbacks are removed so themed defaults
+ * take over; unresolved array entries fall back to Rufi's chart palette.
  */
 function resolveColoursInObject(
   obj: Json,
   resolve: TokenResolver,
+  theme: ChartTheme,
   parentKey?: string,
 ): void {
   for (const [key, value] of Object.entries(obj)) {
@@ -182,15 +202,20 @@ function resolveColoursInObject(
       continue;
     }
     if (isColourKey(key, parentKey)) {
-      obj[key] = resolveColourValue(value, resolve);
+      const { resolved, unset } = resolveColourValue(value, resolve, theme);
+      if (unset) {
+        Reflect.deleteProperty(obj, key);
+      } else {
+        obj[key] = resolved;
+      }
       continue;
     }
     if (isObject(value)) {
-      resolveColoursInObject(value, resolve, key);
+      resolveColoursInObject(value, resolve, theme, key);
     } else if (Array.isArray(value)) {
       for (const item of value) {
         if (isObject(item)) {
-          resolveColoursInObject(item, resolve, key);
+          resolveColoursInObject(item, resolve, theme, key);
         }
       }
     }
@@ -354,6 +379,8 @@ export function prepareChartConfig(
       scales[valueKey] = valueScale;
     }
   }
+  resolveColoursInObject(data, resolveToken, theme);
+  resolveColoursInObject(options, resolveToken, theme);
   datasets.forEach((dataset: unknown, index) => {
     if (!isObject(dataset)) return;
     // A series' own tooltip callbacks come before the chart's: Rufi's
@@ -372,8 +399,6 @@ export function prepareChartConfig(
       if (dataset[key] === undefined) dataset[key] = value;
     }
   });
-  resolveColoursInObject(data, resolveToken);
-  resolveColoursInObject(options, resolveToken);
   return { type, data, options };
 }
 

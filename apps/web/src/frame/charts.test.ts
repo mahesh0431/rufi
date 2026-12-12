@@ -290,6 +290,40 @@ describe("visual frame chart defaults", () => {
     expect(ds?.["hoverBackgroundColor"]).toBe("rgb(12, 34, 56)");
   });
 
+  it("falls back to themed palette when unknown var() has no fallback", () => {
+    const config = prepareChartConfig(
+      {
+        type: "bar",
+        data: {
+          labels: ["A", "B"],
+          datasets: [
+            {
+              label: "Scalar unknown",
+              backgroundColor: "var(--nonexistent)",
+              data: [1, 2],
+            },
+            {
+              label: "Array unknown",
+              backgroundColor: ["var(--chart-1)", "var(--nonexistent)"],
+              data: [3, 4],
+            },
+          ],
+        },
+      },
+      LIGHT_THEME,
+    );
+
+    const [scalarDs, arrayDs] = config.data["datasets"] as Record<
+      string,
+      unknown
+    >[];
+    expect(scalarDs?.["backgroundColor"]).toBe("rgba(36, 123, 140, 0.88)");
+    expect(arrayDs?.["backgroundColor"]).toEqual([
+      CHART_PALETTE.light[0],
+      CHART_PALETTE.light[1],
+    ]);
+  });
+
   it("resolves CSS variables inside scale and plugin colour options", () => {
     const config = prepareChartConfig(
       {

@@ -317,7 +317,7 @@ body {
   background-clip: content-box;
   background-color: transparent;
 }
-*:hover::-webkit-scrollbar-thumb {
+*:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--ink) 22%, transparent);
 }
 *::-webkit-scrollbar-thumb:hover,
