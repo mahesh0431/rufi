@@ -174,8 +174,7 @@ enum ReplyFlow: String {
 
     /// The reply's blocks that are whole: every top-level block before the
     /// last, plus the last block itself when it is a closed `rufi-visual`
-    /// fenced code block. "" while the first unfinished block is being written
-    /// or when a CommonMark link reference definition appears outside fences.
+    /// fenced code block. "" while the first unfinished block is being written.
     static func finishedBlocks(_ text: String) -> String {
         guard !text.isEmpty else { return "" }
         let key = text as NSString
@@ -183,9 +182,7 @@ enum ReplyFlow: String {
             return cached as String
         }
         let result: String
-        if ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: text) {
-            result = ""
-        } else if let document = parseDocument(text) {
+        if let document = parseDocument(text) {
             defer { cmark_node_free(document) }
             if let last = cmark_node_last_child(document) {
                 let starts = lineStarts(in: text)

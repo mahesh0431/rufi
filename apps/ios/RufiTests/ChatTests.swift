@@ -1557,9 +1557,11 @@ struct ChatTests {
         #expect(ReplyFlow.hasOpenVisualFence(in: "Intro.\n\n```rufi-visual\n<div>still streaming"))
         #expect(!ReplyFlow.hasOpenVisualFence(in: "Intro.\n\n```rufi-visual\n<div>done</div>\n```\n\nTrailing prose"))
 
-        // Link reference definition outside fences keeps finishedBlocks safe, while Tailwind variants inside visuals do not.
+        // Link reference definition outside fences keeps finished prose visible on the hosted ReplyView path.
         let withOutsideRef = "See [labs].\n\nSecond paragraph.\n\n[labs]: https://example.com"
-        #expect(ReplyFlow.finishedBlocks(withOutsideRef).isEmpty)
+        #expect(ReplyFlow.finishedBlocks(withOutsideRef) == "See [labs].")
+        let withRefAndTrailing = withOutsideRef + "\n\nThird paragraph."
+        #expect(ReplyFlow.finishedBlocks(withRefAndTrailing) == withOutsideRef)
 
         var transcript = Transcript()
         let step = Entry(
@@ -2151,6 +2153,119 @@ struct ChatTests {
         )
         pruned.apply(.snapshot(Self.page(entries: [goneUser, goneReply], turns: [goneTurn], before: nil)))
         #expect(pruned.lines() == [.day("u-g"), .entry("u-g"), .activity("t-gone"), .entry("r-g")])
+    }
+
+    @Test @MainActor func cellKindSwitchFromNativeToHostedOnCompletionReloadsVisibleCell() throws {
+        let asha = Self.pairing()
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: asha,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let step = Entry(
+            id: "s-1", seq: 1, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let textWithIndentedCode = "Here is the sample.\n\n    sample output"
+        let streaming = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: textWithIndentedCode,
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(
+            entries: [step, streaming],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )))
+
+        func makeView(rows: [ChatCollectionRow], bottomKey: ChatBottomKey) -> ChatCollectionView {
+            ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+        }
+
+        let lines1 = shell.chat.transcript.lines()
+        let rows1 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines1, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-1", replyFlow: .paragraphs
+        )
+        let key1 = ChatView.bottomKey(
+            transcript: shell.chat.transcript, lines: lines1, outgoing: [], starting: false,
+            live: true, replyFlow: .paragraphs
+        )
+        // While streaming, block 0 is nativeMarkdown ("Here is the sample.").
+        let targetID: ChatCollectionRow.ID = .replyBlock(entryId: "r-1", blockIndex: 0)
+        let blockRow1 = try #require(rows1.first { $0.id == targetID })
+        #expect(blockRow1.payload.cellKind == .nativeMarkdown)
+
+        let view1 = makeView(rows: rows1, bottomKey: key1)
+        let coordinator = view1.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        coordinator.applyUpdate(view1)
+        collectionView.layoutIfNeeded()
+        let blockIdx = try #require(rows1.firstIndex { $0.id == targetID })
+        let cellBefore = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
+        #expect(String(describing: type(of: cellBefore)) == "NativeMarkdownCell")
+
+        // On completion, the short reply merges prose + indented code into a single hosted block at the same ID.
+        let completed = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: textWithIndentedCode,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(
+            revision: 2,
+            entries: [completed],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            chat: nil
+        ))
+        let lines2 = shell.chat.transcript.lines()
+        let rows2 = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: lines2, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: nil, replyFlow: .paragraphs
+        )
+        let key2 = ChatView.bottomKey(
+            transcript: shell.chat.transcript, lines: lines2, outgoing: [], starting: false,
+            live: true, replyFlow: .paragraphs
+        )
+        let blockRow2 = try #require(rows2.first { $0.id == targetID })
+        #expect(blockRow2.payload.cellKind == .hosted)
+        #expect(rows1.map(\.id) == rows2.map(\.id))
+
+        coordinator.applyUpdate(makeView(rows: rows2, bottomKey: key2))
+        collectionView.layoutIfNeeded()
+        let cellAfter = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
+        #expect(String(describing: type(of: cellAfter)) == "HostedRowCell")
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#

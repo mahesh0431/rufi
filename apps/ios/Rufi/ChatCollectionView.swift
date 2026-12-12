@@ -112,6 +112,22 @@ struct ChatCollectionRow: Identifiable {
         case line(Transcript.Line)
         case outgoing(ChatModel.Outgoing, away: Bool)
         case starting(Date)
+
+        enum CellKind: Equatable {
+            case nativeMarkdown
+            case visual
+            case streamingVisualPlaceholder
+            case hosted
+        }
+
+        var cellKind: CellKind {
+            switch self {
+            case .nativeMarkdown: .nativeMarkdown
+            case .visual: .visual
+            case .streamingVisualPlaceholder: .streamingVisualPlaceholder
+            case .earlier, .complexMarkdown, .line, .outgoing, .starting: .hosted
+            }
+        }
     }
 
     let id: ID
@@ -597,8 +613,13 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
             }
 
-            let sameIDs = !forceReloadAll && (oldIDs == newIDs)
-            let pureAppend = !forceReloadAll && !oldIDs.isEmpty && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+            let samePrefixCellKinds = zip(rows, nextRows).allSatisfy { $0.payload.cellKind == $1.payload.cellKind }
+            let sameIDs = !forceReloadAll && (oldIDs == newIDs) && samePrefixCellKinds
+            let pureAppend = !forceReloadAll
+                && !oldIDs.isEmpty
+                && newIDs.count > oldIDs.count
+                && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+                && samePrefixCellKinds
 
             rows = nextRows
             signatureByID = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })

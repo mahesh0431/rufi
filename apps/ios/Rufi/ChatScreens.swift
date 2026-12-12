@@ -461,13 +461,16 @@ struct ChatView: View {
                 if entry.kind == "reply", transcript.streaming(entry) {
                     if live && replyFlow == .whole {
                         lastLineLength = 0
-                    } else if (!live || replyFlow == .paragraphs),
-                              !ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: entry.text) {
-                        let openVisual = ReplyFlow.hasOpenVisualFence(in: entry.text)
-                        let visibleLength = (!live && !openVisual)
-                            ? entry.text.count
-                            : ReplyFlow.finishedBlocks(entry.text).count
-                        lastLineLength = visibleLength + (openVisual ? 1 : 0)
+                    } else if !live || replyFlow == .paragraphs {
+                        if ReplySplit.hasLinkReferenceDefinition(outsideFencesIn: entry.text) {
+                            lastLineLength = live ? ReplyFlow.finishedBlocks(entry.text).count : entry.text.count
+                        } else {
+                            let openVisual = ReplyFlow.hasOpenVisualFence(in: entry.text)
+                            let visibleLength = (!live && !openVisual)
+                                ? entry.text.count
+                                : ReplyFlow.finishedBlocks(entry.text).count
+                            lastLineLength = visibleLength + (openVisual ? 1 : 0)
+                        }
                     } else {
                         lastLineLength = entry.text.count
                     }
