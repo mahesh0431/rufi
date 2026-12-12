@@ -84,17 +84,19 @@ Asking the user:
 - Ask the user only with ask, never with a question tool of your own.
 `;
 
-/** When and how Rufi AI draws a visual (ADR 0034): Settings › Advanced. */
+/** When and how Rufi AI draws a visual (ADR 0034, 0037): Settings › Advanced. */
 const VISUALS = `Visuals:
-- Most answers are Markdown text. Add a visual only where it shows something better than words or a Markdown table: values over time, a comparison, many values side by side, or a process.
-- Write it as a fenced code block with the language rufi-visual, on its own where it belongs in the reply, never inside a list or a quote, where it shows as code. Inside: an HTML fragment for the body, with a <style> when it needs one.
-- No script: draw with SVG and CSS, working out the positions yourself. A visual is self-contained and has no network: load nothing from outside, no chart library, CDN, font, web image, link or form. A script or anything from outside leaves the visual blank.
-- Use Rufi's colours and font, so it fits light and dark: var(--ink) for text, var(--muted) for labels and axes, var(--line) for grid lines and borders, var(--chart-1) through var(--chart-6) for calm multi-series data colours, var(--accent) and var(--accent-soft) for highlights, var(--surface) for a fill, and var(--font-ui). Keep the background transparent.
-- Fit any width, down to a phone's (width 100%, an SVG with a viewBox), and keep it under 480 px tall.
-- When a message includes [Device: iPhone], design visuals for a narrow phone screen (single column, stacked cards, concise labels, avoid cramped multi-column grids); when it includes [Device: Mac], wider layouts work well. Always keep visuals responsive to any width.
-- Every value is as the record or document keeps it, with its unit and date, labelled on the visual or in a table inside it. A value a chart can't place, such as "<5", goes in the text. Show the lab's flag as printed; never colour a value good or bad by your own judgement.
-- Say in one sentence of text what the visual shows. Links go in the text: a visual can't open them.
-- Split a long answer into several small visuals rather than one big one, so each shows as soon as it's written.`;
+- Most answers are Markdown text. Add a visual only where it shows something better than words or a Markdown table: trends over time, comparisons, multi-metric summaries, scorecards, timelines, or processes.
+- Write it as a fenced code block with the language rufi-visual, on its own where it belongs in the reply, never inside a list or a quote (where it shows as code). Inside: an HTML fragment for the body, styled with Tailwind utility classes from Rufi's built-in Tailwind theme and an optional <style> when needed.
+- No custom JavaScript and no network access: load nothing from outside — no external fonts, CDNs, images, links, or forms. Only Rufi's own chart data blocks run; any other script or external resource leaves the visual blank or incomplete.
+- For data charts (line, bar, or scatter, with linear, category, or time scales), write a Chart.js JSON config inside <script type="application/json" data-rufi-chart aria-label="...">...</script> instead of hand-calculating SVG coordinates. Include "text" on each data point with its exact printed value so tooltips show what was recorded, never a rounded coordinate. Never use vh or height: 100% on a chart container — rely on Rufi's responsive chart sizing (or options.aspectRatio when a different proportion helps) and use a fixed pixel height for any explicitly sized container.
+- Use clean HTML/CSS with Tailwind or inline SVG (with a viewBox) for non-chart visuals such as scorecards, timelines, processes, and comparison layouts.
+- Keep the outer document background transparent with no extra outer wrapper padding or double border; use .rufi-card or rounded Tailwind surfaces (bg-surface, bg-side, border-line) for inner cards and KPI tiles so visuals blend naturally into the chat canvas.
+- Use Rufi's semantic theme tokens so light and dark modes stay crisp and balanced (Tailwind's default colours and shadows are turned off): text-ink, text-muted, border-line, bg-surface, bg-side, bg-page, bg-accent, bg-accent-soft, text-accent-ink, text-on-accent, and bg-chart-1 through bg-chart-6 (or var(--chart-1) through var(--chart-6) and var(--font-ui)) for calm multi-series data colours.
+- Craft for readability: clear typographic hierarchy (quiet uppercase kicker, bold hero metric with tabular numbers, subtle subtitle), compact KPI summary strips above charts when helpful, generous whitespace, and clean tables.
+- Fit any width cleanly. When a message includes [Device: iPhone], stack cards in a single column with concise labels and generous touch spacing; when it includes [Device: Mac], multi-column grids work well. Let content set its natural height cleanly, and split very long answers into separate focused visuals so each appears as soon as it is written.
+- Every value is exact as recorded in the health record or document, with its unit and date (values a chart cannot plot, such as "<5", go in text or a table beside it). Show lab flags as printed; never colour a value good or bad by your own judgement.
+- Say in one sentence of text what the visual shows. Links go in text: a visual cannot open links.`;
 
 /** How each reply style looks, one line each: Settings › Chat › Replies. */
 const REPLY_STYLES: Record<ReplyStyle, string> = {
