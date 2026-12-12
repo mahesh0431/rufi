@@ -28,6 +28,8 @@ const NARROW_VIEWPORT_PX = 480;
 /** Default chart aspect ratio on narrow phones vs desktop. */
 const MOBILE_ASPECT_RATIO = 1.35;
 const DESKTOP_ASPECT_RATIO = 2;
+/** Maximum auto-sized chart height on wide desktop viewports, in CSS pixels. */
+const DESKTOP_MAX_CHART_HEIGHT = 340;
 
 const isNarrowViewport = (viewportWidth: number | undefined): boolean =>
   viewportWidth !== undefined &&
@@ -264,6 +266,7 @@ export function prepareChartConfig(
   inlineIos: boolean = typeof document !== "undefined" &&
     document.documentElement.dataset["framed"] === "ios",
   resolveToken: TokenResolver = defaultTokenResolver(theme),
+  layout?: { fixedHeight?: boolean; containerWidth?: number },
 ): { type: string; data: Json; options: Json } {
   if (
     !isObject(given) ||
@@ -276,22 +279,33 @@ export function prepareChartConfig(
   const data = given["data"];
   const options = isObject(given["options"]) ? given["options"] : {};
   options["responsive"] = true;
-  options["maintainAspectRatio"] = true;
   options["animation"] = false;
-  // A chart's shape (the AI's, else 1.35:1 on narrow phones or Chart.js's
-  // 2:1 on desktop) at the default text size; a larger text makes it taller
-  // by as much, so its labels never squash the plot.
   const narrow = isNarrowViewport(viewportWidth);
   const effectiveSize = narrow
     ? Math.max(DEFAULT_SIZE, theme.size)
     : theme.size;
-  const shape =
-    typeof options["aspectRatio"] === "number"
-      ? options["aspectRatio"]
-      : narrow
-        ? MOBILE_ASPECT_RATIO
-        : DESKTOP_ASPECT_RATIO;
-  options["aspectRatio"] = shape * Math.min(1, DEFAULT_SIZE / effectiveSize);
+  if (layout?.fixedHeight) {
+    options["maintainAspectRatio"] = false;
+    delete options["aspectRatio"];
+  } else {
+    options["maintainAspectRatio"] = true;
+    // A chart's shape (the AI's, else 1.35:1 on narrow phones or Chart.js's
+    // 2:1 on desktop) at the default text size; a larger text makes it taller
+    // by as much, so its labels never squash the plot. On wide screens, cap
+    // auto-sized height so mobile-authored charts do not stretch giant.
+    const shape =
+      typeof options["aspectRatio"] === "number"
+        ? options["aspectRatio"]
+        : narrow
+          ? MOBILE_ASPECT_RATIO
+          : DESKTOP_ASPECT_RATIO;
+    let ratio = shape * Math.min(1, DEFAULT_SIZE / effectiveSize);
+    const widthForCap = layout?.containerWidth ?? viewportWidth;
+    if (!narrow && widthForCap !== undefined && widthForCap > 0) {
+      ratio = Math.max(ratio, widthForCap / DESKTOP_MAX_CHART_HEIGHT);
+    }
+    options["aspectRatio"] = ratio;
+  }
   if (narrow) {
     const font = isObject(options["font"]) ? options["font"] : {};
     const existingSize =
@@ -402,6 +416,36 @@ export function prepareChartConfig(
   return { type, data, options };
 }
 
+/** Detects whether a chart's sole parent container specifies an explicit CSS height (excluding padding). */
+function hasExplicitParentHeight(box: HTMLElement | null): boolean {
+  const parent = box?.parentElement;
+  if (
+    !box ||
+    !parent ||
+    parent === document.body ||
+    parent.children.length !== 1
+  ) {
+    return false;
+  }
+  const prevDisplay = box.style.display;
+  box.style.display = "none";
+  const style = getComputedStyle(parent);
+  const contentHeight =
+    parent.clientHeight -
+    (Number.parseFloat(style.paddingTop) || 0) -
+    (Number.parseFloat(style.paddingBottom) || 0);
+  box.style.display = prevDisplay;
+  return contentHeight > 1;
+}
+
+const drawnLayout = new WeakMap<
+  HTMLCanvasElement,
+  { fixedHeight: boolean; width: number }
+>();
+let layoutObserver: ResizeObserver | undefined;
+let headObserver: MutationObserver | undefined;
+let syncFrame = 0;
+
 /** One chart, from its canvas's JSON. */
 function chartOn(
   canvas: HTMLCanvasElement,
@@ -411,10 +455,24 @@ function chartOn(
   const given: unknown = JSON.parse(
     canvas.getAttribute("data-rufi-chart") ?? "",
   );
+  const box = canvas.parentElement;
+  const fixedHeight = hasExplicitParentHeight(box);
+  if (box) {
+    box.style.height = fixedHeight ? "100%" : "";
+  }
+  const measuredWidth = box && box.clientWidth > 0 ? box.clientWidth : 0;
+  drawnLayout.set(canvas, {
+    fixedHeight,
+    width: Math.round(measuredWidth),
+  });
+  const containerWidth = measuredWidth > 0 ? measuredWidth : viewportWidth;
   const { type, data, options } = prepareChartConfig(
     given,
     theme,
     viewportWidth,
+    undefined,
+    undefined,
+    { fixedHeight, ...(containerWidth !== undefined && { containerWidth }) },
   );
   const datasets = Array.isArray(data["datasets"]) ? data["datasets"] : [];
   if (!canvas.hasAttribute("aria-label")) {
@@ -428,6 +486,74 @@ function chartOn(
   new Chart(canvas, { type, data, options } as never);
 }
 
+function currentTheme(viewportWidth: number | undefined): ChartTheme {
+  const rawTheme = themeAt(document.body);
+  return isNarrowViewport(viewportWidth)
+    ? { ...rawTheme, size: Math.max(DEFAULT_SIZE, rawTheme.size) }
+    : rawTheme;
+}
+
+/** Re-evaluates charts whose container width changed or gained an explicit Tailwind height. */
+function syncChartLayouts(): void {
+  syncFrame = 0;
+  const viewportWidth =
+    typeof window !== "undefined" ? window.innerWidth : undefined;
+  let theme: ChartTheme | undefined;
+  for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+    "canvas[data-rufi-chart]",
+  )) {
+    const box = canvas.parentElement;
+    const prev = drawnLayout.get(canvas);
+    const nextFixed = hasExplicitParentHeight(box);
+    const nextWidth = Math.round(
+      box && box.clientWidth > 0 ? box.clientWidth : 0,
+    );
+    const needsRedraw =
+      prev === undefined ||
+      nextFixed !== prev.fixedHeight ||
+      (!nextFixed && Math.abs(nextWidth - prev.width) >= 2);
+    if (!needsRedraw) continue;
+    try {
+      if (theme === undefined) {
+        theme = currentTheme(viewportWidth);
+        themeCharts(theme);
+      }
+      Chart.getChart(canvas)?.destroy();
+      chartOn(canvas, theme, viewportWidth);
+    } catch (error) {
+      reportError(error);
+    }
+  }
+}
+
+function scheduleLayoutSync(): void {
+  if (syncFrame !== 0 || typeof requestAnimationFrame !== "function") return;
+  syncFrame = requestAnimationFrame(syncChartLayouts);
+}
+
+function watchChartContainers(): void {
+  if (typeof ResizeObserver === "function") {
+    layoutObserver?.disconnect();
+    layoutObserver = new ResizeObserver(scheduleLayoutSync);
+    for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+      "canvas[data-rufi-chart]",
+    )) {
+      const box = canvas.parentElement;
+      if (box) layoutObserver.observe(box);
+      const parent = box?.parentElement;
+      if (parent && parent !== document.body) layoutObserver.observe(parent);
+    }
+  }
+  if (headObserver === undefined && typeof MutationObserver === "function") {
+    headObserver = new MutationObserver(scheduleLayoutSync);
+    headObserver.observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+}
+
 /**
  * Draws every chart in the visual, in the theme as it is now: once it is in
  * the body (the frame's page calls it), and again on a new theme.
@@ -435,10 +561,7 @@ function chartOn(
 export function draw(): void {
   const viewportWidth =
     typeof window !== "undefined" ? window.innerWidth : undefined;
-  const rawTheme = themeAt(document.body);
-  const theme = isNarrowViewport(viewportWidth)
-    ? { ...rawTheme, size: Math.max(DEFAULT_SIZE, rawTheme.size) }
-    : rawTheme;
+  const theme = currentTheme(viewportWidth);
   themeCharts(theme);
   for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
     "canvas[data-rufi-chart]",
@@ -450,6 +573,7 @@ export function draw(): void {
       reportError(error);
     }
   }
+  watchChartContainers();
 }
 
 // A new theme: the card script has painted it (its listener came first), so

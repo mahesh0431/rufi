@@ -159,8 +159,14 @@ describe("visual frame chart defaults", () => {
       (mobileLargerText.options["font"] as Record<string, unknown>)["size"],
     ).toBe(14);
 
-    const desktop = prepareChartConfig(sample(), LIGHT_THEME, 900);
+    const desktop = prepareChartConfig(sample(), LIGHT_THEME, 640);
     expect(desktop.options["aspectRatio"]).toBe(2);
+
+    const wideDesktop = prepareChartConfig(sample(), LIGHT_THEME, 900);
+    expect(wideDesktop.options["aspectRatio"] as number).toBeCloseTo(
+      900 / 340,
+      2,
+    );
 
     const explicit = prepareChartConfig(
       { ...sample(), options: { aspectRatio: 1.6 } },
@@ -489,5 +495,48 @@ describe("visual frame chart defaults", () => {
       Record<string, Record<string, unknown>>
     >;
     expect(scales["y"]?.["title"]?.["text"]).toBe("var(--muted) axis");
+  });
+
+  it("honours explicit fixed-height containers and caps wide desktop chart height", () => {
+    const base = {
+      type: "bar",
+      data: {
+        labels: ["2022", "2023", "2024"],
+        datasets: [{ label: "Steps", data: [4000, 5200, 4800] }],
+      },
+      options: { aspectRatio: 1.35 },
+    };
+
+    const fixed = prepareChartConfig(
+      structuredClone(base),
+      LIGHT_THEME,
+      960,
+      false,
+      undefined,
+      { fixedHeight: true, containerWidth: 960 },
+    );
+    expect(fixed.options["maintainAspectRatio"]).toBe(false);
+    expect(fixed.options["aspectRatio"]).toBeUndefined();
+
+    const wideAuto = prepareChartConfig(
+      structuredClone(base),
+      LIGHT_THEME,
+      960,
+      false,
+      undefined,
+      { fixedHeight: false, containerWidth: 960 },
+    );
+    expect(wideAuto.options["maintainAspectRatio"]).toBe(true);
+    expect(wideAuto.options["aspectRatio"] as number).toBeCloseTo(960 / 340, 2);
+
+    const mobileAuto = prepareChartConfig(
+      structuredClone(base),
+      LIGHT_THEME,
+      375,
+      true,
+      undefined,
+      { fixedHeight: false, containerWidth: 343 },
+    );
+    expect(mobileAuto.options["aspectRatio"]).toBe(1.35);
   });
 });

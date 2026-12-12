@@ -28,7 +28,8 @@ import { type ReactNode, useState } from "react";
 import { AdvancedOptions, isShownInstructionPart } from "./advanced.tsx";
 import { download, read } from "./api.ts";
 import { AppearanceChoice } from "./appearance.tsx";
-import { SettingChoice } from "./choice.tsx";
+import { setChatWidth, useChatWidth } from "./chat-width.ts";
+import { RadioChoice, SettingChoice } from "./choice.tsx";
 import { printedTime } from "./dates.ts";
 import { DeviceDataSection } from "./devices.tsx";
 import { IPhoneSection } from "./iphone.tsx";
@@ -257,6 +258,9 @@ function GroupOptions({ group }: { group: Group }) {
             >
               <AppearanceChoice labelledBy="appearance-mode" />
             </GroupRow>
+            <GroupRow label="Chat width" id="chat-width">
+              <ChatWidthChoice labelledBy="chat-width" />
+            </GroupRow>
           </GroupCard>
 
           <div className="rounded-[13px] border border-line bg-page px-3.5 py-3">
@@ -398,6 +402,26 @@ function GroupOptions({ group }: { group: Group }) {
         </>
       );
   }
+}
+
+function ChatWidthChoice({ labelledBy }: { labelledBy: string }) {
+  const width = useChatWidth();
+  return (
+    <RadioChoice
+      name="chatWidth"
+      label="Chat width"
+      labelledBy={labelledBy}
+      value={width}
+      onChange={(next) => {
+        setChatWidth(next);
+      }}
+      choices={[
+        { value: "compact", label: "Compact" },
+        { value: "wide", label: "Wide" },
+        { value: "full", label: "Full" },
+      ]}
+    />
+  );
 }
 
 function ProfileHistoryDisclosure({

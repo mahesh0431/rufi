@@ -818,3 +818,156 @@ test("a native details disclosure inside a visual opens on click and grows the f
     })
     .toBe(true);
 });
+
+test("a visual taller than 800px expands to its full height in Chat without an inner scrollbar", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  const box = page.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(box).toBeVisible();
+  await box.fill(
+    withVisual(
+      '<div class="rufi-card"><div style="height: 1100px">Tall visual</div></div>',
+    ),
+  );
+  await box.press("Enter");
+
+  const card = page
+    .getByRole("log", { name: "Messages" })
+    .locator(".reply iframe[title='Visual']")
+    .last();
+  await expect(
+    card.contentFrame().getByText("Tall visual", { exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  const frame = await frameOf(card);
+  await expect
+    .poll(async () => {
+      const rect = await card.boundingBox();
+      const metrics = await frame.evaluate(() => ({
+        bodyHeight: Math.ceil(document.body.getBoundingClientRect().height),
+        scrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+      }));
+      const frameHeight = rect?.height ?? 0;
+      return (
+        frameHeight >= 1100 &&
+        frameHeight >= metrics.bodyHeight &&
+        metrics.scrollHeight <= metrics.innerHeight + 1
+      );
+    })
+    .toBe(true);
+});
+
+test("charts respect padded cards, Tailwind fixed heights, and the 340px wide desktop cap across width switches", async ({
+  page,
+  rufi,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await opened(page, rufi);
+  await page.evaluate(() => {
+    localStorage.setItem("rufi.chatWidth", "compact");
+  });
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  const chartJson = JSON.stringify({
+    type: "bar",
+    data: {
+      labels: ["2025", "2026"],
+      datasets: [{ label: "Steps", data: [4200, 5100] }],
+    },
+    options: { aspectRatio: 1.35 },
+  });
+  const html = `
+    <div class="space-y-4">
+      <div class="rufi-card" id="padded-card">
+        <script type="application/json" data-rufi-chart aria-label="Padded card chart">${chartJson}</script>
+      </div>
+      <section class="h-[240px]" id="tw-fixed">
+        <script type="application/json" data-rufi-chart aria-label="Tailwind fixed chart">${chartJson}</script>
+      </section>
+      <div id="auto-plain">
+        <script type="application/json" data-rufi-chart aria-label="Auto plain chart">${chartJson}</script>
+      </div>
+    </div>
+  `;
+
+  const box = page.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(box).toBeVisible();
+  await box.fill(withVisual(html));
+  await box.press("Enter");
+
+  const card = page
+    .getByRole("log", { name: "Messages" })
+    .locator(".reply iframe[title='Visual']")
+    .last();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  const frame = await frameOf(card);
+
+  const measure = () =>
+    frame.evaluate(() => {
+      const rect = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return { w: 0, h: 0 };
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height) };
+      };
+      return {
+        padded: rect("#padded-card canvas"),
+        twFixed: rect("#tw-fixed canvas"),
+        autoPlain: rect("#auto-plain canvas"),
+      };
+    });
+
+  // In Compact (700px column), all three charts settle cleanly:
+  // - padded .rufi-card keeps normal desktop height (> 200px, not collapsed to 150px)
+  // - Tailwind h-[240px] fits within 240px once compiled
+  // - plain auto chart stays <= 345px
+  await expect
+    .poll(async () => {
+      const m = await measure();
+      return (
+        m.padded.h >= 220 &&
+        m.padded.h <= 345 &&
+        m.twFixed.h >= 230 &&
+        m.twFixed.h <= 245 &&
+        m.autoPlain.h >= 220 &&
+        m.autoPlain.h <= 345
+      );
+    })
+    .toBe(true);
+
+  // Switch from Compact to Full via Settings (or storage + reload) and verify
+  // widening does NOT bypass the 340px desktop cap.
+  await page.evaluate(() => {
+    localStorage.setItem("rufi.chatWidth", "full");
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "rufi.chatWidth", newValue: "full" }),
+    );
+  });
+
+  await expect
+    .poll(async () => {
+      const m = await measure();
+      return (
+        m.autoPlain.w >= 900 &&
+        m.autoPlain.h <= 345 &&
+        m.padded.h >= 220 &&
+        m.padded.h <= 345 &&
+        m.twFixed.h >= 230 &&
+        m.twFixed.h <= 245
+      );
+    })
+    .toBe(true);
+});
