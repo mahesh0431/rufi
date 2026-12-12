@@ -8,15 +8,10 @@ struct ChatView: View {
     let chat: ChatModel
     /// Shown as a sheet over a page.
     var sheet = false
-    private nonisolated enum ScrollTarget: Hashable, Sendable {
-        case line(Transcript.Line)
-        case replyBlock(entryId: String, blockIndex: Int)
-        case bottom
-    }
 
-    /// Flat row rendered inside `LazyVStack`: ordinary lines stay as `.line`,
-    /// while completed replies containing top-level visuals expand into
-    /// independent `.replyBlock` rows so tall replies recycle cleanly.
+    /// Flat row rendered inside the upright `UICollectionView` transcript: ordinary
+    /// lines stay as `.line`, while completed replies expand into independent
+    /// `.replyBlock` rows so prose, tables, code blocks, and live visuals recycle cleanly.
     nonisolated enum TranscriptRow: Identifiable, Hashable, Sendable {
         enum ID: Hashable, Sendable {
             case line(Transcript.Line)
@@ -34,64 +29,17 @@ struct ChatView: View {
         }
     }
 
-    @State private var position = ScrollPosition(idType: ScrollTarget.self)
-
-    struct ScrollMetrics: Equatable {
-        let contentHeight: CGFloat
-        let visibleMinY: CGFloat
-        let visibleHeight: CGFloat
-        let visibleMaxY: CGFloat
-        let contentOffsetY: CGFloat
-        let topInset: CGFloat
-        let bottomInset: CGFloat
-        let topOffset: CGFloat
-
-        var below: CGFloat { contentHeight - visibleMaxY }
-
-        /// True when the viewport is scrolled below the end of the content into
-        /// blank space (not merely because short content doesn't fill the screen).
-        var isOverscrolledBelow: Bool {
-            contentHeight > 0 && below < -2 && topOffset > max(0, contentHeight - visibleHeight) + 2
-        }
+    private struct ExpandedVisualItem: Identifiable {
+        let id = UUID()
+        let html: String
     }
 
-    enum KeyboardScrollDecision: Equatable {
-        case none
-        case unpin
-        case scrollToBottom
-        case shiftToY(CGFloat)
-    }
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
 
-    /// Identity and size of the bottommost transcript content, so only
-    /// growth from the bottom triggers auto-scroll (never prepended history
-    /// or a visual card resizing above).
-    private struct BottomKey: Equatable {
-        let lastLine: Transcript.Line?
-        let lastLineLength: Int
-        let outgoingIDs: [String]
-        let starting: Bool
-    }
-
-    /// Non-observable tracker for per-frame scroll metrics so dragging never
-    /// invalidates `ChatView.body`.
-    private final class ScrollTracker {
-        var below: CGFloat = 0
-        var topOffset: CGFloat = 0
-        var interactions = 0
-    }
-
-    /// The view follows the end as the chat grows: until the person
-    /// scrolls up from it, and again when they come back to it or send.
-    @State private var pinned = true
-    /// The person is actively dragging or coasting through the transcript.
-    @State private var userScrolling = false
-    /// How far the end is below what shows, tracked without triggering body re-evals.
-    @State private var scrollTracker = ScrollTracker()
-    /// The bottommost content last seen.
-    @State private var lastBottomKey: BottomKey?
-    /// Armed only for the layout pass immediately following bottom growth.
-    @State private var pendingBottomScroll = false
-    @State private var pendingBottomScrollToken = 0
+    /// Measured safe area insets (top status bar + bottom composer/tab bar/keyboard).
+    @State private var scrollInsets = EdgeInsets()
     /// A step opened: its details.
     @State private var opened: Step?
     /// A waiting message opened to edit: here, so it stays open if the
@@ -101,152 +49,67 @@ struct ChatView: View {
     @State private var quoted: Chip?
     /// ChatGPT device-code sign-in sheet.
     @State private var signingIn = false
+    /// Expanded live interactive visual sheet.
+    @State private var expandedVisual: ExpandedVisualItem?
 
     var body: some View {
         let transcript = chat.transcript
         let lines = transcript.lines()
-        let rows = Self.transcriptRows(for: transcript, lines: lines)
         let outgoing = chat.outgoing
+        let canLoadOlder = transcript.before != nil && chat.status == .open && !shell.away
+        let live = chat.status == .open && !shell.away
+        let collectionRows = Self.collectionRows(
+            transcript: transcript,
+            lines: lines,
+            outgoing: outgoing,
+            canLoadOlder: canLoadOlder,
+            olderStatus: chat.older,
+            startingSince: chat.clock?.key == "starting" ? (chat.clock?.since ?? .now) : nil,
+            away: shell.away,
+            live: live,
+            activitySetting: chat.activity,
+            clockKey: chat.clock?.key
+        )
         let bottomKey = Self.bottomKey(
             transcript: transcript,
             lines: lines,
             outgoing: outgoing,
             starting: chat.clock?.key == "starting"
         )
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if transcript.before != nil, chat.status == .open, !shell.away { earlier }
-                ForEach(rows) { row in
-                    switch row {
-                    case let .line(line):
-                        LineView(line: line, shell: shell, chat: chat, sheet: sheet, open: { opened = $0 })
-                            .id(ScrollTarget.line(line))
-                    case let .replyBlock(entryId, blockIndex, block):
-                        ReplyBlockRowView(entryId: entryId, block: block, chat: chat)
-                            .id(
-                                blockIndex == 0
-                                    ? ScrollTarget.line(.entry(entryId))
-                                    : ScrollTarget.replyBlock(entryId: entryId, blockIndex: blockIndex)
-                            )
+        let topInset = sheet ? scrollInsets.top : max(shell.topInset, scrollInsets.top)
+        let fallbackBottom = shell.indicator + (sheet ? 0 : BottomTabBar.height) + 64
+        let bottomInset = scrollInsets.bottom > 0 ? scrollInsets.bottom : fallbackBottom
+
+        ZStack {
+            ChatCollectionView(
+                shell: shell,
+                chat: chat,
+                sheet: sheet,
+                rows: collectionRows,
+                bottomKey: bottomKey,
+                canLoadOlder: canLoadOlder,
+                topInset: topInset,
+                bottomInset: bottomInset,
+                dark: colorScheme == .dark,
+                fontSize: fontSize,
+                contentSizeCategory: UIContentSizeCategory(dynamicTypeSize),
+                onOpenStep: { opened = $0 },
+                onOpenQuestion: { quoted = $0 },
+                onExpandVisual: { expandedVisual = ExpandedVisualItem(html: $0) }
+            )
+            .ignoresSafeArea()
+
+            Color.clear
+                .allowsHitTesting(false)
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
+                    if scrollInsets != insets {
+                        scrollInsets = insets
                     }
                 }
-                ForEach(outgoing) { message in
-                    MessageBubble(text: message.text, chips: message.chips,
-                                  caption: message.state == .pending && shell.away ? .pending : nil)
-                        .equatable()
-                }
-                if chat.clock?.key == "starting" { ThinkingLine(since: chat.clock?.since ?? .now) }
-                Color.clear.frame(height: 1).id(ScrollTarget.bottom)
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 16)
-            .padding(.top, sheet ? 12 : 16)
-            .padding(.bottom, 12)
         }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .scrollPosition($position)
-        .onAppear {
-            if lastBottomKey == nil {
-                lastBottomKey = bottomKey
-            }
-            if !lines.isEmpty, scrollTracker.interactions == 0 {
-                scrollToBottom()
-            }
-        }
-        .onChange(of: chat.status) { _, status in
-            if status == .open, pinned, !userScrolling, scrollTracker.interactions == 0, !lines.isEmpty {
-                scrollToBottom()
-            }
-        }
-        .onChange(of: shell.composerFocused) { _, focused in
-            if focused, pinned, !userScrolling {
-                scrollToBottom()
-            }
-        }
-        .onScrollGeometryChange(for: ScrollMetrics.self) {
-            ScrollMetrics(
-                contentHeight: $0.contentSize.height,
-                visibleMinY: $0.visibleRect.minY,
-                visibleHeight: $0.visibleRect.height,
-                visibleMaxY: $0.visibleRect.maxY,
-                contentOffsetY: $0.contentOffset.y,
-                topInset: $0.contentInsets.top,
-                bottomInset: $0.contentInsets.bottom,
-                topOffset: $0.contentOffset.y + $0.contentInsets.top
-            )
-        } action: { was, now in
-            scrollTracker.below = now.below
-            scrollTracker.topOffset = now.topOffset
-            let grew = now.contentHeight > was.contentHeight
-            if userScrolling {
-                if pinned { pinned = false }
-                return
-            }
-
-            switch Self.keyboardScrollDecision(
-                from: was,
-                to: now,
-                pinned: pinned,
-                userScrolling: userScrolling,
-                interactions: scrollTracker.interactions
-            ) {
-            case .scrollToBottom:
-                scrollToBottom()
-                return
-            case let .shiftToY(targetY):
-                scrollToY(targetY)
-                return
-            case .unpin:
-                if pinned { pinned = false }
-            case .none:
-                break
-            }
-
-            guard grew else { return }
-            let advanced = Self.bottomAdvanced(from: lastBottomKey, to: bottomKey)
-            if advanced, lastBottomKey != bottomKey {
-                lastBottomKey = bottomKey
-            }
-            if (advanced || pendingBottomScroll), pinned, !userScrolling {
-                if pendingBottomScroll { pendingBottomScroll = false }
-                scrollToBottom()
-            }
-        }
-        .onScrollPhaseChange { _, phase in
-            let scrolling = phase == .interacting || phase == .decelerating
-            if userScrolling != scrolling { userScrolling = scrolling }
-            if phase == .interacting {
-                scrollTracker.interactions += 1
-                if pinned { pinned = false }
-                if pendingBottomScroll { pendingBottomScroll = false }
-            } else if phase == .idle {
-                let nextPinned = scrollTracker.below < 40
-                if pinned != nextPinned { pinned = nextPinned }
-            }
-        }
-        .onChange(of: bottomKey) { old, now in
-            guard lastBottomKey != now else { return }
-            let previous = lastBottomKey ?? old
-            if Self.bottomAdvanced(from: previous, to: now), pinned, !userScrolling {
-                armBottomScroll(for: now)
-                scrollToBottom()
-            } else {
-                lastBottomKey = now
-                if pendingBottomScroll { pendingBottomScroll = false }
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                if shell.composerFocused {
-                    shell.dismissKeyboard()
-                }
-            }
-        )
         .overlay(alignment: .top) {
             if !sheet {
-                TopBlurVeil(pageColor: shell.theme.page, topInset: shell.topInset)
+                TopBlurVeil(pageColor: shell.theme.page, topInset: topInset)
             }
         }
         .overlay {
@@ -297,11 +160,6 @@ struct ChatView: View {
                 )
             }
         }
-        .onChange(of: chat.sends) {
-            pinned = true
-            armBottomScroll(for: bottomKey)
-            scrollToBottom()
-        }
         .environment(\.openURL, OpenURLAction { url in
             switch ReplyLink.of(url, person: shell.pairing.person.id) {
             case .web: return .systemAction
@@ -325,135 +183,13 @@ struct ChatView: View {
                 Task { await chat.readStatus(confirmed: ["codex"]) }
             }
         }
+        .sheet(item: $expandedVisual) { item in
+            ExpandedVisualSheet(html: item.html, pages: chat.pages)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .environment(chat)
         .background(shell.theme.page)
-    }
-
-    /// Above the oldest entry read: the page before it loads as it shows.
-    private var earlier: some View {
-        Group {
-            switch chat.older {
-            case .failed:
-                HStack(spacing: 8) {
-                    Text("Rufi couldn't load earlier messages.")
-                    Button("Retry", systemImage: "arrow.clockwise") { Task { await loadEarlier() } }
-                }
-            default:
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading earlier messages…")
-                }
-                .onAppear { Task { await loadEarlier() } }
-            }
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func loadEarlier() async {
-        let before = chat.transcript.lines()
-        let anchor = Self.olderLoadAnchor(in: before)
-        let sendsBefore = chat.sends
-        let interactionsBefore = scrollTracker.interactions
-        await chat.loadOlder()
-        guard let anchor else { return }
-        let after = chat.transcript.lines()
-        guard Self.shouldRestoreOlderAnchor(
-            before: before,
-            after: after,
-            anchor: anchor,
-            pinned: pinned,
-            userScrolling: userScrolling,
-            sendsBefore: sendsBefore,
-            sendsAfter: chat.sends,
-            interactionsBefore: interactionsBefore,
-            interactionsAfter: scrollTracker.interactions,
-            topOffset: scrollTracker.topOffset
-        ) else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            position.scrollTo(id: ScrollTarget.line(anchor), anchor: .top)
-        }
-    }
-
-    private func scrollToBottom(animated: Bool = false) {
-        if animated {
-            position.scrollTo(id: ScrollTarget.bottom, anchor: .bottom)
-        } else {
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                position.scrollTo(id: ScrollTarget.bottom, anchor: .bottom)
-            }
-        }
-    }
-
-    private func scrollToY(_ y: CGFloat) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            position.scrollTo(y: y)
-        }
-    }
-
-    /// Decides how scroll position should respond to a non-user geometry change:
-    /// - Viewport shrank from bottom (keyboard opened or composer expanded):
-    ///   never unpin; keep pinned chats at the bottom, or shift unpinned history
-    ///   up by the shrink delta so the keyboard doesn't cover what the user is reading.
-    /// - Viewport grew from bottom (keyboard closed): never unpin; recover only if overscrolled.
-    /// - Overscrolled past bottom or initial cold-open layout settle: re-anchor to bottom.
-    /// - Upward scroll away from bottom (e.g., status-bar tap): unpin.
-    static func keyboardScrollDecision(
-        from was: ScrollMetrics,
-        to now: ScrollMetrics,
-        pinned: Bool,
-        userScrolling: Bool,
-        interactions: Int
-    ) -> KeyboardScrollDecision {
-        guard !userScrolling else { return .none }
-
-        let viewportShrank = was.visibleHeight > 0
-            && was.visibleHeight - now.visibleHeight > 1
-            && abs(now.visibleMinY - was.visibleMinY) < 2
-        if viewportShrank {
-            if pinned {
-                return .scrollToBottom
-            }
-            guard now.contentHeight > 0 else { return .none }
-            let shrink = was.visibleHeight - now.visibleHeight
-            let minOffsetY: CGFloat = 0
-            let maxOffsetY = max(minOffsetY, now.contentHeight - now.visibleHeight)
-            let targetY = min(maxOffsetY, max(minOffsetY, now.topOffset + shrink))
-            return abs(targetY - now.topOffset) > 0.5 ? .shiftToY(targetY) : .none
-        }
-
-        let viewportGrew = was.visibleHeight > 0
-            && now.visibleHeight - was.visibleHeight > 1
-            && abs(now.visibleMinY - was.visibleMinY) < 2
-        if viewportGrew {
-            return now.isOverscrolledBelow ? .scrollToBottom : .none
-        }
-
-        if now.isOverscrolledBelow {
-            return .scrollToBottom
-        }
-
-        let grew = now.contentHeight > was.contentHeight
-        let scrolledUp = now.visibleMinY < was.visibleMinY - 1
-        if scrolledUp, now.below >= 40 {
-            return .unpin
-        }
-
-        if interactions == 0, pinned, now.contentHeight > 0, now.below > 2 {
-            return .scrollToBottom
-        }
-
-        if !grew, now.below >= 40 {
-            return .unpin
-        }
-        return .none
     }
 
     /// Expands completed replies into independent block rows (splitting visuals,
@@ -489,43 +225,170 @@ struct ChatView: View {
         }
     }
 
-    /// Restores the pre-load anchor only when older lines were prepended above it
-    /// and the reader stayed near the top without returning to bottom or sending.
-    static func shouldRestoreOlderAnchor(
-        before: [Transcript.Line],
-        after: [Transcript.Line],
-        anchor: Transcript.Line,
-        pinned: Bool,
-        userScrolling: Bool = false,
-        sendsBefore: Int,
-        sendsAfter: Int,
-        interactionsBefore: Int = 0,
-        interactionsAfter: Int = 0,
-        topOffset: CGFloat
-    ) -> Bool {
-        guard !pinned, !userScrolling,
-              sendsBefore == sendsAfter,
-              interactionsBefore == interactionsAfter,
-              topOffset <= 120
-        else { return false }
-        guard let oldIndex = before.firstIndex(of: anchor),
-              let newIndex = after.firstIndex(of: anchor)
-        else { return false }
-        return newIndex > oldIndex
-    }
+    /// Builds flat `ChatCollectionRow` models with stable content signatures so
+    /// unchanged cells skip re-measurement and UIKit updates during streaming.
+    private static func collectionRows(
+        transcript: Transcript,
+        lines: [Transcript.Line],
+        outgoing: [ChatModel.Outgoing],
+        canLoadOlder: Bool,
+        olderStatus: ChatModel.Older,
+        startingSince: Date?,
+        away: Bool,
+        live: Bool,
+        activitySetting: String,
+        clockKey: String?
+    ) -> [ChatCollectionRow] {
+        let baseRows = transcriptRows(for: transcript, lines: lines)
+        var result: [ChatCollectionRow] = []
+        result.reserveCapacity(baseRows.count + outgoing.count + 2)
 
-    private func armBottomScroll(for key: BottomKey) {
-        lastBottomKey = key
-        pendingBottomScroll = true
-        pendingBottomScrollToken += 1
-        let token = pendingBottomScrollToken
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                if pendingBottomScrollToken == token {
-                    pendingBottomScroll = false
+        if canLoadOlder {
+            var hasher = Hasher()
+            hasher.combine(olderStatus)
+            result.append(ChatCollectionRow(id: .earlier, signature: hasher.finalize(), payload: .earlier(olderStatus)))
+        }
+
+        for row in baseRows {
+            switch row {
+            case let .replyBlock(entryId, blockIndex, block):
+                let rowID = ChatCollectionRow.ID.replyBlock(entryId: entryId, blockIndex: blockIndex)
+                switch block {
+                case let .markdown(text, visualOffset):
+                    var hasher = Hasher()
+                    hasher.combine(text)
+                    hasher.combine(visualOffset)
+                    if MarkdownAttributedRenderer.canRenderNatively(text) {
+                        result.append(ChatCollectionRow(
+                            id: rowID,
+                            signature: hasher.finalize(),
+                            payload: .nativeMarkdown(entryId: entryId, blockIndex: blockIndex, text: text)
+                        ))
+                    } else {
+                        result.append(ChatCollectionRow(
+                            id: rowID,
+                            signature: hasher.finalize(),
+                            payload: .complexMarkdown(entryId: entryId, blockIndex: blockIndex, text: text, visualOffset: visualOffset)
+                        ))
+                    }
+                case let .visual(html, visualIndex):
+                    var hasher = Hasher()
+                    hasher.combine(html)
+                    hasher.combine(visualIndex)
+                    result.append(ChatCollectionRow(
+                        id: rowID,
+                        signature: hasher.finalize(),
+                        payload: .visual(entryId: entryId, blockIndex: blockIndex, html: html, visualIndex: visualIndex)
+                    ))
                 }
+
+            case let .line(line):
+                let sig = lineSignature(
+                    line,
+                    transcript: transcript,
+                    live: live,
+                    activitySetting: activitySetting,
+                    clockKey: clockKey
+                )
+                result.append(ChatCollectionRow(id: .line(line), signature: sig, payload: .line(line)))
             }
         }
+
+        for message in outgoing {
+            var hasher = Hasher()
+            hasher.combine(message.text)
+            hasher.combine(message.state)
+            hasher.combine(away)
+            for chip in message.chips {
+                hasher.combine(chip.ref)
+                hasher.combine(chip.label)
+                hasher.combine(chip.deleted)
+            }
+            result.append(ChatCollectionRow(
+                id: .outgoing(message.id),
+                signature: hasher.finalize(),
+                payload: .outgoing(message, away: away)
+            ))
+        }
+
+        if let startingSince {
+            var hasher = Hasher()
+            hasher.combine(startingSince.timeIntervalSinceReferenceDate)
+            result.append(ChatCollectionRow(id: .starting, signature: hasher.finalize(), payload: .starting(startingSince)))
+        }
+
+        return result
+    }
+
+    private static func lineSignature(
+        _ line: Transcript.Line,
+        transcript: Transcript,
+        live: Bool,
+        activitySetting: String,
+        clockKey: String?
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(line)
+        switch line {
+        case let .day(id):
+            hasher.combine(transcript.entries[id]?.createdAt)
+        case let .model(id):
+            if let turn = transcript.turns[id] {
+                hasher.combine(turn.model)
+                hasher.combine(turn.effort)
+                hasher.combine(turn.before?.model)
+                hasher.combine(turn.before?.effort)
+            }
+        case .compacting, .compacted:
+            break
+        case let .entry(id):
+            if let entry = transcript.entries[id] {
+                hasher.combine(entry.kind)
+                hasher.combine(entry.text)
+                hasher.combine(entry.status)
+                hasher.combine(entry.updatedAt)
+                hasher.combine(transcript.streaming(entry))
+                hasher.combine(live)
+                if let refs = entry.refs {
+                    for chip in refs {
+                        hasher.combine(chip.ref)
+                        hasher.combine(chip.label)
+                        hasher.combine(chip.deleted)
+                    }
+                }
+                if let link = entry.link {
+                    hasher.combine(link.document)
+                    hasher.combine(link.action)
+                }
+                if let from = entry.from {
+                    hasher.combine(from.title)
+                    hasher.combine(from.about)
+                }
+            }
+        case let .activity(id):
+            if let turn = transcript.turns[id] {
+                hasher.combine(turn.status)
+                hasher.combine(turn.endedAt)
+                hasher.combine(turn.stepsGone)
+                hasher.combine(live)
+                hasher.combine(activitySetting)
+                hasher.combine(clockKey == id)
+                for step in transcript.steps(of: id) {
+                    hasher.combine(step.id)
+                    hasher.combine(step.status)
+                    hasher.combine(step.updatedAt)
+                    hasher.combine(step.text)
+                }
+            }
+        case let .ending(id):
+            if let turn = transcript.turns[id] {
+                hasher.combine(turn.status)
+                hasher.combine(turn.endReason)
+                hasher.combine(turn.endText)
+                hasher.combine(turn.resetsAt)
+            }
+        }
+        return hasher.finalize()
     }
 
     private static func bottomKey(
@@ -533,7 +396,7 @@ struct ChatView: View {
         lines: [Transcript.Line],
         outgoing: [ChatModel.Outgoing],
         starting: Bool
-    ) -> BottomKey {
+    ) -> ChatBottomKey {
         let lastLine = lines.last
         let lastLineLength: Int = switch lastLine {
         case let .entry(id):
@@ -543,20 +406,12 @@ struct ChatView: View {
         default:
             0
         }
-        return BottomKey(
+        return ChatBottomKey(
             lastLine: lastLine,
             lastLineLength: lastLineLength,
             outgoingIDs: outgoing.map(\.id),
             starting: starting
         )
-    }
-
-    private static func bottomAdvanced(from old: BottomKey?, to now: BottomKey) -> Bool {
-        guard let old else { return false }
-        return (now.lastLine != old.lastLine && now.lastLine != nil)
-            || (now.lastLine == old.lastLine && now.lastLineLength > old.lastLineLength)
-            || (now.outgoingIDs.last != old.outgoingIDs.last && !now.outgoingIDs.isEmpty)
-            || (now.starting && !old.starting)
     }
 
 }
@@ -604,7 +459,7 @@ private struct TopBlurVeil: View {
 }
 
 /// One line of the transcript.
-private struct LineView: View {
+struct LineView: View {
     let line: Transcript.Line
     let shell: Shell
     let chat: ChatModel
