@@ -141,8 +141,9 @@ struct VisualPagesTests {
         #expect(VisualCard.height(2800) == 2400)
     }
 
-    @Test func liveVisualPoolReusesControllersEvictsLRUAndWipesOnClear() throws {
+    @Test func liveVisualPoolReusesControllersEvictsLRUAndWipesOnClear() async throws {
         let pages = try Self.pages()
+        _ = await pages.warm()
         let pool = LiveVisualPool(capacity: 3)
         defer { pool.clear() }
         let asha = ChatTests.pairing(person: "asha")
@@ -944,6 +945,29 @@ struct VisualPagesTests {
         #expect(c2.isTornDown)
         #expect(!raviCtrl.isTornDown)
         #expect(LiveVisualController.createdCountByPairing[raviKey, default: 0] == raviBefore + 1)
+    }
+
+    @Test func legacyWrapperIsRetiredInsteadOfRecycled() async throws {
+        let legacyCardHTML = #"<!doctype html><html><body><script>window.rufiCard={show(){},theme(){}};</script></body></html>"#
+        let legacyPages = VisualPages { path in
+            let body = path == VisualPages.card.path() ? Data(legacyCardHTML.utf8) : Data("<!doctype html><html></html>".utf8)
+            return VisualPages.Page(headers: ["Content-Type": "text/html; charset=utf-8"], body: body)
+        }
+        _ = await legacyPages.warm()
+        #expect(!legacyPages.cardSupportsTokenizedReplacement)
+
+        let pool = LiveVisualPool(capacity: 1)
+        defer { pool.clear() }
+        let asha = ChatTests.pairing(person: "asha", folder: "legacy-card-\(UUID().uuidString)")
+        let k1 = LiveVisualPool.key(pairing: asha, visualKey: "e-1:0", html: "<div>A</div>")
+        let k2 = LiveVisualPool.key(pairing: asha, visualKey: "e-2:0", html: "<div>B</div>")
+
+        let c1 = pool.acquire(key: k1, html: "<div>A</div>", theme: Card.light, pages: legacyPages)
+        #expect(!c1.supportsTokenizedReplacement)
+        let c2 = pool.acquire(key: k2, html: "<div>B</div>", theme: Card.light, pages: legacyPages)
+        #expect(ObjectIdentifier(c2) != ObjectIdentifier(c1))
+        #expect(c1.isTornDown)
+        #expect(!c2.isTornDown)
     }
 
     @Test func standbyPrewarmIsClaimedByFirstVisualAndWipedOnClearAndMemoryWarning() async throws {

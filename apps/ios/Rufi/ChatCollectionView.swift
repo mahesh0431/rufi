@@ -928,7 +928,10 @@ struct ChatCollectionView: UIViewRepresentable {
             let currentWidth = Int(layout.contentWidth.rounded())
             guard signatureByID[id] == signature, currentWidth == width else { return }
             guard let currentHeight = layout.frame(for: id)?.height else { return }
-            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else { return }
+            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else {
+                pendingHeightChanges.removeValue(forKey: id)
+                return
+            }
 
             pendingHeightChanges[id] = PendingHeightChange(signature: signature, width: width, height: newHeight)
             schedulePendingHeightFlush()
@@ -992,7 +995,10 @@ struct ChatCollectionView: UIViewRepresentable {
             let currentWidth = Int(layout.contentWidth.rounded())
             guard signatureByID[id] == signature, currentWidth == width else { return }
             guard let currentHeight = layout.frame(for: id)?.height else { return }
-            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else { return }
+            guard !isNegligibleHeightChange(newHeight, currentHeight: currentHeight) else {
+                pendingHeightChanges.removeValue(forKey: id)
+                return
+            }
 
             let currentOffsetY = collectionView.contentOffset.y
             let anchor = captureVisibleAnchor(

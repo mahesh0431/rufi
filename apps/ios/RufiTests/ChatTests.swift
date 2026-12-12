@@ -3314,6 +3314,13 @@ struct ChatTests {
         coordinator.flushPendingHeightChanges()
         #expect(coordinator.heightLayoutPassCount == 0)
 
+        // (a2) Returning to committed height within the same tick cancels the queued intermediate height.
+        coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1 + 120)
+        coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1)
+        coordinator.flushPendingHeightChanges()
+        #expect(coordinator.heightLayoutPassCount == 0)
+        #expect(layout.frame(for: r1.id)?.height == h1)
+
         // (b) Burst of 3 above-viewport height callbacks coalesces into ONE layout pass with 0.0 pt anchor drift.
         coordinator.enqueueRowHeightChange(r1.id, signature: r1.signature, width: widthToken, newHeight: h1 + 40)
         coordinator.enqueueRowHeightChange(r2.id, signature: r2.signature, width: widthToken, newHeight: h2 + 60)

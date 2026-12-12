@@ -514,7 +514,10 @@ final class LiveVisualPool {
             order.remove(at: victimIndex)
             return nil
         }
-        guard victimKey.pairingKey == pairingKey, !victim.isTornDown, victim.uses(pages: pages) else {
+        guard victimKey.pairingKey == pairingKey,
+              !victim.isTornDown,
+              victim.uses(pages: pages),
+              victim.supportsTokenizedReplacement else {
             return nil
         }
         order.remove(at: victimIndex)
@@ -589,7 +592,13 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var shownThemeJSON: Data?
     private var restarted = false
     private var loadToken = 0
+    private var requiresTokenMatch = false
+    private var legacyWrapperDetected = false
     private var loadTimeoutTask: Task<Void, Never>?
+
+    var supportsTokenizedReplacement: Bool {
+        (schemeHandler?.cardSupportsTokenizedReplacement ?? false) && !legacyWrapperDetected
+    }
 
     init(
         key: LiveVisualPool.Key,
@@ -644,6 +653,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func startStandbyLoad() {
         guard !isTornDown else { return }
         loadToken += 1
+        requiresTokenMatch = false
         cancelLoadTimeout()
         hasFailed = false
         isBroken = false
@@ -675,6 +685,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.latestTheme = theme
         self.firstResultTimeout = firstResultTimeout
         self.isStandby = false
+        self.requiresTokenMatch = !wasStandby
         self.recycleCount += 1
 
         cancelLoadTimeout()
@@ -732,6 +743,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
             attemptReaches = reaches
         }
         loadToken += 1
+        requiresTokenMatch = false
         cancelLoadTimeout()
         hasFailed = false
         isBroken = false
@@ -777,6 +789,7 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !isTornDown else { return }
         isTornDown = true
         loadToken += 1
+        requiresTokenMatch = false
         cancelLoadTimeout()
         ownerContainer = nil
         detachCallbacks()
@@ -824,8 +837,11 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 guard let self, !self.isTornDown, self.loadToken == token else { return }
                 switch result {
                 case let .success(value):
-                    if isRecycle, (value as? Bool) != true, self.measuredHeight == nil {
-                        self.startLoading(reaches: self.attemptReaches)
+                    if (value as? Bool) != true {
+                        self.legacyWrapperDetected = true
+                        if isRecycle, self.measuredHeight == nil {
+                            self.startLoading(reaches: self.attemptReaches)
+                        }
                     }
                 case .failure:
                     guard !self.hasFailed else { return }
@@ -913,7 +929,10 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard message.frameInfo.isMainFrame, from.protocol == VisualPages.scheme,
               from.host == VisualPages.card.host(), from.port == 0,
               let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
-        if let token = (body["token"] as? NSNumber)?.intValue, token != loadToken {
+        let incomingToken = (body["token"] as? NSNumber)?.intValue
+        if requiresTokenMatch {
+            guard incomingToken == loadToken else { return }
+        } else if let incomingToken, incomingToken != loadToken {
             return
         }
         switch type {
