@@ -283,7 +283,7 @@ final class ChatModel {
         while !Task.isCancelled {
             do {
                 let since = transcript.streamRevision > 0 ? transcript.streamRevision : nil
-                guard let bytes = try await door.chat(for: person, since: since) else {
+                guard let lines = try await door.chatLines(for: person, since: since) else {
                     cancelStreamFlush()
                     transcript = Transcript()
                     projectionCache.reset()
@@ -299,7 +299,7 @@ final class ChatModel {
                     cache?.clear()
                     return
                 }
-                try await read(bytes) {
+                try await read(lines) {
                     wait = 0.5
                     connected = true
                     reaches += 1
@@ -321,8 +321,8 @@ final class ChatModel {
         }
     }
 
-    /// Takes each line as it comes; the initial snapshot or catch-up calls `opened`.
-    private func read(_ bytes: URLSession.AsyncBytes, opened: () -> Void) async throws(Door.Problem) {
+    /// Takes each decoded line as it comes; the initial snapshot or catch-up calls `opened`.
+    private func read(_ lines: AsyncThrowingStream<StreamLine, any Error>, opened: () -> Void) async throws(Door.Problem) {
         defer {
             if ended {
                 cancelStreamFlush()
@@ -332,9 +332,8 @@ final class ChatModel {
         }
         do {
             var hasOpened = false
-            for try await line in bytes.lines {
-                guard let data = line.data(using: .utf8), !data.isEmpty,
-                      let line = try? JSONDecoder().decode(StreamLine.self, from: data) else { continue }
+            for try await line in lines {
+                guard !ended, !Task.isCancelled else { return }
                 var isFirst = false
                 if !hasOpened {
                     switch line {
@@ -538,8 +537,8 @@ final class ChatModel {
             changed(.documents)
         case .doses:
             changed(.doses)
-        default:
-            break
+        case .ping, .other:
+            return
         }
         settle()
     }
@@ -787,12 +786,9 @@ final class ChatModel {
             }
         }
         let key: String?
-        var since = Date.now
-        if !readOnly, let turn = transcript.running {
+        let runningTurn = readOnly ? nil : transcript.running
+        if let turn = runningTurn {
             key = turn.id
-            since = Words.instant(turn.startedAt) ?? .now
-            // A reply that follows its own start keeps the start's time.
-            if clock?.key == "starting", let started = clock?.since, started < since { since = started }
         } else if !accepted.isEmpty
                     || (!away && pending.messages.contains { !restoring.contains($0.id) && $0.refused == nil })
                     || queue.contains(where: { $0.held == nil }) {
@@ -801,7 +797,17 @@ final class ChatModel {
             key = nil
         }
         guard clock?.key != key else { return }
-        clock = key.map { ($0, since) }
+        guard let key else {
+            clock = nil
+            return
+        }
+        var since = Date.now
+        if let turn = runningTurn {
+            since = Words.instant(turn.startedAt) ?? .now
+            // A reply that follows its own start keeps the start's time.
+            if clock?.key == "starting", let started = clock?.since, started < since { since = started }
+        }
+        clock = (key, since)
     }
 
     /// Messages not in the transcript yet, in order: being given to the
@@ -810,8 +816,9 @@ final class ChatModel {
     /// outbox cleanup failure after acceptance never creates duplicate rows
     /// while preserving the durable pending copy for retry.
     var outgoing: [Outgoing] {
+        if queue.isEmpty && accepted.isEmpty && pending.messages.isEmpty { return [] }
         let entries = transcript.entries
-        let queuedIds = Set(queue.map(\.id))
+        let queuedIds = queue.isEmpty ? Set<String>() : Set(queue.map(\.id))
         var seen: Set<String> = []
         var result: [Outgoing] = []
         for item in goingNow where seen.insert(item.id).inserted {
@@ -1028,6 +1035,10 @@ final class ChatModel {
     /// changed and sent there. Only once the chat and the draft are read.
     private func placeRefusedAnswers() {
         guard status == .open, loaded else { return }
+        let hasCandidate = pending.messages.contains { message in
+            message.refused != nil && !restoring.contains(message.id) && Self.quoted(message) != nil
+        }
+        guard hasCandidate else { return }
         let open = openQuestion?.id
         for message in pending.messages where message.refused != nil && !restoring.contains(message.id) {
             if let card = Self.quoted(message), card != open, let refused = message.refused {
