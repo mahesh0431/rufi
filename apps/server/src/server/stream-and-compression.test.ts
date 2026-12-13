@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatQueue } from "../core/chat/queue.ts";
 import {
   transcripts as openTranscripts,
@@ -110,9 +110,9 @@ describe("buffered reply flush durability & ordering", () => {
       END;
     `);
 
-    // Queue middle fragment and let the 50 ms background timer attempt & fail.
+    // Queue middle fragment and let the background flush timer attempt & fail.
     await tx.appendReply(chatRow, "turn-1", "item-1", " middle", false);
-    await sleep(90);
+    await sleep(220);
 
     // Unrelated reader (page / snapshot) must NOT consume & discard the buffered fragment.
     const duringFailure = await tx.page(chatRow);
@@ -229,6 +229,110 @@ describe("buffered reply flush durability & ordering", () => {
     expect(afterCommit.entries.find((e) => e.kind === "reply")?.text).toBe(
       "Fictional prefix suffix",
     );
+  });
+
+  it("batches rapid reply chunks at 150 ms into compact deltas and flushes immediately on paragraph breaks", async () => {
+    await tx.startTurn(
+      chatRow,
+      "turn-batch",
+      { id: "thr-1", model: "gpt-6-astra", effort: "medium" },
+      [],
+      [],
+    );
+    const changes: Change[] = [];
+    const unsubscribe = tx.subscribe(chatRow.id, (change) => {
+      changes.push(change);
+    });
+    vi.useFakeTimers();
+    try {
+      // Seed the initial reply entry so subsequent flushes emit compact deltas.
+      await tx.appendReply(chatRow, "turn-batch", "item-1", "Start ", false);
+      await tx.flush(chatRow.id);
+      const revAfterStart = (await tx.page(chatRow)).revision;
+
+      // 10 rapid chunks within 90 ms (< 150 ms window) stay coalesced with 0 commits.
+      for (let i = 0; i < 10; i++) {
+        await tx.appendReply(
+          chatRow,
+          "turn-batch",
+          "item-1",
+          `w${String(i)} `,
+          false,
+        );
+        if (i < 9) await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(changes.filter((c) => c.delta !== undefined)).toHaveLength(0);
+
+      // Crossing the 150 ms window flushes the burst in one commit and one compact delta.
+      await vi.advanceTimersByTimeAsync(70);
+      const deltas = changes.filter((c) => c.delta !== undefined);
+      expect(deltas).toHaveLength(1);
+      expect(deltas[0]?.delta?.text).toBe("w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 ");
+      expect((await tx.page(chatRow)).revision - revAfterStart).toBe(1);
+
+      // A paragraph break (`\n\n`) flushes immediately without advancing the timer.
+      const paraChange = await tx.appendReply(
+        chatRow,
+        "turn-batch",
+        "item-1",
+        "end.\n\nNext",
+        false,
+      );
+      expect(paraChange?.delta?.text).toBe("end.\n\nNext");
+
+      await tx.appendReply(chatRow, "turn-batch", "item-1", " line.", true);
+      const page = await tx.page(chatRow);
+      const reply = page.entries.find((e) => e.kind === "reply");
+      expect(reply?.text).toBe(
+        "Start w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 end.\n\nNext line.",
+      );
+      expect(reply?.status).toBe("done");
+    } finally {
+      vi.useRealTimers();
+      unsubscribe();
+    }
+  });
+
+  it("resumes incrementally via ?since= past 100 revisions on one active reply, and falls back past 60 changed entries", async () => {
+    await tx.startTurn(
+      chatRow,
+      "turn-gap",
+      { id: "thr-1", model: "gpt-6-astra", effort: "medium" },
+      [],
+      [],
+    );
+    const startRev = (await tx.page(chatRow)).revision;
+
+    // 140 sequential commits on a single reply (> old 100-revision cap).
+    for (let i = 0; i < 140; i++) {
+      await tx.appendReply(
+        chatRow,
+        "turn-gap",
+        "item-1",
+        i === 0 ? "Part 0" : ` ${String(i)}`,
+        false,
+      );
+      await tx.flush(chatRow.id);
+    }
+    const resumed = await tx.since(chatRow, startRev);
+    expect(resumed?.kind).toBe("update");
+    if (resumed?.kind === "update") {
+      expect(resumed.revision - startRev).toBeGreaterThan(100);
+      expect(resumed.entries).toHaveLength(1);
+      expect(resumed.entries[0]?.text).toContain("Part 0");
+      expect(resumed.entries[0]?.text).toContain("139");
+    }
+
+    // Over 60 distinct changed entries still safely falls back to a full snapshot.
+    const revBeforeMany = (await tx.page(chatRow)).revision;
+    for (let i = 0; i < 65; i++) {
+      await tx.addMessage(chatRow, {
+        id: `msg-${String(i)}`,
+        kind: "message",
+        text: `Fictional message ${String(i)}`,
+      });
+    }
+    expect(await tx.since(chatRow, revBeforeMany)).toBeUndefined();
   });
 });
 
