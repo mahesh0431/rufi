@@ -71,7 +71,7 @@ export function agentDoor(deps: {
         tools: deps.specs.filter((spec) => tools.includes(spec.name)),
         inlineRefs,
         ...(defer !== undefined && defer.size > 0 && { defer }),
-        call: async ({ tool, input, meta }) => {
+        call: async ({ tool, input, meta, signal }) => {
           const placed = await deps.place(agent, meta);
           if (!placed) {
             deps.log("mcp.refused", { reason: "no_reply" });
@@ -88,6 +88,7 @@ export function agentDoor(deps: {
             {
               ...scope,
               callId: callIdOf(placed.agent, placed.conversation, call),
+              signal,
             },
             tool,
             input,

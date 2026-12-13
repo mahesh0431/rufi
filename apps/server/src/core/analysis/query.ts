@@ -1,10 +1,11 @@
 // Ephemeral, in-memory, person-scoped analytical SQLite engine (ADR 0006, ADR 0039).
-// Builds a fresh `:memory:` SQLite database inside a single point-in-time read
-// transaction for ONLY the active person, locks it down with `enableDefensive`,
-// `PRAGMA query_only = ON`, strict `limits`, and a read-only `setAuthorizer`
-// allowlist (`SQLITE_SELECT`, `SQLITE_READ`, `SQLITE_FUNCTION` on `main`),
-// executes a single read-only `SELECT` query with streaming row and byte caps,
-// and closes the database in `finally`. Writes ZERO bytes to disk.
+// Builds a fresh `:memory:` SQLite database (`PRAGMA temp_store = MEMORY`) inside
+// a single point-in-time read transaction for ONLY the active person, locks it down
+// with `enableDefensive`, `PRAGMA query_only = ON`, strict `limits`, and a read-only
+// `setAuthorizer` allowlist (`SQLITE_SELECT`, `SQLITE_READ`, `SQLITE_FUNCTION` on
+// `main`), executes a single read-only `SELECT` query with streaming row and exact
+// serialized byte caps inside a bounded Worker thread, and closes the database in
+// `finally`. No shared snapshot file is written to the AI workspace.
 //
 // Security invariant: every source SELECT filters strictly `WHERE person_id = ?`
 // (or `WHERE people.id = ?` for the single active profile row), drops
@@ -15,6 +16,11 @@ import {
   DatabaseSync,
   type SQLOutputValue,
 } from "node:sqlite";
+import { Worker } from "node:worker_threads";
+import type {
+  AnalysisWorkerRequest,
+  AnalysisWorkerResponse,
+} from "./query-worker.ts";
 import {
   formatInZone,
   summarizeSleepNights,
@@ -26,9 +32,17 @@ const UNIT_BY_METRIC = new Map<string, string | null>(
   DEVICE_TYPES.map((type) => [type.key, type.unit]),
 );
 
+export type AnalysisFormat = "json" | "csv";
+
 const DEFAULT_JSON_MAX_ROWS = 500;
 const DEFAULT_CSV_MAX_ROWS = 2000;
 const DEFAULT_MAX_BYTES = 48 * 1024;
+const DEFAULT_TIMEOUT_MS = 5_000;
+/** Exact JSON wrapper overhead from answerOf(): `{"ok":true,"result":` + `}` */
+const TOOL_ENVELOPE_OVERHEAD = Buffer.byteLength(
+  JSON.stringify({ ok: true, result: null }),
+  "utf8",
+);
 
 /** Thrown when the chosen person is not present in Rufi's database. */
 export class AnalysisPersonNotFound extends Error {
@@ -641,6 +655,15 @@ function normalizeCell(value: SQLOutputValue): SqlCell {
   return Buffer.from(value).toString("hex");
 }
 
+export interface AnalysisRunOptions extends AnalysisQueryOptions {
+  /** SQL query to run; omit to inspect reporting_zone, row_counts, and schemas. */
+  sql?: string;
+  /** Independent wall-clock deadline in milliseconds (default 5000). */
+  timeoutMs?: number;
+  /** Optional cancellation signal (e.g. MCP tool deadline). */
+  signal?: AbortSignal;
+}
+
 function csvCell(value: SqlCell): string {
   if (value === null) return "";
   if (typeof value === "number") return String(value);
@@ -650,11 +673,25 @@ function csvCell(value: SqlCell): string {
   return value;
 }
 
+function csvRow(values: readonly SqlCell[]): string {
+  if (values.length === 1) {
+    const cell = csvCell(values[0] ?? null);
+    // Quote a sole empty/NULL field as "" so CSV parsers (such as Python's
+    // csv.reader) preserve single-column NULL/empty rows instead of dropping them.
+    return cell === "" ? '""' : cell;
+  }
+  return values.map(csvCell).join(",");
+}
+
+function encodedAnswerBytes(result: unknown): number {
+  return Buffer.byteLength(JSON.stringify({ ok: true, result }), "utf8");
+}
+
 /**
  * Builds an ephemeral, strictly person-scoped `:memory:` SQLite database in a
- * single point-in-time read transaction, locks it down with defensive mode,
- * `PRAGMA query_only = ON`, and a read-only authorizer, runs `fn`, and always
- * closes the database in `finally`. Writes zero bytes to disk.
+ * single point-in-time read transaction, forces temporary storage into memory,
+ * locks it down with defensive mode, `PRAGMA query_only = ON`, and a read-only
+ * authorizer, runs `fn`, and always closes the database in `finally`.
  */
 export function withPersonAnalysisDb<T>(
   sourceDb: DatabaseSync,
@@ -926,6 +963,7 @@ export function withPersonAnalysisDb<T>(
   });
 
   try {
+    mem.exec("PRAGMA temp_store = MEMORY;");
     mem.exec("PRAGMA foreign_keys = OFF;");
     mem.exec("BEGIN");
     mem.exec(ANALYSIS_SCHEMA);
@@ -1446,9 +1484,26 @@ export function queryPersonAnalysis(
 
     try {
       if (format === "csv") {
-        const header = columns.map(csvCell).join(",");
+        const header = csvRow(columns);
+        const emptyResult: AnalysisQueryCsvResult = {
+          csv: header,
+          row_count: 0,
+          truncated: false,
+        };
+        if (encodedAnswerBytes(emptyResult) > maxBytes) {
+          throw new AnalysisQueryError(
+            "Query headers exceed the 48 KB response limit; select fewer or shorter column aliases.",
+          );
+        }
         const lines: string[] = [header];
-        let usedBytes = Buffer.byteLength(header, "utf8") + 64;
+        const baseOverhead =
+          TOOL_ENVELOPE_OVERHEAD +
+          Buffer.byteLength(
+            JSON.stringify({ csv: "", row_count: maxRows, truncated: true }),
+            "utf8",
+          );
+        let usedCsvJsonBytes =
+          Buffer.byteLength(JSON.stringify(header), "utf8") - 2;
         let rowCount = 0;
         let truncated = false;
 
@@ -1457,9 +1512,11 @@ export function queryPersonAnalysis(
             truncated = true;
             break;
           }
-          const line = rawRow.map((v) => csvCell(normalizeCell(v))).join(",");
-          const lineBytes = Buffer.byteLength(line, "utf8") + 1;
-          if (usedBytes + lineBytes > maxBytes) {
+          const line = csvRow(rawRow.map(normalizeCell));
+          // +2 accounts for `\n` escaped as `\\n` inside the JSON string.
+          const lineJsonBytes =
+            Buffer.byteLength(JSON.stringify(line), "utf8") - 2 + 2;
+          if (baseOverhead + usedCsvJsonBytes + lineJsonBytes > maxBytes) {
             if (rowCount === 0) {
               throw new AnalysisQueryError(
                 "Single result row exceeds the 48 KB response limit; select fewer or shorter columns.",
@@ -1469,22 +1526,41 @@ export function queryPersonAnalysis(
             break;
           }
           lines.push(line);
-          usedBytes += lineBytes;
+          usedCsvJsonBytes += lineJsonBytes;
           rowCount++;
         }
 
-        return {
+        const result: AnalysisQueryCsvResult = {
           csv: lines.join("\n"),
           row_count: rowCount,
           truncated,
         };
+        if (encodedAnswerBytes(result) > maxBytes) {
+          throw new AnalysisQueryError(
+            "Query result exceeds the 48 KB response limit; select fewer or shorter columns.",
+          );
+        }
+        return result;
       }
 
+      const emptyJsonResult: AnalysisQueryJsonResult = {
+        columns,
+        rows: [],
+        row_count: 0,
+        truncated: false,
+      };
+      if (encodedAnswerBytes(emptyJsonResult) > maxBytes) {
+        throw new AnalysisQueryError(
+          "Query headers exceed the 48 KB response limit; select fewer or shorter column aliases.",
+        );
+      }
       const rows: SqlCell[][] = [];
-      let usedBytes = Buffer.byteLength(
-        JSON.stringify({ columns, rows: [], row_count: 0, truncated: true }),
-        "utf8",
-      );
+      let usedBytes = encodedAnswerBytes({
+        columns,
+        rows: [],
+        row_count: maxRows,
+        truncated: true,
+      });
       let truncated = false;
 
       for (const rawRow of stmt.iterate() as Iterable<SQLOutputValue[]>) {
@@ -1507,16 +1583,139 @@ export function queryPersonAnalysis(
         usedBytes += rowBytes;
       }
 
-      return {
+      const result: AnalysisQueryJsonResult = {
         columns,
         rows,
         row_count: rows.length,
         truncated,
       };
+      if (encodedAnswerBytes(result) > maxBytes) {
+        throw new AnalysisQueryError(
+          "Query result exceeds the 48 KB response limit; select fewer or shorter columns.",
+        );
+      }
+      return result;
     } catch (error) {
       if (error instanceof AnalysisQueryError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new AnalysisQueryError(message, { cause: error });
     }
+  });
+}
+
+/**
+ * Executes person-scoped analysis (schema inspection or read-only SQL query)
+ * inside a dedicated bounded Worker thread with an independent wall-clock
+ * deadline, abort signal, and V8 heap limit. The server event loop stays
+ * responsive and runaway SQL is terminated hard via `worker.terminate()`.
+ */
+export async function runPersonAnalysis(
+  sourceDb: DatabaseSync,
+  personId: string,
+  options: AnalysisRunOptions = {},
+): Promise<
+  AnalysisSchemaResult | AnalysisQueryJsonResult | AnalysisQueryCsvResult
+> {
+  if (options.signal?.aborted) {
+    throw new AnalysisQueryError("Query was cancelled before it started.");
+  }
+  if (options.sql !== undefined) {
+    assertSingleSqlStatement(options.sql);
+  }
+
+  const location = sourceDb.location();
+  const workerData: AnalysisWorkerRequest = {
+    ...(location !== null && location.length > 0
+      ? { dbPath: location }
+      : { serializedDb: sourceDb.serialize() }),
+    personId,
+    includeRemoved: options.includeRemoved === true,
+    ...(options.sql !== undefined && { sql: options.sql }),
+    ...(options.format !== undefined && { format: options.format }),
+    ...(options.maxRows !== undefined && { maxRows: options.maxRows }),
+    ...(options.maxBytes !== undefined && { maxBytes: options.maxBytes }),
+  };
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const workerUrl = new URL("./query-worker.ts", import.meta.url);
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const worker = new Worker(workerUrl, {
+      workerData,
+      resourceLimits: {
+        maxOldGenerationSizeMb: 128,
+        maxYoungGenerationSizeMb: 32,
+      },
+    });
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void worker.terminate();
+      reject(error);
+    };
+
+    const onAbort = () => {
+      fail(new AnalysisQueryError("Query was cancelled."));
+    };
+
+    const timer = setTimeout(() => {
+      fail(
+        new AnalysisQueryError(
+          `Query timed out after ${String(timeoutMs)} ms; simplify the query or filter by date/metric.`,
+        ),
+      );
+    }, timeoutMs);
+    timer.unref();
+
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    worker.once("message", (msg: AnalysisWorkerResponse) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (msg.ok) {
+        resolve(
+          msg.result as
+            | AnalysisSchemaResult
+            | AnalysisQueryJsonResult
+            | AnalysisQueryCsvResult,
+        );
+      } else if (msg.kind === "not_found") {
+        reject(new AnalysisPersonNotFound());
+      } else if (msg.kind === "query_error") {
+        reject(new AnalysisQueryError(msg.message));
+      } else {
+        reject(new Error(msg.message));
+      }
+    });
+
+    worker.once("error", (error) => {
+      fail(
+        new AnalysisQueryError(
+          error instanceof Error ? error.message : String(error),
+          { cause: error },
+        ),
+      );
+    });
+
+    worker.once("exit", (code) => {
+      if (!settled) {
+        fail(
+          new AnalysisQueryError(
+            code === 0
+              ? "Query worker exited without returning a result."
+              : `Query worker stopped unexpectedly (exit code ${String(code)}).`,
+          ),
+        );
+      }
+    });
   });
 }

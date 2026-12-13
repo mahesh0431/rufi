@@ -7,15 +7,16 @@
 // 3. P1 Security authorizer + single-statement + streaming cap proof
 //    (ATTACH, PRAGMA, DML, DDL, transactions, WITH RECURSIVE, load_extension,
 //    zeroblob, multi-statement SQL all blocked; streaming row & byte caps).
-// 4. P1 Overlapping device sources proof (Astra's exact repro: two sources on
-//    the same day at 60 & 80 bpm -> canonical avg is 80, not 70; older source
-//    still fills gap days; device_summaries_raw retains per-source rows).
+// 4. P1 Overlapping device sources proof (two sources on the same day at
+//    60 & 80 bpm -> canonical avg is 80, not 70; older source still fills
+//    gap days; device_summaries_raw retains per-source rows).
 // 5. P2 lab_results_view proof (excludes category='measurement', exact
 //    row_counts.lab_results_view, while results & results_view include both).
 // 6. 365-day cross-domain benchmark (Before: paginated MCP vs. After: 1 JSON
 //    SQL call & 1 CSV SQL call with 6-decimal numeric parity).
 // 7. Deferred Claude loading (_meta["anthropic/alwaysLoad"]: false) and flat
 //    Codex schema (no $defs, no unknown).
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -39,6 +40,7 @@ import {
   type AnalysisQueryJsonResult,
   type AnalysisSchemaResult,
   queryPersonAnalysis,
+  runPersonAnalysis,
   withPersonAnalysisDb,
 } from "./query.ts";
 
@@ -859,7 +861,7 @@ describe("query_health_data & in-memory analytical SQL engine", () => {
     }
   });
 
-  it("P1: deduplicates overlapping device sources in device_summaries (Astra's exact 60 vs 80 bpm repro) while older sources fill gap days", () => {
+  it("P1: deduplicates overlapping device sources in device_summaries (60 vs 80 bpm) while older sources fill gap days", () => {
     const home = makeTempDir("rufi-query-overlap-");
     const dbPath = databasePath(home);
     const writer = openWritable(dbPath);
@@ -898,7 +900,7 @@ describe("query_health_data & in-memory analytical SQL engine", () => {
     const reader = openReadOnly(dbPath);
     if (!reader) throw new Error("expected read-only store");
     try {
-      // Exact Astra repro: overlap day returns ONE row at 80 bpm (NOT avg 70)!
+      // Overlap day returns ONE row at 80 bpm (NOT avg 70)!
       const overlapDay = queryPersonAnalysis(
         reader.db,
         "asha",
@@ -1359,6 +1361,169 @@ SELECT d.day,
       expect(JSON.stringify(codexTool?.inputSchema)).not.toContain("unknown");
     } finally {
       await served.close();
+    }
+  });
+
+  it("runs off the main event loop in a bounded worker, hard-kills slow queries on timeout or abort, and recovers cleanly", async () => {
+    const home = makeTempDir("rufi-query-worker-");
+    const dbPath = databasePath(home);
+    const writer = openWritable(dbPath);
+    try {
+      writer.db.exec("BEGIN");
+      writer.db.exec(`
+        INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional');
+        INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone) VALUES
+          ('src-1', 'asha', 'apple_health', 'Asha iPhone', '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '${IST}');
+      `);
+      const ins = writer.db.prepare(
+        `INSERT INTO device_summaries (
+          person_id, source_id, metric, grain, start_ms, end_ms, local_date, utc_offset, sum, avg, min, max, sample_count
+        ) VALUES ('asha', 'src-1', 'steps', '15m', ?, ?, NULL, NULL, ?, NULL, NULL, NULL, 1)`,
+      );
+      const baseMs = Date.parse("2026-01-01T00:00:00Z");
+      for (let i = 0; i < 600; i += 1) {
+        const start = baseMs + i * 900_000;
+        ins.run(start, start + 900_000, 100 + (i % 50));
+      }
+      writer.db.exec("COMMIT");
+    } finally {
+      writer.close();
+    }
+
+    const reader = openReadOnly(dbPath);
+    if (!reader) throw new Error("expected read-only store");
+    try {
+      // 1. Slow 3-way Cartesian cross-join (600^3 = 216M pairs) is terminated hard by timeoutMs,
+      // while a 10ms timer on the main event loop keeps ticking cleanly.
+      let ticks = 0;
+      const ticker = setInterval(() => {
+        ticks += 1;
+      }, 10);
+      const started = performance.now();
+      let timedOutMessage = "";
+      try {
+        await runPersonAnalysis(reader.db, "asha", {
+          sql: "SELECT COUNT(*) AS n FROM device_summaries a, device_summaries b, device_summaries c",
+          timeoutMs: 120,
+        });
+      } catch (error) {
+        timedOutMessage =
+          error instanceof Error ? error.message : String(error);
+      } finally {
+        clearInterval(ticker);
+      }
+      const elapsed = performance.now() - started;
+      expect(timedOutMessage).toMatch(/timed out/i);
+      expect(elapsed).toBeLessThan(2_000);
+      expect(ticks).toBeGreaterThanOrEqual(2);
+
+      // 2. AbortSignal cancels an in-flight worker immediately.
+      const ac = new AbortController();
+      setTimeout(() => {
+        ac.abort();
+      }, 50);
+      await expect(
+        runPersonAnalysis(reader.db, "asha", {
+          sql: "SELECT COUNT(*) AS n FROM device_summaries a, device_summaries b, device_summaries c",
+          timeoutMs: 5_000,
+          signal: ac.signal,
+        }),
+      ).rejects.toThrow(/cancelled/i);
+
+      // 3. Subsequent normal query succeeds cleanly immediately after termination.
+      const ok = (await runPersonAnalysis(reader.db, "asha", {
+        sql: "SELECT COUNT(*) AS n FROM device_summaries",
+      })) as AnalysisQueryJsonResult;
+      expect(ok.rows).toEqual([[600]]);
+    } finally {
+      reader.close();
+    }
+  });
+
+  it("preserves single-column NULL CSV rows in Python csv.reader and enforces exact 48 KiB serialized answer budget", () => {
+    const home = makeTempDir("rufi-query-csv-budget-");
+    const dbPath = databasePath(home);
+    const writer = openWritable(dbPath);
+    try {
+      writer.db.exec(`
+        INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional');
+      `);
+    } finally {
+      writer.close();
+    }
+
+    const reader = openReadOnly(dbPath);
+    if (!reader) throw new Error("expected read-only store");
+    try {
+      // 1. Single-column NULL rows (trailing, sole, interior) survive Python csv.reader.
+      const trailingNull = queryPersonAnalysis(
+        reader.db,
+        "asha",
+        "SELECT 1 AS value UNION ALL SELECT NULL UNION ALL SELECT 2 UNION ALL SELECT NULL",
+        { format: "csv" },
+      ) as AnalysisQueryCsvResult;
+      expect(trailingNull.row_count).toBe(4);
+      const parsedTrailing = JSON.parse(
+        execFileSync(
+          "python3",
+          [
+            "-c",
+            "import csv, json, sys; print(json.dumps(list(csv.reader(sys.stdin))))",
+          ],
+          { input: trailingNull.csv, encoding: "utf8" },
+        ),
+      ) as string[][];
+      expect(parsedTrailing).toEqual([["value"], ["1"], [""], ["2"], [""]]);
+
+      const soleNull = queryPersonAnalysis(
+        reader.db,
+        "asha",
+        "SELECT NULL AS value",
+        { format: "csv" },
+      ) as AnalysisQueryCsvResult;
+      expect(soleNull.row_count).toBe(1);
+      const parsedSole = JSON.parse(
+        execFileSync(
+          "python3",
+          [
+            "-c",
+            "import csv, json, sys; print(json.dumps(list(csv.reader(sys.stdin))))",
+          ],
+          { input: soleNull.csv, encoding: "utf8" },
+        ),
+      ) as string[][];
+      expect(parsedSole).toEqual([["value"], [""]]);
+
+      // 2. Escape-heavy CSV (26,000 backslashes -> ~52 KB after JSON escaping) is refused cleanly.
+      expect(() =>
+        queryPersonAnalysis(
+          reader.db,
+          "asha",
+          "SELECT replace(hex(zeroblob(13000)), '0', '\\') AS s",
+          { format: "csv" },
+        ),
+      ).toThrow(/48 KB/i);
+
+      // 3. Oversized 50,000-character column alias with 0 rows is refused in both CSV and JSON.
+      const hugeAlias = "c".repeat(50_000);
+      expect(() =>
+        queryPersonAnalysis(
+          reader.db,
+          "asha",
+          `SELECT 1 AS "${hugeAlias}" WHERE 0`,
+          { format: "csv" },
+        ),
+      ).toThrow(/48 KB/i);
+      expect(() =>
+        queryPersonAnalysis(
+          reader.db,
+          "asha",
+          `SELECT 1 AS "${hugeAlias}" WHERE 0`,
+          { format: "json" },
+        ),
+      ).toThrow(/48 KB/i);
+    } finally {
+      reader.close();
     }
   });
 });

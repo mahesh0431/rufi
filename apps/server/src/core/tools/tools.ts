@@ -157,10 +157,12 @@ export interface CallScope {
   tools: readonly string[];
   /** A sub-agent's title, which its lines in the chat name; none for Rufi AI. */
   label?: string;
+  /** Optional cancellation signal for this call (e.g. MCP deadline). */
+  signal?: AbortSignal;
 }
 
 /** What every call of one turn runs with. */
-export type TurnScope = Omit<CallScope, "callId">;
+export type TurnScope = Omit<CallScope, "callId" | "signal">;
 
 /**
  * The one Rufi caller, for an agent's turn, from the scope the door placed
@@ -351,13 +353,11 @@ export function rufiCaller(
       name: string,
       input: unknown,
       callId: string,
+      signal?: AbortSignal,
     ): Promise<ToolAnswer> => {
       const own = { kept: false };
-      const answer = await call(
-        name,
-        input,
-        callId,
-        writes(
+      const answer = await call(name, input, callId, {
+        ...writes(
           {
             agent: scope.agent,
             agentTurn: scope.turn,
@@ -372,7 +372,8 @@ export function rufiCaller(
             own.kept = true;
           },
         ),
-      );
+        ...(signal !== undefined && { signal }),
+      });
       if (own.kept) return { ...answer, kept: true };
       // A reading not saved is kept without its page text too.
       return name === saveReading.name

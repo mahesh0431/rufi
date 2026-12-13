@@ -1,19 +1,19 @@
 // query_health_data: runs read-only SQL SELECT queries against an ephemeral,
 // authorizer-locked in-memory SQLite database containing ONLY the active
-// person's health record and device data (ADR 0006, ADR 0039). Zero disk writes.
+// person's health record and device data (ADR 0006, ADR 0039) inside a bounded
+// worker thread. No shared snapshot file is written to the AI workspace.
 import { Schema } from "effect";
 import {
   AnalysisPersonNotFound,
   AnalysisQueryError,
-  inspectPersonAnalysis,
-  queryPersonAnalysis,
+  runPersonAnalysis,
 } from "../analysis/query.ts";
 import { defineTool, Refusal } from "./registry.ts";
 
 export const queryHealthData = defineTool({
   name: "query_health_data",
   description:
-    "Queries ONLY the active person's health record and device data in an ephemeral, read-only, in-memory SQLite database (nothing is written to disk). Tables: profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries (canonical 1 row per metric/day or metric/15m, newest source wins), device_summaries_raw (per-source), device_readings, device_workouts, sleep_episodes; views: lab_results_view (labs joined with tests), results_view (all results joined with tests), sleep_nights (nightly wake-day aggregates). Omit `sql` to get `reporting_zone`, non-zero `row_counts`, and column schemas. Pass a single read-only `SELECT` query in `sql` for cross-domain joins, multi-month trends, or aggregations; use `format: 'csv'` for compact series to pass to Python. Capped at 500 rows (json) / 2000 rows (csv) and 48 KB.",
+    "Queries ONLY the active person's health record and device data in an ephemeral, read-only, in-memory SQLite database (no shared database file is exported to the workspace; as with other chat tools, the query and returned answer are kept in this person's chat tool history). Tables: profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries (canonical 1 row per metric/day or metric/15m, newest source wins), device_summaries_raw (per-source), device_readings, device_workouts, sleep_episodes; views: lab_results_view (labs joined with tests), results_view (all results joined with tests), sleep_nights (nightly wake-day aggregates). Omit `sql` to get `reporting_zone`, non-zero `row_counts`, and column schemas. Pass a single read-only `SELECT` query in `sql` for cross-domain joins, multi-month trends, or aggregations; use `format: 'csv'` for compact series to pass to Python (in CSV, NULL and empty string both serialize as empty—quote-preserved as \"\" for single-column rows; use 'json' when distinguishing NULL from empty text). Capped at 500 rows (json) / 2000 rows (csv), 48 KB serialized answer, and a 5 s timeout.",
   input: Schema.Struct({
     sql: Schema.optionalKey(
       Schema.String.annotate({
@@ -47,7 +47,7 @@ export const queryHealthData = defineTool({
       format: "csv",
     },
   ],
-  run: (input, { store, personId }) => {
+  run: async (input, { store, personId, signal }) => {
     if (!store) return { note: "Rufi has no records yet." };
     if (personId === undefined) {
       throw new Refusal(
@@ -56,12 +56,11 @@ export const queryHealthData = defineTool({
     }
     const includeRemoved = input.include_removed === true;
     try {
-      if (input.sql === undefined) {
-        return inspectPersonAnalysis(store.db, personId, { includeRemoved });
-      }
-      return queryPersonAnalysis(store.db, personId, input.sql, {
+      return await runPersonAnalysis(store.db, personId, {
         includeRemoved,
+        ...(input.sql !== undefined && { sql: input.sql }),
         ...(input.format !== undefined && { format: input.format }),
+        ...(signal !== undefined && { signal }),
       });
     } catch (error) {
       if (
