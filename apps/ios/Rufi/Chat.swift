@@ -107,6 +107,90 @@ nonisolated struct CardAnswer: Codable, Equatable, Sendable {
     let index: Int
 }
 
+/// One saved record change in a structured receipt card.
+nonisolated struct ReceiptItem: Codable, Equatable, Hashable, Sendable {
+    /// add, change, remove, restore, link or unlink.
+    let action: String
+    /// Generic short category noun (e.g. "Medicine", "Lab result", "Condition").
+    let category: String
+    /// Primary record label (e.g. "Vitamin D3 10,000 IU", "HbA1c 6.4 %").
+    let label: String
+    /// Optional compact detail string (e.g. "directions daily · start 12 Dec 2026").
+    let detail: String?
+    /// Optional source caption (e.g. "Your message" or "Sunrise Labs, p. 2").
+    let source: String?
+    /// Optional in-app Rufi path (e.g. "/tests/tst-hba1c?open=res-1").
+    let path: String?
+
+    init(
+        action: String,
+        category: String,
+        label: String,
+        detail: String? = nil,
+        source: String? = nil,
+        path: String? = nil
+    ) {
+        self.action = action
+        self.category = category
+        self.label = label
+        self.detail = detail
+        self.source = source
+        self.path = path
+    }
+
+    /// Resolves an optional in-app Rufi path strictly via `ReplyLink.of`,
+    /// accepting only `.page(path)` (never `.web` or `.nothing`).
+    @MainActor
+    static func pagePath(for rawPath: String?, person: String) -> String? {
+        guard let rawPath,
+              rawPath.hasPrefix("/"),
+              !rawPath.hasPrefix("//"),
+              !rawPath.contains("\\"),
+              let url = URL(string: "rufi:\(rawPath)") else {
+            return nil
+        }
+        guard case let .page(path) = ReplyLink.of(url, person: person) else {
+            return nil
+        }
+        return path
+    }
+
+    /// Short verb pill label for this item's action.
+    var actionLabel: String {
+        switch action {
+        case "add": "Added"
+        case "change": "Changed"
+        case "remove": "Removed"
+        case "restore": "Restored"
+        case "link": "Linked"
+        case "unlink": "Unlinked"
+        default: action.capitalized
+        }
+    }
+
+    /// Combined muted detail and source caption, or nil when both are empty.
+    var metaLine: String? {
+        let parts = [detail, source].compactMap { value -> String? in
+            guard let value, !value.isEmpty else { return nil }
+            return value
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// Structured receipt payload for a save entry; absent on older Macs or non-structured receipts.
+nonisolated struct ReceiptData: Codable, Equatable, Hashable, Sendable {
+    let title: String
+    let by: String?
+    let items: [ReceiptItem]
+
+    init(title: String, by: String? = nil, items: [ReceiptItem]) {
+        self.title = title
+        self.by = by
+        self.items = items
+    }
+}
+
 /// One item of the transcript, in order by `seq`.
 nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     struct Link: Codable, Equatable, Sendable {
@@ -140,6 +224,8 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     var card: CardWords?
     /// A question: the answer that reached Rufi AI first.
     var answer: CardAnswer?
+    /// A save receipt's structured payload; nil on older Macs or non-structured receipts.
+    var receipt: ReceiptData? = nil
 
     /// A question card the iPhone draws.
     var question: QuestionCard? { kind == "question" ? card?.drawn : nil }

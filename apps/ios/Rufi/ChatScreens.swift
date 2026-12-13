@@ -662,6 +662,9 @@ struct ChatView: View {
             hasher.combine(from.title)
             hasher.combine(from.about)
         }
+        if let receipt = entry.receipt {
+            hasher.combine(receipt)
+        }
         if (entry.kind == "message" || entry.kind == "steer"),
            (entry.refs ?? []).isEmpty,
            !entry.text.isEmpty {
@@ -1011,7 +1014,14 @@ private struct EntryView: View {
         case "message", "steer":
             MessageBubble(text: entry.text, chips: entry.refs ?? [], caption: nil).equatable()
         case "receipt":
-            ReceiptView(text: entry.text)
+            ReceiptView(
+                text: entry.text,
+                receipt: entry.receipt,
+                personId: shell.pairing.person.id,
+                onOpen: { path in
+                    Task { await shell.follow(path, fromSheet: sheet) }
+                }
+            )
         case "event":
             RufiLine(symbol: "bell", text: entry.text) {
                 if let link = entry.link {
@@ -1137,18 +1147,194 @@ struct ChipLabel: View {
     }
 }
 
-/// What Rufi saved, as it says it: a long list folds under its first line.
-private struct ReceiptView: View {
+/// What Rufi saved: renders Concept B Crisp Record Card when structured
+/// `ReceiptData` is present, and falls back to escaped Markdown for legacy
+/// or non-structured receipts.
+struct ReceiptView: View {
+    static let collapsedRowLimit = 4
+
     let text: String
+    let receipt: ReceiptData?
+    let personId: String
+    let onOpen: (String) -> Void
     @State private var unfolded = false
     @Environment(Theme.self) private var theme
 
+    static func visibleItems(for receipt: ReceiptData, expanded: Bool) -> [ReceiptItem] {
+        guard !expanded, receipt.items.count > collapsedRowLimit else {
+            return receipt.items
+        }
+        return Array(receipt.items.prefix(collapsedRowLimit))
+    }
+
     var body: some View {
+        if let receipt, !receipt.items.isEmpty {
+            structuredCard(receipt)
+        } else {
+            legacyMarkdownCard
+        }
+    }
+
+    private func structuredCard(_ receipt: ReceiptData) -> some View {
+        let shown = Self.visibleItems(for: receipt, expanded: unfolded)
+        let hidden = max(0, receipt.items.count - shown.count)
+        let collapsible = receipt.items.count > Self.collapsedRowLimit
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(theme.accentSoft)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(theme.accentInk)
+                }
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+
+                Text(receipt.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(2)
+
+                if let by = receipt.by, !by.isEmpty {
+                    Text("· \(by)")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if receipt.items.count > 1 {
+                    Text("\(receipt.items.count) changes")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(theme.muted)
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            Rectangle().fill(theme.hairline).frame(height: 0.5)
+
+            ForEach(Array(shown.enumerated()), id: \.offset) { index, item in
+                if index > 0 {
+                    Rectangle().fill(theme.hairline).frame(height: 0.5)
+                }
+                receiptRow(item)
+            }
+
+            if collapsible {
+                Rectangle().fill(theme.hairline).frame(height: 0.5)
+                Button {
+                    unfolded.toggle()
+                } label: {
+                    HStack {
+                        Text(unfolded ? "Show less" : "Show \(hidden) more")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(theme.accentInk)
+                        Spacer()
+                        Image(systemName: unfolded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.side, in: .rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(theme.hairline, lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func receiptRow(_ item: ReceiptItem) -> some View {
+        let target = ReceiptItem.pagePath(for: item.path, person: personId)
+        let rowBody = HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(item.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(item.category)
+                            .font(.caption2)
+                            .foregroundStyle(theme.muted)
+                            .fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(item.category)
+                            .font(.caption2)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+                if let meta = item.metaLine {
+                    Text(meta)
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(item.actionLabel)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(theme.muted)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(theme.surface, in: .rect(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(theme.hairline, lineWidth: 0.5)
+                }
+                .fixedSize()
+
+            if target != nil {
+                Image(systemName: "chevron.forward")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .contentShape(.rect)
+
+        if let target {
+            Button {
+                onOpen(target)
+            } label: {
+                rowBody
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+        } else {
+            rowBody
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var legacyMarkdownCard: some View {
         let parts = text.components(separatedBy: "\n\n")
         let head = parts.first ?? ""
         let list = parts.dropFirst().joined(separator: "\n\n")
         let long = list.split(separator: "\n").count > 5
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "checkmark").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
                 RufiMarkdown(text: long ? head : text)
