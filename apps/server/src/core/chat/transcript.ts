@@ -510,9 +510,9 @@ async function turnsOut(trx: Db, rows: TurnRow[]): Promise<Turn[]> {
 export type Transcripts = ReturnType<typeof transcripts>;
 
 /** Window for coalescing rapid streaming reply deltas before writing to SQLite. */
-const REPLY_FLUSH_MS = 50;
+const REPLY_FLUSH_MS = 150;
 /** Maximum revision gap served incrementally via `?since=rev` before falling back to snapshot. */
-const SINCE_MAX_REV_GAP = 100;
+const SINCE_MAX_REV_GAP = 2_000;
 
 interface BufferedReply {
   chat: ChatRow;
@@ -2170,8 +2170,11 @@ export function transcripts(
       const closesFence =
         (text.includes("`") || text.includes("~")) &&
         /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:\n|$)/.test(item.text);
+      const endsParagraph =
+        (text.includes("\n") || text.includes("\r")) &&
+        (item.text.includes("\n\n") || item.text.includes("\r\n\r\n"));
       const hasFailed = queue.some((entry) => entry.failed !== undefined);
-      if (done || closesFence || switchedItem || hasFailed) {
+      if (done || closesFence || endsParagraph || switchedItem || hasFailed) {
         return flush(chat.id);
       }
       if (item.timer === undefined) {
