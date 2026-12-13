@@ -174,14 +174,14 @@ extension Words {
     }
 
     /// An Activity's label once its reply ended: "Activity · 12 steps · 1 failed · 1m 36s".
-    static func activity(_ turn: Turn, steps: [Entry]) -> String {
+    static func activity(_ turn: Turn, steps: [Entry], includeDuration: Bool = true) -> String {
         let failed = steps.count { $0.status == "failed" }
         let stopped = steps.count { $0.status == "stopped" }
         var parts = ["Activity", self.steps(steps.count)]
         if failed > 0 { parts.append("\(failed) failed") }
         if stopped > 0 { parts.append("\(stopped) stopped") }
-        // A crash leaves no end to count to.
-        if !(turn.status == "interrupted" && turn.endReason == nil), let start = instant(turn.startedAt),
+        // A crash leaves no end to count to; segmented turns omit total-turn duration.
+        if includeDuration, !(turn.status == "interrupted" && turn.endReason == nil), let start = instant(turn.startedAt),
            let end = turn.endedAt.flatMap(instant) {
             parts.append(took(end.timeIntervalSince(start)))
         }

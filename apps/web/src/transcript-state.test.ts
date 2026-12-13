@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Entry, Turn } from "@rufi/contracts";
 import {
   activityIds,
+  activitySegmentIndex,
+  activityTurnId,
   addOlder,
   apply,
   emptyTranscript,
   foldedReplies,
+  isActivitySegmentRunning,
+  isSegmentedTurn,
   lines,
   streamingTailLabel,
 } from "./transcript-state.ts";
@@ -709,5 +713,245 @@ describe("transcript-state streamingTailLabel", () => {
     });
     expect(streamingTailLabel(visualFirst, "paragraphs")).toBe("Writing…");
     expect(streamingTailLabel(visualFirst, "whole")).toBeNull();
+  });
+});
+
+describe("transcript-state mid-turn steer boundary and Activity segmentation", () => {
+  it("keeps pre-steer replies outside Activity and splits post-steer steps below the steer bubble even with fractional seqs", () => {
+    // Running turn after a mid-turn steer (before post-steer steps arrive):
+    // segment 0 settles above pre-steer reply; segment 1 starts running below steer.
+    const steeredBeforeWork = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Add vitamin D", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-step-1", 1.000001, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-reply-1", 2, "Should I save Vitamin D as daily?", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-steer", 3, "Yes, save as daily", {
+          kind: "steer",
+          status: "done",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect([...foldedReplies(steeredBeforeWork)]).toEqual([]);
+    expect(lines(steeredBeforeWork)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-1",
+      "e:e-steer",
+      "s:t-1#1",
+    ]);
+    expect(activityIds(steeredBeforeWork, "t-1")).toEqual(["e-step-1"]);
+    expect(activityIds(steeredBeforeWork, "t-1#1")).toEqual([]);
+    expect(isActivitySegmentRunning(steeredBeforeWork, "t-1")).toBe(false);
+    expect(isActivitySegmentRunning(steeredBeforeWork, "t-1#1")).toBe(true);
+    expect(isSegmentedTurn(steeredBeforeWork, "t-1")).toBe(true);
+    expect(activityTurnId("t-1#1")).toBe("t-1");
+    expect(activitySegmentIndex("t-1")).toBe(0);
+    expect(activitySegmentIndex("t-1#1")).toBe(1);
+    // No visible reply in segment 1 yet -> tail stays hidden so it never duplicates s:t-1#1.
+    expect(streamingTailLabel(steeredBeforeWork, "paragraphs")).toBeNull();
+
+    // Post-steer thinking + tool steps arrive with server fractional seq anchored to opening seq 1!
+    // Pre-steer reply MUST NOT fold, and post-steer steps MUST stay below e-steer in s:t-1#1.
+    const withPostSteerSteps = apply(steeredBeforeWork, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry(
+          "e-think-2",
+          1.000002,
+          "**User confirmation received**\nSaving daily dose.",
+          {
+            kind: "reasoning",
+            status: "done",
+            createdAt: "2026-10-01T09:00:04Z",
+          },
+        ),
+        entry("e-step-2", 1.000003, "rufi.save_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "running",
+          createdAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+      turns: [],
+    });
+    expect([...foldedReplies(withPostSteerSteps)]).toEqual([]);
+    expect(lines(withPostSteerSteps)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-1",
+      "e:e-steer",
+      "s:t-1#1",
+    ]);
+    expect(activityIds(withPostSteerSteps, "t-1")).toEqual(["e-step-1"]);
+    expect(activityIds(withPostSteerSteps, "t-1#1")).toEqual([
+      "e-think-2",
+      "e-step-2",
+    ]);
+    expect(isActivitySegmentRunning(withPostSteerSteps, "t-1")).toBe(false);
+    expect(isActivitySegmentRunning(withPostSteerSteps, "t-1#1")).toBe(true);
+    expect(streamingTailLabel(withPostSteerSteps, "paragraphs")).toBeNull();
+
+    // Segment 1 starts streaming a visible reply -> tail activates for segment 1.
+    const streamingPostSteerReply = apply(withPostSteerSteps, {
+      type: "update",
+      revision: 3,
+      entries: [
+        entry("e-step-2", 1.000003, "rufi.save_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+          createdAt: "2026-10-01T09:00:05Z",
+        }),
+        entry("e-reply-2", 4, "Saved Vitamin D daily.\n\nNext note", {
+          kind: "reply",
+          status: "running",
+          createdAt: "2026-10-01T09:00:06Z",
+        }),
+      ],
+      turns: [],
+    });
+    expect(lines(streamingPostSteerReply)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-1",
+      "e:e-steer",
+      "s:t-1#1",
+      "e:e-reply-2",
+    ]);
+    expect(streamingTailLabel(streamingPostSteerReply, "paragraphs")).toBe(
+      "Writing…",
+    );
+
+    // Turn finishes: both segments settle cleanly in chronological order.
+    const completed = apply(streamingPostSteerReply, {
+      type: "update",
+      revision: 4,
+      entries: [
+        entry("e-reply-2", 4, "Saved Vitamin D daily.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:06Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:07Z",
+        }),
+      ],
+    });
+    expect([...foldedReplies(completed)]).toEqual([]);
+    expect(lines(completed)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-1",
+      "e:e-steer",
+      "s:t-1#1",
+      "e:e-reply-2",
+    ]);
+    expect(isActivitySegmentRunning(completed, "t-1")).toBe(false);
+    expect(isActivitySegmentRunning(completed, "t-1#1")).toBe(false);
+    expect(streamingTailLabel(completed, "paragraphs")).toBeNull();
+  });
+
+  it("never duplicates stepsGone onto post-steer segments and keeps single-segment turns unchanged", () => {
+    const prunedSteered = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Check labs", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reply-1", 2, "Found two labs. Include thyroid?", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-steer", 3, "Yes please", {
+          kind: "steer",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-reply-2", 4, "Your TSH is 4.6 mIU/L.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:04Z",
+          stepsGone: true,
+        }),
+      ],
+      before: null,
+    });
+    // Segment 0 shows stepsGone; segment 1 has no steps so it emits no duplicate Activity row.
+    expect(lines(prunedSteered)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-reply-1",
+      "e:e-steer",
+      "e:e-reply-2",
+    ]);
+
+    // Normal unsteered turn remains a single segment with bare turnId key.
+    const normal = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Hi", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-step", 2, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-reply", 3, "Hello!", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(isSegmentedTurn(normal, "t-1")).toBe(false);
+    expect(isActivitySegmentRunning(normal, "t-1")).toBe(true);
+    expect(lines(normal)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
   });
 });
