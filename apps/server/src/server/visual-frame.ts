@@ -28,7 +28,7 @@ const VISUAL_FRAME_PATH = "/visual-frame.html";
 const THEME_ID = "rufi-theme";
 
 /** Maximum length accepted for a `data-rufi-open` in-app route. */
-export const VISUAL_OPEN_MAX_CHARS = 256;
+const VISUAL_OPEN_MAX_CHARS = 256;
 
 /** Maximum length kept for a `data-rufi-ask` follow-up prompt. */
 export const VISUAL_ASK_MAX_CHARS = 240;
