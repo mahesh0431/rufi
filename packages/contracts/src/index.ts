@@ -231,6 +231,43 @@ export const QuestionCard = Schema.Struct({
 });
 export type QuestionCard = typeof QuestionCard.Type;
 
+/** What a save did to one record in a structured receipt. */
+export const ReceiptAction = Schema.Literals([
+  "add",
+  "change",
+  "remove",
+  "restore",
+  "link",
+  "unlink",
+]);
+export type ReceiptAction = typeof ReceiptAction.Type;
+
+/** One saved record change in a structured receipt card. */
+export const ReceiptItem = Schema.Struct({
+  action: ReceiptAction,
+  /** Generic short category noun (e.g. "Medicine", "Lab result", "Condition", "Visit", "Profile"). */
+  category: Schema.String,
+  /** Primary record label (e.g. "Vitamin D3 10,000 IU", "HbA1c 6.4 %"). */
+  label: Schema.String,
+  /** Optional compact detail string (e.g. "directions daily · start 12 Dec 2026" or "status current → paused"). */
+  detail: Schema.optionalKey(Schema.String),
+  /** Optional source caption (e.g. "Your message" or "Sunrise Labs, p. 2"). */
+  source: Schema.optionalKey(Schema.String),
+  /** Optional in-app Rufi path (e.g. "/tests/tst-hba1c?open=res-1", "/record/medicine_use?open=med-1", "/visits/vis-1"). */
+  path: Schema.optionalKey(Schema.String),
+});
+export type ReceiptItem = typeof ReceiptItem.Type;
+
+/** Structured receipt payload for a save entry; omitted on older or non-structured receipts. */
+export const ReceiptData = Schema.Struct({
+  /** Header summary (e.g. "Saved" or "Saved from Sunrise Labs"). */
+  title: Schema.String,
+  /** Optional helper/sub-agent label when saved by a sub-agent. */
+  by: Schema.optionalKey(Schema.String),
+  items: Schema.Array(ReceiptItem),
+});
+export type ReceiptData = typeof ReceiptData.Type;
+
 export const Entry = Schema.Struct({
   id: Schema.String,
   /**
@@ -313,6 +350,8 @@ export const Entry = Schema.Struct({
   answer: Schema.optionalKey(
     Schema.Struct({ message: Schema.String, index: AnswerIndex }),
   ),
+  /** Structured receipt payload for a save; omitted on older or non-structured receipts. */
+  receipt: Schema.optionalKey(ReceiptData),
 });
 export type Entry = typeof Entry.Type;
 

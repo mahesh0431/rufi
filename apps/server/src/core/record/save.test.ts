@@ -621,4 +621,238 @@ describe("save_changes", () => {
     );
     expect(feb31.ok).toBe(false);
   });
+
+  it("builds structured receipt payloads across actions and record kinds alongside backward-compatible Markdown", async () => {
+    await say("Log everything from today's check-in");
+    const added = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "add",
+          fields: {
+            name: "Vitamin D3_Plus*",
+            strength: "10,000 IU",
+            directions: "daily",
+            status: "current",
+            started: { date: "2026-10-03", words: "yesterday" },
+          },
+        },
+        {
+          kind: "result",
+          action: "add",
+          fields: {
+            test: "HbA1c",
+            value: "6.4",
+            unit: "%",
+            category: "lab",
+            in_test: "tst-hba1c",
+            measured: { date: "2026-10-03", words: "yesterday" },
+          },
+        },
+        {
+          kind: "result",
+          action: "add",
+          fields: {
+            test: "Weight",
+            value: "61.2",
+            unit: "kg",
+            category: "measurement",
+            in_test: "tst-weight",
+            measured: { date: "2026-10-04", words: "today" },
+          },
+        },
+        {
+          kind: "test",
+          action: "add",
+          fields: { name: "Ferritin", section: "Iron", unit: "ng/mL" },
+        },
+        {
+          kind: "visit",
+          action: "add",
+          fields: {
+            setting: "clinic",
+            doctor: "Dr. Rao",
+            place: "City Clinic",
+            as_written: "Routine check-in.",
+          },
+        },
+        {
+          kind: "follow_up",
+          action: "add",
+          fields: { title: "Recheck Vitamin D", status: "open" },
+        },
+        {
+          kind: "none_known",
+          action: "add",
+          fields: { category: "allergies" },
+        },
+        {
+          kind: "profile",
+          action: "change",
+          id: "asha",
+          fields: { blood_group: "O+" },
+        },
+        {
+          kind: "medicine_use",
+          action: "change",
+          id: "med-a2",
+          fields: { status: "paused" },
+        },
+      ],
+      "call-structured-1",
+    );
+    expect(added.ok).toBe(true);
+    const ids = added.body.result.changes.map((c) => c.id);
+    const [medId, labId, measId, testId, visitId, followId] = ids;
+
+    // Transcript entry keeps Markdown text AND structured receipt payload.
+    const page1 = await transcripts.page(chat);
+    const receipt1 = page1.entries.find((e) => e.kind === "receipt");
+    expect(receipt1?.text).toContain("**Saved**");
+    expect(receipt1?.text).toContain("Vitamin D3\\_Plus\\*");
+    expect(receipt1?.receipt).toEqual({
+      title: "Saved",
+      items: [
+        {
+          action: "add",
+          category: "Medicine",
+          label: "Vitamin D3_Plus* 10,000 IU",
+          detail: 'directions daily · current · start 3 Oct 2026 ("yesterday")',
+          source: "Your message",
+          path: `/record/medicine_use?open=${String(medId)}`,
+        },
+        {
+          action: "add",
+          category: "Lab result",
+          label: "HbA1c 6.4 %",
+          detail: 'measured 3 Oct 2026 ("yesterday")',
+          source: "Your message",
+          path: `/tests/tst-hba1c?open=${String(labId)}`,
+        },
+        {
+          action: "add",
+          category: "Measurement",
+          label: "Weight 61.2 kg",
+          detail: 'measured 4 Oct 2026 ("today")',
+          source: "Your message",
+          path: `/record/measurement?open=${String(measId)}`,
+        },
+        {
+          action: "add",
+          category: "Test",
+          label: "Ferritin",
+          detail: "section Iron · unit ng/mL",
+          source: "Your message",
+          path: `/tests/${String(testId)}`,
+        },
+        {
+          action: "add",
+          category: "Visit",
+          label: "Dr. Rao · City Clinic",
+          detail: "setting clinic · as written Routine check-in.",
+          source: "Your message",
+          path: `/visits/${String(visitId)}`,
+        },
+        {
+          action: "add",
+          category: "Follow-up",
+          label: "Recheck Vitamin D",
+          detail: "open",
+          source: "Your message",
+          path: `/follow-ups?open=${String(followId)}`,
+        },
+        {
+          action: "add",
+          category: "Allergies",
+          label: "No known allergies (as of 4 Oct 2026)",
+          source: "Your message",
+          path: "/record/allergy",
+        },
+        {
+          action: "change",
+          category: "Profile",
+          label: "Your profile",
+          detail: "blood group Not set → O+",
+          source: "Your message",
+          path: "/settings/profile",
+        },
+        {
+          action: "change",
+          category: "Medicine",
+          label: "Creatine 5 g",
+          detail: "status current → paused",
+          source: "Your message",
+          path: "/record/medicine_use?open=med-a2",
+        },
+      ],
+    });
+
+    // remove omits path; restore restores path; link and unlink record source detail.
+    await say("Update sources and toggle medicine");
+    const removed = await save(
+      [
+        { kind: "medicine_use", action: "remove", id: medId },
+        {
+          kind: "result",
+          action: "link",
+          id: "res-a7",
+          from: [{ document: "doc-asha-aug", page: 2 }],
+        },
+      ],
+      "call-structured-2",
+    );
+    expect(removed.ok).toBe(true);
+
+    const restored = await save(
+      [
+        { kind: "medicine_use", action: "restore", id: medId },
+        {
+          kind: "result",
+          action: "remove_source",
+          id: "res-a7",
+          from: [{ document: "doc-asha-aug", page: 2 }],
+        },
+      ],
+      "call-structured-3",
+    );
+    expect(restored.ok).toBe(true);
+
+    const page2 = await transcripts.page(chat);
+    const allReceipts = page2.entries.filter((e) => e.kind === "receipt");
+    expect(allReceipts[1]?.receipt).toEqual({
+      title: "Saved",
+      items: [
+        {
+          action: "remove",
+          category: "Medicine",
+          label: "Vitamin D3_Plus* 10,000 IU",
+        },
+        {
+          action: "link",
+          category: "Lab result",
+          label: "Vitamin D 22 ng/mL",
+          detail: "Source: Sunrise Labs August.pdf, p. 2",
+          path: "/tests/tst-vitd?open=res-a7",
+        },
+      ],
+    });
+    expect(allReceipts[2]?.receipt).toEqual({
+      title: "Saved",
+      items: [
+        {
+          action: "restore",
+          category: "Medicine",
+          label: "Vitamin D3_Plus* 10,000 IU",
+          path: `/record/medicine_use?open=${String(medId)}`,
+        },
+        {
+          action: "unlink",
+          category: "Lab result",
+          label: "Vitamin D 22 ng/mL",
+          detail: "Removed source: Sunrise Labs August.pdf, p. 2",
+          path: "/tests/tst-vitd?open=res-a7",
+        },
+      ],
+    });
+  });
 });
