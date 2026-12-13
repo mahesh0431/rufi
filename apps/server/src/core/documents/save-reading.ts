@@ -337,6 +337,7 @@ export function saveReading(
     const unreadable = input.pages
       .filter((p) => p.outcome === "unreadable")
       .map((p) => p.page);
+    const direct = scope.line.length <= 1;
     return {
       saved: true,
       reading: run.jobId,
@@ -348,8 +349,12 @@ export function saveReading(
         waiting.length > 0
           ? `Saved. This reading also asked for pages ${ranges(waiting)}: it is done once they are saved too, by you or an agent you started.`
           : missing.length > 0
-            ? `Saved. No reading has copied pages ${ranges(missing)} yet: they show as not looked at until one saves them. Rufi AI sorts what you saved; a short line on what you read is a good way to end.`
-            : "Saved. Rufi AI sorts it from here; a short line on what you read is a good way to end.",
+            ? direct
+              ? `Saved. No reading has copied pages ${ranges(missing)} yet: they show as not looked at until saved. You can sort what you saved now with sort_documents.`
+              : `Saved. No reading has copied pages ${ranges(missing)} yet: they show as not looked at until one saves them. Rufi AI sorts what you saved; a short line on what you read is a good way to end.`
+            : direct
+              ? "Saved. You can sort this document now with sort_documents."
+              : "Saved. Rufi AI sorts it from here; a short line on what you read is a good way to end.",
     };
   };
 }

@@ -16,6 +16,7 @@ import {
   type Store,
 } from "../store/database.ts";
 import { rufiCaller } from "../tools/tools.ts";
+import type { Pages } from "./pages.ts";
 import { saveReading } from "./save-reading.ts";
 import { sorting } from "./sorting.ts";
 
@@ -61,21 +62,37 @@ beforeEach(async () => {
   };
 });
 
+const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+const pagesStub: Pages = {
+  page: async (_personId, _documentId, position) => ({
+    position,
+    pages: 1,
+    fileName: "thyroid recheck.jpg",
+    ok: true,
+    image: { mediaType: "image/png", bytes: FAKE_PNG },
+    text: undefined,
+  }),
+  count: async () => 1,
+};
+
 async function call(tool: string, input: unknown, callId: string) {
   const answer = await rufiCaller(
     rufi.reader,
     rufi.transcripts,
     () => undefined,
-    undefined,
+    pagesStub,
     { run: sorting(rufi.store, now).sort, done: () => undefined },
     undefined,
     { run: saveReading(now), done: () => undefined },
   )(turnScope(rufi.chat, "t-1"))(tool, input, callId);
-  return JSON.parse(answer.text) as {
-    ok: boolean;
-    result?: Record<string, unknown>;
-    error?: string;
-    issues?: { path: string }[];
+  return {
+    raw: answer,
+    ...(JSON.parse(answer.text) as {
+      ok: boolean;
+      result?: Record<string, unknown>;
+      error?: string;
+      issues?: { path: string }[];
+    }),
   };
 }
 
@@ -91,7 +108,7 @@ describe("save_reading", () => {
     const first = await call("save_reading", input, "call-read");
     const again = await call("save_reading", input, "call-read");
     expect(first.ok).toBe(true);
-    expect(again).toEqual(first);
+    expect(again.result).toEqual(first.result);
     expect(rows(rufi.store, "SELECT id FROM jobs")).toHaveLength(1);
     const kept = rows(rufi.store, "SELECT input, answer FROM tool_calls");
     expect(JSON.stringify(kept)).not.toMatch(/HbA1c|LDL cholesterol|blurred/);
@@ -130,5 +147,117 @@ describe("save_reading", () => {
     expect(rows(rufi.store, "SELECT * FROM page_copies")).toEqual(
       before.copies,
     );
+  });
+
+  it("lets Rufi AI read, save, sort, and cite a 1-page document directly without spawning a reader subagent", async () => {
+    // 1. Inspect the 1-page document directly via get_documents(document, page).
+    const viewed = await call(
+      "get_documents",
+      { document: "doc-asha-sep", page: 1 },
+      "call-view",
+    );
+    expect(viewed.ok).toBe(true);
+    expect(viewed.raw.images).toEqual([
+      { mimeType: "image/png", data: Buffer.from(FAKE_PNG).toString("base64") },
+    ]);
+
+    // 2. Save the page copy directly from the root agent (no prior job, no subagent).
+    const read = await call(
+      "save_reading",
+      {
+        document: "doc-asha-sep",
+        pages: [
+          {
+            page: 1,
+            outcome: "read",
+            copy: "# Sunrise Labs\n\nCollected: 01/09/2026\n\n| Free T4 | 1.2 | ng/dL | 0.8 - 1.8 |",
+          },
+        ],
+      },
+      "call-direct-read",
+    );
+    expect(read.ok).toBe(true);
+    const readingId = String(read.result?.["reading"] ?? "");
+    expect(readingId).not.toBe("");
+    expect(read.result?.["note"]).toContain("sort_documents");
+    const jobs = rows(
+      rufi.store,
+      "SELECT id, state FROM jobs WHERE document_id = 'doc-asha-sep'",
+    );
+    expect(jobs).toEqual([{ id: readingId, state: "done" }]);
+
+    // 3. Sort the document in the same turn using the direct reading id.
+    const sorted = await call(
+      "sort_documents",
+      {
+        document: "doc-asha-sep",
+        documents: [
+          {
+            id: "doc-asha-sep",
+            pages: [1],
+            kind: "lab_report",
+            date: "2026-09-01",
+            lab: "Sunrise Labs",
+          },
+        ],
+        drafts: [
+          {
+            page: 1,
+            reading: readingId,
+            test_name: "Free T4",
+            value_text: "1.2",
+            value_number: 1.2,
+            unit: "ng/dL",
+            reference_range: "0.8 - 1.8",
+            date: {
+              label: "Collected",
+              date: "01/09/2026",
+              iso: "2026-09-01",
+            },
+            quote: "Free T4 | 1.2 | ng/dL | 0.8 - 1.8",
+          },
+        ],
+      },
+      "call-direct-sort",
+    );
+    expect(sorted.ok).toBe(true);
+    expect(
+      rows(
+        rufi.store,
+        "SELECT status FROM draft_items WHERE document_id = 'doc-asha-sep'",
+      ),
+    ).toEqual([{ status: "pending" }]);
+
+    // 4. Also supports direct save_changes citing from: [{ document, page }] (e.g. prescriptions/visits).
+    const saved = await call(
+      "save_changes",
+      {
+        changes: [
+          {
+            kind: "visit",
+            action: "add",
+            from: [{ document: "doc-asha-sep", page: 1 }],
+            fields: {
+              setting: "clinic",
+              date: { date: "2026-09-01", words: "01/09/2026" },
+              place: "Sunrise Labs",
+              reason: "Thyroid recheck",
+              as_written: "Thyroid recheck — Free T4 1.2 ng/dL",
+            },
+          },
+        ],
+      },
+      "call-direct-save",
+    );
+    expect(saved.ok).toBe(true);
+    const visitId = (
+      saved.result?.["changes"] as { kind: string; id: string }[]
+    )[0]?.id;
+    expect(
+      rows(
+        rufi.store,
+        `SELECT type, document_id, page FROM record_sources WHERE record_id = '${String(visitId)}'`,
+      ),
+    ).toEqual([{ type: "document_page", document_id: "doc-asha-sep", page: 1 }]);
   });
 });

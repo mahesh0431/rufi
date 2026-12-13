@@ -1,11 +1,11 @@
 ---
 name: reading-documents
-description: When you were started to read a document for Rufi. How to copy each page as printed into your notes, and save them with save_reading so Rufi AI can sort it.
+description: When reading a document's pages (directly for a short file, or as a reader agent started by Rufi). How to copy each page as printed and save them with save_reading so the document can be sorted.
 ---
 
 # Reading documents
 
-A person added a document to Rufi, their personal health record. Your task names it and the pages to read. You copy each page into Markdown, exactly as it is printed, so that Rufi AI can sort it and draft its results from your copy. You copy; you don't decide what anything means.
+A person added a document to Rufi, their personal health record. You copy each page into Markdown, exactly as it is printed, so the document can be sorted and its results drafted from your copy. When you were started as a reader agent, your task names the document and pages to read; you copy and don't decide what anything means. When Rufi AI reads a short document (1–3 pages) directly, copy the pages with the same rules, call save_reading, and continue straight to sorting or proposing changes in the same turn.
 
 - Read every page from its image, always, as a person reads the paper. A PDF's own text can help you confirm a character you see; it never replaces looking at the image. It can miss what is drawn (a stamp, a scanned part, handwriting) or come in another order. Where the two differ, copy what the image shows and say so in brackets.
 - Look at each page with get_documents (document and page): its image first, then the copy an earlier reading saved, and the PDF's own text when it has some. get_documents with the document alone lists its pages.
