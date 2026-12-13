@@ -202,6 +202,9 @@ extension Words {
         guard kind == "activity", activity == nil || activity == "other" else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
+        if lower == "toolsearch" || lower == "tool_search" {
+            return true
+        }
         let combined = detail.map { "\(lower) \($0.lowercased())" } ?? lower
         guard lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower == "read" || lower == "skill" || trimmed.contains("/") else {
             return false
@@ -314,6 +317,9 @@ extension Words {
             // Non-tool steps (`other` / `nil`): file reads of tool schema JSONs or
             // internal instruction files, never substring-matching Rufi tool names.
             let lower = trimmed.lowercased()
+            if lower == "toolsearch" || lower == "tool_search" {
+                return StepPhrases("Checking tools", "Checked tools", "Couldn't check tools").text(for: state)
+            }
             let combined = detail.map { "\(lower) \($0.lowercased())" } ?? lower
             if lower.hasPrefix("file ") || lower.hasPrefix("read ") || lower == "read" || lower == "skill" || trimmed.contains("/") {
                 if combined.contains(".json") && (combined.contains("antigravity") || combined.contains("/tools/") || combined.contains("schema") || combined.contains("mcp")) {

@@ -57,6 +57,10 @@ export const skillResources = (
 export interface McpScope {
   tools: readonly ToolSpec[];
   call: (call: McpCall) => Promise<ToolAnswer>;
+  /** Expand `$defs`/`$ref` in place (needed by Codex; default `true`). */
+  inlineRefs?: boolean;
+  /** Tool names to mark `_meta["anthropic/alwaysLoad"]: false` for Claude. */
+  defer?: ReadonlySet<string>;
 }
 
 export type McpKeys = ReturnType<typeof mcpKeys>;
@@ -222,12 +226,17 @@ function serverFor(
     tools: scope.tools.map((tool) => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: inlined(tool.inputSchema) as { type: "object" },
+      inputSchema: (scope.inlineRefs === false
+        ? tool.inputSchema
+        : inlined(tool.inputSchema)) as { type: "object" },
       annotations: {
         readOnlyHint: tool.readOnly,
         destructiveHint: tool.destructive,
         openWorldHint: false,
       },
+      ...(scope.defer?.has(tool.name) && {
+        _meta: { "anthropic/alwaysLoad": false },
+      }),
     })),
   }));
   server.setRequestHandler("tools/call", async (request) => {

@@ -36,6 +36,7 @@ const ALLOWED = [
   "WebFetch",
   "WebSearch",
   "Skill",
+  "ToolSearch",
   `mcp__${RUFI_TOOLS}`,
 ];
 

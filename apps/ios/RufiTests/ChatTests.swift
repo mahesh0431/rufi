@@ -664,6 +664,12 @@ struct ChatTests {
 
         #expect(Words.friendlyStep(text: "File ../antigravity/tools/get_device_trends.json", detail: nil, activity: nil)
             == "Checked tools")
+        #expect(Words.friendlyStep(text: "ToolSearch", detail: "save_changes", activity: "other", status: "running")
+            == "Checking tools")
+        #expect(Words.friendlyStep(text: "tool_search", detail: "save_changes", activity: "other", status: "done")
+            == "Checked tools")
+        #expect(Words.isInternalPlumbing(kind: "activity", activity: "other", text: "ToolSearch", detail: "save_changes"))
+        #expect(Words.isInternalPlumbing(kind: "activity", activity: nil, text: "tool_search", detail: "save_changes"))
         #expect(Words.friendlyStep(text: "HbA1c reference range", detail: nil, activity: "web_search", status: "done")
             == "Searched: HbA1c reference range")
         #expect(Words.friendlyStep(text: "HbA1c reference range", detail: nil, activity: "web_search", status: "running")

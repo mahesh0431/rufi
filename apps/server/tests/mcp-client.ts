@@ -118,6 +118,18 @@ export const codexMeta = (call: {
   },
 });
 
+/** Lists the tools exposed by the MCP scope. */
+export const listTools = (server: McpServerConfig) =>
+  post(
+    server,
+    {
+      id: nextId++,
+      method: "tools/list",
+      params: {},
+    },
+    { "mcp-protocol-version": PROTOCOL },
+  );
+
 /** Calls a tool with the `_meta` Codex gives a call. */
 export const callTool = (
   server: McpServerConfig,

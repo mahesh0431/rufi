@@ -703,7 +703,7 @@ export function chat(deps: ChatDeps) {
     return {
       instructions,
       version,
-      tools: door.registration(own.id, own.tools),
+      tools: door.registration(own.id, own.tools, own.provider),
       seed: async () => {
         await saving;
         const earlier = await transcripts.lastMessages(

@@ -84,6 +84,7 @@ export interface RufiAiHost {
 export interface OpeningAgent {
   id: string;
   title: string;
+  provider: string;
   tools: readonly string[];
   /**
    * The agent that started it, and whether that is Rufi AI; none for the
@@ -403,6 +404,7 @@ export async function startRufiAi(
     return {
       id: agent.id,
       title: agent.title,
+      provider: agent.provider,
       tools: agent.tools,
       ...(parent && {
         parent: { title: parent.title, rufiAi: parent.parent === null },
