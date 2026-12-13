@@ -15,15 +15,10 @@ const AS_WRITTEN_MAX = 30_000;
 
 /** A date as the user said it: the date the AI worked out, and their words. */
 const DateSaid = Schema.Struct({
-  // Described before the check: a description after it isn't in the JSON schema.
-  date: Schema.String.annotate({
-    description:
-      "YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDTHH:MM in the user's local time, at the precision they gave: 'since 2019' is 2019. Count relative words from when the user sent the message (read_chat shows it), not from now.",
-  }).check(Schema.makeFilter((text: string) => dateProblem(text))),
-  words: Text(100).annotate({
-    description:
-      "The words the date came from, as the user or the document said them: 'last Monday', 'since 2019', 'December'.",
-  }),
+  date: Schema.String.check(
+    Schema.makeFilter((text: string) => dateProblem(text)),
+  ),
+  words: Text(100),
 }).annotate({ identifier: "DateSaid" });
 
 /** A local time of day, 24 h: '08:00', '21:30'. */
@@ -36,26 +31,13 @@ const Time = Schema.String.check(
 ).annotate({ identifier: "Time" });
 
 /** Which message of the user's a change rests on: a change's and a fix's source. */
-export const Position = Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-  description:
-    "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes.",
-});
+export const Position = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** One of the person's tests: its id, or the ref of a test this save adds. */
 export const TestRef = Schema.Union([
-  Short.annotate({
-    description: "The test's id, from get_records with kind test.",
-  }),
-  Schema.Struct({
-    ref: Short.annotate({
-      description: "The ref of a test an earlier change of this save adds.",
-    }),
-  }),
-]).annotate({
-  identifier: "TestRef",
-  description:
-    "Which of the user's tests this result is in: an existing test's id, or {ref} of a test an earlier change of this save adds. You choose it, with the user, whatever the lab printed.",
-});
+  Short,
+  Schema.Struct({ ref: Short }),
+]).annotate({ identifier: "TestRef" });
 
 export interface Field {
   /** The column it is stored in. */
@@ -307,10 +289,6 @@ export const KINDS: readonly Kind[] = [
       // never worked out from the test's name (docs/adr/0013).
       category: {
         ...required(choice("category", ["lab", "measurement"])),
-        input: Schema.Literals(["lab", "measurement"]).annotate({
-          description:
-            "lab: a test of a sample, such as blood or urine, whether from a report or typed in (shown on Lab results). measurement: a reading of the body, such as blood pressure, pulse, weight, height, temperature or SpO2 (shown on Measurements). Choose it with the user; an amended result keeps the category of the one it replaces unless you give one.",
-        }),
         inheritsVia: "replaces",
       },
       comparator: choice("comparator", ["<", "<=", ">", ">="]),
@@ -336,20 +314,11 @@ export const KINDS: readonly Kind[] = [
         required: true,
         inheritsVia: "replaces",
       },
-      test_number: {
-        ...number("test_number", "in the test's unit"),
-        input: Schema.Finite.annotate({
-          description:
-            "The result's number in its test's unit, as you work it out: the same number when its unit means the test's unit (mg/dl is mg/dL), converted when it doesn't and you know how for that substance, left out when you aren't sure or it has no number. Rufi's chart of the test's results uses it; the printed value stays as it came.",
-        }),
-      },
-      test_second_number: {
-        ...number("test_second_number", "second in the test's unit"),
-        input: Schema.Finite.annotate({
-          description:
-            "A two-number result's second number (a blood pressure's 84) in its test's unit, as test_number.",
-        }),
-      },
+      test_number: number("test_number", "in the test's unit"),
+      test_second_number: number(
+        "test_second_number",
+        "second in the test's unit",
+      ),
     },
     label: (row) => join(row["test_name"], row["value_text"], row["unit"]),
     // The printed value already shows its numbers.
@@ -366,10 +335,6 @@ export const KINDS: readonly Kind[] = [
       setting: {
         ...text("setting"),
         notNull: true,
-        input: Short.annotate({
-          description:
-            "The kind of visit, as short free text in the user's words, shown as written. For a stay, date is the admission and ended the discharge.",
-        }),
       },
       date: date("date", "date"),
       ended: date("ended", "discharged"),
@@ -379,10 +344,7 @@ export const KINDS: readonly Kind[] = [
       as_written: required({
         column: "as_written",
         shown: "as written",
-        input: Text(AS_WRITTEN_MAX).annotate({
-          description:
-            "The doctor's words as written, in Markdown with the paper's own headings (findings, diagnosis, medicines, advice, tests, when to come back); for a visit told in the chat, the user's words.",
-        }),
+        input: Text(AS_WRITTEN_MAX),
         type: "value",
       }),
     },
@@ -435,20 +397,15 @@ export const KINDS: readonly Kind[] = [
           Schema.isTrimmed(),
           Schema.isMinLength(1),
           Schema.isMaxLength(200),
-        ).annotate({
-          identifier: "Name",
-          description: "The name Rufi calls the user by; never empty.",
-        }),
+        ).annotate({ identifier: "Name" }),
         type: "value",
       }),
       birth_date: date("birth_date", "birth date"),
-      sex_for_ranges: {
-        ...choice("sex_for_ranges", ["female", "male"], "sex for lab ranges"),
-        input: Schema.Literals(["female", "male"]).annotate({
-          description:
-            "Only for choosing lab ranges, as the user gave it; not a question about gender.",
-        }),
-      },
+      sex_for_ranges: choice(
+        "sex_for_ranges",
+        ["female", "male"],
+        "sex for lab ranges",
+      ),
       blood_group: choice(
         "blood_group",
         ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
@@ -477,27 +434,9 @@ export const KINDS: readonly Kind[] = [
     table: "tests",
     noun: "test",
     fields: {
-      name: required({
-        ...text("name"),
-        input: Short.annotate({
-          description:
-            "The test's plain name, as the user would call it: 'Creatinine', 'Urine creatinine', 'Glucose, fasting'.",
-        }),
-      }),
-      section: {
-        ...text("section"),
-        input: Short.annotate({
-          description:
-            "Where it shows on Lab results, in your words, like a report's heading: 'Kidney', 'Blood count', 'Thyroid'. Reuse the record's sections.",
-        }),
-      },
-      unit: {
-        ...text("unit"),
-        input: Short.annotate({
-          description:
-            "The unit its numbers are in, usually its first value's: every result's test_number is in it. Leave it out for a test with no unit.",
-        }),
-      },
+      name: required(text("name")),
+      section: text("section"),
+      unit: text("unit"),
     },
     label: (row) => join(row["name"]),
     inLabel: ["name"],

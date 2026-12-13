@@ -427,7 +427,7 @@ describe("the pinned Codex upgrade gate", () => {
         );
       }
 
-      // Change emergency region: rules update reaches live thread, restart, and post-compaction.
+      // Change emergency region: rules update reaches live thread, unchanged restart skips duplicate injection, and compaction/rule changes re-deliver cleanly.
       const before = coreInstructions(undefined);
       await transcripts.saveSetting("emergency_region", "IN");
       const note = instructionsNote(coreInstructions("IN"));
@@ -436,17 +436,28 @@ describe("the pinned Codex upgrade gate", () => {
       await replies(2);
       expect(notes(answering().at(-1))).toEqual([note]);
 
+      // Unchanged restart: skips duplicate rules injection (still [note], not [note, note]).
       await start([{ text: "Three.", tokens: OVER_LIMIT }]);
       await say("third");
       await replies(3);
-      expect(notes(answering().at(-1))).toEqual([note, note]);
+      expect(notes(answering().at(-1))).toEqual([note]);
 
+      // Compaction uses updated developer instructions and invalidates persisted rules_version.
       model?.script.push({ text: "Four." });
       await say("fourth");
       await replies(4);
       const fourth = answering().at(-1);
       expect(developer(fourth)).toContain(coreInstructions("IN"));
       expect(developer(fourth)).not.toContain(before);
+      expect(threadsUsed()).toBe(1);
+
+      // Restart with rule change (A -> B -> A: reverting emergency_region to US) injects the updated note.
+      await transcripts.saveSetting("emergency_region", "US");
+      const noteUs = instructionsNote(coreInstructions("US"));
+      await start([{ text: "Five." }]);
+      await say("fifth");
+      await replies(5);
+      expect(notes(answering().at(-1)).at(-1)).toBe(noteUs);
       expect(threadsUsed()).toBe(1);
     },
   );

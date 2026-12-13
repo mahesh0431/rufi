@@ -6,58 +6,43 @@
 // four models, which their schema names. Rufi's chat does them in the agent
 // system (server/sub-agents.ts); a sub-agent gets the tools of the agent
 // that starts it.
-import { Effort, MODELS, ModelId } from "@rufi/contracts";
+import { Effort, ModelId } from "@rufi/contracts";
 import { Schema } from "effect";
 import { HandOffInput } from "../documents/jobs.ts";
 import { defineTool, NoInput, Refusal } from "./registry.ts";
 
-/** Rufi's four models, by id and name, for the tools' descriptions. */
-const MODEL_NAMES = MODELS.map(({ id, name }) => `${id} (${name})`).join(", ");
-
 export const StartAgentInput = Schema.Struct({
   title: Schema.String.annotate({
-    description:
-      'What the agent is for, in a few words, as the user would see it: "Reading report.pdf".',
+    description: 'Short label (e.g. "Reading report.pdf").',
   }).check(Schema.isMinLength(1)),
   task: Schema.String.annotate({
-    description:
-      "Its whole task, its first message: it sees nothing of your conversation but this.",
+    description: "Complete first message.",
   }).check(Schema.isMinLength(1)),
-  model: Schema.optionalKey(
-    ModelId.annotate({
-      description: `One of Rufi's models: ${MODEL_NAMES}. Leave it out for yours.`,
-    }),
-  ),
-  effort: Schema.optionalKey(
-    Effort.annotate({
+  role: Schema.optionalKey(
+    Schema.Literals(["general", "reader", "researcher"]).annotate({
       description:
-        "How hard it thinks: low is fastest, xhigh thinks longest. Leave it out for yours.",
+        'Tool scope: "reader" (document reading), "researcher" (read-only lookup), or "general" (default).',
     }),
   ),
+  model: Schema.optionalKey(ModelId),
+  effort: Schema.optionalKey(Effort),
   documents: Schema.optionalKey(HandOffInput),
 });
 export type StartAgentInput = typeof StartAgentInput.Type;
 
 export const SetAgentModelInput = Schema.Struct({
-  agent: Schema.String.annotate({
-    description: "An agent below you, by id.",
-  }).check(Schema.isMinLength(1)),
-  model: ModelId.annotate({
-    description: `One of Rufi's models: ${MODEL_NAMES}.`,
-  }),
-  effort: Schema.optionalKey(
-    Effort.annotate({
-      description:
-        "How hard it thinks: low is fastest, xhigh thinks longest. Leave it out to keep the agent's.",
-    }),
+  agent: Schema.String.annotate({ description: "Child agent id." }).check(
+    Schema.isMinLength(1),
   ),
+  model: ModelId,
+  effort: Schema.optionalKey(Effort),
 });
 export type SetAgentModelInput = typeof SetAgentModelInput.Type;
 
 export const AgentStatusInput = Schema.Struct({
   agents: Schema.optionalKey(
     Schema.Array(Schema.String).annotate({
-      description: "The agents, by id. Leave it out for every agent below you.",
+      description: "Agent ids; omit for all below you.",
     }),
   ),
 });
@@ -65,23 +50,20 @@ export type AgentStatusInput = typeof AgentStatusInput.Type;
 
 export const SendAgentInput = Schema.Struct({
   to: Schema.String.annotate({
-    description:
-      'An agent below you, by id, or "parent": the agent that started you.',
+    description: 'Child agent id, or "parent".',
   }).check(Schema.isMinLength(1)),
   text: Schema.String.annotate({
-    description: "What you tell or ask it, whole: it sees only this.",
+    description: "Complete message text.",
   }).check(Schema.isMinLength(1)),
   kind: Schema.optionalKey(
     Schema.Literals(["steer", "queue"]).annotate({
-      description:
-        "steer (the default): into its turn as soon as it can take it, or it starts one; queue: after its turn ends.",
+      description: "steer (default, ASAP) or queue (after current turn).",
     }),
   ),
   documents: Schema.optionalKey(HandOffInput),
   asks: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description:
-        'true when you ask "parent" something and wait for its answer: if your turn ends before it answers, you show as waiting for it.',
+      description: 'true when asking "parent" and waiting for its reply.',
     }),
   ),
 });
@@ -89,55 +71,41 @@ export type SendAgentInput = typeof SendAgentInput.Type;
 
 export const ReadAgentInput = Schema.Struct({
   agent: Schema.String.annotate({
-    description: 'An agent in your chat, by id, or "self".',
+    description: 'Agent id in this chat, or "self".',
   }).check(Schema.isMinLength(1)),
   before: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        "The `earlier` of the page you read, for the turns before it.",
-    }),
+    Schema.String.annotate({ description: "`earlier` cursor." }),
   ),
 });
 export type ReadAgentInput = typeof ReadAgentInput.Type;
 
 export const StopAgentInput = Schema.Struct({
   agent: Schema.String.annotate({
-    description: 'An agent below you, by id, or "self".',
+    description: 'Child agent id, or "self".',
   }).check(Schema.isMinLength(1)),
   with_children: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description:
-        "true: every agent below it stops too, and what waits for any of them is dropped. Leave it out to stop just this agent.",
+      description: "true to stop descendants too and drop their waiting queue.",
     }),
   ),
 });
 export type StopAgentInput = typeof StopAgentInput.Type;
 
 export const WaitingMessagesInput = Schema.Struct({
-  action: Schema.Literals([
-    "list",
-    "edit",
-    "remove",
-    "reorder",
-    "steer",
-  ]).annotate({
-    description:
-      "list: what waits for you and for the agents below you, in the order it goes. edit: new text for one (id, text). remove: one never goes (id). reorder: one agent's messages in this order (ids). steer: one goes now, into its agent's running turn or first in line, also one held (id).",
-  }),
+  action: Schema.Literals(["list", "edit", "remove", "reorder", "steer"]),
   id: Schema.optionalKey(
     Schema.String.annotate({
-      description: "The message, as list gives it: for edit, remove and steer.",
+      description: "Message id (for edit, remove, steer).",
     }),
   ),
   text: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "Its new text, whole: for edit.",
-    }).check(Schema.isMinLength(1)),
+    Schema.String.annotate({ description: "New text (for edit)." }).check(
+      Schema.isMinLength(1),
+    ),
   ),
   ids: Schema.optionalKey(
     Schema.Array(Schema.String).annotate({
-      description:
-        "Messages of one agent, in the order they go: for reorder. The others keep their places.",
+      description: "Ordered message ids of one queue (for reorder).",
     }),
   ),
 });
@@ -149,7 +117,7 @@ const outside = () =>
 export const startAgent = defineTool({
   name: "start_agent",
   description:
-    "Starts an agent of your own for a task that can run on its own: it runs at once, on your model and effort unless you give others (a model whose provider isn't signed in is refused, yours too), and goes on after your turn ends. Give it a title and its whole task, its first message; when the task is reading documents, give them in documents too, with the pages to read. It has all of your tools. Its saves and briefs show in the chat with Rufi's receipt. Answers its id; agent_status says how it is, and read_agent reads its conversation.",
+    'Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: "reader"` for document readers, `role: "researcher"` for read-only lookups, or omit/`"general"` for your full tools (never broader than yours). Give `documents` when handing off document reading. Returns its id; its result comes back automatically when its turn ends (and `agent_status` / `read_agent` inspect it when available).',
   input: StartAgentInput,
   callers: "model",
   readOnly: false,
@@ -157,10 +125,12 @@ export const startAgent = defineTool({
   examples: [
     {
       title: "Checking the thyroid results",
+      role: "researcher",
       task: "Read the user's thyroid results with get_records and say which are outside the lab's range.",
     },
     {
       title: "Reading report.pdf",
+      role: "reader",
       task: "Read pages 1–4 of document 01a12345-0000-7000-8000-000000000000 with the reading-documents skill.",
       documents: [
         { id: "01a12345-0000-7000-8000-000000000000", pages: [1, 2, 3, 4] },
@@ -176,7 +146,7 @@ export const startAgent = defineTool({
 export const agentStatus = defineTool({
   name: "agent_status",
   description:
-    "How the agents below you are: the ones you started and theirs, each with its title, the agent that started it (self: you), its model and effort, its status (idle before its first turn, running, waiting, done once finished, stopped or failed) and its latest result. A waiting agent says what for: asked (the answer to the question it asked the agent that started it, which it gets as that agent writes to it) or signed_out (its start, held until its provider is signed in again). An id that isn't below you is not found. It doesn't wait.",
+    "Returns current status (idle|running|waiting|done|stopped|failed), waiting reason (asked|signed_out), model/effort, and latest result for sub-agents below you. Non-blocking.",
   input: AgentStatusInput,
   callers: "model",
   readOnly: true,
@@ -191,7 +161,7 @@ export const agentStatus = defineTool({
 export const sendAgent = defineTool({
   name: "send_agent",
   description:
-    'Writes to an agent below you, or to the agent that started you ("parent"): a question, feedback, more to do, anything. It gets your words with your title, and an idle one starts a turn for it. When you give an agent below you documents to read, give them in documents too, with the pages. Answers steered, queued or will start the next turn; it is never refused for being busy. An agent you started sends you its answer by itself when its turn ends; one further below sends its answer to the agent that started it. To answer an agent you started, write to it by its id: your own answer at the end of your turn doesn\'t go to it.',
+    'Sends a message to a child agent or "parent" (starts an idle agent; never refused for being busy). Pass `documents` when handing off pages. Children auto-report their final reply to their parent; to reply to a child, message its id explicitly.',
   input: SendAgentInput,
   callers: "model",
   readOnly: false,
@@ -212,7 +182,7 @@ export const sendAgent = defineTool({
 export const readAgent = defineTool({
   name: "read_agent",
   description:
-    "Reads the conversation of an agent in your chat, yours (\"self\") or another's: its turns, the latest page first, each with what it was sent and by whom, its steps, the questions it asked (with their options), its result and what it used, once it ended (the tokens it read, how many of those from the cache, and the tokens it wrote, as its provider counted them). Give before: the page's earlier for the page before it; earlier is null on the first page. An agent outside your chat is not found.",
+    'Reads turns of an agent in this chat (or "self"), newest page first, with inputs, steps, questions, result, and token usage. Pass `earlier` as `before` to page back.',
   input: ReadAgentInput,
   callers: "model",
   readOnly: true,
@@ -227,7 +197,7 @@ export const readAgent = defineTool({
 export const stopAgent = defineTool({
   name: "stop_agent",
   description:
-    'Stops an agent below you, or yourself ("self"): its turn ends now, and what it was given to do next goes on after. With with_children, every agent below it stops too, what waits for any of them is dropped (the user\'s messages show "Not sent" with Send), and none of their results wakes another; the stopped agent\'s own result goes to the agent that started it. Answers the agents that stop; agent_status says when they have.',
+    'Stops a child agent or "self" immediately (queued work continues unless `with_children:true`, which stops descendants and drops their waiting messages). Check `agent_status` for completion.',
   input: StopAgentInput,
   callers: "model",
   readOnly: false,
@@ -242,7 +212,7 @@ export const stopAgent = defineTool({
 export const waitingMessages = defineTool({
   name: "waiting_messages",
   description:
-    "Manages the messages waiting for you and for the agents below you: the user's, Rufi's notes and agents' messages. list gives each with its id, whose queue it is in (self: yours), who sent it, steer or queue, its text, and why it is held, if it is (one held goes only when it is steered). edit gives one new text; remove means it never goes; reorder puts the messages given, of one queue, in that order, in the places they had; steer sends one now, into its agent's running turn or first in line, and lifts its hold. Every action answers the list as it is then. The user's messages change as if the user changed them: one already on its way can't be changed.",
+    "Manages queued/held messages for you and descendants: `list`, `edit` (id+text), `remove` (id), `reorder` (ids of one queue), or `steer` (id; sends ASAP and lifts holds). Always returns the updated list.",
   input: WaitingMessagesInput,
   callers: "model",
   readOnly: false,
@@ -257,7 +227,7 @@ export const waitingMessages = defineTool({
 export const usage = defineTool({
   name: "usage",
   description:
-    "How much of the user's plan is used now, for each provider (yours names the one your model runs on), as the provider last reported it: each usage window with its length in minutes, the percent used and when it resets. A provider reports it as its replies run, so a provider with no reply yet since Rufi started has no windows.",
+    "Returns last-reported plan usage windows (minutes, percent used, reset time) per provider; providers with no reply yet have no windows.",
   input: NoInput,
   callers: "model",
   readOnly: true,
@@ -272,7 +242,7 @@ export const usage = defineTool({
 export const setAgentModel = defineTool({
   name: "set_agent_model",
   description:
-    "Changes the model of an agent below you, and its effort if you give one, from its next turn on: never your own. Only while the agent isn't running: wait for its turn to end. On another provider's model, its next turn starts a new conversation there, which hears its last 10 turns. Answers the agent with its model and effort.",
+    "Changes an idle child agent's model (and optional effort) from its next turn; never your own. Switching providers starts a new conversation seeded with its last 10 turns.",
   input: SetAgentModelInput,
   callers: "model",
   readOnly: false,

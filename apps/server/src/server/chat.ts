@@ -67,7 +67,11 @@ export interface ChatDeps {
    */
   rules: (
     told: Told,
-    agent?: { title: string; parent: { title: string; rufiAi: boolean } },
+    agent?: {
+      title: string;
+      parent: { title: string; rufiAi: boolean };
+      tools: readonly string[];
+    },
   ) => {
     instructions: string;
     version: string;
@@ -686,7 +690,11 @@ export function chat(deps: ChatDeps) {
   /** Rufi's rules for one of the chat's agents, as `told` says. */
   const rulesOf = (told: Told, own: OpeningAgent) =>
     own.parent
-      ? deps.rules(told, { title: own.title, parent: own.parent })
+      ? deps.rules(told, {
+          title: own.title,
+          parent: own.parent,
+          tools: own.tools,
+        })
       : deps.rules(told);
 
   /**
@@ -703,7 +711,7 @@ export function chat(deps: ChatDeps) {
     return {
       instructions,
       version,
-      tools: door.registration(own.id, own.tools),
+      tools: door.registration(own.id, own.tools, own.provider),
       seed: async () => {
         await saving;
         const earlier = await transcripts.lastMessages(

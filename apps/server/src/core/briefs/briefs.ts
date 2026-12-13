@@ -24,31 +24,22 @@ const kindNames = KINDS.map((kind) => kind.name) as [string, ...string[]];
 
 export const BriefInput = Schema.Struct({
   markdown: Schema.String.annotate({
-    description:
-      "The brief in Markdown: short sections, every fact from a record you cite, questions labelled as questions. No links or images.",
+    description: "Markdown brief (no links/images; label questions).",
   }).check(Schema.isMinLength(1)),
   record_version: Schema.Int.annotate({
-    description:
-      "The record_version get_overview gave you before you read the record for this brief.",
+    description: "`record_version` from get_overview.",
   }).check(Schema.isGreaterThanOrEqualTo(0)),
   cited: Schema.Array(
     Schema.Struct({
-      kind: Schema.Literals(kindNames).annotate({
-        description: "The record's kind, as get_records names it.",
-      }),
-      id: Schema.String.annotate({
-        description: "The record's id, from get_overview or get_records.",
-      }).check(
+      kind: Schema.Literals(kindNames),
+      id: Schema.String.check(
         Schema.isTrimmed(),
         Schema.isMinLength(1),
         Schema.isMaxLength(100),
       ),
     }),
   )
-    .annotate({
-      description:
-        "Every saved record the brief's facts come from, at least one.",
-    })
+    .annotate({ description: "Saved records cited (at least one)." })
     .check(Schema.isMinLength(1)),
 });
 export type BriefInput = typeof BriefInput.Type;

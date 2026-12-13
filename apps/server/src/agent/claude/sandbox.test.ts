@@ -9,6 +9,7 @@ import type { AgentAccess } from "@rufi/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { fakeClaude } from "../../../tests/fake-claude.ts";
 import { claudeAdapter } from "./adapter.ts";
+import { lineOf } from "./items.ts";
 import { claudeLockDown } from "./sandbox.ts";
 import { openClaudeSession } from "./session.ts";
 
@@ -41,6 +42,18 @@ describe("Claude access mode", () => {
         join(userHome, "Library", "Keychains"),
       );
     }
+    expect(sandboxed.settings.permissions?.allow).toContain("ToolSearch");
+    expect(
+      lineOf({
+        type: "tool_use",
+        name: "ToolSearch",
+        input: { query: "select:mcp__rufi__save_changes" },
+      }),
+    ).toEqual({
+      kind: "other",
+      title: "ToolSearch",
+      detail: "select:mcp__rufi__save_changes",
+    });
     expect(sandboxed.settings.permissions?.deny).toEqual(
       expect.arrayContaining([expect.stringContaining("rufi.sqlite")]),
     );

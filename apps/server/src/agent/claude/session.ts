@@ -37,8 +37,9 @@ import { claudeLockDown, RUFI_TOOLS } from "./sandbox.ts";
 
 /**
  * Claude's own tools the AI gets: those Rufi AI has on Codex (commands, the
- * internet, files in its folder) and Skill, for Rufi's skills. Not Task
- * (Claude's sub-agents), Workflow, the schedules or the remote triggers.
+ * internet, files in its folder), Skill for Rufi's skills, and ToolSearch for
+ * deferred MCP tools. Not Task (Claude's sub-agents), Workflow, the schedules
+ * or the remote triggers.
  */
 const TOOLS = [
   "Read",
@@ -50,6 +51,7 @@ const TOOLS = [
   "WebFetch",
   "WebSearch",
   "Skill",
+  "ToolSearch",
 ];
 
 /** The name Claude knows Rufi's plugin by: its skills are `rufi:<name>`. */
@@ -260,8 +262,9 @@ export function openClaudeSession(
       });
     },
     controls: run,
-    // Over stdin, never in argv or the environment. Every tool is in the
-    // first prompt (`alwaysLoad`), as Claude waits for the door to connect.
+    // Over stdin, never in argv or the environment. `alwaysLoad` keeps startup
+    // waiting for the door to connect while per-tool `_meta["anthropic/alwaysLoad"]: false`
+    // defers non-hot-path tools behind ToolSearch.
     giveTools: async ({ url, key }) => {
       const result = await run.setMcpServers({
         [RUFI_TOOLS]: {

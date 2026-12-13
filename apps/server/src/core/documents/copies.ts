@@ -11,19 +11,16 @@ import { Refusal } from "../tools/registry.ts";
 
 /** What the reader saves for a page: how the copy went, and the copy. */
 export const PageCopy = {
-  outcome: Schema.Literals(["read", "nothing_here", "unreadable"]).annotate({
-    description:
-      "read: you copied the page; nothing_here: a blank page; unreadable: you couldn't read it (say why, and copy what you could).",
-  }),
+  outcome: Schema.Literals(["read", "nothing_here", "unreadable"]),
   copy: Schema.String.check(Schema.isMaxLength(100_000)).annotate({
     description:
-      "The page as Markdown, exactly as printed, with your marks where something is unclear. HTML tables are allowed where cells are merged.",
+      "Markdown copy as printed (HTML tables allowed for merged cells) with unclear marks.",
   }),
   why: Schema.optionalKey(
     Schema.String.check(
       Schema.isMinLength(1),
       Schema.isMaxLength(300),
-    ).annotate({ description: "Why the page is unreadable." }),
+    ).annotate({ description: "Reason when unreadable." }),
   ),
 };
 

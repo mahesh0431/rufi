@@ -48,21 +48,18 @@ export const HandOffInput = Schema.Array(
       Schema.isTrimmed(),
       Schema.isMinLength(1),
       Schema.isMaxLength(200),
-    ).annotate({ description: "A document, by its id from get_documents." }),
+    ),
     pages: Schema.optionalKey(
-      Schema.Array(Schema.Int.check(Schema.isGreaterThan(0)))
-        .check(Schema.isMinLength(1))
-        .annotate({
-          description:
-            "The pages it reads, as get_documents numbers them. Leave it out for every page.",
-        }),
+      Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))).check(
+        Schema.isMinLength(1),
+      ),
     ),
   }),
 )
   .check(Schema.isMinLength(1), Schema.isMaxLength(100))
   .annotate({
     description:
-      "The documents it reads, when its task is reading: each shows as Reading while it, or an agent it starts, reads it, until their pages are saved or they stop.",
+      "Documents (and optional page numbers; omit pages for all) handed off for reading.",
   });
 export type HandOffInput = typeof HandOffInput.Type;
 

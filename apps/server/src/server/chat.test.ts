@@ -26,6 +26,7 @@ import { claudeFolder } from "../agent/claude/executable.ts";
 import { codexAdapter } from "../agent/codex/adapter.ts";
 import type { Deadlines } from "../agent/codex/appserver.ts";
 import { chatAgents } from "../core/chat/agents.ts";
+import { subAgentInstructions } from "../core/chat/instructions.ts";
 import { chatQueue, type ChatQueue } from "../core/chat/queue.ts";
 import {
   transcripts as openTranscripts,
@@ -676,6 +677,156 @@ describe("chat security, auditability, and provider isolation", () => {
     for (const tools of below) {
       expect(tools).toEqual(own?.filter((name) => name !== "ask"));
     }
+  });
+
+  it("scopes reader and researcher roles, prevents grandchild escalation, refuses disallowed tools, and scopes sub-agent instructions", async () => {
+    await startChat({
+      scenario: {
+        callsByText: {
+          "Start scoped helpers": [
+            {
+              tool: "start_agent",
+              arguments: {
+                title: "Doc Reader",
+                role: "reader",
+                task: "reader-task: try tools and spawn",
+              },
+            },
+            {
+              tool: "start_agent",
+              arguments: {
+                title: "Lab Researcher",
+                role: "researcher",
+                task: "researcher-task: read only",
+              },
+            },
+          ],
+          "reader-task:": [
+            // Attempt a disallowed tool (save_changes) — must be refused by dispatch.
+            {
+              tool: "save_changes",
+              arguments: {
+                changes: [
+                  {
+                    kind: "symptom",
+                    action: "add",
+                    fields: { name: "Blocked" },
+                  },
+                ],
+              },
+            },
+            // Grandchild requesting general role cannot escalate past reader's 4 tools.
+            {
+              tool: "start_agent",
+              arguments: {
+                title: "Reader Helper",
+                role: "general",
+                task: "grandchild-general: done",
+              },
+            },
+            // Grandchild requesting researcher role intersects reader ∩ researcher.
+            {
+              tool: "start_agent",
+              arguments: {
+                title: "Reader Lookup",
+                role: "researcher",
+                task: "grandchild-researcher: done",
+              },
+            },
+          ],
+          "researcher-task:": [],
+          "grandchild-general:": [],
+          "grandchild-researcher:": [],
+        },
+      },
+    });
+
+    const c = await chatRow();
+    await say(c, "Start scoped helpers");
+    await ended();
+    await until(() =>
+      Promise.resolve(
+        agentRows("SELECT title, status FROM agents").filter(
+          (row) => row["title"] !== "Rufi AI" && row["status"] === "done",
+        ).length === 4,
+      ),
+    );
+
+    const byTitle = new Map(
+      agentRows("SELECT id, title, tools FROM agents").map((row) => [
+        String(row["title"]),
+        {
+          id: String(row["id"]),
+          tools: JSON.parse(String(row["tools"])) as string[],
+        },
+      ]),
+    );
+
+    expect(byTitle.get("Doc Reader")?.tools).toEqual([
+      "get_documents",
+      "save_reading",
+      "start_agent",
+      "send_agent",
+    ]);
+    expect(byTitle.get("Lab Researcher")?.tools).toEqual([
+      "get_overview",
+      "get_records",
+      "get_documents",
+      "read_chat",
+      "read_doses",
+      "get_device_trends",
+      "get_device_window",
+      "get_device_readings",
+      "send_agent",
+    ]);
+    // Grandchildren never escalate beyond Doc Reader's 4 tools.
+    expect(byTitle.get("Reader Helper")?.tools).toEqual([
+      "get_documents",
+      "save_reading",
+      "start_agent",
+      "send_agent",
+    ]);
+    expect(byTitle.get("Reader Lookup")?.tools).toEqual([
+      "get_documents",
+      "send_agent",
+    ]);
+
+    // Dispatch refused the reader's save_changes call and saved no symptom.
+    const symptoms = store.db
+      .prepare("SELECT count(*) AS n FROM symptoms")
+      .get() as { n: number };
+    expect(symptoms.n).toBe(0);
+    const readerToolCalls = store.db
+      .prepare(
+        "SELECT tool, ok FROM tool_calls WHERE agent_id = ? AND tool = 'save_changes'",
+      )
+      .all(byTitle.get("Doc Reader")?.id ?? "") as {
+      tool: string;
+      ok: number;
+    }[];
+    expect(readerToolCalls).toEqual([{ tool: "save_changes", ok: 0 }]);
+
+    // Scoped subAgentInstructions lists only the agent's tools and omits irrelevant sections.
+    const readerRules = subAgentInstructions("US", {
+      title: "Doc Reader",
+      parent: { title: "Rufi AI", rufiAi: true },
+      tools: byTitle.get("Doc Reader")?.tools ?? [],
+    });
+    expect(readerRules).toContain(
+      "get_documents, save_reading, start_agent and send_agent",
+    );
+    expect(readerRules).not.toContain("Changing the record:");
+    expect(readerRules).not.toContain("waiting_messages");
+    expect(readerRules).not.toContain("save_changes");
+
+    const researcherRules = subAgentInstructions("US", {
+      title: "Lab Researcher",
+      parent: { title: "Rufi AI", rufiAi: true },
+      tools: byTitle.get("Lab Researcher")?.tools ?? [],
+    });
+    expect(researcherRules).not.toContain("Changing the record:");
+    expect(researcherRules).not.toContain("start_agent");
+    expect(researcherRules).not.toContain("save_changes");
   });
 
   it("enforces Codex and Claude sandbox profiles and isolates provider threads and sign-in state", async () => {

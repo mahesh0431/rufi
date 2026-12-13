@@ -27,6 +27,7 @@ const MIGRATIONS: readonly string[] = [
   read("migrations/0004-turn-usage.sql"),
   read("migrations/0005-what-an-agent-said.sql"),
   read("migrations/0006-an-agent-waits.sql"),
+  read("migrations/0007-rules-version.sql"),
 ];
 
 /** An event as the log keeps it. */

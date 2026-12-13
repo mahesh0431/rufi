@@ -162,6 +162,24 @@ describe("step-words friendlyStep", () => {
         status: "done",
       }),
     ).toBe("Read 7/10 of your notes; checking the rest.");
+    expect(
+      friendlyStep({
+        kind: "activity",
+        activity: "other",
+        text: "ToolSearch",
+        detail: "select:mcp__rufi__save_changes",
+        status: "running",
+      }),
+    ).toBe("Checking tools");
+    expect(
+      friendlyStep({
+        kind: "activity",
+        activity: "other",
+        text: "tool_search",
+        detail: "save_changes",
+        status: "done",
+      }),
+    ).toBe("Checked tools");
   });
 });
 
@@ -197,6 +215,22 @@ describe("step-words isInternalPlumbing", () => {
         activity: "other",
         text: "Skill",
         detail: "reading-the-record",
+      }),
+    ).toBe(true);
+    expect(
+      isInternalPlumbing({
+        kind: "activity",
+        activity: "other",
+        text: "ToolSearch",
+        detail: "select:mcp__rufi__save_changes",
+      }),
+    ).toBe(true);
+    expect(
+      isInternalPlumbing({
+        kind: "activity",
+        activity: null,
+        text: "tool_search",
+        detail: "save_changes",
       }),
     ).toBe(true);
 

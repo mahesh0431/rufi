@@ -269,17 +269,16 @@ export interface AgentRuntime {
     signal?: AbortSignal,
   ) => Promise<{ model: string; running: boolean }>;
   /**
-   * Gives an idle thread new instructions: it is closed if open, picked up
-   * again with `settings` (what the agent starts from again after it
-   * compacts), and `note` (the new rules whole, saying they replace the
-   * earlier ones) is added to its history, which still holds the rules it
-   * was first given. Returns once the agent has stored the note; throws when
-   * any part of that didn't happen.
+   * Picks up an idle thread again with `settings` (refreshing MCP bearer key,
+   * sandbox profile, and `developerInstructions` for future compactions) and,
+   * when `note` is given, adds it to its history so the new rules replace the
+   * earlier ones. Returns once the agent has stored the note (if given);
+   * throws when any part of that didn't happen.
    */
   reloadThread: (
     threadId: string,
     settings: ThreadSettings,
-    note: string,
+    note?: string,
     signal?: AbortSignal,
   ) => Promise<{ model: string }>;
   /** Whether the thread is open in the agent now. */

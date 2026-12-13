@@ -43,6 +43,7 @@ const SHOWN: Record<string, string> = {
   WebSearch: "query",
   WebFetch: "url",
   Skill: "skill",
+  ToolSearch: "query",
 };
 
 const KINDS: Record<string, StepKind> = {

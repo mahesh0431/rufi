@@ -39,7 +39,7 @@ const Id = Schema.String.check(
 const result = kindNamed("result") as Kind;
 
 /** The result fields a user's fix may give: what is printed, and the date. */
-export const FIXABLE = [
+const FIXABLE = [
   "test",
   "value",
   "comparator",
@@ -67,83 +67,30 @@ const fixFields = Schema.Struct(
 
 /** One draft item to save, as the AI gives it. */
 export const ItemSave = Schema.Struct({
-  item: Id.annotate({
-    description: "The draft item's id, from get_documents.",
-  }),
-  version: Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-    description: "The item's version as you read it with get_documents.",
-  }),
-  as: Schema.Literals(["new", "another_source", "correction"]).annotate({
-    description:
-      "new: a result the user doesn't have yet. another_source: the same result is already saved (from the user's message or another document), or saved new from another item of this save: its values stay, and this document's page becomes another source. correction: the item corrects a saved result: a new result replaces it.",
-  }),
+  item: Id,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  as: Schema.Literals(["new", "another_source", "correction"]),
   record: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({
-        id: Id.annotate({
-          description: "The saved result's id, from get_records.",
-        }),
-        version: Schema.NullOr(Id).annotate({
-          description: "The saved result's version, as get_records gave it.",
-        }),
+        id: Id,
+        version: Schema.NullOr(Id),
       }),
       Schema.Struct({
-        item: Id.annotate({
-          description:
-            "Another item of this save, saved as new in it: the same result printed twice (on two pages, or in two documents). Only for another_source.",
-        }),
+        item: Id,
       }),
-    ]).annotate({
-      description:
-        "For another_source and correction: the saved result it is another source for, or corrects. Another source can name instead an item this save adds as new.",
-    }),
+    ]),
   ),
-  category: Schema.optionalKey(
-    Schema.Literals(["lab", "measurement"]).annotate({
-      description:
-        "What the item is, chosen with the user: lab (a test of a sample) or measurement (blood pressure, pulse, weight, height, temperature, SpO2). Needed for new; a correction keeps the corrected result's category unless you give one; never for another_source.",
-    }),
-  ),
-  in_test: Schema.optionalKey(
-    TestRef.annotate({
-      description:
-        "Which of the user's tests the result is in: a test's id from get_records (kind test), or {ref} of a test a change of this save adds, whatever the lab printed. Needed for new; a correction keeps the corrected result's test unless you give one; never for another_source.",
-    }),
-  ),
-  test_number: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description:
-        "The result's number in its test's unit: the same number when its unit means the test's unit, converted when it doesn't and you know how, left out when you aren't sure or it has no number. For new and correction; never for another_source.",
-    }),
-  ),
-  test_second_number: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description:
-        "A two-number result's second number (a blood pressure's 84) in its test's unit, as test_number.",
-    }),
-  ),
-  value_number: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description:
-        "Only for an item whose value the user fixed on the document's page (drafted has value_text): their value as a plain number, as you read it ('4,6' is 4.6). Leave it out when it isn't one ('Negative'). Every other item's number comes from the item as stored. A value fix in fix.fields replaces it: its number comes only with that fix.",
-    }),
-  ),
-  comparator: Schema.optionalKey(
-    Schema.Literals(["<", "<=", ">", ">="]).annotate({
-      description:
-        "With value_number: the comparator of the user's fixed value ('<5' is <), if any.",
-    }),
-  ),
+  category: Schema.optionalKey(Schema.Literals(["lab", "measurement"])),
+  in_test: Schema.optionalKey(TestRef),
+  test_number: Schema.optionalKey(Schema.Finite),
+  test_second_number: Schema.optionalKey(Schema.Finite),
+  value_number: Schema.optionalKey(Schema.Finite),
+  comparator: Schema.optionalKey(Schema.Literals(["<", "<=", ">", ">="])),
   fix: Schema.optionalKey(
     Schema.Struct({
       source: Schema.optionalKey(Position),
-      fields: fixFields.annotate({
-        description:
-          "Only the fields the user corrected; the rest come from the item as stored. measured comes with the words its date came from.",
-      }),
-    }).annotate({
-      description:
-        "Only when the user said a value of this item is different from what was read (a misread digit, the right date): the fields they gave. Never for another_source.",
+      fields: fixFields,
     }),
   ),
 });
@@ -653,11 +600,9 @@ export async function planItems(
 export const DismissInput = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
-      item: Id.annotate({
-        description: "The draft item's id, from get_documents.",
-      }),
+      item: Id.annotate({ description: "Draft item id." }),
       version: Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-        description: "The item's version as you read it.",
+        description: "Item version from get_documents.",
       }),
     }),
   ).check(Schema.isMinLength(1)),

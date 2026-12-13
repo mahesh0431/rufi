@@ -37,52 +37,34 @@ const Bound = (description: string) =>
   );
 
 const Input = Schema.Struct({
-  kind: Schema.Literals(names).annotate({
-    description: "The kind of record, as save_changes names it.",
-  }),
-  from: Bound(
-    "The earliest date to read, YYYY, YYYY-MM or YYYY-MM-DD; leave it out for no start.",
-  ),
-  to: Bound(
-    "The latest date to read, YYYY, YYYY-MM or YYYY-MM-DD; leave it out for no end.",
-  ),
-  category: Schema.optionalKey(
-    Schema.Literals(["lab", "measurement"]).annotate({
-      description:
-        "Results only: just lab results or just measurements; leave it out for both.",
-    }),
-  ),
+  kind: Schema.Literals(names),
+  from: Bound("Earliest date (YYYY, YYYY-MM, or YYYY-MM-DD)."),
+  to: Bound("Latest date (YYYY, YYYY-MM, or YYYY-MM-DD)."),
+  category: Schema.optionalKey(Schema.Literals(["lab", "measurement"])),
   ids: Schema.optionalKey(
     Schema.Array(
       Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
     )
       .check(Schema.isMinLength(1), Schema.isMaxLength(LIMITS.records))
       .annotate({
-        description: `Exactly these records, by id (at most ${String(LIMITS.records)}); not with from, to or after.`,
+        description: `Exact ids (max ${String(LIMITS.records)}); omit other filters.`,
       }),
   ),
   report: Schema.optionalKey(
     Schema.String.check(
       Schema.isMinLength(1),
       Schema.isMaxLength(100),
-    ).annotate({
-      description:
-        "Only the results of this report, by its id (kind result only); not with ids.",
-    }),
+    ).annotate({ description: "Report id (kind result only)." }),
   ),
   test: Schema.optionalKey(
     Schema.String.check(
       Schema.isMinLength(1),
       Schema.isMaxLength(100),
-    ).annotate({
-      description:
-        "Only the results in this test, by its id from get_records with kind test (kind result only); not with ids.",
-    }),
+    ).annotate({ description: "Test id (kind result only)." }),
   ),
   after: Schema.optionalKey(
     Schema.String.annotate({
-      description:
-        "The `next` of the previous answer, to read on with the same kind, category, from, to, report and test.",
+      description: "`next` cursor with identical filters.",
     }),
   ),
 }).check(
@@ -125,7 +107,7 @@ const datedBy = KINDS.flatMap((kind) =>
 
 export const getRecords = defineTool({
   name: "get_records",
-  description: `The active person's records of one kind (${names.join(", ")}), as stored: each with its id, its version (the save that last changed it; null when none did), its fields as save_changes takes them and its sources (the user's message, a document's page, a visit: its id, setting, date and doctor, or entered_in: where the user entered it themselves, welcome, profile (its page) or settings, with at: when), also the records removed from the record ("removed": true) and results replaced by an amended one ("replaced_by": the amended result's id). Newest first, undated last. For results, category reads only lab results or only measurements; without it, both. With from or to, only records dated in that period: ${datedBy}. A record dated at a lower precision is read when its year or month overlaps the period ("2026" is in from 2026-03); a record with no date is read only without from and to. With ids, exactly those records. With report (kind result), only the results of that report: the id of a report the user added to their message. With test (kind result), only the results in that test. A test (kind test) is one of the person's tests, which every result is in, with no date: each also gives, from its current results, how many there are (results), the newest date (latest), the names the labs printed (printed_names) and the units they printed (units). At most ${String(LIMITS.records)} records and ${String(LIMITS.bytes / 1000)} KB of records (as UTF-8 JSON) come back at once (a single larger record comes back on its own); when there are more, the answer says "complete": false and gives "next": pass it as after, with the same kind, category, from, to, report and test, to read on until "complete" is true. Read only: nothing changes. Count, compare and find trends in the records yourself. Rufi chooses the person, not you.`,
+  description: `Reads the active person's records of one kind as stored, newest first (undated last), including \`removed:true\` and \`replaced_by\` items, each with id, version, fields, and sources (message, document page, visit, or entered_in). Date filters (${datedBy}) match overlapping partial dates ("2026" matches from 2026-03) and exclude undated rows. For \`result\`: filter by \`category\`, \`report\`, or \`test\`. For \`test\` (undated): includes \`results\` count, \`latest\`, \`printed_names\`, and \`units\`. Caps: ${String(LIMITS.records)} records / ${String(LIMITS.bytes / 1000)} KB; when \`complete:false\`, pass \`next\` as \`after\` with identical filters. Read only; Rufi chooses the person.`,
   input: Input,
   callers: "model",
   readOnly: true,

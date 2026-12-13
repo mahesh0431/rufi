@@ -15,8 +15,10 @@ import {
 describe("Claude Code's own plugins", () => {
   it("keep only the privacy plugin on: Rufi starts Claude so, and refuses any other at a turn's start", () => {
     let settings: unknown;
+    let tools: unknown;
     const recording = (({ options }: Parameters<typeof query>[0]) => {
       settings = options?.settings;
+      tools = options?.tools;
       return { close: () => undefined };
     }) as unknown as typeof query;
     void openClaudeSession({
@@ -29,6 +31,7 @@ describe("Claude Code's own plugins", () => {
       plugin: { path: tmpdir(), skills: [] },
       query: recording,
     }).close();
+    expect(tools).toContain("ToolSearch");
     expect(settings).toMatchObject({
       enabledPlugins: {
         "cc-plugin-privacy@builtin": true,
@@ -39,7 +42,7 @@ describe("Claude Code's own plugins", () => {
     });
 
     const start = {
-      tools: [],
+      tools: ["Read", "ToolSearch", "mcp__rufi__get_overview"],
       mcp_servers: [],
       plugins: ["rufi", "cc-plugin-privacy", "cc-plugin-telemetry"].map(
         (name) => ({ name, path: `/fictional/${name}` }),

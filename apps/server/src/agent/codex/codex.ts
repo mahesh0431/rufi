@@ -1216,26 +1216,28 @@ export function codexRuntime(deps: CodexDeps): CodexRuntime {
         throw new NotReloaded(undefined, { cause: error });
       }
       const response = await resume(app, threadId, settings, signal);
-      // The history still holds the instructions the thread was first given
-      // (0.159.3): the note says the new ones replace them. Codex stores it
-      // before it answers.
-      try {
-        await abortable(
-          request(app, "thread/inject_items", {
-            threadId,
-            items: [
-              {
-                type: "message",
-                role: "developer",
-                content: [{ type: "input_text", text: note }],
-              },
-            ],
-          } satisfies ThreadInjectItemsParams),
-          signal,
-        );
-      } catch (error) {
-        if (error instanceof Stopped) throw error;
-        throw new NotReloaded(undefined, { cause: error });
+      if (note !== undefined) {
+        // The history still holds the instructions the thread was first given
+        // (0.159.3): the note says the new ones replace them. Codex stores it
+        // before it answers.
+        try {
+          await abortable(
+            request(app, "thread/inject_items", {
+              threadId,
+              items: [
+                {
+                  type: "message",
+                  role: "developer",
+                  content: [{ type: "input_text", text: note }],
+                },
+              ],
+            } satisfies ThreadInjectItemsParams),
+            signal,
+          );
+        } catch (error) {
+          if (error instanceof Stopped) throw error;
+          throw new NotReloaded(undefined, { cause: error });
+        }
       }
       return { model: response.model };
     },

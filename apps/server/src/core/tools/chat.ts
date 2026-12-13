@@ -13,21 +13,17 @@ const PAGE_MAX = 50;
 const Input = Schema.Struct({
   before: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-      description:
-        "Read entries before this position: the `next_before` of the previous page.",
+      description: "`next_before` position to page older entries.",
     }),
   ),
   limit: Schema.optionalKey(
     Schema.Int.check(
       Schema.isBetween({ minimum: 1, maximum: PAGE_MAX }),
-    ).annotate({
-      description: `How many entries, 1 to ${String(PAGE_MAX)}; 20 when left out.`,
-    }),
+    ).annotate({ description: `1–${String(PAGE_MAX)} (default 20).` }),
   ),
   question: Schema.optionalKey(
     Schema.String.annotate({
-      description:
-        "A question card's id, from its link rufi:/chat/questions/<id>: that card alone.",
+      description: "Question card id from rufi:/chat/questions/<id>.",
     }),
   ),
 });
@@ -42,7 +38,7 @@ function agentOf(details: string | null) {
 
 export const readChat = defineTool({
   name: "read_chat",
-  description: `Earlier parts of this chat, newest first. Each entry's kind is "message" (the user's), "steer" (the user's, sent while you were replying), "reply" (yours), "activity" (one thing you did: a title and one short detail, never its output), "receipt" (Rufi's line for a save to the record: what was saved), "event" (Rufi's own line about something that happened, never the user's words), "brief" (Rufi's line for a visit brief made with create_brief), "agent" (a message to you from an agent you started, in its own words, with its agent's id, its name then and why it came: done, asked, wrote, stopped, failed or signed_out (its start waits for a sign-in); never the user's words) or "question" (a question card you asked with ask, with its id and the answer a click chose, if one did). A user's message that answers a card starts with its quote, a link rufi:/chat/questions/<id>; pass that id as question to read the card alone. "at" is when it was written. At most ${String(PAGE_MAX)} entries a page; pass the page's next_before to read further back. Rufi chooses the chat, not you.`,
+  description: `Earlier entries of this chat, newest first (max ${String(PAGE_MAX)}/page; paginate via \`next_before\` → \`before\`). Kinds: \`message\`, \`steer\`, \`reply\`, \`activity\`, \`receipt\`, \`event\` (Rufi system note, not user words), \`brief\`, \`agent\` (sub-agent message, not user words), \`question\`. Pass \`question\` id from \`rufi:/chat/questions/<id>\` to fetch one card. Rufi chooses the chat.`,
   input: Input,
   callers: "model",
   readOnly: true,

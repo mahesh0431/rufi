@@ -38,38 +38,37 @@ const PART = { documents: 50, pages: 100, items: 100, copies: 20 };
 
 const Input = Schema.Struct({
   document: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "A document's id, from the list. Leave it out for the list.",
-    }),
+    Schema.String.annotate({ description: "Document id; omit for list." }),
   ),
   page: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-      description:
-        "A page of that document, by its number: you get the page's image first, to read it from, then the reader's copy and the PDF's own text when it has some.",
+      description: "Page number (returns image, copy, and PDF text).",
     }),
   ),
   full_size: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "true with document and page: that page again at full size, for print too small to read at the usual size. It costs several times the usual page: ask only for a page you couldn't read, never for every page.",
+        "true with document+page for full-resolution image (high cost; only if unreadable at normal size).",
     }),
   ),
   copies: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description:
-        "true with document: the reader's copy of every page of what the user added with it (its add), for sorting it.",
+      description: "true with document for reader copies of its add's pages.",
     }),
   ),
   after: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "The `next` of the previous answer, to read on.",
-    }),
+    Schema.String.annotate({ description: "`next` cursor to continue." }),
   ),
 });
 
 export const getDocuments = defineTool({
   name: "get_documents",
-  description: `The active person's documents (lab reports, prescriptions, letters they added), read only. Without document: the list, newest first, each with its id, when it was added, its kind and date (as sorted), its files and pages, its status: "not_read" (no reading saved yet), "reading" (an agent you gave it to with start_agent or send_agent, or one that agent started, is at work and its pages aren't all saved; with that agent), or "done"; ended with why when its latest reading ended with pages not saved (not_started: its agent never started, no_save: it stopped working without saving them, stopped, failed, agent_lost: Rufi lost its agents, deleted), and "not sorted yet" when its pages wait for you to sort them. One add (what the user added at once: a PDF, or photos together) can be several documents once sorted: such a document names its pages in the add ("pages 3–4 of 5"). With document: its version (it rises when a sort, a reading or a fix changes its draft items or pages), kind, date, lab and report number, its agent and status as in the list, its add (every document of it, with their pages, and the pages not sorted yet), its pages (each with its number in the add, its state and whether it is sorted; an older reading's facts and issues) and its draft items: what you or an older reader drafted, each with its id, version, page, status (not saved, saved with how and into which record, or dismissed), fields exactly as printed or as the user fixed them on the document's page (a fixed item has fixed_by_user, and drafted: what was drafted in each field the user changed, null where none), the words it came from (quote), why it is worth a look, and out_of_date when its page was read again after the reading it was drafted from. Draft items are not saved: they are not the record and count in no answer until the user saves them. With document and page: that page's image first, then the reader's copy, and the page's own text when the PDF has some. Read the page from its image; the PDF's text can help confirm a character you see, never in place of the image, and where they differ the image is right. A photo or a scan is the image and the copy. A page comes at the usual size, which reads most print; with full_size too, it comes again at full size, for print too small to read, at several times the cost. With document and copies: the reader's copy of every page of its add, as Markdown, exactly as printed, with the reader's marks where something is unclear (2[3?]6, [unclear: ...], ~~crossed out~~, [handwritten: ...]). Each copy names its reading: a draft made from it names the same. At most ${String(PART.documents)} documents, ${String(PART.pages)} pages, ${String(PART.items)} draft items or ${String(PART.copies)} copies come back; when there are more, the answer has "next": pass it as after to read on. Rufi chooses the person, not you.`,
+  description: `Reads the active person's documents (read only; Rufi chooses the person).
+- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost|deleted), sorting state, files/pages.
+- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).
+- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.
+- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading ids.
+Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART.items)} items, ${String(PART.copies)} copies; pass \`next\` as \`after\`.`,
   input: Input,
   callers: "model",
   readOnly: true,
@@ -462,7 +461,7 @@ export const getDocuments = defineTool({
 
 export const sortDocuments = defineTool({
   name: "sort_documents",
-  description: `Sorts what the user added into documents and writes its drafts, from the reader's page copies (get_documents with copies), as the sorting-documents skill says. One call for what you sort of an add now: documents (each one of the add's documents by its id, or a new one with no id; its pages by their number in the add; its kind, its date, and a report's lab and number, which for a named document stay as they are when left out) and drafts (each a current lab result or a measurement as printed, with its page, the reading of the copy it is drafted from, its date, the words it comes from and, when it is worth the user's look, why). Each page you name goes in one document; pages you don't name stay where they are, and those not sorted yet wait for a later call. The add's own id names its first document: the first sort names it for one of the documents. A draft's value_text is the value as its page prints it; where the reader marked a digit unclear ("1[0?]4"), give your reading ("104") and say why in worth_a_look. The drafts replace the drafts of the named pages that the user hasn't fixed or set aside. A page that a saved result cites stays in its document. Nothing is saved to the record: drafts wait for the user. You can also change how pages were sorted ("pages 3 and 4 are one letter"). All or nothing; the same call again gets the same answer.`,
+  description: `Sorts an add's pages into documents and writes draft lab/measurement items from reader copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits ("1[0?]4"), give your reading ("104") and note why in worth_a_look. All or nothing, idempotent.`,
   input: SortInput,
   callers: "model",
   readOnly: false,
@@ -517,7 +516,7 @@ export const sortDocuments = defineTool({
 
 export const saveReading = defineTool({
   name: "save_reading",
-  description: `Saves your reading of a document once you have copied the pages you read (the reading-documents skill): your copy of each page, as Markdown exactly as printed with your marks where something is unclear, the part of your notes for that page. Each page is its number as get_documents gives it, once; outcome read, nothing_here (a blank page) or unreadable (with why, and what you could copy). Rufi keeps the copies for the reading you were given (shared with the agent that started you, when it was given the document): once every page that reading asked for is saved, by you or an agent you started, its pages wait for Rufi AI to sort them. Nothing is saved to the record. A document the user deleted refuses it. All or nothing; the same call again gets the same answer.`,
+  description: `Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Counts toward the reading job shared with parent/helpers; writes nothing to the health record. All or nothing, idempotent.`,
   input: SaveReadingInput,
   callers: "model",
   readOnly: false,

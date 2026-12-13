@@ -233,6 +233,9 @@ export function isInternalPlumbing(
   }
   const trimmed = entry.text.trim();
   const lower = trimmed.toLowerCase();
+  if (lower === "toolsearch" || lower === "tool_search") {
+    return true;
+  }
   const combined =
     entry.detail === null ? lower : `${lower} ${entry.detail.toLowerCase()}`;
   if (!(
@@ -344,6 +347,13 @@ export function friendlyStep(
     case "other":
     case null: {
       const lower = trimmed.toLowerCase();
+      if (lower === "toolsearch" || lower === "tool_search") {
+        return phrases(
+          "Checking tools",
+          "Checked tools",
+          "Couldn't check tools",
+        )[state];
+      }
       const combined =
         entry.detail === null
           ? lower

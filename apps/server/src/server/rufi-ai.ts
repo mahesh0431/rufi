@@ -84,6 +84,7 @@ export interface RufiAiHost {
 export interface OpeningAgent {
   id: string;
   title: string;
+  provider: string;
   tools: readonly string[];
   /**
    * The agent that started it, and whether that is Rufi AI; none for the
@@ -403,6 +404,7 @@ export async function startRufiAi(
     return {
       id: agent.id,
       title: agent.title,
+      provider: agent.provider,
       tools: agent.tools,
       ...(parent && {
         parent: { title: parent.title, rufiAi: parent.parent === null },
@@ -417,25 +419,30 @@ export async function startRufiAi(
     const row = (await ownChat(agent.id))?.row;
     if (!row || !chat) throw new Error("Rufi AI's chat isn't open.");
     const now = await chat.opening(row, openingAgent(agent));
+    const access = await agentAccessOf(transcripts.setting);
     given.set(agent.id, now.version);
-    givenAccess.set(agent.id, await agentAccessOf(transcripts.setting));
+    givenAccess.set(agent.id, access);
     // A new conversation hears what came before: Rufi AI the chat, a
     // sub-agent its own turns, never the chat.
     const seed =
       kind === "new"
         ? agent.parent === null
           ? await now.seed()
-          : ownSeed(agent.id)
+          : ownSeed(agent.id, agent.tools.includes("read_agent"))
         : undefined;
     return {
       instructions: now.instructions,
+      rulesVersion: `${now.version}:${access}`,
       tools: now.tools,
       ...(seed !== undefined && { seed }),
     };
   };
 
   /** A sub-agent's last turns, for its new conversation; none before its first. */
-  const ownSeed = (agent: string): string | undefined => {
+  const ownSeed = (
+    agent: string,
+    canReadAgent: boolean,
+  ): string | undefined => {
     const { turns } = system.agents.history(agent, { limit: SEED_TURNS });
     if (turns.length === 0) return undefined;
     const from = (sender: string) => {
@@ -448,7 +455,10 @@ export async function startRufiAi(
       ),
       `You${turn.status === "done" ? "" : ` (this turn ${turn.status})`}: ${turn.result ?? ""}`,
     ]);
-    return `A new conversation started. Your earlier turns are available through read_agent with "self".\n\nYour last turns, oldest first:\n\n${lines.join("\n\n")}`;
+    const header = canReadAgent
+      ? 'A new conversation started. Your earlier turns are available through read_agent with "self".'
+      : "A new conversation started.";
+    return `${header}\n\nYour last turns, oldest first:\n\n${lines.join("\n\n")}`;
   };
 
   // The package keeps out what an older conversation reports: what comes

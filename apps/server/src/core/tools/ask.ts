@@ -10,39 +10,24 @@ import { defineTool, Refusal } from "./registry.ts";
 const Words = Schema.String.check(Schema.isMinLength(1));
 
 export const AskInput = Schema.Struct({
-  key: Words.annotate({
-    description: "The card's title: a few words naming what it is about.",
-  }),
+  key: Words.annotate({ description: "Short card title." }),
   details: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "What the user decides on, as a short line or list in Markdown: the values themselves when they are few, each as printed in its source, or a short summary of a long list (what, how many, from where, when). Leave it out for a question that needs none.",
+        "Short Markdown list of exact values or summary the user decides on.",
     }),
   ),
-  question: Words.annotate({ description: "The question, in plain text." }),
+  question: Words.annotate({ description: "Plain-text question." }),
   answers: Schema.Array(
     Schema.Struct({
-      label: Words.annotate({
-        description: "The answer, in a few words: what the user taps.",
-      }),
-      description: Schema.optionalKey(
-        Schema.String.annotate({
-          description:
-            "A short line under the label, only when the label alone doesn't say what choosing it means.",
-        }),
-      ),
-      recommended: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description:
-            "true only when you truly recommend this answer; leave it out otherwise.",
-        }),
-      ),
+      label: Words.annotate({ description: "Short button label." }),
+      description: Schema.optionalKey(Schema.String),
+      recommended: Schema.optionalKey(Schema.Boolean),
     }),
   )
     .check(Schema.isMinLength(1))
     .annotate({
-      description:
-        "Each answer the user can choose: the answers they would reasonably give, including a way to decline or wait. Their own answer covers anything else.",
+      description: "Options including a way to decline or wait.",
     }),
 });
 export type AskInput = typeof AskInput.Type;
@@ -57,7 +42,7 @@ export const askedResult = (asked: Asked) => ({
 export const ask = defineTool({
   name: "ask",
   description:
-    "Asks the user a question, as a card in this chat: whenever you ask them to decide or answer something (a yes to changes you proposed, a choice between options, anything you need from them), ask with this; a question in passing inside an explanation stays in your text. The card has a key, details naming exactly what they decide on, the question and its answers, in plain words. Rufi shows it in a panel in place of the chat box, where the user types, until they answer: they tap an answer or write their own, which covers any answer you didn't offer, such as a date. They see it there, so your reply doesn't say where it is. It returns at once with the card's id and link; the user's answer comes later as their message, quoting the card by that link. A card is not the user's yes: judge their answer as any message. Put your analysis (text, visuals) in your reply before asking, keep the card small and text only, and ask last: don't repeat the question or ask again after it. Only you, in Rufi's own chat, ask the user; a sub-agent sends its question to its parent with send_agent. The same call again returns the same card.",
+    "Shows a question card in the chat panel whenever you need a user decision, choice, or yes to proposed changes (passing questions stay in text). Put analysis/visuals in your reply first, keep the card concise and text-only, and ask last without repeating the question. Returns id and link immediately; the user's later reply quotes the link (judge their answer as any message — a card is not yes). Rufi AI only (sub-agents use send_agent). Idempotent.",
   input: AskInput,
   callers: "model",
   readOnly: false,

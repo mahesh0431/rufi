@@ -40,6 +40,13 @@ export interface OpenOptions {
   cwd: string;
   /** Rufi's instructions, given at every open; the adapter keeps none. */
   instructions: string;
+  /**
+   * On resume, whether the adapter should inject an instructions update note
+   * into the conversation's history (e.g. Codex `thread/inject_items`).
+   * Omitted or true injects; false skips when the conversation already has
+   * this exact instructions version.
+   */
+  injectInstructions?: boolean;
   model: string;
   effort: string;
   /** Rufi's tools, registered at every open. */
