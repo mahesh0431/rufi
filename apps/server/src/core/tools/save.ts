@@ -24,7 +24,7 @@ const named = (fields: Record<string, Field>, names: readonly string[]) =>
   names.map((name) => `${name}${hintOf(fields[name] as Field)}`).join(", ");
 
 const FIELDS = [
-  'Date format: {"date":"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM","words":"..."} (local time, user precision).',
+  'Date format: {"date":"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM","words":"..."} (local time, user precision; anchor relative dates like "yesterday" to the original message\'s read_chat.at, not the approval turn).',
   ...KINDS.map(
     (kind) => `${kind.name}: ${named(kind.fields, Object.keys(kind.fields))}`,
   ),
@@ -35,7 +35,7 @@ export const saveChanges = defineTool({
   description: `Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.
 - changes: add, change (given fields only; null clears, status/certainty take "unknown"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref ("v1") lets later changes in this save cite {visit:{ref:"v1"}} or in_test:{ref:"t1"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from \`from\` — a bare yes is not a source). Results need category (lab|measurement), in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit category and in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only category/in_test/test numbers in place; values/date change only by amendment. Tests are never removed.
 - items: draft items ({item,version} from get_documents) as new (needs category, in_test), another_source (record:{id,version} or {item} of a new item in this save; no category/in_test/fix), or correction (record:{id,version}; inherits category/in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.
-- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; pass save_anyway:true only for a distinct reading or user-agreed correction back to a prior value.
+- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.
 ${FIELDS}`,
   input: SaveInput,
   callers: "model",

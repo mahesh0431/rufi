@@ -854,6 +854,21 @@ export function createAgents(options: {
           : confirmed === null ||
             rulesVersion === undefined ||
             confirmed !== rulesVersion;
+      // Clear any prior confirmation durably before an injection that could
+      // supersede it on the provider: if the provider appends the new rules
+      // and the ack is lost, a quick revert to the old version must still
+      // re-inject rather than trusting the stale confirmation.
+      if (resume !== undefined && injectInstructions && confirmed !== null) {
+        store.change(({ event }) => {
+          db.prepare(
+            "UPDATE agents SET rules_version = NULL, updated_at = ? WHERE id = ?",
+          ).run(now(), agent.id);
+          event("conversation.rules", agent.id, {
+            conversation: agent.conversation,
+            rulesVersion: null,
+          });
+        });
+      }
       const conversation = await adapter.open({
         ...openOptions,
         ...(resume !== undefined && { resume, injectInstructions }),

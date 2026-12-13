@@ -522,7 +522,9 @@ describe("rulesVersion persistence and restart gate", () => {
       injectInstructions: false,
     });
 
-    // 3. Restart with rule change (A -> B), first open fails: rules_version stays vA, retry injects vB.
+    // 3. Restart with rule change (A -> B), first open fails (e.g. lost ack
+    // after provider appended B): rules_version clears to NULL before open so
+    // an immediate revert back to A still re-injects A instead of trusting stale A.
     await agents.close();
     version = "vB:full";
     failNextOpen = true;
@@ -535,15 +537,33 @@ describe("rulesVersion persistence and restart gate", () => {
       resume: expect.any(String) as string,
       injectInstructions: true,
     });
-    // Failed open must NOT have updated rules_version to vB.
+    // Prior confirmation was cleared durably before the attempted replacement.
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: null }]);
+
+    // Reverting immediately to A after the failed B open must still inject A.
+    version = "vA:sandboxed";
+    agents.release(["m-3"]);
+    await until(() => {
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(3);
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: true,
+    });
     expect(
       rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
     ).toEqual([{ rules_version: "vA:sandboxed" }]);
 
-    // Releasing the held message retries open and still injects vB.
-    agents.release(["m-3"]);
+    // 3b. Restart with rule change (A -> B) succeeding confirms vB.
+    await agents.close();
+    version = "vB:full";
+    agents = await run(trackingAdapter(), versionedHost());
+    agents.send(ASHA.id, note("m-3b"));
     await until(() => {
-      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(3);
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(4);
       expect(agents.get(ASHA.id)?.status).toBe("done");
     });
     expect(opens.at(-1)).toEqual({
@@ -560,7 +580,7 @@ describe("rulesVersion persistence and restart gate", () => {
     agents = await run(trackingAdapter(), versionedHost());
     agents.send(ASHA.id, note("m-4"));
     await until(() => {
-      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(4);
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(5);
       expect(agents.get(ASHA.id)?.status).toBe("done");
     });
     expect(opens.at(-1)).toEqual({
@@ -605,7 +625,7 @@ describe("rulesVersion persistence and restart gate", () => {
     agents = await run(trackingAdapter(), versionedHost());
     agents.send(ASHA.id, note("m-6"));
     await until(() => {
-      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(6);
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(7);
       expect(agents.get(ASHA.id)?.status).toBe("done");
     });
     expect(opens.at(-1)).toEqual({

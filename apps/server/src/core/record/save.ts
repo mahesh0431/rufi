@@ -219,7 +219,7 @@ export const SaveInput = Schema.Struct({
   save_anyway: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "true only to bypass a duplicate-result warning for this call (distinct reading or user-agreed correction).",
+        "true only after Rufi warns on this save (distinct reading or user-agreed correction).",
     }),
   ),
 }).check(

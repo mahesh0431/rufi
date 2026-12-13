@@ -956,7 +956,7 @@ const TrendsInput = Schema.Struct({
 
 export const getDeviceTrends = defineTool({
   name: "get_device_trends",
-  description: `Active person's Apple Health / device overview or trends (read only; Rufi chooses the person). Call with \`{}\` for synced sources, ranges, latest values, and coverage. Or pass 1–10 \`metrics\` with \`from\`/\`to\` grouped by \`day\`|\`week\`|\`month\` (max ${String(TREND_PERIODS_MAX)} periods; ${String(MAX_TOOL_RESPONSE_BYTES)} B cap, paginate via \`next\`/\`after\`). Missing days are omitted (never zero-filled) — check \`coverage\`. Sleep groups by wake date in \`reporting_zone\` (longest = main sleep, rest = naps; unstaged = null stages; bedtimes averaged circularly from 18:00).`,
+  description: `Active person's Apple Health / device overview or trends (read only; Rufi chooses the person). Call with \`{}\` for synced sources, ranges, latest values, and coverage. Or pass 1–10 \`metrics\` with \`from\`/\`to\` grouped by \`day\`|\`week\`|\`month\` (max ${String(TREND_PERIODS_MAX)} periods; ${String(MAX_TOOL_RESPONSE_BYTES)} B cap, paginate via \`next\`/\`after\`). Missing days are omitted (never zero-filled) — check \`coverage\`. Sleep groups by wake date in \`reporting_zone\` (longest = main sleep, rest = naps; unstaged = null stages, weekly/monthly stage averages use staged nights only; bedtimes averaged circularly from 18:00).`,
   input: TrendsInput,
   callers: "model",
   readOnly: true,

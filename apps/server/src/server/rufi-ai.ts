@@ -428,7 +428,7 @@ export async function startRufiAi(
       kind === "new"
         ? agent.parent === null
           ? await now.seed()
-          : ownSeed(agent.id)
+          : ownSeed(agent.id, agent.tools.includes("read_agent"))
         : undefined;
     return {
       instructions: now.instructions,
@@ -439,7 +439,10 @@ export async function startRufiAi(
   };
 
   /** A sub-agent's last turns, for its new conversation; none before its first. */
-  const ownSeed = (agent: string): string | undefined => {
+  const ownSeed = (
+    agent: string,
+    canReadAgent: boolean,
+  ): string | undefined => {
     const { turns } = system.agents.history(agent, { limit: SEED_TURNS });
     if (turns.length === 0) return undefined;
     const from = (sender: string) => {
@@ -452,7 +455,10 @@ export async function startRufiAi(
       ),
       `You${turn.status === "done" ? "" : ` (this turn ${turn.status})`}: ${turn.result ?? ""}`,
     ]);
-    return `A new conversation started. Your earlier turns are available through read_agent with "self".\n\nYour last turns, oldest first:\n\n${lines.join("\n\n")}`;
+    const header = canReadAgent
+      ? 'A new conversation started. Your earlier turns are available through read_agent with "self".'
+      : "A new conversation started.";
+    return `${header}\n\nYour last turns, oldest first:\n\n${lines.join("\n\n")}`;
   };
 
   // The package keeps out what an older conversation reports: what comes

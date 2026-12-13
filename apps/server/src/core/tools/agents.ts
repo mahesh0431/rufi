@@ -117,7 +117,7 @@ const outside = () =>
 export const startAgent = defineTool({
   name: "start_agent",
   description:
-    'Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: "reader"` for document readers, `role: "researcher"` for read-only lookups, or omit/`"general"` for full tools. Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.',
+    'Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: "reader"` for document readers, `role: "researcher"` for read-only lookups, or omit/`"general"` for your full tools (never broader than yours). Give `documents` when handing off document reading. Returns its id; its result comes back automatically when its turn ends (and `agent_status` / `read_agent` inspect it when available).',
   input: StartAgentInput,
   callers: "model",
   readOnly: false,
