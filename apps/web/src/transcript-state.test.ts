@@ -953,5 +953,88 @@ describe("transcript-state mid-turn steer boundary and Activity segmentation", (
     expect(isSegmentedTurn(normal, "t-1")).toBe(false);
     expect(isActivitySegmentRunning(normal, "t-1")).toBe(true);
     expect(lines(normal)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
+
+    // Early steer before any reply with stepsGone=true still shows one pruned Activity notice.
+    const earlySteerPruned = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Check labs", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-steer", 2, "Include last year too", {
+          kind: "steer",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-reply", 3, "Here are both years.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:03Z",
+          stepsGone: true,
+        }),
+      ],
+      before: null,
+    });
+    expect(lines(earlySteerPruned)).toEqual([
+      "d:e-msg",
+      "e:e-msg",
+      "s:t-1",
+      "e:e-steer",
+      "e:e-reply",
+    ]);
+
+    // Multiple consecutive opening messages stay in segment 0 (not split as a steer).
+    const multiOpening = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg-1", 1, "First note", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-msg-2", 2, "Second note", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-reason", 3, "**Checking both**", {
+          kind: "reasoning",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-reply", 4, "Got both notes.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:04Z",
+        }),
+      ],
+      before: null,
+    });
+    expect(isSegmentedTurn(multiOpening, "t-1")).toBe(false);
+    expect(lines(multiOpening)).toEqual([
+      "d:e-msg-1",
+      "e:e-msg-1",
+      "e:e-msg-2",
+      "s:t-1",
+      "e:e-reply",
+    ]);
   });
 });

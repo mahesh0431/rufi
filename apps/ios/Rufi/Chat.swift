@@ -646,8 +646,9 @@ nonisolated struct Transcript: Equatable, Sendable {
                     entries: []
                 )
             ]
+            var seenWork = false
             for (i, entry) in list.enumerated() {
-                if i > 0, entry.kind == "steer" || entry.kind == "message" {
+                if i > 0, entry.kind == "steer" || (entry.kind == "message" && seenWork) {
                     let segIndex = segments.count
                     segments.append(
                         TurnSegment(
@@ -659,6 +660,9 @@ nonisolated struct Transcript: Equatable, Sendable {
                     )
                 } else {
                     segments[segments.count - 1].entries.append(entry)
+                }
+                if entry.kind != "message" && entry.kind != "steer" {
+                    seenWork = true
                 }
             }
             segmentsByTurn[turnId] = segments
@@ -759,6 +763,9 @@ nonisolated struct Transcript: Equatable, Sendable {
                         before[work, default: []].append(.activity(segment.key))
                     } else if segRunning {
                         after[closes, default: []].append(.activity(segment.key))
+                    } else if segStepsGone {
+                        let fallback = segment.entries.last?.id ?? opens
+                        after[fallback, default: []].append(.activity(segment.key))
                     }
                 } else if let splitEntryId = segment.splitEntryId {
                     // Anchor post-steer segment Activity strictly below its steer bubble

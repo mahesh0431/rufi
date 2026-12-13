@@ -343,10 +343,14 @@ function summarizeTurn(
       steps: [],
     },
   ];
+  let seenWork = false;
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (!entry) continue;
-    if (i > 0 && (entry.kind === "steer" || entry.kind === "message")) {
+    if (
+      i > 0 &&
+      (entry.kind === "steer" || (entry.kind === "message" && seenWork))
+    ) {
       const index = segments.length;
       segments.push({
         index,
@@ -357,6 +361,9 @@ function summarizeTurn(
       });
     } else {
       segments[segments.length - 1]?.entries.push(entry);
+    }
+    if (entry.kind !== "message" && entry.kind !== "steer") {
+      seenWork = true;
     }
   }
   const folded = new Set<string>();
@@ -582,6 +589,9 @@ export function lines(state: Transcript): string[] {
           add(before, anchor, `s:${segment.key}`);
         } else if (segRunning) {
           add(after, closes, `s:${segment.key}`);
+        } else if (segStepsGone) {
+          const fallback = segment.entries.at(-1)?.id ?? opens;
+          add(after, fallback, `s:${segment.key}`);
         }
       } else if (segment.splitEntryId !== null) {
         // Anchor post-steer segment Activity strictly below its steer bubble
