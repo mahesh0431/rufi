@@ -505,6 +505,8 @@ struct ChatCollectionView: UIViewRepresentable {
     let onOpenStep: (Step) -> Void
     let onOpenQuestion: (Chip) -> Void
     let onExpandVisual: (String) -> Void
+    var onOpenVisual: (String) -> Void = { _ in }
+    var onAskVisual: (String) -> Void = { _ in }
     var activityToggles: [String: (running: Bool, open: Bool)] = [:]
     var onToggleActivity: (String, Bool, Bool) -> Void = { _, _, _ in }
 
@@ -2003,6 +2005,12 @@ struct ChatCollectionView: UIViewRepresentable {
                     onExpand: { [weak self] in
                         self?.parent.onExpandVisual(html)
                     },
+                    onOpen: { [weak self] url in
+                        self?.parent.onOpenVisual(url)
+                    },
+                    onAsk: { [weak self] prompt in
+                        self?.parent.onAskVisual(prompt)
+                    },
                     onHeightChange: { [weak self] nextHeight in
                         self?.enqueueRowHeightChange(rowID, signature: rowSignature, width: widthToken, newHeight: nextHeight)
                     }
@@ -2048,6 +2056,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 onRetryOlder: { [weak self] in self?.triggerLoadOlder() },
                 onOpenStep: parent.onOpenStep,
                 onOpenQuestion: parent.onOpenQuestion,
+                onOpenVisual: parent.onOpenVisual,
+                onAskVisual: parent.onAskVisual,
                 onHeightChange: reportHeight
             )
         }
@@ -3714,6 +3724,8 @@ private struct HostedRowRootView: View {
     let onRetryOlder: () -> Void
     let onOpenStep: (Step) -> Void
     let onOpenQuestion: (Chip) -> Void
+    let onOpenVisual: (String) -> Void
+    let onAskVisual: (String) -> Void
     let onHeightChange: ((CGFloat) -> Void)?
 
     var body: some View {
@@ -3733,6 +3745,8 @@ private struct HostedRowRootView: View {
             .environment(shell.theme)
             .environment(chat)
             .environment(\.openQuestion, onOpenQuestion)
+            .environment(\.visualOpen, onOpenVisual)
+            .environment(\.visualAsk, onAskVisual)
             .environment(\.openURL, OpenURLAction { url in
                 switch ReplyLink.of(url, person: shell.pairing.person.id) {
                 case .web:
