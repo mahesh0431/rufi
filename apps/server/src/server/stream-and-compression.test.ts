@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatQueue } from "../core/chat/queue.ts";
 import {
   transcripts as openTranscripts,
@@ -243,14 +243,14 @@ describe("buffered reply flush durability & ordering", () => {
     const unsubscribe = tx.subscribe(chatRow.id, (change) => {
       changes.push(change);
     });
+    vi.useFakeTimers();
     try {
       // Seed the initial reply entry so subsequent flushes emit compact deltas.
       await tx.appendReply(chatRow, "turn-batch", "item-1", "Start ", false);
       await tx.flush(chatRow.id);
       const revAfterStart = (await tx.page(chatRow)).revision;
 
-      // 10 rapid chunks spaced 20 ms apart (~180 ms total) should coalesce into
-      // 1–2 SQLite commits instead of 10, emitting linear delta frames.
+      // 10 rapid chunks within 90 ms (< 150 ms window) stay coalesced with 0 commits.
       for (let i = 0; i < 10; i++) {
         await tx.appendReply(
           chatRow,
@@ -259,23 +259,18 @@ describe("buffered reply flush durability & ordering", () => {
           `w${String(i)} `,
           false,
         );
-        if (i < 9) await sleep(20);
+        if (i < 9) await vi.advanceTimersByTimeAsync(10);
       }
-      await tx.flush(chatRow.id);
-      const revAfterBurst = (await tx.page(chatRow)).revision;
-      const burstCommits = revAfterBurst - revAfterStart;
-      expect(burstCommits).toBeGreaterThanOrEqual(1);
-      expect(burstCommits).toBeLessThanOrEqual(3);
+      expect(changes.filter((c) => c.delta !== undefined)).toHaveLength(0);
 
-      // Every post-start change carries a compact incremental delta.
+      // Crossing the 150 ms window flushes the burst in one commit and one compact delta.
+      await vi.advanceTimersByTimeAsync(70);
       const deltas = changes.filter((c) => c.delta !== undefined);
-      expect(deltas.length).toBe(burstCommits);
-      expect(deltas.map((c) => c.delta?.text).join("")).toBe(
-        "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 ",
-      );
+      expect(deltas).toHaveLength(1);
+      expect(deltas[0]?.delta?.text).toBe("w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 ");
+      expect((await tx.page(chatRow)).revision - revAfterStart).toBe(1);
 
-      // A paragraph break (`\n\n`) flushes immediately without waiting 150 ms.
-      const beforePara = Date.now();
+      // A paragraph break (`\n\n`) flushes immediately without advancing the timer.
       const paraChange = await tx.appendReply(
         chatRow,
         "turn-batch",
@@ -283,7 +278,6 @@ describe("buffered reply flush durability & ordering", () => {
         "end.\n\nNext",
         false,
       );
-      expect(Date.now() - beforePara).toBeLessThan(100);
       expect(paraChange?.delta?.text).toBe("end.\n\nNext");
 
       await tx.appendReply(chatRow, "turn-batch", "item-1", " line.", true);
@@ -294,6 +288,7 @@ describe("buffered reply flush durability & ordering", () => {
       );
       expect(reply?.status).toBe("done");
     } finally {
+      vi.useRealTimers();
       unsubscribe();
     }
   });
