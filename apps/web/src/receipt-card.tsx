@@ -133,7 +133,11 @@ export function ReceiptEntryView({
         data-entry={id}
         className="flex items-start gap-1.5 rounded-lg border border-line bg-side px-3 py-2"
       >
-        <Check size={14} className="mt-1 shrink-0 text-accent-ink" aria-hidden />
+        <Check
+          size={14}
+          className="mt-1 shrink-0 text-accent-ink"
+          aria-hidden
+        />
         <Receipt text={text} />
       </div>
     );

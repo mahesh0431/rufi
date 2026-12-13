@@ -11,11 +11,7 @@ import {
   type ChatRow,
   type Transcripts,
 } from "./transcript.ts";
-import {
-  databasePath,
-  openWritable,
-  type Store,
-} from "../store/database.ts";
+import { databasePath, openWritable, type Store } from "../store/database.ts";
 import { saveChanges } from "../record/save.ts";
 
 const family = await readFile(
@@ -132,11 +128,13 @@ describe("transcript structured receipts", () => {
         input: {},
         startedAt: NOW,
       },
-      async () => ({
-        id: "rcpt-dismiss",
-        receipt: "**Set aside** 1 item from labs.pdf: not saved\n\n- **TSH 2.1** · page 1",
-        fresh: true,
-      }),
+      () =>
+        Promise.resolve({
+          id: "rcpt-dismiss",
+          receipt:
+            "**Set aside** 1 item from labs.pdf: not saved\n\n- **TSH 2.1** · page 1",
+          fresh: true,
+        }),
       () => ({ ok: true, text: "{}" }),
     );
 

@@ -11,12 +11,12 @@ import {
 
 describe("resolveReceiptTarget", () => {
   it("scopes in-app paths strictly to the active person and resolves profile settings", () => {
-    expect(
-      resolveReceiptTarget("asha", "/tests/tst-hba1c?open=res-1"),
-    ).toEqual({
-      kind: "page",
-      href: "/people/asha/tests/tst-hba1c?open=res-1",
-    });
+    expect(resolveReceiptTarget("asha", "/tests/tst-hba1c?open=res-1")).toEqual(
+      {
+        kind: "page",
+        href: "/people/asha/tests/tst-hba1c?open=res-1",
+      },
+    );
     expect(
       resolveReceiptTarget("asha", "/record/medicine_use?open=med-1"),
     ).toEqual({
@@ -58,7 +58,9 @@ describe("resolveReceiptTarget", () => {
     for (const path of rejected) {
       expect(resolveReceiptTarget("asha", path), String(path)).toBeNull();
     }
-    expect(resolveReceiptTarget("", "/record/medicine_use?open=med-1")).toBeNull();
+    expect(
+      resolveReceiptTarget("", "/record/medicine_use?open=med-1"),
+    ).toBeNull();
   });
 });
 
@@ -92,9 +94,13 @@ describe("ReceiptCardView", () => {
     expect(html).not.toContain("changes");
     expect(html).toContain("Vitamin D3 10,000 IU");
     expect(html).toContain("Medicine");
-    expect(html).toContain("directions daily · start 12 Dec 2026 · Your message");
+    expect(html).toContain(
+      "directions daily · start 12 Dec 2026 · Your message",
+    );
     expect(html).toContain("Added");
-    expect(html).toContain('href="/people/asha/record/medicine_use?open=med-1"');
+    expect(html).toContain(
+      'href="/people/asha/record/medicine_use?open=med-1"',
+    );
     expect(html).not.toContain("Show ");
   });
 

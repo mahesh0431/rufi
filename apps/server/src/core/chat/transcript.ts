@@ -391,45 +391,48 @@ const RECEIPT_ACTIONS = new Set<string>([
 function receiptOf(details: string | null): Pick<Entry, "receipt"> {
   if (details === null) return {};
   try {
-    const parsed = JSON.parse(details) as Partial<ReceiptData> | null;
+    const parsed: unknown = JSON.parse(details);
+    if (parsed === null || typeof parsed !== "object") return {};
+    const record = parsed as Record<string, unknown>;
     if (
-      parsed === null ||
-      typeof parsed !== "object" ||
-      typeof parsed.title !== "string" ||
-      !Array.isArray(parsed.items)
+      typeof record["title"] !== "string" ||
+      !Array.isArray(record["items"])
     ) {
       return {};
     }
     const items: ReceiptItem[] = [];
-    for (const raw of parsed.items) {
+    for (const raw of record["items"] as unknown[]) {
+      if (raw === null || typeof raw !== "object") return {};
+      const entry = raw as Record<string, unknown>;
+      const action = entry["action"];
+      const category = entry["category"];
+      const label = entry["label"];
       if (
-        raw === null ||
-        typeof raw !== "object" ||
-        typeof raw.action !== "string" ||
-        !RECEIPT_ACTIONS.has(raw.action) ||
-        typeof raw.category !== "string" ||
-        typeof raw.label !== "string"
+        typeof action !== "string" ||
+        !RECEIPT_ACTIONS.has(action) ||
+        typeof category !== "string" ||
+        typeof label !== "string"
       ) {
         return {};
       }
+      const detail = entry["detail"];
+      const source = entry["source"];
+      const path = entry["path"];
       items.push({
-        action: raw.action as ReceiptItem["action"],
-        category: raw.category,
-        label: raw.label,
-        ...(typeof raw.detail === "string" &&
-          raw.detail !== "" && { detail: raw.detail }),
-        ...(typeof raw.source === "string" &&
-          raw.source !== "" && { source: raw.source }),
-        ...(typeof raw.path === "string" &&
-          raw.path !== "" && { path: raw.path }),
+        action: action as ReceiptItem["action"],
+        category,
+        label,
+        ...(typeof detail === "string" && detail !== "" && { detail }),
+        ...(typeof source === "string" && source !== "" && { source }),
+        ...(typeof path === "string" && path !== "" && { path }),
       });
     }
     if (items.length === 0) return {};
+    const by = record["by"];
     return {
       receipt: {
-        title: parsed.title,
-        ...(typeof parsed.by === "string" &&
-          parsed.by !== "" && { by: parsed.by }),
+        title: record["title"],
+        ...(typeof by === "string" && by !== "" && { by }),
         items,
       },
     };
