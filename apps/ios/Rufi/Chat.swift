@@ -345,11 +345,18 @@ nonisolated struct Transcript: Equatable, Sendable {
     }
 
     /// Single-pass projection of the transcript: visible lines, grouped Activity
-    /// steps per turn, and intermediate reply IDs folded into Activity.
+    /// steps per turn segment, folded intermediate reply IDs, and O(1) segment
+    /// lookup maps for incremental caching.
     struct Projection: Equatable, Sendable {
         let lines: [Line]
         let stepsByTurn: [String: [Entry]]
         let foldedReplyIDs: Set<String>
+        /// Latest Activity segment key for each turn (`turnId` when unsteered,
+        /// or `"\(turnId)#\(k)"` when mid-turn steers split the turn).
+        let latestActivityKeyByTurn: [String: String]
+        /// Maps each visible Activity step / folded reply ID to its segment key
+        /// (`turnId` or `"\(turnId)#\(k)"`) for O(1) incremental cache patching.
+        let activityKeyByEntryID: [String: String]
     }
 
     private static let maxTrackedContentEdits = 64
@@ -540,6 +547,27 @@ nonisolated struct Transcript: Equatable, Sendable {
         case ending(String)
     }
 
+    /// Activity key for a turn's chronological segment: segment 0 keeps bare
+    /// `turnId` for full compatibility with normal turns; later segments after
+    /// a mid-turn `steer` (or non-opening `message`) use `"\(turnId)#\(k)"`.
+    static func activitySegmentKey(turnId: String, segment: Int) -> String {
+        segment == 0 ? turnId : "\(turnId)#\(segment)"
+    }
+
+    /// The underlying turn ID of an Activity segment key (`turnId` or `"\(turnId)#k"`).
+    static func activityTurnID(for key: String) -> String {
+        guard let hash = key.firstIndex(of: "#") else { return key }
+        return String(key[..<hash])
+    }
+
+    /// The 0-based segment index of an Activity segment key (`turnId` -> 0).
+    static func activitySegmentIndex(for key: String) -> Int {
+        guard let hash = key.firstIndex(of: "#") else { return 0 }
+        let suffix = key[key.index(after: hash)...]
+        guard let parsed = Int(suffix), parsed >= 0 else { return 0 }
+        return parsed
+    }
+
     /// Chronological order for entries within a turn: `createdAt` first (so
     /// steps with fractional server `seq` values still sort after the text
     /// that preceded them), breaking ties by `seq`.
@@ -548,17 +576,29 @@ nonisolated struct Transcript: Equatable, Sendable {
         return a.seq < b.seq
     }
 
+    private struct TurnSegment {
+        let index: Int
+        let key: String
+        let splitEntryId: String?
+        var entries: [Entry]
+    }
+
     private struct TurnActivitySummary {
         let folded: Set<String>
         let stepsByTurn: [String: [Entry]]
+        let latestActivityKeyByTurn: [String: String]
+        let activityKeyByEntryID: [String: String]
+        let segmentsByTurn: [String: [TurnSegment]]
         let first: [String: String]
         let last: [String: String]
-        let firstWork: [String: String]
+        let firstWorkSeg0: [String: String]
     }
 
-    /// Groups entries by turn in a single pass, skipping redundant sorts when
-    /// entries are already chronologically ordered, and computes both folded
-    /// intermediate replies and grouped Activity steps together.
+    /// Groups entries by turn in a single pass, splits each turn into
+    /// chronological segments at mid-turn `steer` / `message` boundaries,
+    /// computes folded intermediate replies per segment without crossing
+    /// `question` / `steer` / `message` boundaries, and groups visible Activity
+    /// steps by segment key.
     private func summarizeTurnActivity() -> TurnActivitySummary {
         var byTurn: [String: [Entry]] = [:]
         byTurn.reserveCapacity(turns.count)
@@ -566,24 +606,27 @@ nonisolated struct Transcript: Equatable, Sendable {
         first.reserveCapacity(turns.count)
         var last: [String: String] = [:]
         last.reserveCapacity(turns.count)
-        var firstWork: [String: String] = [:]
-        firstWork.reserveCapacity(turns.count)
 
         for id in order {
             guard let entry = entries[id], let turn = entry.turnId else { continue }
             if first[turn] == nil { first[turn] = id }
             last[turn] = id
-            if firstWork[turn] == nil, entry.kind != "message", entry.kind != "steer" {
-                firstWork[turn] = id
-            }
             byTurn[turn, default: []].append(entry)
         }
 
         var folded: Set<String> = []
         var stepsByTurn: [String: [Entry]] = [:]
         stepsByTurn.reserveCapacity(turns.count)
+        var latestActivityKeyByTurn: [String: String] = [:]
+        latestActivityKeyByTurn.reserveCapacity(turns.count)
+        var activityKeyByEntryID: [String: String] = [:]
+        var segmentsByTurn: [String: [TurnSegment]] = [:]
+        segmentsByTurn.reserveCapacity(turns.count)
+        var firstWorkSeg0: [String: String] = [:]
+        firstWorkSeg0.reserveCapacity(turns.count)
 
-        for (turnId, var list) in byTurn {
+        for (turnId, seqList) in byTurn {
+            var list = seqList
             if list.count >= 2 {
                 var needsSort = false
                 for i in 1..<list.count where Self.isEarlier(list[i], list[i - 1]) {
@@ -594,46 +637,96 @@ nonisolated struct Transcript: Equatable, Sendable {
                     list.sort(by: Self.isEarlier)
                 }
             }
-            if let turn = turns[turnId] {
-                let running = turn.running
-                var seenLaterReply = false
-                var seenLaterStep = false
-                for entry in list.reversed() {
-                    if entry.kind == "question" {
-                        seenLaterReply = false
-                        seenLaterStep = false
-                        continue
-                    }
-                    if entry.kind == "reply" {
-                        if seenLaterReply || (running && seenLaterStep) {
-                            folded.insert(entry.id)
-                        }
-                        seenLaterReply = true
-                    } else if entry.inActivity, entry.shows {
-                        seenLaterStep = true
-                    }
+
+            var segments: [TurnSegment] = [
+                TurnSegment(
+                    index: 0,
+                    key: Self.activitySegmentKey(turnId: turnId, segment: 0),
+                    splitEntryId: nil,
+                    entries: []
+                )
+            ]
+            var seenWork = false
+            for (i, entry) in list.enumerated() {
+                if i > 0, entry.kind == "steer" || (entry.kind == "message" && seenWork) {
+                    let segIndex = segments.count
+                    segments.append(
+                        TurnSegment(
+                            index: segIndex,
+                            key: Self.activitySegmentKey(turnId: turnId, segment: segIndex),
+                            splitEntryId: entry.id,
+                            entries: [entry]
+                        )
+                    )
+                } else {
+                    segments[segments.count - 1].entries.append(entry)
+                }
+                if entry.kind != "message" && entry.kind != "steer" {
+                    seenWork = true
                 }
             }
-            var steps: [Entry] = []
-            for entry in list where (entry.inActivity || folded.contains(entry.id)) && entry.shows {
-                steps.append(entry)
+            segmentsByTurn[turnId] = segments
+            latestActivityKeyByTurn[turnId] = segments[segments.count - 1].key
+
+            if segments.count == 1 {
+                if let work = seqList.first(where: { $0.kind != "message" && $0.kind != "steer" }) {
+                    firstWorkSeg0[turnId] = work.id
+                }
+            } else {
+                let seg0IDs = Set(segments[0].entries.map(\.id))
+                if let work = seqList.first(where: { seg0IDs.contains($0.id) && $0.kind != "message" && $0.kind != "steer" }) {
+                    firstWorkSeg0[turnId] = work.id
+                }
             }
-            if !steps.isEmpty {
-                stepsByTurn[turnId] = steps
+
+            let turn = turns[turnId]
+            let lastSegmentIndex = segments.count - 1
+            for segment in segments {
+                if let turn {
+                    let segRunning = turn.running && segment.index == lastSegmentIndex
+                    var seenLaterReply = false
+                    var seenLaterStep = false
+                    for entry in segment.entries.reversed() {
+                        if entry.kind == "question" || entry.kind == "steer" || entry.kind == "message" {
+                            seenLaterReply = false
+                            seenLaterStep = false
+                            continue
+                        }
+                        if entry.kind == "reply" {
+                            if seenLaterReply || (segRunning && seenLaterStep) {
+                                folded.insert(entry.id)
+                            }
+                            seenLaterReply = true
+                        } else if entry.inActivity, entry.shows {
+                            seenLaterStep = true
+                        }
+                    }
+                }
+                var steps: [Entry] = []
+                for entry in segment.entries where (entry.inActivity || folded.contains(entry.id)) && entry.shows {
+                    steps.append(entry)
+                    activityKeyByEntryID[entry.id] = segment.key
+                }
+                if !steps.isEmpty {
+                    stepsByTurn[segment.key] = steps
+                }
             }
         }
 
         return TurnActivitySummary(
             folded: folded,
             stepsByTurn: stepsByTurn,
+            latestActivityKeyByTurn: latestActivityKeyByTurn,
+            activityKeyByEntryID: activityKeyByEntryID,
+            segmentsByTurn: segmentsByTurn,
             first: first,
             last: last,
-            firstWork: firstWork
+            firstWorkSeg0: firstWorkSeg0
         )
     }
 
-    /// Computes visible transcript lines, per-turn Activity steps, and folded
-    /// intermediate reply IDs in a single pass.
+    /// Computes visible transcript lines, per-segment Activity steps, folded
+    /// intermediate reply IDs, and O(1) lookup maps in a single pass.
     func projected(calendar: Calendar = .current) -> Projection {
         let summary = summarizeTurnActivity()
         let folded = summary.folded
@@ -656,12 +749,28 @@ nonisolated struct Transcript: Equatable, Sendable {
                 continue
             }
             if turn.modelChanged { before[opens, default: []].append(.model(turn.id)) }
-            let hasActivity = stepsByTurn[turn.id] != nil || turn.stepsGone == true || turn.running
-            if hasActivity {
-                if let work = summary.firstWork[turn.id] {
-                    before[work, default: []].append(.activity(turn.id))
-                } else if turn.running {
-                    after[closes, default: []].append(.activity(turn.id))
+            let segments = summary.segmentsByTurn[turn.id] ?? []
+            let lastSegmentIndex = max(0, segments.count - 1)
+            for segment in segments {
+                let isFirst = segment.index == 0
+                let isLatest = segment.index == lastSegmentIndex
+                let segRunning = turn.running && isLatest
+                let segStepsGone = isFirst && turn.stepsGone == true
+                let hasActivity = stepsByTurn[segment.key] != nil || segStepsGone || segRunning
+                guard hasActivity else { continue }
+                if isFirst {
+                    if let work = summary.firstWorkSeg0[turn.id] {
+                        before[work, default: []].append(.activity(segment.key))
+                    } else if segRunning {
+                        after[closes, default: []].append(.activity(segment.key))
+                    } else if segStepsGone {
+                        let fallback = segment.entries.last?.id ?? opens
+                        after[fallback, default: []].append(.activity(segment.key))
+                    }
+                } else if let splitEntryId = segment.splitEntryId {
+                    // Anchor post-steer segment Activity strictly below its steer bubble
+                    // even when server steps carry fractional seq values anchored to turn start.
+                    after[splitEntryId, default: []].append(.activity(segment.key))
                 }
             }
             if turn.cut { after[closes, default: []].append(.ending(turn.id)) }
@@ -690,7 +799,13 @@ nonisolated struct Transcript: Equatable, Sendable {
             if let suffix = after[id] { shown.append(contentsOf: suffix) }
         }
 
-        return Projection(lines: shown, stepsByTurn: stepsByTurn, foldedReplyIDs: folded)
+        return Projection(
+            lines: shown,
+            stepsByTurn: stepsByTurn,
+            foldedReplyIDs: folded,
+            latestActivityKeyByTurn: summary.latestActivityKeyByTurn,
+            activityKeyByEntryID: summary.activityKeyByEntryID
+        )
     }
 
     /// Reply entries in a turn that are followed chronologically in the same

@@ -276,6 +276,7 @@ struct ChatView: View {
         transcript: Transcript,
         lines: [Transcript.Line],
         stepsByTurn: [String: [Entry]]? = nil,
+        latestActivityKeyByTurn: [String: String]? = nil,
         outgoing: [ChatModel.Outgoing],
         canLoadOlder: Bool,
         olderStatus: ChatModel.Older,
@@ -289,6 +290,18 @@ struct ChatView: View {
         replyFlow: ReplyFlow = .paragraphs
     ) -> [ChatCollectionRow] {
         let groupedSteps = stepsByTurn ?? transcript.stepsByTurn()
+        let latestKeys: [String: String]
+        if let latestActivityKeyByTurn {
+            latestKeys = latestActivityKeyByTurn
+        } else {
+            var derived: [String: String] = [:]
+            for line in lines {
+                if case let .activity(activityKey) = line {
+                    derived[Transcript.activityTurnID(for: activityKey)] = activityKey
+                }
+            }
+            latestKeys = derived
+        }
         var result: [ChatCollectionRow] = []
         result.reserveCapacity(lines.count + outgoing.count + 2)
 
@@ -303,6 +316,7 @@ struct ChatView: View {
                 forLine: line,
                 transcript: transcript,
                 stepsByTurn: groupedSteps,
+                latestActivityKeyByTurn: latestKeys,
                 live: live,
                 activitySetting: activitySetting,
                 activityToggles: activityToggles,
@@ -316,6 +330,7 @@ struct ChatView: View {
             in: baseRows,
             transcript: transcript,
             stepsByTurn: groupedSteps,
+            latestActivityKeyByTurn: latestKeys,
             live: live,
             replyFlow: replyFlow
         ) {
@@ -426,6 +441,7 @@ struct ChatView: View {
         in baseRows: [ChatCollectionRow],
         transcript: Transcript,
         stepsByTurn: [String: [Entry]],
+        latestActivityKeyByTurn: [String: String] = [:],
         live: Bool,
         replyFlow: ReplyFlow
     ) -> (insertAfterIndex: Int, row: ChatCollectionRow)? {
@@ -433,6 +449,7 @@ struct ChatView: View {
         let turnId = runningTurn.id
         var lastTurnRowIndex: Int?
         var lastVisibleReply: Entry?
+        var detectedLatestActivityKey = latestActivityKeyByTurn[turnId]
 
         for (index, row) in baseRows.enumerated() {
             let rowTurnId: String?
@@ -462,14 +479,25 @@ struct ChatView: View {
                 case let .entry(entryId):
                     if let entry = transcript.entries[entryId] {
                         rowTurnId = entry.turnId
-                        if entry.turnId == turnId, entry.kind == "reply",
-                           isVisibleFallbackReply(entry, transcript: transcript, replyFlow: replyFlow) {
-                            visibleReplyEntry = entry
+                        if entry.turnId == turnId {
+                            if entry.kind == "steer" || (entry.kind == "message" && lastTurnRowIndex != nil) {
+                                // New segment started by a mid-turn steer: only inspect visible replies after it.
+                                lastVisibleReply = nil
+                            } else if entry.kind == "reply",
+                                      isVisibleFallbackReply(entry, transcript: transcript, replyFlow: replyFlow) {
+                                visibleReplyEntry = entry
+                            }
                         }
                     } else {
                         rowTurnId = nil
                     }
-                case let .activity(id), let .model(id), let .ending(id):
+                case let .activity(activityKey):
+                    let actTurnId = Transcript.activityTurnID(for: activityKey)
+                    rowTurnId = actTurnId
+                    if actTurnId == turnId, latestActivityKeyByTurn[turnId] == nil {
+                        detectedLatestActivityKey = activityKey
+                    }
+                case let .model(id), let .ending(id):
                     rowTurnId = id
                 case let .day(entryId), let .compacting(entryId), let .compacted(entryId):
                     rowTurnId = transcript.entries[entryId]?.turnId
@@ -495,8 +523,9 @@ struct ChatView: View {
         guard let insertAfterIndex = lastTurnRowIndex, let lastVisibleReply else {
             return nil
         }
+        let activeStepsKey = detectedLatestActivityKey ?? turnId
         let label = streamingTailLabel(
-            steps: stepsByTurn[turnId] ?? [],
+            steps: stepsByTurn[activeStepsKey] ?? [],
             lastVisibleReply: lastVisibleReply
         )
         return (insertAfterIndex, streamingTailRow(turnId: turnId, label: label))
@@ -506,6 +535,7 @@ struct ChatView: View {
         forLine line: Transcript.Line,
         transcript: Transcript,
         stepsByTurn: [String: [Entry]],
+        latestActivityKeyByTurn: [String: String] = [:],
         live: Bool,
         activitySetting: String,
         activityToggles: [String: (running: Bool, open: Bool)],
@@ -524,26 +554,31 @@ struct ChatView: View {
                 )
             }
             return [staticLineRow(line, transcript: transcript)]
-        case let .activity(id):
-            if let turn = transcript.turns[id] {
-                let running = live && turn.running
+        case let .activity(activityKey):
+            let turnId = Transcript.activityTurnID(for: activityKey)
+            if let turn = transcript.turns[turnId] {
+                let latestKey = latestActivityKeyByTurn[turnId] ?? turnId
+                let running = live && turn.running && latestKey == activityKey
+                let showDuration = latestKey == turnId
                 let unfolded = ActivityView.isUnfolded(
-                    turnId: id,
+                    turnId: activityKey,
                     running: running,
                     shown: activitySetting,
                     toggles: activityToggles
                 )
-                let steps = stepsByTurn[id] ?? []
-                let clockActive = clockKey == id
+                let steps = stepsByTurn[activityKey] ?? []
+                let clockActive = running && clockKey == turnId
                 let since = clockActive ? clockSince : nil
                 return [activityRow(
+                    activityKey: activityKey,
                     turn: turn,
                     steps: steps,
                     running: running,
                     unfolded: unfolded,
                     live: live,
                     clockActive: clockActive,
-                    since: since
+                    since: since,
+                    showDuration: showDuration
                 )]
             }
             return [staticLineRow(line, transcript: transcript)]
@@ -680,23 +715,29 @@ struct ChatView: View {
     }
 
     static func activityRow(
+        activityKey: String? = nil,
         turn: Turn,
         steps: [Entry],
         running: Bool,
         unfolded: Bool,
         live: Bool,
         clockActive: Bool,
-        since: Date?
+        since: Date?,
+        showDuration: Bool = true
     ) -> ChatCollectionRow {
-        let line = Transcript.Line.activity(turn.id)
+        let key = activityKey ?? turn.id
+        let isFirstSegment = Transcript.activitySegmentIndex(for: key) == 0
+        let line = Transcript.Line.activity(key)
         var hasher = Hasher()
         hasher.combine(line)
         hasher.combine(unfolded)
+        hasher.combine(running)
         hasher.combine(turn.status)
         hasher.combine(turn.endedAt)
-        hasher.combine(turn.stepsGone)
+        hasher.combine(isFirstSegment ? turn.stepsGone : nil)
         hasher.combine(live)
         hasher.combine(clockActive)
+        hasher.combine(showDuration)
         if running, let since {
             hasher.combine(since.timeIntervalSinceReferenceDate)
         }
@@ -712,14 +753,14 @@ struct ChatView: View {
                     hasher.combine(summary)
                 }
             } else {
-                let label = Words.activity(turn, steps: steps)
+                let label = Words.activity(turn, steps: steps, includeDuration: showDuration)
                 hasher.combine(label)
                 collapsedLabel = steps.isEmpty ? nil : label
             }
         } else {
             collapsedLabel = nil
             if !running {
-                hasher.combine(Words.activity(turn, steps: steps))
+                hasher.combine(Words.activity(turn, steps: steps, includeDuration: showDuration))
             }
             for step in steps {
                 hasher.combine(step.id)
@@ -738,7 +779,7 @@ struct ChatView: View {
             }
         }
         let payload: ChatCollectionRow.Payload = if let collapsedLabel {
-            .collapsedActivity(turnId: turn.id, label: collapsedLabel)
+            .collapsedActivity(turnId: key, label: collapsedLabel)
         } else {
             .activity(turn: turn, steps: steps, running: running, unfolded: unfolded, since: since)
         }
@@ -905,19 +946,26 @@ struct LineView: View {
             if let entry = transcript.entries[id] {
                 EntryView(entry: entry, shell: shell, chat: chat, live: live, sheet: sheet, open: open)
             }
-        case let .activity(id):
-            if let turn = transcript.turns[id] {
-                let running = live && turn.running
+        case let .activity(activityKey):
+            let turnId = Transcript.activityTurnID(for: activityKey)
+            if let turn = transcript.turns[turnId] {
+                let projection = chat.projection()
+                let latestKey = projection.latestActivityKeyByTurn[turnId] ?? turnId
+                let running = live && turn.running && latestKey == activityKey
+                let showDuration = latestKey == turnId
                 let unfolded = ActivityView.isUnfolded(
-                    turnId: id,
+                    turnId: activityKey,
                     running: running,
                     shown: chat.activity,
                     toggles: activityToggles
                 )
-                ActivityView(turn: turn, steps: activitySteps ?? chat.steps(for: id), running: running,
-                             since: chat.clock?.key == id ? chat.clock?.since : nil,
+                ActivityView(turn: turn, steps: activitySteps ?? (projection.stepsByTurn[activityKey] ?? []),
+                             running: running,
+                             since: (running && chat.clock?.key == turnId) ? chat.clock?.since : nil,
                              unfolded: unfolded,
-                             onToggle: { onToggleActivity(id, running, !unfolded) },
+                             showStepsGone: Transcript.activitySegmentIndex(for: activityKey) == 0,
+                             showDuration: showDuration,
+                             onToggle: { onToggleActivity(activityKey, running, !unfolded) },
                              open: open)
             }
         case let .ending(id):
@@ -1236,6 +1284,10 @@ struct ActivityView: View {
     /// Whether the step list is expanded, lifted to `ChatView` so offscreen
     /// measurement and mounted cells always agree.
     let unfolded: Bool
+    /// Only segment 0 of a turn shows the pruned-steps message.
+    var showStepsGone: Bool = true
+    /// Multi-segment turns omit total-turn duration on individual sub-segments.
+    var showDuration: Bool = true
     let onToggle: () -> Void
     let open: (Step) -> Void
     @Environment(\.isMeasuringRow) private var isMeasuringRow
@@ -1260,7 +1312,7 @@ struct ActivityView: View {
         if running, steps.isEmpty {
             ThinkingLine(since: since ?? Words.instant(turn.startedAt) ?? .now)
         } else if steps.isEmpty {
-            if turn.stepsGone == true {
+            if showStepsGone, turn.stepsGone == true {
                 Text("Activity is gone with the AI's working state.").font(.subheadline).foregroundStyle(.secondary)
             }
         } else {
@@ -1316,7 +1368,7 @@ struct ActivityView: View {
     }
 
     private func label(running: Bool, open: Bool, now: Date) -> String {
-        guard running else { return Words.activity(turn, steps: steps) }
+        guard running else { return Words.activity(turn, steps: steps, includeDuration: showDuration) }
         let start = since ?? Words.instant(turn.startedAt) ?? now
         if open {
             return ["Activity · working", Words.steps(steps.count), Words.clock(now.timeIntervalSince(start))]

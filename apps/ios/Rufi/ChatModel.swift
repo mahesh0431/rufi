@@ -1369,6 +1369,7 @@ final class ChatProjectionCache {
         let unfolded: Bool
         let live: Bool
         let clockActive: Bool
+        let showDuration: Bool
         let sinceSeconds: Double?
         let row: ChatCollectionRow
     }
@@ -1384,7 +1385,7 @@ final class ChatProjectionCache {
     private var baseRows: [ChatCollectionRow] = []
     private var lineRowRanges: [Range<Int>] = []
     private var lineIndexByEntryID: [String: Int] = [:]
-    private var lineIndexByActivityTurnID: [String: Int] = [:]
+    private var lineIndexByActivityKey: [String: Int] = [:]
     private var baseRowsKey: BaseRowsKey?
     private var baseMutationVersion: UInt64 = .max
 
@@ -1405,7 +1406,7 @@ final class ChatProjectionCache {
         baseRows.removeAll(keepingCapacity: false)
         lineRowRanges.removeAll(keepingCapacity: false)
         lineIndexByEntryID.removeAll(keepingCapacity: false)
-        lineIndexByActivityTurnID.removeAll(keepingCapacity: false)
+        lineIndexByActivityKey.removeAll(keepingCapacity: false)
         baseRowsKey = nil
         baseMutationVersion = .max
 
@@ -1438,10 +1439,11 @@ final class ChatProjectionCache {
                       let turnId = entry.turnId,
                       entry.inActivity || cached.foldedReplyIDs.contains(edit.entryId),
                       entry.shows else { continue }
-                if var list = stepsByTurn[turnId],
+                let activityKey = cached.activityKeyByEntryID[edit.entryId] ?? turnId
+                if var list = stepsByTurn[activityKey],
                    let idx = list.firstIndex(where: { $0.id == edit.entryId }) {
                     list[idx] = entry
-                    stepsByTurn[turnId] = list
+                    stepsByTurn[activityKey] = list
                     stepsChanged = true
                 }
             }
@@ -1449,7 +1451,9 @@ final class ChatProjectionCache {
                 ? Transcript.Projection(
                     lines: cached.lines,
                     stepsByTurn: stepsByTurn,
-                    foldedReplyIDs: cached.foldedReplyIDs
+                    foldedReplyIDs: cached.foldedReplyIDs,
+                    latestActivityKeyByTurn: cached.latestActivityKeyByTurn,
+                    activityKeyByEntryID: cached.activityKeyByEntryID
                 )
                 : cached
             cachedProjection = next
@@ -1539,6 +1543,7 @@ final class ChatProjectionCache {
                 baseRows,
                 transcript: transcript,
                 stepsByTurn: projection.stepsByTurn,
+                latestActivityKeyByTurn: projection.latestActivityKeyByTurn,
                 live: live,
                 replyFlow: replyFlow,
                 outgoing: outgoing,
@@ -1570,6 +1575,7 @@ final class ChatProjectionCache {
             baseRows,
             transcript: transcript,
             stepsByTurn: projection.stepsByTurn,
+            latestActivityKeyByTurn: projection.latestActivityKeyByTurn,
             live: live,
             replyFlow: replyFlow,
             outgoing: outgoing,
@@ -1630,40 +1636,47 @@ final class ChatProjectionCache {
         }
 
         if let entry = transcript.entries[entryId],
-           let turnId = entry.turnId,
-           let lineIndex = lineIndexByActivityTurnID[turnId],
-           let turn = transcript.turns[turnId] {
-            let running = live && turn.running
-            let unfolded = ActivityView.isUnfolded(
-                turnId: turnId,
-                running: running,
-                shown: activitySetting,
-                toggles: activityToggles
-            )
-            let steps = projection.stepsByTurn[turnId] ?? []
-            let clockActive = clockKey == turnId
-            let since = clockActive ? clockSince : nil
-            let updated = ChatView.activityRow(
-                turn: turn,
-                steps: steps,
-                running: running,
-                unfolded: unfolded,
-                live: live,
-                clockActive: clockActive,
-                since: since
-            )
-            activityRowCache[turnId] = CachedActivityRow(
-                turn: turn,
-                steps: steps,
-                running: running,
-                unfolded: unfolded,
-                live: live,
-                clockActive: clockActive,
-                sinceSeconds: (running && clockActive) ? since?.timeIntervalSinceReferenceDate : nil,
-                row: updated
-            )
-            let rowIndex = lineRowRanges[lineIndex].lowerBound
-            baseRows[rowIndex] = updated
+           let turnId = entry.turnId {
+            let activityKey = projection.activityKeyByEntryID[entryId] ?? turnId
+            if let lineIndex = lineIndexByActivityKey[activityKey],
+               let turn = transcript.turns[turnId] {
+                let latestKey = projection.latestActivityKeyByTurn[turnId] ?? turnId
+                let running = live && turn.running && latestKey == activityKey
+                let showDuration = latestKey == turnId
+                let unfolded = ActivityView.isUnfolded(
+                    turnId: activityKey,
+                    running: running,
+                    shown: activitySetting,
+                    toggles: activityToggles
+                )
+                let steps = projection.stepsByTurn[activityKey] ?? []
+                let clockActive = running && clockKey == turnId
+                let since = clockActive ? clockSince : nil
+                let updated = ChatView.activityRow(
+                    activityKey: activityKey,
+                    turn: turn,
+                    steps: steps,
+                    running: running,
+                    unfolded: unfolded,
+                    live: live,
+                    clockActive: clockActive,
+                    since: since,
+                    showDuration: showDuration
+                )
+                activityRowCache[activityKey] = CachedActivityRow(
+                    turn: turn,
+                    steps: steps,
+                    running: running,
+                    unfolded: unfolded,
+                    live: live,
+                    clockActive: clockActive,
+                    showDuration: showDuration,
+                    sinceSeconds: (running && clockActive) ? since?.timeIntervalSinceReferenceDate : nil,
+                    row: updated
+                )
+                let rowIndex = lineRowRanges[lineIndex].lowerBound
+                baseRows[rowIndex] = updated
+            }
         }
     }
 
@@ -1685,7 +1698,7 @@ final class ChatProjectionCache {
         lineRowRanges.removeAll(keepingCapacity: true)
         lineRowRanges.reserveCapacity(lines.count)
         lineIndexByEntryID.removeAll(keepingCapacity: true)
-        lineIndexByActivityTurnID.removeAll(keepingCapacity: true)
+        lineIndexByActivityKey.removeAll(keepingCapacity: true)
 
         for (lineIndex, line) in lines.enumerated() {
             let start = baseRows.count
@@ -1720,46 +1733,53 @@ final class ChatProjectionCache {
                     baseRows.append(ChatView.staticLineRow(line, transcript: transcript))
                 }
 
-            case let .activity(id):
-                lineIndexByActivityTurnID[id] = lineIndex
-                if let turn = transcript.turns[id] {
-                    let running = live && turn.running
+            case let .activity(activityKey):
+                lineIndexByActivityKey[activityKey] = lineIndex
+                let turnId = Transcript.activityTurnID(for: activityKey)
+                if let turn = transcript.turns[turnId] {
+                    let latestKey = projection.latestActivityKeyByTurn[turnId] ?? turnId
+                    let running = live && turn.running && latestKey == activityKey
+                    let showDuration = latestKey == turnId
                     let unfolded = ActivityView.isUnfolded(
-                        turnId: id,
+                        turnId: activityKey,
                         running: running,
                         shown: activitySetting,
                         toggles: activityToggles
                     )
-                    let steps = stepsByTurn[id] ?? []
-                    let clockActive = clockKey == id
+                    let steps = stepsByTurn[activityKey] ?? []
+                    let clockActive = running && clockKey == turnId
                     let since = clockActive ? clockSince : nil
                     let sinceSeconds = (running && clockActive) ? since?.timeIntervalSinceReferenceDate : nil
-                    if let cached = activityRowCache[id],
+                    if let cached = activityRowCache[activityKey],
                        cached.turn == turn,
                        cached.steps == steps,
                        cached.running == running,
                        cached.unfolded == unfolded,
                        cached.live == live,
                        cached.clockActive == clockActive,
+                       cached.showDuration == showDuration,
                        cached.sinceSeconds == sinceSeconds {
                         baseRows.append(cached.row)
                     } else {
                         let built = ChatView.activityRow(
+                            activityKey: activityKey,
                             turn: turn,
                             steps: steps,
                             running: running,
                             unfolded: unfolded,
                             live: live,
                             clockActive: clockActive,
-                            since: since
+                            since: since,
+                            showDuration: showDuration
                         )
-                        activityRowCache[id] = CachedActivityRow(
+                        activityRowCache[activityKey] = CachedActivityRow(
                             turn: turn,
                             steps: steps,
                             running: running,
                             unfolded: unfolded,
                             live: live,
                             clockActive: clockActive,
+                            showDuration: showDuration,
                             sinceSeconds: sinceSeconds,
                             row: built
                         )
@@ -1782,7 +1802,7 @@ final class ChatProjectionCache {
             }
         }
         if activityRowCache.count > Self.maxRowCacheEntries {
-            activityRowCache = activityRowCache.filter { transcript.turns[$0.key] != nil }
+            activityRowCache = activityRowCache.filter { transcript.turns[Transcript.activityTurnID(for: $0.key)] != nil }
             if activityRowCache.count > Self.maxRowCacheEntries {
                 activityRowCache.removeAll(keepingCapacity: true)
             }
@@ -1793,6 +1813,7 @@ final class ChatProjectionCache {
         _ base: [ChatCollectionRow],
         transcript: Transcript,
         stepsByTurn: [String: [Entry]],
+        latestActivityKeyByTurn: [String: String],
         live: Bool,
         replyFlow: ReplyFlow,
         outgoing: [ChatModel.Outgoing],
@@ -1805,6 +1826,7 @@ final class ChatProjectionCache {
             in: base,
             transcript: transcript,
             stepsByTurn: stepsByTurn,
+            latestActivityKeyByTurn: latestActivityKeyByTurn,
             live: live,
             replyFlow: replyFlow
         )

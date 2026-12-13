@@ -4743,6 +4743,413 @@ struct ChatTests {
         #expect(driftPx3x < 0.01)
     }
 
+    @Test func midTurnSteerBoundarySegmentsActivityPreservesPreSteerReplyAndPatchesCache() throws {
+        let door = Door(origin: URL(string: "https://chat-steer-seg.test")!, key: "a-key")
+        let chat = ChatModel(door: door, person: "asha", pending: Pending(file: PendingTests.file()))
+        defer { chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Add vitamin D",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let preStep = Entry(
+            id: "s-1", seq: 1.000001, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let preReply = Entry(
+            id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: "Should I save Vitamin D as daily?",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let steer = Entry(
+            id: "u-2", seq: 3, turnId: "t-1", kind: "steer", text: "Yes, save as daily",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+
+        func verifyCachedMatchesFresh(
+            toggles: [String: (running: Bool, open: Bool)] = [:]
+        ) -> [ChatCollectionRow] {
+            let cachedProj = chat.projection()
+            let freshProj = chat.transcript.projected()
+            #expect(cachedProj == freshProj)
+            let clockKey = chat.clock?.key ?? chat.transcript.running?.id
+            let clockSince = chat.clock?.since
+            let cachedRows = chat.collectionRows(
+                projection: cachedProj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: clockKey,
+                clockSince: clockSince,
+                replyFlow: .paragraphs
+            )
+            let freshRows = ChatView.collectionRows(
+                transcript: chat.transcript,
+                lines: freshProj.lines,
+                stepsByTurn: freshProj.stepsByTurn,
+                latestActivityKeyByTurn: freshProj.latestActivityKeyByTurn,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: clockKey,
+                clockSince: clockSince,
+                replyFlow: .paragraphs
+            )
+            #expect(cachedRows.map(\.id) == freshRows.map(\.id))
+            #expect(cachedRows.map(\.signature) == freshRows.map(\.signature))
+            return cachedRows
+        }
+
+        // 1) Steer arrives while turn is still running (before post-steer steps):
+        // segment 0 settles above pre-steer reply; segment 1 starts running below steer.
+        chat.take(.snapshot(Self.page(
+            entries: [user, preStep, preReply, steer],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )), first: false)
+        let proj1 = chat.projection()
+        #expect(proj1.foldedReplyIDs.isEmpty)
+        #expect(proj1.lines == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1"), .entry("u-2"), .activity("t-1#1")])
+        #expect(proj1.stepsByTurn["t-1"]?.map(\.id) == ["s-1"])
+        #expect(proj1.stepsByTurn["t-1#1"] == nil)
+        #expect(proj1.latestActivityKeyByTurn["t-1"] == "t-1#1")
+
+        let rows1 = verifyCachedMatchesFresh()
+        let seg0Row1 = try #require(rows1.first { $0.id == .line(.activity("t-1")) })
+        let seg1Row1 = try #require(rows1.first { $0.id == .line(.activity("t-1#1")) })
+        if case let .collapsedActivity(turnId, label) = seg0Row1.payload {
+            #expect(turnId == "t-1")
+            #expect(label == "Activity · 1 step")
+        } else {
+            Issue.record("Expected settled segment 0 to collapse to CollapsedActivityCell")
+        }
+        if case let .activity(_, steps, running, _, _) = seg1Row1.payload {
+            #expect(steps.isEmpty)
+            #expect(running)
+        } else {
+            Issue.record("Expected latest segment 1 to remain running")
+        }
+        #expect(!rows1.contains { $0.id == .streamingTail(turnId: "t-1") })
+
+        // 2) Post-steer thinking + tool steps arrive with server fractional seq anchored to opening seq 1:
+        // pre-steer reply MUST NOT fold, and post-steer steps MUST stay below u-2 in segment 1.
+        let postThink = Entry(
+            id: "th-2", seq: 1.000002, turnId: "t-1", kind: "reasoning",
+            text: "**User confirmation received**\nSaving daily dose.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let postStep = Entry(
+            id: "s-2", seq: 1.000003, turnId: "t-1", kind: "activity", text: "rufi.save_records",
+            activity: "tool", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:05Z", updatedAt: "2026-10-10T09:00:05Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 2, entries: [postThink, postStep], turns: [], chat: nil), first: false)
+        let proj2 = chat.projection()
+        #expect(proj2.foldedReplyIDs.isEmpty)
+        #expect(proj2.lines == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1"), .entry("u-2"), .activity("t-1#1")])
+        #expect(proj2.stepsByTurn["t-1"]?.map(\.id) == ["s-1"])
+        #expect(proj2.stepsByTurn["t-1#1"]?.map(\.id) == ["th-2", "s-2"])
+        #expect(proj2.activityKeyByEntryID["th-2"] == "t-1#1")
+        #expect(proj2.activityKeyByEntryID["s-2"] == "t-1#1")
+        let rows2 = verifyCachedMatchesFresh()
+        #expect(!rows2.contains { $0.id == .streamingTail(turnId: "t-1") })
+
+        // 3) In-place content-only delta on segment 1's reasoning step patches ChatProjectionCache cleanly.
+        let structVersionBeforeDelta = chat.transcript.structureVersion
+        chat.take(.delta(
+            revision: 3,
+            entryId: "th-2",
+            text: "\n**Confirmed dosage**",
+            updatedAt: "2026-10-10T09:00:05Z",
+            status: "done"
+        ), first: false)
+        #expect(chat.transcript.structureVersion == structVersionBeforeDelta)
+        let proj3 = chat.projection()
+        #expect(proj3.stepsByTurn["t-1#1"]?.first?.text.contains("Confirmed dosage") == true)
+        _ = verifyCachedMatchesFresh(toggles: ["t-1#1": (running: true, open: true)])
+
+        // 4) Segment 1 streams a visible reply -> streamingTail appears at bottom with "Writing…".
+        let postStepDone = Entry(
+            id: "s-2", seq: 1.000003, turnId: "t-1", kind: "activity", text: "rufi.save_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:05Z", updatedAt: "2026-10-10T09:00:06Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let postReplyRunning = Entry(
+            id: "r-2", seq: 4, turnId: "t-1", kind: "reply", text: "Saved Vitamin D daily.\n\nNext line",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:06Z", updatedAt: "2026-10-10T09:00:06Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 4, entries: [postStepDone, postReplyRunning], turns: [], chat: nil), first: false)
+        let rows4 = verifyCachedMatchesFresh()
+        let tailRow = try #require(rows4.last)
+        #expect(tailRow.id == .streamingTail(turnId: "t-1"))
+        if case let .streamingTail(label) = tailRow.payload {
+            #expect(label == "Writing…")
+        } else {
+            Issue.record("Expected streamingTail payload")
+        }
+
+        // 5) Turn completes -> both segments settle as collapsedActivity, tail vanishes.
+        let postReplyDone = Entry(
+            id: "r-2", seq: 4, turnId: "t-1", kind: "reply", text: "Saved Vitamin D daily.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:06Z", updatedAt: "2026-10-10T09:00:07Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(
+            revision: 5,
+            entries: [postReplyDone],
+            turns: [Self.turn(id: "t-1", status: "completed")],
+            chat: nil
+        ), first: false)
+        let rows5 = verifyCachedMatchesFresh()
+        #expect(!rows5.contains { $0.id == .streamingTail(turnId: "t-1") })
+        let settled0 = try #require(rows5.first { $0.id == .line(.activity("t-1")) })
+        let settled1 = try #require(rows5.first { $0.id == .line(.activity("t-1#1")) })
+        #expect(settled0.payload.cellKind == .collapsedActivity)
+        #expect(settled1.payload.cellKind == .collapsedActivity)
+
+        // 6) Pruned steps (`stepsGone == true`) show only on segment 0, never duplicated on segment 1.
+        var prunedSteered = Transcript()
+        let goneTurn = Turn(
+            id: "t-gone", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
+            endReason: nil, endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
+            endedAt: "2026-10-10T09:00:05Z", stepsGone: true
+        )
+        let gUser = Entry(
+            id: "gu-1", seq: 1, turnId: "t-gone", kind: "message", text: "Check labs",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let gReply1 = Entry(
+            id: "gr-1", seq: 2, turnId: "t-gone", kind: "reply", text: "Include thyroid?",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let gSteer = Entry(
+            id: "gu-2", seq: 3, turnId: "t-gone", kind: "steer", text: "Yes",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let gReply2 = Entry(
+            id: "gr-2", seq: 4, turnId: "t-gone", kind: "reply", text: "TSH is 4.6 mIU/L.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        prunedSteered.apply(.snapshot(Self.page(entries: [gUser, gReply1, gSteer, gReply2], turns: [goneTurn], before: nil)))
+        #expect(prunedSteered.lines() == [.day("gu-1"), .entry("gu-1"), .activity("t-gone"), .entry("gr-1"), .entry("gu-2"), .entry("gr-2")])
+    }
+
+    @Test func hostedRowCellStaysTopAlignedWhenOversizedAndCachesLiveFlushedHeight() throws {
+        let pairing = Self.pairing(person: "asha", folder: "hosted-top-align-\(UUID().uuidString)")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { false },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let user = Entry(
+            id: "u-1", seq: 1, turnId: "t-1", kind: "message", text: "Review my weekly labs",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let think = Entry(
+            id: "th-1", seq: 1.000001, turnId: "t-1", kind: "reasoning",
+            text: "**Checking recent thyroid and iron markers**\nComparing fictional baselines.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let note = Entry(
+            id: "n-1", seq: 1.000002, turnId: "t-1", kind: "activity",
+            text: "First checking fictional lab notes.\n\nSecond comparing historical ranges across three recent panels so nothing is missed.",
+            activity: "note", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let tool = Entry(
+            id: "s-1", seq: 1.000003, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.snapshot(Self.page(
+            entries: [user, think, note, tool],
+            turns: [Self.turn(id: "t-1", status: "running")],
+            before: nil
+        )), first: false)
+
+        let toggles: [String: (running: Bool, open: Bool)] = ["t-1": (running: true, open: true)]
+        func makeView() -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                activityToggles: toggles,
+                clockKey: "t-1",
+                clockSince: Words.instant("2026-10-10T09:00:00Z"),
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: shell.chat.transcript,
+                lines: proj.lines,
+                stepsByTurn: proj.stepsByTurn,
+                outgoing: [],
+                starting: false
+            )
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: false,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in },
+                activityToggles: toggles
+            )
+            return (view, rows)
+        }
+
+        let (initialView, initialRows) = makeView()
+        let coordinator = initialView.makeCoordinator()
+        let collectionView = coordinator.makeCollectionView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.addSubview(collectionView)
+        collectionView.frame = window.bounds
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+
+        let activityID = ChatCollectionRow.ID.line(.activity("t-1"))
+        let actIdx = try #require(initialRows.firstIndex { $0.id == activityID })
+        let activityRow = initialRows[actIdx]
+        #expect(activityRow.payload.cellKind == .hosted)
+
+        // 1) Offscreen measureHostedRow returns exact finite intrinsic height (never unbounded).
+        let measuredFrame = try #require(layout.frame(for: activityID))
+        #expect(measuredFrame.height > 40)
+        #expect(measuredFrame.height < 1000)
+
+        // 2) HostedRowTopAligner measures exact intrinsic height when isMeasuringRow == true,
+        // and pins oversized content to topLeading (minY == 0, never negative) when mounted in a shorter cell.
+        let sizer = UIHostingController(
+            rootView: HostedRowTopAligner(
+                content: Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 140)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+            .environment(\.isMeasuringRow, true)
+        )
+        sizer.safeAreaRegions = []
+        let exactFit = sizer.sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude))
+        #expect(abs(exactFit.height - 140) < 0.5)
+
+        let probe = UIView()
+        let mountedHost = UIHostingController(
+            rootView: HostedRowTopAligner(
+                content: HostedRowTopProbe(probe: probe)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 140)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+        )
+        mountedHost.safeAreaRegions = []
+        let clipContainer = UIView(frame: CGRect(x: 0, y: 0, width: 358, height: 40))
+        clipContainer.clipsToBounds = true
+        mountedHost.view.frame = clipContainer.bounds
+        clipContainer.addSubview(mountedHost.view)
+        window.addSubview(clipContainer)
+        clipContainer.setNeedsLayout()
+        clipContainer.layoutIfNeeded()
+        mountedHost.view.setNeedsLayout()
+        mountedHost.view.layoutIfNeeded()
+        let probeRect = probe.convert(probe.bounds, to: clipContainer)
+        #expect(abs(probeRect.minY) < 0.5)
+        #expect(abs(probeRect.height - 140) < 0.5)
+        clipContainer.removeFromSuperview()
+
+        let hostedCell = try #require(collectionView.cellForItem(at: IndexPath(item: actIdx, section: 0)) as? HostedRowCell)
+        hostedCell.frame = CGRect(x: measuredFrame.minX, y: measuredFrame.minY, width: measuredFrame.width, height: 32)
+        hostedCell.setNeedsLayout()
+        hostedCell.layoutIfNeeded()
+        for subview in hostedCell.contentView.subviews {
+            let rectInCell = subview.convert(subview.bounds, to: hostedCell.contentView)
+            #expect(rectInCell.minY >= -0.5)
+        }
+
+        // 3) Flushing a live rendered height change updates BOTH layout and measuredHostHeights cache,
+        // so subsequent updates at the same (id, signature, width) never snap back to the smaller estimate.
+        let widthToken = Int(layout.contentWidth.rounded())
+        let liveHeight = measuredFrame.height + 48
+        coordinator.enqueueRowHeightChange(activityID, signature: activityRow.signature, width: widthToken, newHeight: liveHeight)
+        coordinator.flushPendingHeightChanges()
+        #expect(layout.frame(for: activityID)?.height == liveHeight)
+        #expect(coordinator.cachedHostedHeight(for: activityID, signature: activityRow.signature, width: widthToken) == liveHeight)
+
+        // Re-applying with an appended sibling row preserves the cached live height for the unchanged Activity row.
+        let siblingReply = Entry(
+            id: "r-sib", seq: 2, turnId: "t-1", kind: "reply", text: "Done checking.\n\nSummary follows.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:04Z", updatedAt: "2026-10-10T09:00:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 2, entries: [siblingReply], turns: [], chat: nil), first: false)
+        let (nextView, _) = makeView()
+        coordinator.applyUpdate(nextView)
+        collectionView.layoutIfNeeded()
+        #expect(layout.frame(for: activityID)?.height == liveHeight)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
@@ -4772,4 +5179,10 @@ struct ChatTests {
         let json = #"{"id":""# + id + #"","seq":"# + String(seq) + #","turnId":null,"kind":"question","text":"**Next visit**\n\nBook this visit?","activity":null,"detail":null,"status":null,"createdAt":"2026-10-10T09:00:00Z","updatedAt":"2026-10-10T09:00:00Z","card":"# + card + #"}"#
         return try JSONDecoder().decode(Entry.self, from: Data(json.utf8))
     }
+}
+
+private struct HostedRowTopProbe: UIViewRepresentable {
+    let probe: UIView
+    func makeUIView(context: Context) -> UIView { probe }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }

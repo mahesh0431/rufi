@@ -557,6 +557,10 @@ struct ChatCollectionView: UIViewRepresentable {
 
         var cachedHostedHeightCount: Int { measuredHostHeights.count }
 
+        func cachedHostedHeight(for id: ChatCollectionRow.ID, signature: Int, width: Int) -> CGFloat? {
+            measuredHostHeights[HostMeasureKey(id: id, signature: signature, width: width)]
+        }
+
         // Scroll state owned strictly here (never SwiftUI @State).
         private(set) var isUserDragging = false
         private(set) var isPinned = true
@@ -944,7 +948,9 @@ struct ChatCollectionView: UIViewRepresentable {
                 switch line {
                 case let .entry(entryId):
                     return transcript.entries[entryId]?.turnId
-                case let .activity(turnId), let .model(turnId), let .ending(turnId):
+                case let .activity(activityKey):
+                    return Transcript.activityTurnID(for: activityKey)
+                case let .model(turnId), let .ending(turnId):
                     return turnId
                 case let .day(entryId), let .compacting(entryId), let .compacted(entryId):
                     return transcript.entries[entryId]?.turnId
@@ -1424,6 +1430,27 @@ struct ChatCollectionView: UIViewRepresentable {
             }
         }
 
+        private func recordHostedHeightIfNeeded(
+            _ height: CGFloat,
+            id: ChatCollectionRow.ID,
+            signature: Int,
+            width: Int,
+            in layout: ChatTranscriptLayout
+        ) {
+            guard let index = layout.indexByID[id], index < rows.count else { return }
+            switch rows[index].payload {
+            case .complexMarkdown, .activity, .line, .outgoing:
+                let key = HostMeasureKey(id: id, signature: signature, width: width)
+                if measuredHostHeights.count > 512 {
+                    measuredHostHeights.removeAll(keepingCapacity: true)
+                }
+                measuredHostHeights[key] = height
+            case .earlier, .dayDivider, .plainMessageBubble, .collapsedActivity, .nativeMarkdown,
+                 .codeBlock, .markdownTable, .visual, .streamingVisualPlaceholder, .streamingTail, .starting:
+                break
+            }
+        }
+
         func flushPendingHeightChanges() {
             heightFlushScheduled = false
             guard !pendingHeightChanges.isEmpty else { return }
@@ -1443,7 +1470,15 @@ struct ChatCollectionView: UIViewRepresentable {
                       currentWidth == change.width,
                       let currentHeight = layout.frame(for: id)?.height,
                       !isNegligibleHeightChange(change.height, currentHeight: currentHeight) else { continue }
-                validUpdates[id] = change.height
+                let clampedHeight = max(1, change.height.rounded(.up))
+                validUpdates[id] = clampedHeight
+                recordHostedHeightIfNeeded(
+                    clampedHeight,
+                    id: id,
+                    signature: change.signature,
+                    width: currentWidth,
+                    in: layout
+                )
             }
             guard !validUpdates.isEmpty else { return }
 
@@ -1478,6 +1513,15 @@ struct ChatCollectionView: UIViewRepresentable {
                 return
             }
 
+            let clampedHeight = max(1, newHeight.rounded(.up))
+            recordHostedHeightIfNeeded(
+                clampedHeight,
+                id: id,
+                signature: signature,
+                width: currentWidth,
+                in: layout
+            )
+
             let currentOffsetY = collectionView.contentOffset.y
             let anchor = captureVisibleAnchor(
                 in: rows,
@@ -1485,7 +1529,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 visibleTopY: currentOffsetY + lastTopInset
             )
 
-            guard let change = layout.updateHeight(newHeight, for: id) else { return }
+            guard let change = layout.updateHeight(clampedHeight, for: id) else { return }
             applyRowHeightLayoutChange(
                 change,
                 updatedIDs: [id],
@@ -3627,6 +3671,37 @@ final class HostedRowCell: UICollectionViewCell {
     }
 }
 
+private nonisolated struct HostedHeightSample: Equatable, Sendable {
+    let signature: Int
+    let height: CGFloat
+}
+
+/// Pins hosted SwiftUI row content to `.topLeading` when mounted inside a cell
+/// so a momentarily shorter cell never vertically centers oversized content
+/// into negative Y, while returning raw intrinsic content during offscreen
+/// `sizeThatFits` measurement.
+struct HostedRowTopAligner<Content: View>: View {
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
+    let content: Content
+
+    var body: some View {
+        if isMeasuringRow {
+            content
+        } else {
+            // Color.clear takes the exact cell bounds without overflowing its
+            // intrinsic size, so UIHostingConfiguration never vertically centers
+            // a momentarily taller child into negative Y. The topLeading overlay
+            // pins the child's minY to 0 while preserving its full intrinsic
+            // height for onGeometryChange measurement.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    content
+                }
+        }
+    }
+}
+
 /// Single concrete SwiftUI view type hosted inside `HostedRowCell` so SwiftUI
 /// preserves internal `@State` (e.g. unfolded receipts, activity steps, streaming pace).
 private struct HostedRowRootView: View {
@@ -3642,14 +3717,19 @@ private struct HostedRowRootView: View {
     let onHeightChange: ((CGFloat) -> Void)?
 
     var body: some View {
-        content
+        let rowSignature = row.signature
+        let measured = content
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height in
-                if height > 0 {
-                    onHeightChange?(height)
+            .onGeometryChange(for: HostedHeightSample.self) { proxy in
+                HostedHeightSample(signature: rowSignature, height: proxy.size.height.rounded(.up))
+            } action: { sample in
+                if sample.height > 0 {
+                    onHeightChange?(sample.height)
                 }
             }
+
+        HostedRowTopAligner(content: measured)
             .environment(shell.theme)
             .environment(chat)
             .environment(\.openQuestion, onOpenQuestion)
@@ -3682,13 +3762,17 @@ private struct HostedRowRootView: View {
             )
             .equatable()
         case let .activity(turn, steps, running, unfolded, since):
+            let activityKey: String = if case let .line(.activity(key)) = row.id { key } else { turn.id }
+            let latestKey = chat.projection().latestActivityKeyByTurn[turn.id] ?? turn.id
             ActivityView(
                 turn: turn,
                 steps: steps,
                 running: running,
                 since: since,
                 unfolded: unfolded,
-                onToggle: { onToggleActivity(turn.id, running, !unfolded) },
+                showStepsGone: Transcript.activitySegmentIndex(for: activityKey) == 0,
+                showDuration: latestKey == turn.id,
+                onToggle: { onToggleActivity(activityKey, running, !unfolded) },
                 open: onOpenStep
             )
         case let .line(line):

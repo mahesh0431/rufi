@@ -97,10 +97,14 @@ import { latestHeading } from "./thinking.ts";
 import { friendlyStep } from "./step-words.ts";
 import {
   activityIds,
+  activitySegmentIndex,
+  activityTurnId,
   type Clock,
   clockOf,
   foldedReplies,
   goingNow,
+  isActivitySegmentRunning,
+  isSegmentedTurn,
   lines,
   streamingTailLabel,
   workingOf,
@@ -1081,7 +1085,7 @@ function Line({ live, line }: { live: StoreApi<Live>; line: string }) {
     case "c:":
       return <QuietLine>Chat history compacted</QuietLine>;
     case "s:":
-      return <ActivityView live={live} turnId={id} />;
+      return <ActivityView live={live} activityKey={id} />;
     case "x:":
       return <Ending live={live} turnId={id} />;
     default:
@@ -1430,14 +1434,16 @@ const steps = (n: number) => `${String(n)} ${n === 1 ? "step" : "steps"}`;
  */
 function ActivityView({
   live,
-  turnId,
+  activityKey,
 }: {
   live: StoreApi<Live>;
-  turnId: string;
+  activityKey: string;
 }) {
+  const turnId = activityTurnId(activityKey);
+  const segment = activitySegmentIndex(activityKey);
   const ids = useStore(
     live,
-    useShallow((state) => activityIds(state, turnId)),
+    useShallow((state) => activityIds(state, activityKey)),
   );
   const [failed, stopped] = useStore(
     live,
@@ -1448,14 +1454,17 @@ function ActivityView({
   );
   const newest = useStore(live, (state) => state.entries[ids.at(-1) ?? ""]);
   const turn = useStore(live, (state) => state.turns[turnId]);
+  const running = useStore(live, (state) =>
+    isActivitySegmentRunning(state, activityKey),
+  );
+  const segmented = useStore(live, (state) => isSegmentedTurn(state, turnId));
   const setting: ActivityShown = useSettings().data?.activity ?? "working";
-  const running = turn?.status === "running";
   const [chosen, choose] = useState<{ open: boolean; running: boolean }>();
   const list = useId();
   const clock = use(WorkingClock);
   const since = clock?.key === turnId ? clock.since : (turn?.startedAt ?? null);
   const elapsed = useElapsed(running ? since : null);
-  const gone = turn?.stepsGone === true && ids.length === 0;
+  const gone = segment === 0 && turn?.stepsGone === true && ids.length === 0;
   if (turn && running && ids.length === 0) {
     return <ThinkingLine since={since} />;
   }
@@ -1463,7 +1472,7 @@ function ActivityView({
   const open = chosen?.running === running ? chosen.open : setting === "shown";
   // A crash's end is a restart's time, not when the reply stopped.
   const end =
-    turn.status === "interrupted" && turn.endReason === null
+    segmented || (turn.status === "interrupted" && turn.endReason === null)
       ? null
       : turn.endedAt;
   const label = running
@@ -1490,7 +1499,7 @@ function ActivityView({
           .replace(/\s+/g, " ")
           .trim();
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-activity={turnId}>
+    <div className="flex min-w-0 flex-col gap-1.5" data-activity={activityKey}>
       <div className="flex min-w-0 items-center gap-4">
         {ids.length > 0 && (
           <button
