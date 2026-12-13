@@ -330,6 +330,8 @@ struct ChatTests {
         #expect(questionPending.messages.first?.refusedProvider == "codex")
 
         let questionChat = ChatModel(door: door, person: "asha", pending: questionPending)
+        await questionChat.load()
+        #expect(!questionChat.signedIn.contains("codex"))
         #expect(questionChat.answerLine(for: "q-locale") == "Anmeldung erforderlich")
         #expect(questionChat.canSignInCodexAnswer(for: "q-locale"))
 
