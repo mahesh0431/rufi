@@ -63,6 +63,7 @@ import {
   type AgentLine,
   type Chip,
   type Entry,
+  type ReceiptData,
 } from "@rufi/contracts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { StoreApi } from "zustand/vanilla";
@@ -126,7 +127,10 @@ import {
 import { Dog, LiveDog } from "./dog.tsx";
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
+import { Receipt, ReceiptEntryView } from "./receipt-card.tsx";
 import { Button, buttonLook, ICON, Problem } from "./ui.tsx";
+
+export { Receipt };
 
 // The AI's text is shown as Markdown, never as HTML: no raw HTML, no remote
 // images, and links only to http(s) pages, opened outside Rufi with no opener
@@ -1364,15 +1368,11 @@ function EntryView({ live, id }: { live: StoreApi<Live>; id: string }) {
   return entry.kind === "message" || entry.kind === "steer" ? (
     <MessageView id={id} text={entry.text} refs={entry.refs} />
   ) : entry.kind === "receipt" ? (
-    // Rufi's own receipt for a save, from what it saved: never the AI's
-    // words. The core writes it as Markdown with every value escaped.
-    <div
-      data-entry={id}
-      className="flex items-start gap-1.5 rounded-lg border border-line bg-side px-3 py-2"
-    >
-      <Check size={14} className="mt-1 shrink-0 text-accent-ink" aria-hidden />
-      <Receipt text={entry.text} />
-    </div>
+    <ReceiptEntry
+      id={id}
+      text={entry.text}
+      {...(entry.receipt !== undefined && { receipt: entry.receipt })}
+    />
   ) : entry.kind === "event" ? (
     // Rufi's own line about something that happened: never your words.
     <div
@@ -1974,36 +1974,43 @@ function AgentLineView({
   }
 }
 
-/** A receipt longer than this many lines shows its summary, its list folded. */
-const RECEIPT_LINES = 5;
-
 /**
- * Rufi's receipt: its heading and its lines. A big save's summary shows,
- * and its list folds under "Show what was saved".
+ * Receipt entry wired to the chat's active person and router: draws the
+ * Concept B Crisp Record Card for structured receipts and falls back to
+ * escaped Markdown for older or non-structured receipts.
  */
-export function Receipt({ text }: { text: string }) {
-  const [head = "", ...rest] = text.split("\n\n");
-  const list = rest.join("\n\n");
-  const long = list.split("\n").length > RECEIPT_LINES;
+function ReceiptEntry({
+  id,
+  text,
+  receipt,
+}: {
+  id: string;
+  text: string;
+  receipt?: ReceiptData;
+}) {
+  const personId = use(Whose);
+  const navigate = useNavigate();
+  const [expanded, setExpanded] = useState(false);
   return (
-    <div className="receipt min-w-0 flex-1 break-words">
-      {long ? (
-        <>
-          <Marked text={head} links={false} />
-          <details>
-            <summary className="w-fit cursor-pointer text-[0.8125rem] text-accent-ink">
-              {/* A set-aside's receipt; an older one says Dismissed. */}
-              {/^\*\*(Set aside|Dismissed)\*\*/.test(head)
-                ? "Show the items"
-                : "Show what was saved"}
-            </summary>
-            <Marked text={list} links={false} />
-          </details>
-        </>
-      ) : (
-        <Marked text={text} links={false} />
-      )}
-    </div>
+    <ReceiptEntryView
+      id={id}
+      text={text}
+      {...(receipt !== undefined && { receipt })}
+      personId={personId}
+      expanded={expanded}
+      onToggleExpand={() => {
+        setExpanded((open) => !open);
+      }}
+      onOpenPage={(href) => {
+        void navigate({ href });
+      }}
+      onOpenSettings={(group) => {
+        void navigate({
+          to: ".",
+          search: (previous) => ({ ...previous, settings: group }),
+        });
+      }}
+    />
   );
 }
 
