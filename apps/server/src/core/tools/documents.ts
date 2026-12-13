@@ -72,6 +72,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     {},
     { document: "01a12345-0000-7000-8000-000000000000" },

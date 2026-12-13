@@ -17,8 +17,8 @@ import { isRunning } from "./transcript-state.ts";
 /** How long the dog shows a job just finished. */
 const DONE_MS = 3_000;
 
-/** The show_face call's line in Activity, as the agent reports it. */
-const FACE_TOOL = "rufi.show_face";
+/** The show_face call's line in Activity (raw legacy slug or server label). */
+const FACE_TOOLS = new Set(["rufi.show_face", "Showed expression"]);
 
 const faceOf = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ face: Face })),
@@ -41,7 +41,7 @@ function chosenFace(state: Live): Face | undefined {
     if (
       entry?.turnId === turn.id &&
       entry.activity === "tool" &&
-      entry.text === FACE_TOOL &&
+      FACE_TOOLS.has(entry.text) &&
       entry.status === "done"
     ) {
       const shown = faceOf(entry.detail ?? "");

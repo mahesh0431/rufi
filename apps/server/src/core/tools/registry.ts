@@ -115,6 +115,11 @@ export interface Tool<In extends Input = Input> {
   callers: "model" | "ui" | "both";
   readOnly: boolean;
   destructive: boolean;
+  /**
+   * Accepts an optional flat `summary?: string` (<=60 chars) for the user's
+   * Activity line; stripped before validating and passing to `run`.
+   */
+  activitySummary?: true;
   /** Valid inputs, shown in tools.json and to the model after a mistake. */
   examples: readonly In["Encoded"][];
   run: (input: In["Type"], context: ToolContext) => unknown;
@@ -234,11 +239,39 @@ export function toolCaller(
         `There is no tool called ${name}. Rufi's tools: ${names.join(", ")}.`,
       );
     }
-    const parsed = Schema.decodeUnknownResult(tool.input, STRICT)(input);
+    let toolInput = input;
+    if (
+      tool.activitySummary === true &&
+      typeof input === "object" &&
+      input !== null &&
+      !Array.isArray(input) &&
+      "summary" in input
+    ) {
+      const record = input as Record<string, unknown>;
+      if (
+        record["summary"] !== undefined &&
+        typeof record["summary"] !== "string"
+      ) {
+        return reject(
+          `The input for ${name} isn't valid.`,
+          [
+            {
+              path: "summary",
+              got: describeInput(record["summary"]),
+              fix: "Give a short plain-English string (at most 60 characters).",
+            },
+          ],
+          tool.examples[0],
+        );
+      }
+      const { summary: _summary, ...rest } = record;
+      toolInput = rest;
+    }
+    const parsed = Schema.decodeUnknownResult(tool.input, STRICT)(toolInput);
     if (Result.isFailure(parsed)) {
       return reject(
         `The input for ${name} isn't valid.`,
-        issuesOf(parsed.failure.issue, input),
+        issuesOf(parsed.failure.issue, toolInput),
         tool.examples[0],
       );
     }
@@ -309,9 +342,31 @@ function describeInput(input: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
+/** Max length advertised for the optional Activity `summary` property. */
+const ACTIVITY_SUMMARY_MAX = 60;
+
 /** The JSON Schema of a tool's input, as tools.json and the agent get it. */
 export function inputSchema(tool: Tool): Record<string, unknown> {
-  return jsonSchemaOf(tool.input);
+  const json = jsonSchemaOf(tool.input);
+  if (tool.activitySummary === true && json["type"] === "object") {
+    const existing =
+      typeof json["properties"] === "object" && json["properties"] !== null
+        ? (json["properties"] as Record<string, unknown>)
+        : {};
+    return {
+      ...json,
+      properties: {
+        ...existing,
+        summary: {
+          type: "string",
+          maxLength: ACTIVITY_SUMMARY_MAX,
+          description:
+            "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'.",
+        },
+      },
+    };
+  }
+  return json;
 }
 
 /** The JSON Schema of an input, with its definitions in `$defs`. */

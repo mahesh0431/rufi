@@ -38,6 +38,10 @@ import type { ToolAnswer, ToolSpec } from "../core/tools/registry.ts";
 import type { CallScope, TurnScope } from "../core/tools/tools.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
 import { agentDoor } from "./door.ts";
+import {
+  formatActivityLabel,
+  isInternalPlumbingStep,
+} from "./activity-labels.ts";
 import type { McpKeys } from "./mcp.ts";
 import type {
   ChatOpening,
@@ -513,6 +517,16 @@ export function chat(deps: ChatDeps) {
         streaming.delete(`${event.turnId}/${event.itemId}`);
         return;
       case "activity": {
+        if (
+          isInternalPlumbingStep({
+            kind: event.activity,
+            title: event.title,
+            detail: event.detail ?? null,
+            payload: event.details,
+          })
+        ) {
+          return;
+        }
         await flushPendingSteps(chat.id);
         const key = `${event.turnId}/${event.itemId}`;
         const since = streaming.get(key)?.since ?? transcripts.now();
@@ -521,7 +535,13 @@ export function chat(deps: ChatDeps) {
         await show(chat, event, {
           type: "step",
           kind: event.activity,
-          title: event.title,
+          title: formatActivityLabel({
+            kind: event.activity,
+            title: event.title,
+            detail: event.detail ?? null,
+            status: event.status,
+            payload: event.details,
+          }),
           detail: event.detail ?? null,
           status: event.status,
           since,

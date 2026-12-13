@@ -8,7 +8,13 @@
       "destructive": false,
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
+          }
+        },
         "additionalProperties": false
       },
       "examples": [
@@ -81,6 +87,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with identical filters."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -152,6 +163,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor to continue."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -200,6 +216,11 @@
           "question": {
             "type": "string",
             "description": "Question card id from rufi:/chat/questions/<id>."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -2443,7 +2464,7 @@
     },
     {
       "name": "rufi.create_brief",
-      "description": "Saves an immutable visit brief page from saved records only (pass `record_version` from get_overview before reading). Cite every source record in `cited` (at least one; refused if unsaved or removed at that version). Write plain words in `markdown` (no ids, footnotes, links, or images). Idempotent.",
+      "description": "Saves an immutable visit brief page from saved records only (pass `record_version` from get_overview before reading). Cite every source record in `cited` (at least one; refused if unsaved or removed at that version). Optionally include 1–4 grounded trend charts in `charts` (prefer `test_id` so the server loads saved numeric results & reference range deterministically, or `title` + `points` for device/derived trends). Write plain words in `markdown` (no ids, footnotes, links, or images). Idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2497,6 +2518,99 @@
             },
             "description": "Saved records cited (at least one).",
             "minItems": 1
+          },
+          "charts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "test_id": {
+                  "type": "string",
+                  "description": "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points`).",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Chart title (optional with `test_id`; required with `points`, max 80 chars).",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "unit": {
+                  "type": "string",
+                  "description": "Optional unit label (e.g. '%', 'mg/dL', 'bpm'; max 24 chars).",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1,
+                  "maxLength": 24
+                },
+                "since": {
+                  "type": "string",
+                  "description": "Optional earliest date filter for `test_id` (YYYY, YYYY-MM, or YYYY-MM-DD)."
+                },
+                "until": {
+                  "type": "string",
+                  "description": "Optional latest date filter for `test_id` (YYYY, YYYY-MM, or YYYY-MM-DD)."
+                },
+                "reference": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "type": "number"
+                    },
+                    "label": {
+                      "type": "string",
+                      "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                      "minLength": 1,
+                      "maxLength": 40
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "date": {
+                        "type": "string",
+                        "description": "Date or period label (e.g. '2025-03-14', '2026-08', 'Sep 2026').",
+                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                        "minLength": 1,
+                        "maxLength": 32
+                      },
+                      "value": {
+                        "type": "number",
+                        "description": "Numeric value."
+                      },
+                      "label": {
+                        "type": "string",
+                        "description": "Optional printed value label (max 24 chars).",
+                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                        "minLength": 1,
+                        "maxLength": 24
+                      }
+                    },
+                    "required": [
+                      "date",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "Declarative trend points (2–60 finite numeric points, e.g. device monthly averages; omit with `test_id`).",
+                  "minItems": 2,
+                  "maxItems": 60
+                }
+              },
+              "additionalProperties": false
+            },
+            "description": "Optional grounded trend charts (1–4). Pass `test_id` to load saved results deterministically, or `title` + `points` for device/derived trends.",
+            "minItems": 1,
+            "maxItems": 4
           }
         },
         "required": [
@@ -2518,6 +2632,11 @@
             {
               "kind": "result",
               "id": "0199a0f2-8a41-7b2c-8e0d-6c4b1f9a2e3d"
+            }
+          ],
+          "charts": [
+            {
+              "test_id": "0199a0f2-9b12-7c4d-8f0a-1b2c3d4e5f6a"
             }
           ]
         }
@@ -2615,6 +2734,11 @@
           "medicine": {
             "type": "string",
             "description": "Optional medicine use id."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2745,6 +2869,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with identical query."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -2797,6 +2926,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with same from/to."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2896,6 +3030,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with same filters."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2945,6 +3084,11 @@
           "include_removed": {
             "type": "boolean",
             "description": "Include soft-removed/superseded records and cleared/superseded dose logs (default false)."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false

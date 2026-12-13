@@ -24,6 +24,7 @@ export const getOverview = defineTool({
   callers: "both",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [{}],
   run: async (_input, { store, personId }) => {
     if (!store) return { note: "Rufi has no records yet." };

@@ -269,4 +269,62 @@ describe("person scope and boundaries", () => {
     expect(fetched.toSorted()).toEqual(ids.toSorted());
     store.close();
   });
+
+  it("accepts and strips optional flat activity summary on read/analysis tools while keeping strict input validation", async () => {
+    const store = makeDatabase(family);
+
+    // Zero-arg tool (`get_overview`) and filtered read/analysis tools accept `summary`.
+    const overview = await call({ store, personId: "asha" }, "get_overview", {
+      summary: "Reviewing Asha's health overview",
+    });
+    expect(overview.ok).toBe(true);
+    expect(overview.body).toMatchObject({
+      result: { person: "Asha Fictional" },
+    });
+
+    const records = await call({ store, personId: "asha" }, "get_records", {
+      kind: "result",
+      summary: "Checking recent HbA1c results",
+    });
+    expect(records.ok).toBe(true);
+
+    const analysis = await call(
+      { store, personId: "asha" },
+      "query_health_data",
+      { summary: "Checking available tables" },
+    );
+    expect(analysis.ok).toBe(true);
+
+    // Non-string summary is rejected with a clear path issue.
+    const badSummary = await call({ store, personId: "asha" }, "get_overview", {
+      summary: 123,
+    });
+    expect(badSummary.ok).toBe(false);
+    expect(badSummary.body).toMatchObject({
+      ok: false,
+      issues: [{ path: "summary" }],
+    });
+
+    // Excess keys other than summary remain strictly rejected.
+    const excess = await call({ store, personId: "asha" }, "get_overview", {
+      summary: "Checking overview",
+      extra: true,
+    });
+    expect(excess.ok).toBe(false);
+
+    // Schema stays flat `{ type: "object", properties: { summary: { type: "string" } } }` with no `$defs`.
+    const overviewTool = TOOLS.find((t) => t.name === "get_overview");
+    expect(overviewTool).toBeDefined();
+    if (!overviewTool) throw new Error("get_overview missing");
+    const overviewSchema = specOf(overviewTool).inputSchema;
+    expect(overviewSchema).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        summary: { type: "string", maxLength: 60 },
+      },
+    });
+    expect(overviewSchema["$defs"]).toBeUndefined();
+    store.close();
+  });
 });

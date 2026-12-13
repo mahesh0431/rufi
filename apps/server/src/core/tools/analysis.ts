@@ -37,6 +37,7 @@ export const queryHealthData = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     {},
     {

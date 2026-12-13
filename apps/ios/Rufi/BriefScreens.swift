@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import UIKit
 
@@ -44,22 +45,117 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
         }
     }
 
+    struct TrendChart: Decodable, Equatable, Sendable {
+        struct Point: Decodable, Equatable, Sendable {
+            let date: String
+            let value: Double
+            let secondValue: Double?
+            let label: String?
+            let flag: String?
+        }
+
+        struct Reference: Decodable, Equatable, Sendable {
+            let low: Double?
+            let high: Double?
+            let label: String?
+        }
+
+        let title: String
+        let unit: String?
+        let testId: String?
+        let reference: Reference?
+        let points: [Point]
+    }
+
     let id: String
     let createdAt: String
     let origin: String
     let markdown: String
     let changedSince: Bool
+    let charts: [TrendChart]?
     let sources: [Source]
 
-    /// Plain text for Copy: provenance line, brief body and Sources, matching
-    /// `apps/web/src/brief.tsx`.
+    private enum CodingKeys: String, CodingKey {
+        case id, createdAt, origin, markdown, changedSince, charts, sources
+    }
+
+    /// Tolerant wrapper so one malformed chart element never breaks decoding the brief or valid sibling charts.
+    private struct LossyChart: Decodable {
+        let value: TrendChart?
+        init(from decoder: any Decoder) {
+            value = try? TrendChart(from: decoder)
+        }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        origin = try c.decode(String.self, forKey: .origin)
+        markdown = try c.decode(String.self, forKey: .markdown)
+        changedSince = try c.decode(Bool.self, forKey: .changedSince)
+        sources = try c.decode([Source].self, forKey: .sources)
+        if let rawCharts = try? c.decodeIfPresent([LossyChart].self, forKey: .charts) {
+            let valid = rawCharts.compactMap(\.value).filter {
+                $0.points.count >= 2 && $0.points.allSatisfy { p in
+                    p.value.isFinite && (p.secondValue?.isFinite ?? true)
+                }
+            }
+            charts = valid.isEmpty ? nil : valid
+        } else {
+            charts = nil
+        }
+    }
+
+    /// Plain text for Copy: provenance line, brief body, optional trends, and
+    /// Sources, matching `apps/web/src/brief.tsx`.
     var plainText: String {
-        let lines = sources.map { "- \($0.kind): \($0.what) (\($0.from))" }
-        return [
+        var sections = [
             "Visit brief\n\(origin)",
             markdown,
-            (["Sources"] + lines).joined(separator: "\n"),
-        ].joined(separator: "\n\n")
+        ]
+        if let charts, !charts.isEmpty {
+            let chartLines = charts.map { chart in
+                let unit = chart.unit.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                let series = chart.points
+                    .map { point in
+                        let val = point.label ?? Self.formatPointValue(point)
+                        return "\(point.date): \(val)"
+                    }
+                    .joined(separator: ", ")
+                return "- \(chart.title)\(unit): \(series)"
+            }
+            sections.append((["Trends"] + chartLines).joined(separator: "\n"))
+        }
+        let lines = sources.map { "- \($0.kind): \($0.what) (\($0.from))" }
+        sections.append((["Sources"] + lines).joined(separator: "\n"))
+        return sections.joined(separator: "\n\n")
+    }
+
+    private static func formatPointValue(_ point: TrendChart.Point) -> String {
+        if let second = point.secondValue {
+            return "\(formatNumber(point.value))/\(formatNumber(second))"
+        }
+        return formatNumber(point.value)
+    }
+
+    static func formatNumber(_ value: Double) -> String {
+        guard value.isFinite else { return "" }
+        let absVal = abs(value)
+        if absVal == 0 { return "0" }
+        if absVal >= 1e9 || absVal < 1e-4 {
+            return String(format: "%.3g", value)
+        }
+        if absVal >= 1000 {
+            let rounded = value.rounded()
+            if let exact = Int(exactly: rounded) { return String(exact) }
+            return String(format: "%.0f", rounded)
+        }
+        let decimals = absVal < 1 ? 4 : 2
+        let factor = pow(10.0, Double(decimals))
+        let rounded = (value * factor).rounded() / factor
+        if let exact = Int(exactly: rounded) { return String(exact) }
+        return String(rounded)
     }
 }
 
@@ -126,6 +222,15 @@ private struct BriefBody: View {
             }
             .listRowBackground(surface)
 
+            if let charts = brief.charts, !charts.isEmpty {
+                Section("Trends") {
+                    ForEach(Array(charts.enumerated()), id: \.offset) { _, chart in
+                        BriefTrendChartView(chart: chart, theme: shell.theme)
+                    }
+                }
+                .listRowBackground(surface)
+            }
+
             Section {
                 ForEach(Array(brief.sources.enumerated()), id: \.offset) { _, source in
                     BriefSourceLine(shell: shell, source: source)
@@ -177,5 +282,183 @@ private struct BriefSourceLine: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Native SwiftUI trend chart embedded inside a Visit Brief (`VisitBrief.TrendChart`),
+/// using Rufi's calm accent/neutral tokens with zero clinical red/green colouring.
+private struct BriefTrendChartView: View {
+    let chart: VisitBrief.TrendChart
+    let theme: Theme
+
+    private var refCaption: String? {
+        guard let ref = chart.reference else { return nil }
+        if let label = ref.label, !label.isEmpty { return "Ref \(label)" }
+        if let low = ref.low, let high = ref.high { return "Ref \(Self.num(low))–\(Self.num(high))" }
+        if let low = ref.low { return "Ref ≥ \(Self.num(low))" }
+        if let high = ref.high { return "Ref ≤ \(Self.num(high))" }
+        return nil
+    }
+
+    private var yBounds: (Double, Double) {
+        var values = chart.points.map(\.value)
+        values.append(contentsOf: chart.points.compactMap(\.secondValue))
+        if let low = chart.reference?.low { values.append(low) }
+        if let high = chart.reference?.high { values.append(high) }
+        let lo = values.min() ?? 0
+        let hi = values.max() ?? 1
+        let span = hi - lo
+        if lo == hi {
+            let scaledPad = abs(lo) * 0.1
+            let pad = scaledPad.isFinite ? max(scaledPad, 1) : 1
+            let low = lo - pad
+            let high = hi + pad
+            if low.isFinite && high.isFinite && low < high {
+                return (low, high)
+            }
+            return (lo, hi)
+        }
+        if span.isFinite {
+            let low = lo - span * 0.12
+            let high = hi + span * 0.18
+            return (low.isFinite ? low : lo, high.isFinite ? high : hi)
+        }
+        return (lo, hi)
+    }
+
+    var body: some View {
+        let (yMin, yMax) = yBounds
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(chart.unit.flatMap { $0.isEmpty ? nil : "\(chart.title) (\($0))" } ?? chart.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                Spacer(minLength: 8)
+                if let refCaption {
+                    Text(refCaption)
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            let parsedDates: [Date?] = chart.points.map { Self.parseIsoDate($0.date) }
+            let validDates = parsedDates.compactMap { $0 }
+            let useTimeAxis = validDates.count == chart.points.count
+                && Set(validDates).count == chart.points.count
+                && chart.points.count > 1
+            let xCoords: [Double] = {
+                if useTimeAxis, let first = validDates.min(), let last = validDates.max() {
+                    let span = last.timeIntervalSince(first)
+                    if span > 0 {
+                        return validDates.map { $0.timeIntervalSince(first) / span }
+                    }
+                }
+                let denom = Double(max(1, chart.points.count - 1))
+                return (0..<chart.points.count).map { Double($0) / denom }
+            }()
+            Chart {
+                if let ref = chart.reference, ref.low != nil || ref.high != nil {
+                    RectangleMark(
+                        yStart: .value("Ref low", max(yMin, ref.low ?? yMin)),
+                        yEnd: .value("Ref high", min(yMax, ref.high ?? yMax))
+                    )
+                    .foregroundStyle(theme.accentSoft.opacity(0.75))
+                    .accessibilityHidden(true)
+                }
+                ForEach(Array(chart.points.enumerated()), id: \.offset) { index, point in
+                    let isLast = index == chart.points.count - 1
+                    let xPos = xCoords[index]
+                    let label: String = {
+                        if let explicit = point.label, !explicit.isEmpty {
+                            if let second = point.secondValue, !explicit.contains("/") {
+                                return "\(explicit) / \(VisitBrief.formatNumber(second))"
+                            }
+                            return explicit
+                        }
+                        if let second = point.secondValue {
+                            return "\(VisitBrief.formatNumber(point.value))/\(VisitBrief.formatNumber(second))"
+                        }
+                        return VisitBrief.formatNumber(point.value)
+                    }()
+                    LineMark(
+                        x: .value("Position", xPos),
+                        y: .value("Value", point.value),
+                        series: .value("Series", "primary")
+                    )
+                    .foregroundStyle(theme.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    .accessibilityHidden(true)
+
+                    PointMark(x: .value("Position", xPos), y: .value("Value", point.value))
+                        .symbol {
+                            ZStack {
+                                if point.flag != nil {
+                                    Circle()
+                                        .stroke(theme.accent.opacity(0.45), lineWidth: 1)
+                                        .frame(width: 13, height: 13)
+                                }
+                                Circle()
+                                    .fill(isLast ? theme.accent : theme.surface)
+                                    .frame(width: 6, height: 6)
+                                    .overlay(Circle().stroke(theme.accent, lineWidth: 1.5))
+                            }
+                            .frame(width: 13, height: 13)
+                        }
+                        .accessibilityLabel(point.date)
+                        .accessibilityValue([label, chart.unit, point.flag].compactMap { $0 }.joined(separator: " "))
+
+                    if let second = point.secondValue {
+                        LineMark(
+                            x: .value("Position", xPos),
+                            y: .value("Second", second),
+                            series: .value("Series", "secondary")
+                        )
+                        .foregroundStyle(theme.muted)
+                        .lineStyle(StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round, dash: [4, 3]))
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+            .chartXScale(domain: 0.0...1.0)
+            .chartYScale(domain: yMin...yMax)
+            .chartXAxis {
+                let last = max(0, chart.points.count - 1)
+                let tickIndices = last == 0 ? [0] : (last >= 2 ? [0, last / 2, last] : [0, last])
+                let tickPositions = tickIndices.map { xCoords[$0] }
+                AxisMarks(values: tickPositions) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let pos = value.as(Double.self),
+                           let matchIdx = tickIndices.min(by: { abs(xCoords[$0] - pos) < abs(xCoords[$1] - pos) }),
+                           chart.points.indices.contains(matchIdx) {
+                            Text(Words.printed(chart.points[matchIdx].date))
+                                .font(.caption2)
+                        }
+                    }
+                }
+            }
+            .frame(height: 150)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private static func parseIsoDate(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = String(trimmed.prefix(10))
+        let parts = prefix.split(separator: "-")
+        guard parts.count >= 1, let year = Int(parts[0]) else { return nil }
+        let month = parts.count >= 2 ? (Int(parts[1]) ?? 6) : 6
+        let day = parts.count >= 3 ? (Int(parts[2]) ?? 15) : 15
+        guard (1...12).contains(month), (1...31).contains(day) else { return nil }
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        return comps.date
+    }
+
+    private static func num(_ value: Double) -> String {
+        VisitBrief.formatNumber(value)
     }
 }
