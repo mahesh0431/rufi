@@ -105,6 +105,14 @@ import {
   streamingTailLabel,
   workingOf,
 } from "./transcript-state.ts";
+import {
+  type GelSpringState,
+  gelTailYieldPx,
+  IDLE_GEL_SPRING,
+  retargetGelSpring,
+  stepGelSpring,
+  stopGelSpring,
+} from "./gel-spring.ts";
 import { Dog, LiveDog } from "./dog.tsx";
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
@@ -307,6 +315,18 @@ export function Marked({
   );
 }
 
+/** Top-level prose tags eligible for one-shot Gel emergence while streaming. */
+const GEL_PROSE_TAGS = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "BLOCKQUOTE",
+]);
+
 /**
  * A reply as it shows while written, as Settings chose (reply-flow.ts):
  * paragraph by paragraph its whole blocks, word by word its words, or
@@ -334,11 +354,56 @@ function Reply({
         : "";
   const trailingVisual =
     streaming && flow === "paragraphs" && hasTrailingVisualBlock(text);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const seededRef = useRef(false);
+  const prevNodesRef = useRef<Element[]>([]);
+  const wasStreamingRef = useRef(streaming);
+
+  useLayoutEffect(() => {
+    if (shown === "" && !trailingVisual) {
+      if (streaming) {
+        seededRef.current = true;
+        prevNodesRef.current = [];
+        wasStreamingRef.current = true;
+      }
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) return;
+    const children = Array.from(container.children);
+    if (!seededRef.current) {
+      // Seed existing nodes without motion on mount or reload so history never animates.
+      seededRef.current = true;
+      prevNodesRef.current = children;
+      wasStreamingRef.current = streaming;
+      return;
+    }
+    const prev = prevNodesRef.current;
+    const allowEmerge = streaming || wasStreamingRef.current;
+    prevNodesRef.current = children;
+    wasStreamingRef.current = streaming;
+    if (!allowEmerge || children.length <= prev.length) return;
+    for (let i = 0; i < prev.length; i += 1) {
+      if (children[i] !== prev[i]) return;
+    }
+    for (let i = prev.length; i < children.length; i += 1) {
+      const node = children[i];
+      if (
+        node &&
+        GEL_PROSE_TAGS.has(node.tagName) &&
+        !node.classList.contains("visual")
+      ) {
+        node.classList.add("gel-enter");
+      }
+    }
+  }, [shown, trailingVisual, streaming]);
+
   if (shown === "" && !trailingVisual) return null;
   return (
     // data-reply: Rufi's own container around the reply, shaped as Settings
     // chose (styles.css).
-    <div className="reply" data-entry={id} data-reply="">
+    <div ref={containerRef} className="reply" data-entry={id} data-reply="">
       {/* A reply as one Markdown document, its visuals in place (visual-blocks.ts). */}
       {shown !== "" && (
         <Marked text={shown} reply streaming={streaming && flow === "words"} />
@@ -355,6 +420,18 @@ const viewOf = (element: HTMLElement): View => ({
   height: element.scrollHeight,
   view: element.clientHeight,
 });
+const maxScrollTop = (element: HTMLElement) =>
+  Math.max(0, element.scrollHeight - element.clientHeight);
+const isEditableTarget = (target: EventTarget | null) => {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+};
 /**
  * It moved up further than the browser moves it to keep the end in view
  * when the view grows (the box shrinks after a send) or the content gets
@@ -405,20 +482,237 @@ export function TranscriptView({
   const log = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const seen = useRef<View>({ top: 0, height: 0, view: 0 });
+  const springRef = useRef<GelSpringState>(IDLE_GEL_SPRING);
+  const rafIdRef = useRef<number | null>(null);
+  const lastFrameMsRef = useRef<number | null>(null);
+  const dirtyRef = useRef(false);
+  const lastWrittenTopRef = useRef<number | null>(null);
+  const interactingRef = useRef(false);
+  const movedDuringTouchRef = useRef(false);
+  const reducedMotionRef = useRef(false);
+  const hasOpenedRef = useRef(false);
+  const liveActiveRef = useRef(false);
+  const stopChaseRef = useRef<() => void>(() => undefined);
+
+  // Track whether a live turn is running (or just completed in this window) so
+  // only committed live reply growth and live visual resizes trigger Gel motion.
+  useEffect(() => {
+    const syncLive = () => {
+      const state = live.getState();
+      if (state.status !== "open") {
+        liveActiveRef.current = false;
+        return;
+      }
+      const hasRunning = Object.values(state.turns).some(
+        (turn) => turn.status === "running",
+      );
+      if (hasRunning) {
+        liveActiveRef.current = true;
+      }
+    };
+    syncLive();
+    return live.subscribe(syncLive);
+  }, [live]);
+
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const follow = () => {
-      if (!pinned.current) return;
-      // Scrolled up since, before the scroll was even reported: you read.
-      if (scrolledUp(seen.current, viewOf(element))) {
-        pinned.current = false;
+
+    const syncFollowing = (following: boolean) => {
+      element.dataset["gelFollowing"] = following ? "true" : "false";
+    };
+    const setTailYield = (px: number) => {
+      if (px > 0.01) {
+        element.style.setProperty("--gel-tail-yield", `${px.toFixed(2)}px`);
+      } else {
+        element.style.removeProperty("--gel-tail-yield");
+      }
+    };
+    const stopChase = () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      lastFrameMsRef.current = null;
+      dirtyRef.current = false;
+      springRef.current = stopGelSpring(springRef.current);
+      setTailYield(0);
+    };
+    stopChaseRef.current = stopChase;
+
+    const snapToBottom = () => {
+      stopChase();
+      const target = maxScrollTop(element);
+      element.scrollTop = target;
+      lastWrittenTopRef.current = element.scrollTop;
+      seen.current = viewOf(element);
+      syncFollowing(pinned.current);
+    };
+
+    const tick = (timestamp: number) => {
+      rafIdRef.current = null;
+      if (
+        !pinned.current ||
+        interactingRef.current ||
+        reducedMotionRef.current
+      ) {
+        stopChase();
         return;
       }
-      element.scrollTop = element.scrollHeight;
+      const current = viewOf(element);
+      const maxTop = Math.max(0, current.height - current.view);
+      if (
+        lastWrittenTopRef.current !== null &&
+        current.top < lastWrittenTopRef.current - 1.5
+      ) {
+        pinned.current = false;
+        syncFollowing(false);
+        stopChase();
+        return;
+      }
+      if (dirtyRef.current || !springRef.current.active) {
+        dirtyRef.current = false;
+        const retargeted = retargetGelSpring(
+          springRef.current,
+          maxTop,
+          current.top,
+        );
+        springRef.current = retargeted.state;
+        if (retargeted.snapped) {
+          element.scrollTop = retargeted.state.position;
+          lastWrittenTopRef.current = element.scrollTop;
+          seen.current = viewOf(element);
+          setTailYield(0);
+          lastFrameMsRef.current = null;
+          return;
+        }
+      }
+      const dt =
+        lastFrameMsRef.current === null
+          ? 1 / 60
+          : (timestamp - lastFrameMsRef.current) / 1000;
+      lastFrameMsRef.current = timestamp;
+      const { state: next, settled } = stepGelSpring(springRef.current, dt);
+      springRef.current = next;
+      element.scrollTop = next.position;
+      lastWrittenTopRef.current = element.scrollTop;
       seen.current = viewOf(element);
+      setTailYield(gelTailYieldPx(next));
+      if (!settled) {
+        rafIdRef.current = requestAnimationFrame(tick);
+      } else {
+        setTailYield(0);
+        lastFrameMsRef.current = null;
+      }
     };
-    follow();
+
+    const scheduleChase = () => {
+      dirtyRef.current = true;
+      if (rafIdRef.current === null) {
+        rafIdRef.current = requestAnimationFrame(tick);
+      }
+    };
+
+    const follow = () => {
+      if (!pinned.current || interactingRef.current) return;
+      const current = viewOf(element);
+      // Scrolled up since, before the scroll was even reported: you read.
+      if (!springRef.current.active && scrolledUp(seen.current, current)) {
+        pinned.current = false;
+        syncFollowing(false);
+        return;
+      }
+      const viewportChanged = Math.abs(current.view - seen.current.view) > 0.5;
+      const canGel =
+        hasOpenedRef.current &&
+        !reducedMotionRef.current &&
+        liveActiveRef.current &&
+        !viewportChanged;
+      if (canGel) {
+        scheduleChase();
+        return;
+      }
+      snapToBottom();
+    };
+
+    // Observe live prefers-reduced-motion changes.
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    reducedMotionRef.current = mediaQuery?.matches ?? false;
+    const onReduceMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotionRef.current = event.matches;
+      if (event.matches) {
+        const wasChasing =
+          springRef.current.active || rafIdRef.current !== null;
+        stopChase();
+        if (wasChasing && pinned.current && !interactingRef.current) {
+          snapToBottom();
+        }
+      }
+    };
+    mediaQuery?.addEventListener("change", onReduceMotionChange);
+
+    // Immediate pointer/touch/keyboard interruption before the next rAF frame.
+    const onInteractionStart = () => {
+      interactingRef.current = true;
+      movedDuringTouchRef.current = false;
+      stopChase();
+    };
+    const onInteractionEnd = () => {
+      if (!interactingRef.current) return;
+      interactingRef.current = false;
+      if (
+        !movedDuringTouchRef.current &&
+        pinned.current &&
+        hasOpenedRef.current
+      ) {
+        const maxTop = maxScrollTop(element);
+        if (maxTop > element.scrollTop + 0.5) {
+          follow();
+        }
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      if (
+        event.key === "ArrowUp" ||
+        event.key === "PageUp" ||
+        event.key === "Home" ||
+        event.key === " "
+      ) {
+        stopChase();
+        const upward =
+          event.key === "ArrowUp" ||
+          event.key === "PageUp" ||
+          event.key === "Home" ||
+          event.shiftKey;
+        if (upward && element.scrollTop > 0) {
+          pinned.current = false;
+          syncFollowing(false);
+        }
+      }
+    };
+
+    syncFollowing(pinned.current);
+    snapToBottom();
+    hasOpenedRef.current = true;
+
+    element.addEventListener("pointerdown", onInteractionStart, {
+      passive: true,
+    });
+    element.addEventListener("touchstart", onInteractionStart, {
+      passive: true,
+    });
+    window.addEventListener("pointerup", onInteractionEnd, { passive: true });
+    window.addEventListener("pointercancel", onInteractionEnd, {
+      passive: true,
+    });
+    window.addEventListener("touchend", onInteractionEnd, { passive: true });
+    window.addEventListener("touchcancel", onInteractionEnd, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+
     // New text, a smaller view (the box grows), and more room at the end.
     const changes = new MutationObserver(follow);
     changes.observe(element, {
@@ -430,6 +724,16 @@ export function TranscriptView({
     resizes.observe(element);
     if (content.current) resizes.observe(content.current);
     return () => {
+      stopChase();
+      stopChaseRef.current = () => undefined;
+      mediaQuery?.removeEventListener("change", onReduceMotionChange);
+      element.removeEventListener("pointerdown", onInteractionStart);
+      element.removeEventListener("touchstart", onInteractionStart);
+      window.removeEventListener("pointerup", onInteractionEnd);
+      window.removeEventListener("pointercancel", onInteractionEnd);
+      window.removeEventListener("touchend", onInteractionEnd);
+      window.removeEventListener("touchcancel", onInteractionEnd);
+      window.removeEventListener("keydown", onKeyDown);
       changes.disconnect();
       resizes.disconnect();
     };
@@ -440,8 +744,12 @@ export function TranscriptView({
     if (!element) return;
     return boxFor(personId).store.subscribe((state, before) => {
       if (state.sends === before.sends) return;
+      stopChaseRef.current();
+      liveActiveRef.current = false;
       pinned.current = true;
-      element.scrollTop = element.scrollHeight;
+      element.dataset["gelFollowing"] = "true";
+      element.scrollTop = maxScrollTop(element);
+      lastWrittenTopRef.current = element.scrollTop;
       seen.current = viewOf(element);
     });
   }, [personId]);
@@ -475,6 +783,7 @@ export function TranscriptView({
       return;
     }
     root.scrollTop += change;
+    lastWrittenTopRef.current = root.scrollTop;
     seen.current = viewOf(root);
   };
 
@@ -493,10 +802,21 @@ export function TranscriptView({
     const kept = anchor.current;
     if (opened.current !== opening) {
       opened.current = opening;
+      stopChaseRef.current();
+      liveActiveRef.current = false;
       pinned.current = true;
-      root.scrollTop = root.scrollHeight;
+      root.dataset["gelFollowing"] = "true";
+      root.scrollTop = maxScrollTop(root);
+      lastWrittenTopRef.current = root.scrollTop;
+      seen.current = viewOf(root);
     } else if (kept?.node.isConnected && !pinned.current) {
-      root.scrollTop += topOf(kept.node) - kept.top;
+      const delta = topOf(kept.node) - kept.top;
+      if (Math.abs(delta) > 0.01) {
+        stopChaseRef.current();
+        root.scrollTop += delta;
+        lastWrittenTopRef.current = root.scrollTop;
+        seen.current = viewOf(root);
+      }
     }
     const node = log.current?.querySelector("[data-entry]");
     anchor.current = node ? { node, top: topOf(node) } : null;
@@ -511,14 +831,41 @@ export function TranscriptView({
       onScroll={(event) => {
         const element = event.currentTarget;
         const now = viewOf(element);
-        if (now.height - now.top - now.view < 40) pinned.current = true;
-        else if (scrolledUp(seen.current, now)) pinned.current = false;
+        if (
+          lastWrittenTopRef.current !== null &&
+          Math.abs(now.top - lastWrittenTopRef.current) <= 1.5
+        ) {
+          lastWrittenTopRef.current = null;
+          seen.current = now;
+          return;
+        }
+        if (
+          interactingRef.current &&
+          Math.abs(now.top - seen.current.top) > 1
+        ) {
+          movedDuringTouchRef.current = true;
+        }
+        if (scrolledUp(seen.current, now)) {
+          stopChaseRef.current();
+          pinned.current = false;
+          element.dataset["gelFollowing"] = "false";
+        } else if (
+          !interactingRef.current &&
+          !springRef.current.active &&
+          now.height - now.top - now.view < 40
+        ) {
+          pinned.current = true;
+          element.dataset["gelFollowing"] = "true";
+        }
         seen.current = now;
       }}
-      // A wheel up is you reading, also before its scroll is reported.
+      // A wheel event interrupts any active Gel chase immediately; wheeling up unpins.
       onWheel={(event) => {
-        if (event.deltaY < 0 && event.currentTarget.scrollTop > 0)
+        stopChaseRef.current();
+        if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) {
           pinned.current = false;
+          event.currentTarget.dataset["gelFollowing"] = "false";
+        }
       }}
     >
       <div
@@ -575,7 +922,13 @@ export function TranscriptView({
                 </Today>
               </Whose>
             </KeepPlace>
-            {status === "open" && <StreamingTailView live={live} />}
+            {status === "open" && (
+              <StreamingTailView
+                live={live}
+                terminal={going.length === 0 && clock?.key !== "starting"}
+                room={room}
+              />
+            )}
             {/* Being given to the AI: sent, before the chat has it. */}
             <Whose value={personId}>
               {going.map((item) => (
@@ -667,20 +1020,32 @@ function useWorkingClock(live: StoreApi<Live>, personId: string) {
  * top Activity line scrolls out of view. Uses a CSS opacity pulse with zero
  * timers and pauses automatically under reduced motion.
  */
-function StreamingTailView({ live }: { live: StoreApi<Live> }) {
+function StreamingTailView({
+  live,
+  terminal,
+  room = 0,
+}: {
+  live: StoreApi<Live>;
+  terminal: boolean;
+  room?: number;
+}) {
   const flow = useSettings().data?.replyFlow ?? "paragraphs";
   const label = useStore(live, (state) => streamingTailLabel(state, flow));
   if (label === null) return null;
   return (
     <p
       data-streaming-tail=""
-      className="flex min-h-6 min-w-0 items-center gap-2 text-muted"
+      data-terminal={terminal ? "" : undefined}
+      style={terminal && room > 0 ? { bottom: room } : undefined}
+      className="streaming-tail flex min-h-6 min-w-0 items-center text-muted"
     >
-      <span
-        aria-hidden
-        className="streaming-tail-dot h-[7px] w-[7px] shrink-0 rounded-full bg-accent"
-      />
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="streaming-tail-inner flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden
+          className="streaming-tail-dot h-[7px] w-[7px] shrink-0 rounded-full bg-accent"
+        />
+        <span className="min-w-0 truncate">{label}</span>
+      </span>
     </p>
   );
 }
