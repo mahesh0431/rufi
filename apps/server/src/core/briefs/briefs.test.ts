@@ -19,6 +19,7 @@ import {
 import { rufiCaller } from "../tools/tools.ts";
 import { turnScope } from "../../../tests/scope.ts";
 import { readBrief } from "./briefs.ts";
+import { renderBriefChartSvg } from "./chart-svg.ts";
 import { briefPdf } from "./pdf.ts";
 
 const TZ = process.env["TZ"];
@@ -288,5 +289,215 @@ describe("visit briefs", () => {
     expect(pdfText).toContain("Your message, 4 Oct 2026 (chat #1)");
     expect(pdfText).not.toContain("arguing with my manager");
     expect(pdfText).not.toContain("overwhelmed");
+  });
+
+  it("loads grounded test_id trend charts + declarative charts immutably and embeds razor-sharp SVGs into PDFs", async () => {
+    store.db.exec(`
+      INSERT INTO results (id, person_id, report_id, category, test_name, value_text, value_number,
+                           unit, reference_range, flag_text, measured_at, entered_at, test_id, test_number)
+      VALUES
+        ('res-a1-old1', 'asha', 'rep-asha-aug', 'lab', 'HbA1c', '7.1', 7.1, '%', '4.0 - 5.6', 'High', '2025-11-10', '2025-11-11T09:00:00Z', 'tst-hba1c', 7.1),
+        ('res-a1-old2', 'asha', 'rep-asha-aug', 'lab', 'HbA1c', '6.4', 6.4, '%', '4.0 - 5.6', 'High', '2026-03-18', '2026-03-19T09:00:00Z', 'tst-hba1c', 6.4);
+    `);
+
+    const created = await use(
+      "create_brief",
+      {
+        markdown:
+          "## For the visit\n\n### Glycemic control\n- HbA1c trend over the last year",
+        record_version: await version(),
+        cited: CITED,
+        charts: [
+          { test_id: "tst-hba1c" },
+          {
+            title: "Monthly resting heart rate",
+            unit: "bpm",
+            reference: { low: 50, high: 70 },
+            points: [
+              { date: "2026-06", value: 64 },
+              { date: "2026-07", value: 62 },
+              { date: "2026-08", value: 59, label: "59 bpm" },
+            ],
+          },
+        ],
+      },
+      "brief-charts-1",
+    );
+    expect(created.ok).toBe(true);
+
+    // Mutate HbA1c later — the saved brief chart snapshot must remain immutable.
+    await saveSaid("New HbA1c was 6.1", {
+      kind: "result",
+      action: "add",
+      fields: {
+        test: "HbA1c",
+        value: "6.1",
+        unit: "%",
+        replaces: "res-a1",
+      },
+    });
+
+    const id = (rows("SELECT id FROM briefs")[0] as { id: string }).id;
+    const brief = await readBrief(store.query, "asha", id);
+    expect(brief?.charts).toEqual([
+      {
+        title: "HbA1c",
+        unit: "%",
+        testId: "tst-hba1c",
+        reference: { low: 4, high: 5.6, label: "4.0 - 5.6" },
+        points: [
+          { date: "2025-11-10", value: 7.1, label: "7.1", flag: "High" },
+          { date: "2026-03-18", value: 6.4, label: "6.4", flag: "High" },
+          { date: "2026-08-12", value: 6.8, label: "6.8", flag: "High" },
+        ],
+      },
+      {
+        title: "Monthly resting heart rate",
+        unit: "bpm",
+        reference: { low: 50, high: 70 },
+        points: [
+          { date: "2026-06", value: 64 },
+          { date: "2026-07", value: 62 },
+          { date: "2026-08", value: 59, label: "59 bpm" },
+        ],
+      },
+    ]);
+
+    // Real pdfjs-dist extraction proves pdfmake embeds both SVGs cleanly with titles, ranges, and printed values.
+    const made = await briefPdf(store.query, "asha", id);
+    expect(made).toBeDefined();
+    const task = getDocument({
+      data: (made?.bytes ?? new Uint8Array()).slice(),
+      verbosity: 0,
+    });
+    const pdf = await task.promise;
+    let allPdfText = "";
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const { items } = await (await pdf.getPage(p)).getTextContent();
+      allPdfText +=
+        "\n" +
+        items
+          .map((item) =>
+            "str" in item ? item.str + (item.hasEOL ? "\n" : "") : "",
+          )
+          .join("");
+    }
+    await task.destroy();
+
+    expect(allPdfText).toContain("Trends");
+    expect(allPdfText).toContain("HbA1c (%)");
+    expect(allPdfText).toContain("Ref 4.0 - 5.6");
+    expect(allPdfText).toContain("7.1");
+    expect(allPdfText).toContain("6.4");
+    expect(allPdfText).toContain("6.8");
+    expect(allPdfText).toContain("Monthly resting heart rate (bpm)");
+    expect(allPdfText).toContain("59 bpm");
+  });
+
+  it("refuses cross-person test_id, malformed chart specs, and <2 point series without writing anything", async () => {
+    const before = written();
+
+    // Cross-person test_id (Ravi's LDL) must be refused.
+    const crossPerson = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-ldl" }],
+      },
+      "brief-bad-1",
+    );
+    expect(crossPerson.ok).toBe(false);
+
+    // Single-point test_id (Asha has only 1 HbA1c in base fixture) must be refused.
+    const tooFew = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-hba1c" }],
+      },
+      "brief-bad-2",
+    );
+    expect(tooFew.ok).toBe(false);
+
+    // Providing both test_id and points must be refused.
+    const both = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [
+          {
+            test_id: "tst-weight",
+            title: "Weight",
+            points: [
+              { date: "2026-08", value: 62 },
+              { date: "2026-09", value: 61.5 },
+            ],
+          },
+        ],
+      },
+      "brief-bad-3",
+    );
+    expect(both.ok).toBe(false);
+
+    // Inverted reference range (low > high) must be refused.
+    const badRange = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [
+          {
+            title: "Sleep",
+            reference: { low: 9, high: 6 },
+            points: [
+              { date: "2026-08", value: 7.2 },
+              { date: "2026-09", value: 7.5 },
+            ],
+          },
+        ],
+      },
+      "brief-bad-4",
+    );
+    expect(badRange.ok).toBe(false);
+    expect(written()).toEqual(before);
+
+    // Valid test_id with 2 saved results (Asha's Weight) + since/until filter succeeds.
+    const valid = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-weight", since: "2026-01", until: "2026-12" }],
+      },
+      "brief-weight-ok",
+    );
+    expect(valid.ok).toBe(true);
+    const id = (rows("SELECT id FROM briefs")[0] as { id: string }).id;
+    const brief = await readBrief(store.query, "asha", id);
+    expect(brief?.charts?.[0]?.points.map((p) => p.value)).toEqual([62, 61.5]);
+  });
+
+  it("strictly XML-escapes special characters in renderBriefChartSvg", () => {
+    const svg = renderBriefChartSvg({
+      title: 'CRP <script> & "test"',
+      unit: "mg/L",
+      reference: { high: 10, label: "<10" },
+      points: [
+        { date: "2026-08-12", value: 5, label: "<5" },
+        { date: "2026-09-12", value: 3.2, label: "3.2" },
+      ],
+    });
+    expect(svg).toContain("CRP &lt;script&gt; &amp; &quot;test&quot; (mg/L)");
+    expect(svg).toContain("Ref &lt;10");
+    expect(svg).toContain("&lt;5");
+    expect(svg).not.toContain("<script>");
   });
 });

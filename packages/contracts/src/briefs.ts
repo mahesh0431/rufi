@@ -18,7 +18,42 @@ export const BriefSource = Schema.Struct({
 });
 export type BriefSource = typeof BriefSource.Type;
 
-/** A visit brief: the AI's Markdown as written, and its Sources built by Rufi. */
+/** One plotted point in a visit brief trend chart. */
+export const BriefChartPoint = Schema.Struct({
+  /** ISO date ('2026-08-12', '2026-08') or concise period label ('Sep 2026'). */
+  date: Schema.String,
+  /** Primary numeric value. */
+  value: Schema.Finite,
+  /** Optional second numeric value (e.g. diastolic blood pressure). */
+  secondValue: Schema.optionalKey(Schema.Finite),
+  /** Optional exact printed value label (e.g. '6.8', '<5', '128/84'). */
+  label: Schema.optionalKey(Schema.String),
+  /** Optional lab flag as printed (e.g. 'High', 'Low'). */
+  flag: Schema.optionalKey(Schema.String),
+});
+export type BriefChartPoint = typeof BriefChartPoint.Type;
+
+/** Optional reference range displayed as a soft neutral band on a brief chart. */
+export const BriefChartReference = Schema.Struct({
+  low: Schema.optionalKey(Schema.Finite),
+  high: Schema.optionalKey(Schema.Finite),
+  /** Printed range text (e.g. '4.0 - 5.6', '<100'). */
+  label: Schema.optionalKey(Schema.String),
+});
+export type BriefChartReference = typeof BriefChartReference.Type;
+
+/** An immutable declarative trend chart embedded in a visit brief and its PDF. */
+export const BriefChart = Schema.Struct({
+  title: Schema.String,
+  unit: Schema.optionalKey(Schema.String),
+  /** Saved test id when deterministically loaded from saved results. */
+  testId: Schema.optionalKey(Schema.String),
+  reference: Schema.optionalKey(BriefChartReference),
+  points: Schema.Array(BriefChartPoint),
+});
+export type BriefChart = typeof BriefChart.Type;
+
+/** A visit brief: the AI's Markdown as written, optional trend charts, and its Sources built by Rufi. */
 export const Brief = Schema.Struct({
   id: Schema.String,
   createdAt: Schema.String,
@@ -27,6 +62,8 @@ export const Brief = Schema.Struct({
   markdown: Schema.String,
   /** A save after the brief was made changed the record. */
   changedSince: Schema.Boolean,
+  /** Optional grounded trend charts saved immutably with the brief. */
+  charts: Schema.optionalKey(Schema.Array(BriefChart)),
   sources: Schema.Array(BriefSource),
 });
 export type Brief = typeof Brief.Type;

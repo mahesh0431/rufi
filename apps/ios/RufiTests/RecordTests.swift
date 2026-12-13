@@ -71,6 +71,7 @@ struct RecordTests {
 
         let brief = try read("brief", as: BriefPage.self).brief
         #expect(brief.changedSince)
+        #expect(brief.charts == nil)
         #expect(brief.plainText.contains(brief.origin))
         #expect(brief.plainText.contains("Sources"))
         for source in brief.sources {
@@ -81,6 +82,53 @@ struct RecordTests {
                 #expect(NativePage.of(path, person: "asha") != nil, "unhandled route \(path)")
             }
         }
+    }
+
+    @Test func briefDecodesOptionalTrendChartsAndIncludesThemInPlainText() throws {
+        let json = """
+        {
+          "brief": {
+            "id": "brief-charts",
+            "createdAt": "2026-10-04T04:30:00Z",
+            "origin": "Prepared by Rufi (AI) on 4 Oct 2026 from Asha Fictional's records",
+            "markdown": "## Summary\\n- HbA1c improved",
+            "changedSince": false,
+            "charts": [
+              {
+                "title": "HbA1c",
+                "unit": "%",
+                "testId": "tst-hba1c",
+                "reference": { "low": 4.0, "high": 5.6, "label": "4.0 - 5.6" },
+                "points": [
+                  { "date": "2025-11-10", "value": 7.1, "label": "7.1", "flag": "High" },
+                  { "date": "2026-08-12", "value": 6.8, "label": "6.8", "flag": "High" }
+                ]
+              },
+              {
+                "title": "Blood pressure",
+                "unit": "mmHg",
+                "points": [
+                  { "date": "2026-08-01", "value": 132, "secondValue": 86, "label": "132/86" },
+                  { "date": "2026-09-20", "value": 128, "secondValue": 84, "label": "128/84" }
+                ]
+              }
+            ],
+            "sources": []
+          }
+        }
+        """
+        let brief = try JSONDecoder().decode(BriefPage.self, from: Data(json.utf8)).brief
+        let charts = try #require(brief.charts)
+        #expect(charts.count == 2)
+        #expect(charts[0].title == "HbA1c")
+        #expect(charts[0].unit == "%")
+        #expect(charts[0].testId == "tst-hba1c")
+        #expect(charts[0].reference == VisitBrief.TrendChart.Reference(low: 4.0, high: 5.6, label: "4.0 - 5.6"))
+        #expect(charts[0].points.count == 2)
+        #expect(charts[0].points[0].flag == "High")
+        #expect(charts[1].points[1].secondValue == 84)
+        #expect(brief.plainText.contains("Trends"))
+        #expect(brief.plainText.contains("HbA1c (%): 2025-11-10: 7.1, 2026-08-12: 6.8"))
     }
 
     @Test func aRowThatCantBeReadDoesntStopTheOthers() throws {

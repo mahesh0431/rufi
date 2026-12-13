@@ -720,6 +720,7 @@ CREATE TABLE briefs (
   record_version INTEGER NOT NULL,
   cited TEXT NOT NULL,         -- JSON: [{kind, id, version}], version null for a record no save has changed
   created_at TEXT NOT NULL,
+  charts TEXT,                 -- JSON: resolved immutable BriefChart[] snapshot, null when none
   UNIQUE (person_id, id),
   UNIQUE (chat_id, call_id),
   FOREIGN KEY (person_id, chat_id) REFERENCES chats (person_id, id),
@@ -927,4 +928,4 @@ CREATE TABLE agent_cursor (
 ) STRICT;
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 39;
+PRAGMA user_version = 40;

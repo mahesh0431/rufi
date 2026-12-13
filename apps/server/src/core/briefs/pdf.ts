@@ -19,6 +19,7 @@ import { unified } from "unified";
 import type { Kysely } from "kysely";
 import type { Tables } from "../store/tables.ts";
 import { madeOn, readBrief, type Brief } from "./briefs.ts";
+import { renderBriefChartSvg } from "./chart-svg.ts";
 
 const font = (name: string) =>
   createRequire(import.meta.url).resolve(`@rufi/brand/fonts/Inter-${name}.ttf`);
@@ -128,6 +129,21 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
           ] satisfies Content[])
         : []),
       ...markdown.children.map(block),
+      ...((brief.charts?.length ?? 0) > 0
+        ? ([
+            { text: "Trends", style: "h2", margin: [0, 12, 0, 4] },
+            ...(brief.charts ?? []).map((chart): Content => ({
+              unbreakable: true,
+              stack: [
+                {
+                  svg: renderBriefChartSvg(chart),
+                  width: 495,
+                  margin: [0, 4, 0, 10],
+                },
+              ],
+            })),
+          ] satisfies Content[])
+        : []),
       { text: "Sources", style: "h2", margin: [0, 14, 0, 2] },
       {
         text: "The records this brief rests on, as Rufi has them saved.",

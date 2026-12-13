@@ -5,10 +5,15 @@
 // record's version, so its Sources show what it rested on. The AI cites in
 // plain words; the Sources list is built here from the cited records, and
 // the AI's Markdown is only laid out, on the page and in the PDF (pdf.ts).
+import type {
+  BriefChart,
+  BriefChartPoint,
+  BriefChartReference,
+} from "@rufi/contracts/briefs";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
-import { localTime, shownDate } from "../record/dates.ts";
+import { dateProblem, localTime, shownDate } from "../record/dates.ts";
 import {
   KINDS,
   dateColumn,
@@ -21,6 +26,86 @@ import { isCurrent, recordVersion, recordVersions } from "../record/read.ts";
 import type { Tables } from "../store/tables.ts";
 
 const kindNames = KINDS.map((kind) => kind.name) as [string, ...string[]];
+
+const CHART_MAX = 4;
+const CHART_POINTS_MIN = 2;
+const CHART_POINTS_MAX = 60;
+
+const ChartDateBound = (description: string) =>
+  Schema.optionalKey(
+    Schema.String.annotate({ description }).check(
+      Schema.makeFilter((text: string) => dateProblem(text)),
+    ),
+  );
+
+const BriefChartPointInput = Schema.Struct({
+  date: Schema.String.annotate({
+    description:
+      "Date or period label (e.g. '2025-03-14', '2026-08', 'Sep 2026').",
+  }).check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(32)),
+  value: Schema.Finite.annotate({ description: "Numeric value." }),
+  label: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Optional printed value label (max 24 chars).",
+    }).check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(24)),
+  ),
+});
+
+const BriefChartReferenceInput = Schema.Struct({
+  low: Schema.optionalKey(Schema.Finite),
+  high: Schema.optionalKey(Schema.Finite),
+  label: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isTrimmed(),
+      Schema.isMinLength(1),
+      Schema.isMaxLength(40),
+    ),
+  ),
+});
+
+const BriefChartInput = Schema.Struct({
+  test_id: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points`).",
+    }).check(
+      Schema.isTrimmed(),
+      Schema.isMinLength(1),
+      Schema.isMaxLength(100),
+    ),
+  ),
+  title: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "Chart title (optional with `test_id`; required with `points`, max 80 chars).",
+    }).check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(80)),
+  ),
+  unit: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "Optional unit label (e.g. '%', 'mg/dL', 'bpm'; max 24 chars).",
+    }).check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(24)),
+  ),
+  since: ChartDateBound(
+    "Optional earliest date filter for `test_id` (YYYY, YYYY-MM, or YYYY-MM-DD).",
+  ),
+  until: ChartDateBound(
+    "Optional latest date filter for `test_id` (YYYY, YYYY-MM, or YYYY-MM-DD).",
+  ),
+  reference: Schema.optionalKey(BriefChartReferenceInput),
+  points: Schema.optionalKey(
+    Schema.Array(BriefChartPointInput)
+      .annotate({
+        description:
+          "Declarative trend points (2–60 finite numeric points, e.g. device monthly averages; omit with `test_id`).",
+      })
+      .check(
+        Schema.isMinLength(CHART_POINTS_MIN),
+        Schema.isMaxLength(CHART_POINTS_MAX),
+      ),
+  ),
+});
+type BriefChartInput = typeof BriefChartInput.Type;
 
 export const BriefInput = Schema.Struct({
   markdown: Schema.String.annotate({
@@ -41,6 +126,14 @@ export const BriefInput = Schema.Struct({
   )
     .annotate({ description: "Saved records cited (at least one)." })
     .check(Schema.isMinLength(1)),
+  charts: Schema.optionalKey(
+    Schema.Array(BriefChartInput)
+      .annotate({
+        description:
+          "Optional grounded trend charts (1–4). Pass `test_id` to load saved results deterministically, or `title` + `points` for device/derived trends.",
+      })
+      .check(Schema.isMinLength(1), Schema.isMaxLength(CHART_MAX)),
+  ),
 });
 export type BriefInput = typeof BriefInput.Type;
 
@@ -100,14 +193,34 @@ export async function createBrief(
     .innerJoin("transcript_entries as e", (join) =>
       join.onRef("e.person_id", "=", "b.person_id").onRef("e.id", "=", "b.id"),
     )
-    .select(["b.id", "b.markdown", "b.record_version", "b.cited", "e.text"])
+    .select([
+      "b.id",
+      "b.markdown",
+      "b.record_version",
+      "b.cited",
+      "b.charts",
+      "e.text",
+    ])
     .where("b.chat_id", "=", where.chatId)
     .where("b.call_id", "=", where.callId)
     .executeTakeFirst();
+
+  const problems: BriefRefused["problems"] = [];
+  const resolvedCharts = await resolveCharts(
+    trx,
+    where.personId,
+    input.charts,
+    problems,
+  );
+  const chartsJson =
+    resolvedCharts.length > 0 ? JSON.stringify(resolvedCharts) : null;
+
   if (earlier) {
     const same =
+      problems.length === 0 &&
       earlier.markdown === input.markdown &&
       earlier.record_version === input.record_version &&
+      earlier.charts === chartsJson &&
       JSON.stringify(
         (JSON.parse(earlier.cited) as Cited[]).map(({ kind, id }) => ({
           kind,
@@ -122,7 +235,6 @@ export async function createBrief(
     return { id: earlier.id, line: earlier.text, fresh: false };
   }
 
-  const problems: BriefRefused["problems"] = [];
   const now = await recordVersion(trx, where.personId);
   if (input.record_version > now) {
     problems.push({
@@ -185,6 +297,7 @@ export async function createBrief(
       markdown: input.markdown,
       record_version: input.record_version,
       cited: JSON.stringify(cited),
+      charts: chartsJson,
       created_at: where.now,
     })
     .execute();
@@ -218,6 +331,8 @@ export interface Brief {
   markdown: string;
   /** A save after the brief raised the record version. */
   changedSince: boolean;
+  /** Optional grounded trend charts saved immutably with the brief. */
+  charts?: BriefChart[];
   sources: Source[];
 }
 
@@ -272,6 +387,8 @@ export async function readBrief(
     .where("id", "=", personId)
     .executeTakeFirstOrThrow();
   const upTo = await savedAt(query, personId, brief.record_version);
+  const charts =
+    brief.charts !== null ? (JSON.parse(brief.charts) as BriefChart[]) : [];
   return {
     id: brief.id,
     createdAt: brief.created_at,
@@ -279,8 +396,258 @@ export async function readBrief(
     origin: `Prepared by Rufi (AI) on ${madeOn(brief.created_at)} from ${person.display_name}'s records${upTo === null ? "" : ` up to ${madeOn(upTo)}`} ·\u00a0not\u00a0medically\u00a0validated`,
     markdown: brief.markdown,
     changedSince: (await recordVersion(query, personId)) > brief.record_version,
+    ...(charts.length > 0 && { charts }),
     sources,
   };
+}
+
+const cleanPlainText = (text: string): string =>
+  text
+    // oxlint-disable-next-line no-control-regex -- strips control chars from chart text
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const RANGE_BETWEEN =
+  /^\s*(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?)\s*$/i;
+const RANGE_UPPER = /^\s*(?:<=?|≤)\s*(-?\d+(?:\.\d+)?)\s*$/;
+const RANGE_LOWER = /^\s*(?:>=?|≥)\s*(-?\d+(?:\.\d+)?)\s*$/;
+
+/** Parses simple numeric lab reference ranges while always keeping the printed label. */
+function parseReferenceRange(
+  raw: string | null,
+): BriefChartReference | undefined {
+  if (raw === null) return undefined;
+  const label = cleanPlainText(raw);
+  if (label === "") return undefined;
+  const between = RANGE_BETWEEN.exec(label);
+  if (between) {
+    const low = Number(between[1]);
+    const high = Number(between[2]);
+    if (Number.isFinite(low) && Number.isFinite(high) && low <= high) {
+      return { low, high, label };
+    }
+  }
+  const upper = RANGE_UPPER.exec(label);
+  if (upper) {
+    const high = Number(upper[1]);
+    if (Number.isFinite(high)) return { high, label };
+  }
+  const lower = RANGE_LOWER.exec(label);
+  if (lower) {
+    const low = Number(lower[1]);
+    if (Number.isFinite(low)) return { low, label };
+  }
+  return { label };
+}
+
+function normalizeReference(
+  ref: BriefChartInput["reference"],
+  path: string,
+  problems: BriefRefused["problems"],
+): BriefChartReference | undefined {
+  if (ref === undefined) return undefined;
+  if (ref.low !== undefined && ref.high !== undefined && ref.low > ref.high) {
+    problems.push({
+      path: `${path}.reference`,
+      got: `${String(ref.low)}..${String(ref.high)}`,
+      fix: "Reference range low must be less than or equal to high.",
+    });
+    return undefined;
+  }
+  const label = ref.label !== undefined ? cleanPlainText(ref.label) : undefined;
+  if (
+    ref.low === undefined &&
+    ref.high === undefined &&
+    (label === undefined || label === "")
+  ) {
+    return undefined;
+  }
+  return {
+    ...(ref.low !== undefined && { low: ref.low }),
+    ...(ref.high !== undefined && { high: ref.high }),
+    ...(label !== undefined && label !== "" && { label }),
+  };
+}
+
+/**
+ * Resolves optional brief charts into immutable snapshots. Charts with `test_id`
+ * are deterministically loaded from this person's saved numeric results.
+ */
+async function resolveCharts(
+  trx: Transaction<Tables>,
+  personId: string,
+  specs: readonly BriefChartInput[] | undefined,
+  problems: BriefRefused["problems"],
+): Promise<BriefChart[]> {
+  if (specs === undefined || specs.length === 0) return [];
+  const resultKind = kindNamed("result") as Kind;
+  const resolved: BriefChart[] = [];
+
+  for (const [index, spec] of specs.entries()) {
+    const basePath = `charts.${String(index)}`;
+    const hasTest = spec.test_id !== undefined;
+    const hasPoints = spec.points !== undefined;
+    if (hasTest === hasPoints) {
+      problems.push({
+        path: basePath,
+        got: hasTest ? "both test_id and points" : "neither test_id nor points",
+        fix: "Provide either `test_id` (to load saved results) or `points` (2–60 declarative points), not both.",
+      });
+      continue;
+    }
+
+    const explicitRef = normalizeReference(spec.reference, basePath, problems);
+
+    if (spec.test_id !== undefined) {
+      const test = await trx
+        .selectFrom("tests")
+        .select(["id", "name", "unit"])
+        .where("person_id", "=", personId)
+        .where("id", "=", spec.test_id)
+        .executeTakeFirst();
+      if (!test) {
+        problems.push({
+          path: `${basePath}.test_id`,
+          got: JSON.stringify(spec.test_id),
+          fix: "No test with this id is saved in this person's record. Read tests with get_overview or get_records.",
+        });
+        continue;
+      }
+
+      const dateCol = sql.ref("r.measured_at");
+      const calendar = sql`${dateCol} GLOB '[0-9][0-9][0-9][0-9]*'`;
+      const atBoth = (bound: string) =>
+        sql`substr(${dateCol}, 1, min(length(${dateCol}), ${bound.length}))`;
+      const { rows } = await sql<{
+        measured_at: string;
+        value_text: string;
+        value_number: number | null;
+        second_number: number | null;
+        test_number: number | null;
+        test_second_number: number | null;
+        unit: string | null;
+        reference_range: string | null;
+        flag_text: string | null;
+      }>`SELECT r.measured_at, r.value_text, r.value_number, r.second_number,
+                r.test_number, r.test_second_number, r.unit,
+                r.reference_range, r.flag_text
+         FROM results r
+         WHERE r.person_id = ${personId}
+           AND r.test_id = ${test.id}
+           AND ${isCurrent(resultKind, "r")}
+           AND ${calendar}
+           AND (r.test_number IS NOT NULL OR r.value_number IS NOT NULL)
+           ${spec.since === undefined ? sql`` : sql`AND ${atBoth(spec.since)} >= substr(${spec.since}, 1, length(${dateCol}))`}
+           ${spec.until === undefined ? sql`` : sql`AND ${atBoth(spec.until)} <= substr(${spec.until}, 1, length(${dateCol}))`}
+         ORDER BY r.measured_at ASC, r.entered_at ASC, r.rowid ASC`.execute(
+        trx,
+      );
+
+      const points: BriefChartPoint[] = [];
+      let latestUnit: string | undefined;
+      let latestRange: string | null = null;
+      for (const row of rows) {
+        const numeric =
+          row.test_number !== null
+            ? row.test_number
+            : test.unit === null || row.unit === test.unit
+              ? row.value_number
+              : null;
+        if (numeric === null || !Number.isFinite(numeric)) continue;
+        const second =
+          row.test_second_number !== null
+            ? row.test_second_number
+            : test.unit === null || row.unit === test.unit
+              ? row.second_number
+              : null;
+        const label = cleanPlainText(row.value_text);
+        const flag =
+          row.flag_text !== null ? cleanPlainText(row.flag_text) : undefined;
+        points.push({
+          date: row.measured_at,
+          value: numeric,
+          ...(second !== null &&
+            Number.isFinite(second) && { secondValue: second }),
+          ...(label !== "" && { label }),
+          ...(flag !== undefined && flag !== "" && { flag }),
+        });
+        if (row.unit !== null && row.unit.trim() !== "") {
+          latestUnit = row.unit.trim();
+        }
+        if (row.reference_range !== null && row.reference_range.trim() !== "") {
+          latestRange = row.reference_range;
+        }
+      }
+
+      const bounded = points.slice(-CHART_POINTS_MAX);
+      if (bounded.length < CHART_POINTS_MIN) {
+        problems.push({
+          path: `${basePath}.test_id`,
+          got: JSON.stringify(spec.test_id),
+          fix: `This test has ${String(bounded.length)} dated numeric saved result(s) in range; a trend chart needs at least ${String(CHART_POINTS_MIN)}.`,
+        });
+        continue;
+      }
+
+      const title =
+        spec.title !== undefined
+          ? cleanPlainText(spec.title)
+          : cleanPlainText(test.name);
+      const unit =
+        spec.unit !== undefined
+          ? cleanPlainText(spec.unit)
+          : (test.unit?.trim() ?? latestUnit);
+      const reference = explicitRef ?? parseReferenceRange(latestRange);
+
+      resolved.push({
+        title: title === "" ? test.name : title,
+        ...(unit !== undefined && unit !== "" && { unit }),
+        testId: test.id,
+        ...(reference !== undefined && { reference }),
+        points: bounded,
+      });
+      continue;
+    }
+
+    // Declarative `points` chart.
+    if (spec.since !== undefined || spec.until !== undefined) {
+      problems.push({
+        path: basePath,
+        got: "since/until with points",
+        fix: "Give `since` and `until` only with `test_id`.",
+      });
+      continue;
+    }
+    const title = spec.title !== undefined ? cleanPlainText(spec.title) : "";
+    if (title === "") {
+      problems.push({
+        path: `${basePath}.title`,
+        got: "missing",
+        fix: "Give a non-empty `title` when providing declarative `points`.",
+      });
+      continue;
+    }
+    const unit =
+      spec.unit !== undefined ? cleanPlainText(spec.unit) : undefined;
+    const points: BriefChartPoint[] = (spec.points ?? []).map((p) => {
+      const date = cleanPlainText(p.date);
+      const label = p.label !== undefined ? cleanPlainText(p.label) : undefined;
+      return {
+        date: date === "" ? p.date : date,
+        value: p.value,
+        ...(label !== undefined && label !== "" && { label }),
+      };
+    });
+    resolved.push({
+      title,
+      ...(unit !== undefined && unit !== "" && { unit }),
+      ...(explicitRef !== undefined && { reference: explicitRef }),
+      points,
+    });
+  }
+
+  return resolved;
 }
 
 /** A time's day as "4 Oct 2026", in this Mac's time zone. */

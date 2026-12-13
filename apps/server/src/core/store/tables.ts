@@ -42,6 +42,7 @@ export interface Tables {
     record_version: number;
     cited: string;
     created_at: string;
+    charts: string | null;
   };
   care_events: {
     id: string;
