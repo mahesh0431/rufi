@@ -4153,6 +4153,15 @@ struct ChatTests {
         card.layoutIfNeeded()
         #expect(card.isShimmerAnimating == !UIAccessibility.isReduceMotionEnabled)
 
+        // Repeated layouts and setAnimating(true) at the same width keep the sweep continuous.
+        let initialAnim = card.currentShimmerAnimation
+        card.setAnimating(true)
+        card.setNeedsLayout()
+        card.layoutIfNeeded()
+        if !UIAccessibility.isReduceMotionEnabled {
+            #expect(card.currentShimmerAnimation === initialAnim)
+        }
+
         card.isHidden = true
         #expect(card.isShimmerAnimating == false)
 

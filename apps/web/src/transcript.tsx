@@ -73,7 +73,11 @@ import { boxFor } from "./boxes.ts";
 import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
 import { rehypeVisuals, visualHtml } from "./visual-blocks.ts";
-import { finishedBlocks, useWordByWord } from "./reply-flow.ts";
+import {
+  finishedBlocks,
+  hasTrailingVisualBlock,
+  useWordByWord,
+} from "./reply-flow.ts";
 import { KeepPlace, Visual, VisualWaiting } from "./visual.tsx";
 import { ApricotDog } from "./dog.tsx";
 import { cardOf, openQuestion } from "./question-card.ts";
@@ -328,13 +332,18 @@ function Reply({
       : flow === "paragraphs"
         ? finishedBlocks(text)
         : "";
-  if (shown === "") return null;
+  const trailingVisual =
+    streaming && flow === "paragraphs" && hasTrailingVisualBlock(text);
+  if (shown === "" && !trailingVisual) return null;
   return (
     // data-reply: Rufi's own container around the reply, shaped as Settings
     // chose (styles.css).
     <div className="reply" data-entry={id} data-reply="">
       {/* A reply as one Markdown document, its visuals in place (visual-blocks.ts). */}
-      <Marked text={shown} reply streaming={streaming && flow === "words"} />
+      {shown !== "" && (
+        <Marked text={shown} reply streaming={streaming && flow === "words"} />
+      )}
+      {trailingVisual && <VisualWaiting />}
     </div>
   );
 }

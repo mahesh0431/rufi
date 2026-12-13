@@ -685,5 +685,29 @@ describe("transcript-state streamingTailLabel", () => {
       before: null,
     });
     expect(streamingTailLabel(foldedMidTurn, "paragraphs")).toBeNull();
+
+    // A reply starting with an open rufi-visual fence renders a loading card in paragraphs mode,
+    // so it counts as visible for the tail while staying hidden in whole mode.
+    const visualFirst = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Chart my sleep", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reply", 2, "```rufi-visual\n<div>building", {
+          kind: "reply",
+          status: "running",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(visualFirst, "paragraphs")).toBe("Writing…");
+    expect(streamingTailLabel(visualFirst, "whole")).toBeNull();
   });
 });

@@ -14,7 +14,11 @@ import type {
   Turn,
 } from "@rufi/contracts";
 import { dayOf } from "./dates.ts";
-import { finishedBlocks, hasVisibleWords } from "./reply-flow.ts";
+import {
+  finishedBlocks,
+  hasTrailingVisualBlock,
+  hasVisibleWords,
+} from "./reply-flow.ts";
 import { friendlyStep, isInternalPlumbing } from "./step-words.ts";
 import { latestHeading } from "./thinking.ts";
 
@@ -474,7 +478,9 @@ function isVisibleReply(
   if (!streaming) return entry.text.trim() !== "";
   if (flow === "whole") return false;
   if (flow === "words") return hasVisibleWords(entry.text);
-  return finishedBlocks(entry.text) !== "";
+  return (
+    finishedBlocks(entry.text) !== "" || hasTrailingVisualBlock(entry.text)
+  );
 }
 
 /**

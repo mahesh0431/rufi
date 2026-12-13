@@ -981,9 +981,15 @@ final class VisualLoadingCardView: UIView {
     private var wantsAnimating = false
     private var activeTheme: Theme?
     private var activeDark: Bool?
+    private var activeShimmerTravel: CGFloat?
+    private nonisolated(unsafe) var reduceMotionObserver: NSObjectProtocol?
 
     var isShimmerAnimating: Bool {
         shimmerLayer.animation(forKey: Self.shimmerAnimationKey) != nil
+    }
+
+    var currentShimmerAnimation: CAAnimation? {
+        shimmerLayer.animation(forKey: Self.shimmerAnimationKey)
     }
 
     init(cornerRadius: CGFloat = 16) {
@@ -1010,6 +1016,21 @@ final class VisualLoadingCardView: UIView {
         applyAppearance()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
             self.applyAppearance()
+        }
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateShimmer()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -1092,6 +1113,13 @@ final class VisualLoadingCardView: UIView {
         if shouldAnimate {
             let bandWidth = max(140, bounds.width * 0.75)
             let travel = bounds.width + bandWidth
+            shimmerLayer.isHidden = false
+            if shimmerLayer.animation(forKey: Self.shimmerAnimationKey) != nil,
+               let currentTravel = activeShimmerTravel,
+               abs(currentTravel - travel) <= 0.5 {
+                return
+            }
+            activeShimmerTravel = travel
             let anim = CABasicAnimation(keyPath: "transform.translation.x")
             anim.fromValue = 0
             anim.toValue = travel
@@ -1099,11 +1127,47 @@ final class VisualLoadingCardView: UIView {
             anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             anim.repeatCount = .infinity
             anim.isRemovedOnCompletion = false
-            shimmerLayer.isHidden = false
             shimmerLayer.add(anim, forKey: Self.shimmerAnimationKey)
         } else {
+            activeShimmerTravel = nil
             shimmerLayer.removeAnimation(forKey: Self.shimmerAnimationKey)
             shimmerLayer.isHidden = true
+        }
+    }
+}
+
+/// SwiftUI bridge around `VisualLoadingCardView` for hosted streaming replies (e.g. Word by word).
+struct VisualLoadingCard: View {
+    @Environment(Theme.self) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
+
+    var body: some View {
+        if isMeasuringRow {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: VisualCard.waiting)
+        } else {
+            Representable(theme: theme, dark: scheme == .dark)
+                .frame(maxWidth: .infinity)
+                .frame(height: VisualCard.waiting)
+        }
+    }
+
+    private struct Representable: UIViewRepresentable {
+        let theme: Theme
+        let dark: Bool
+
+        func makeUIView(context: Context) -> VisualLoadingCardView {
+            let view = VisualLoadingCardView(cornerRadius: 16)
+            view.applyTheme(theme, dark: dark)
+            view.setAnimating(true)
+            return view
+        }
+
+        func updateUIView(_ uiView: VisualLoadingCardView, context: Context) {
+            uiView.applyTheme(theme, dark: dark)
+            uiView.setAnimating(true)
         }
     }
 }

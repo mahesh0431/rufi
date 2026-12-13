@@ -66,7 +66,7 @@ function themeAt(element: Element) {
 export function VisualWaiting() {
   return (
     <div
-      className="visual visual-shimmer flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted"
+      className="visual visual-shimmer relative flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted"
       style={{ height: WAITING }}
       role="status"
       aria-live="polite"

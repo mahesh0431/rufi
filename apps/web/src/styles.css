@@ -328,7 +328,6 @@ body {
   }
 }
 .visual-shimmer {
-  position: relative;
   overflow: hidden;
 }
 .visual-shimmer::after {
