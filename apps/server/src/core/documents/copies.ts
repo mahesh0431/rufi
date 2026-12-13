@@ -3,7 +3,7 @@
 // words. It is known by its file page (the person, the file, the page in
 // the file) and its reading's job, not by the document the page is in now.
 // save_reading writes a whole reading's at once (save-reading.ts); in the
-// same transaction the page's notebook says which reading saved it last.
+// same transaction document_pages records which reading saved it last.
 import { Schema } from "effect";
 import type { Transaction } from "kysely";
 import type { Tables } from "../store/tables.ts";
@@ -38,9 +38,9 @@ export interface ReadingRun {
 }
 
 /**
- * In `trx`: a reading's copy of page `position`, replacing the one an
- * earlier save of it wrote, and the page's notebook: the reading that saved
- * it, and no entry. Refused when the document has no such page.
+ * In `trx`: a reading's copy of page `position`, replacing any earlier save
+ * of it, and the page's reading provenance (`entry_job_id`, `entry_attempt`,
+ * `entry_at`). Refused when the document has no such page.
  */
 export async function writeCopy(
   trx: Transaction<Tables>,
@@ -60,7 +60,6 @@ export async function writeCopy(
     throw new Refusal(`This document has no page ${String(position)}.`);
   }
   const values = {
-    // An older reader's run; a reading saved now has one.
     attempt: 1,
     outcome: saved.outcome,
     copy: saved.copy,

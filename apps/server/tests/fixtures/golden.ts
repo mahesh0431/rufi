@@ -119,18 +119,6 @@ async function ashasChat(home: string, store: Store, today: Date) {
     for (const { tool, input } of calls) {
       clock = new Date(clock.getTime() + 2_000);
       const callId = uuid();
-      // As the AI's agent reports the call: Rufi's server and the tool.
-      const line = {
-        activity: "tool",
-        title: `rufi.${tool}`,
-        ...(JSON.stringify(input) !== "{}" && {
-          detail: JSON.stringify(input),
-        }),
-      } as const;
-      await chats.setActivity(chat, agentTurn, callId, {
-        ...line,
-        status: "running",
-      });
       const startedAt = chats.now();
       const answer = await call(tool, input, callId);
       if (!answer.ok) {
@@ -155,10 +143,6 @@ async function ashasChat(home: string, store: Store, today: Date) {
           answer,
         );
       }
-      await chats.setActivity(chat, agentTurn, callId, {
-        ...line,
-        status: "done",
-      });
     }
     clock = new Date(clock.getTime() + 8_000);
     await chats.appendReply(chat, agentTurn, uuid(), reply, true);

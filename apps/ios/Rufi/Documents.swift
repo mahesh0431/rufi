@@ -105,17 +105,10 @@ nonisolated struct Added: Decodable, Equatable, Sendable {
 /// A document's pages and draft items, for its page.
 nonisolated struct DocumentItems: Decodable, Equatable, Sendable {
     struct Page: Decodable, Equatable, Sendable {
-        /// Rows an older reader counted, and the items it read.
-        struct Incomplete: Decodable, Equatable, Sendable {
-            let rows_seen: Int
-            let items: Int
-        }
-
         let position: Int
         /// read, nothing_here, unreadable or not_looked_at; none while it waits.
         let state: String?
         let why: String?
-        let incomplete: Incomplete?
     }
 
     /// A visit that cites one of its pages: Saved as.
@@ -163,61 +156,11 @@ nonisolated struct DraftItem: Decodable, Equatable, Identifiable, Sendable {
 /// A document's reading as View reading shows it: the reader's work.
 nonisolated struct ReadingView: Decodable, Equatable, Sendable {
     struct Page: Decodable, Equatable, Sendable {
-        /// An older reader's entry for the page: what it read, as printed.
-        struct Entry: Decodable, Equatable, Sendable {
-            struct Facts: Decodable, Equatable, Sendable {
-                struct Printed: Decodable, Equatable, Sendable {
-                    let label: String
-                    let date: String
-                }
-
-                let issuer: String?
-                let dates: [Printed]?
-            }
-
-            struct Item: Decodable, Equatable, Sendable {
-                let test_name: String
-                let value_text: String
-                let unit: String?
-                let reference_range: String?
-                let flag_text: String?
-                let column: String?
-                let unsure: String?
-            }
-
-            /// read, nothing_here or unreadable.
-            let outcome: String
-            let why: String?
-            let facts: Facts?
-            let items: [Item]
-            let issues: [String]?
-        }
-
-        /// An older Rufi's checks of the entry: they flag, never change it.
-        struct Checks: Decodable, Equatable, Sendable {
-            struct Flag: Decodable, Equatable, Sendable {
-                /// The item, from 1.
-                let item: Int
-                let why: String
-            }
-
-            let incomplete: DocumentItems.Page.Incomplete?
-            let items: [Flag]
-        }
-
         let position: Int
         let state: String?
         let why: String?
         /// The reader's copy of the page, as printed.
         let copy: String?
-        let entry: Entry?
-        let checks: Checks?
-    }
-
-    struct Usage: Decodable, Equatable, Sendable {
-        let totalTokens: Int
-        let cachedInputTokens: Int
-        let looks: Int
     }
 
     let name: String
@@ -227,12 +170,7 @@ nonisolated struct ReadingView: Decodable, Equatable, Sendable {
     let of: Int
     let runAt: String?
     let error: String?
-    /// The reader's one note for the whole document.
-    let note: String?
     let pages: [Page]
-    let usage: Usage?
-    let model: String?
-    let effort: String?
 }
 
 /// What deleting a document would do, for its preview; `version` names it.

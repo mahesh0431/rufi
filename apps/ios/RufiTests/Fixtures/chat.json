@@ -114,7 +114,8 @@
       "resetsAt": null,
       "startedAt": "2026-10-05T08:00:01Z",
       "endedAt": "2026-10-05T08:00:13Z",
-      "newThread": false
+      "newThread": false,
+      "stepsGone": true
     }
   ],
   "before": null

@@ -110,41 +110,6 @@ const PrintedDate = Schema.Struct({
   date: Schema.String,
 });
 
-/** One result as the reader saved it, as printed. */
-const ReadItem = Schema.Struct({
-  test_name: Schema.String,
-  value_text: Schema.String,
-  unit: Schema.optionalKey(Schema.String),
-  reference_range: Schema.optionalKey(Schema.String),
-  flag_text: Schema.optionalKey(Schema.String),
-  context_text: Schema.optionalKey(Schema.String),
-  date: Schema.optionalKey(PrintedDate),
-  column: Schema.optionalKey(Schema.Literals(["current", "earlier"])),
-  from_page: Schema.optionalKey(Schema.Int),
-  unsure: Schema.optionalKey(Schema.String),
-});
-
-/** A page's entry in the reader's notebook. */
-const ReadEntry = Schema.Struct({
-  outcome: Schema.Literals(["read", "nothing_here", "unreadable"]),
-  why: Schema.optionalKey(Schema.String),
-  facts: Schema.optionalKey(
-    Schema.Struct({
-      kind: Schema.optionalKey(Schema.String),
-      dates: Schema.optionalKey(Schema.Array(PrintedDate)),
-      issuer: Schema.optionalKey(Schema.String),
-      name: Schema.optionalKey(Schema.String),
-      report_number: Schema.optionalKey(Schema.String),
-      report_status: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  /** In an older Rufi's entries only. */
-  rows_seen: Schema.optionalKey(Schema.Int),
-  items: Schema.Array(ReadItem),
-  issues: Schema.optionalKey(Schema.Array(Schema.String)),
-});
-export type ReadEntry = typeof ReadEntry.Type;
-
 /** A document's reading as Open shows it: the reader's work, read only. */
 export const ReadingView = Schema.Struct({
   name: Schema.String,
@@ -153,8 +118,6 @@ export const ReadingView = Schema.Struct({
   of: Schema.Int,
   runAt: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
-  /** The reader's one note for the whole document. */
-  note: Schema.NullOr(Schema.String),
   pages: Schema.Array(
     Schema.Struct({
       position: Schema.Int,
@@ -170,33 +133,8 @@ export const ReadingView = Schema.Struct({
       why: Schema.NullOr(Schema.String),
       /** The reader's copy of the page, as Markdown, as printed, with its marks. */
       copy: Schema.NullOr(Schema.String),
-      /** An older reader's entry. */
-      entry: Schema.NullOr(ReadEntry),
-      /** Checks an older Rufi stored with the entry (they flag, never change it); null for new entries. */
-      checks: Schema.NullOr(
-        Schema.Struct({
-          incomplete: Schema.optionalKey(
-            Schema.Struct({ rows_seen: Schema.Int, items: Schema.Int }),
-          ),
-          items: Schema.Array(
-            Schema.Struct({ item: Schema.Int, why: Schema.String }),
-          ),
-        }),
-      ),
     }),
   ),
-  /** The AI use of its runs, as the AI reported it. */
-  usage: Schema.NullOr(
-    Schema.Struct({
-      totalTokens: Schema.Int,
-      cachedInputTokens: Schema.Int,
-      looks: Schema.Int,
-      saves: Schema.Int,
-      compactions: Schema.Int,
-    }),
-  ),
-  model: Schema.NullOr(Schema.String),
-  effort: Schema.NullOr(Schema.String),
 });
 export type ReadingView = typeof ReadingView.Type;
 
@@ -261,10 +199,6 @@ export const DocumentItems = Schema.Struct({
         ]),
       ),
       why: Schema.NullOr(Schema.String),
-      /** An older Rufi's check: the reader counted more or fewer rows than it read. */
-      incomplete: Schema.NullOr(
-        Schema.Struct({ rows_seen: Schema.Int, items: Schema.Int }),
-      ),
     }),
   ),
   /** In page order, then as on the page. */

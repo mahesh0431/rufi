@@ -16,7 +16,6 @@ import {
 import type { Store } from "../store/database.ts";
 import { visitWords } from "../record/kinds.ts";
 import { Refusal } from "../tools/registry.ts";
-import type { Checks } from "./notebook.ts";
 import { pagesOf } from "./sorting.ts";
 
 /** A fix made on an older version: the item as it is now. */
@@ -127,7 +126,7 @@ export function draftItems(
             .onRef("d.person_id", "=", "p.person_id")
             .onRef("d.id", "=", "p.document_id"),
         )
-        .select(["p.position", "p.state", "p.state_why", "p.entry_checks"])
+        .select(["p.position", "p.state", "p.state_why"])
         .where("p.person_id", "=", personId)
         .where("p.document_id", "=", documentId)
         .where("d.deleted_at", "is", null)
@@ -149,12 +148,6 @@ export function draftItems(
           position: p.position,
           state: p.state as DocumentItems["pages"][number]["state"],
           why: p.state_why,
-          // Only a page whose reading ended says what its checks found
-          // (an older Rufi's; new entries have none).
-          incomplete:
-            p.state !== null && p.entry_checks
-              ? ((JSON.parse(p.entry_checks) as Checks).incomplete ?? null)
-              : null,
         })),
         items: items.map((item) => itemOf(item, copied)),
         // Saved as: each visit that cites one of its pages now. A list of

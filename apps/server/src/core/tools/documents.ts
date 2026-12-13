@@ -10,7 +10,6 @@ import type { DraftItem } from "@rufi/contracts/documents";
 import { Schema } from "effect";
 import { DELETED_DOCUMENT, ranges } from "../documents/naming.ts";
 import { readerValues } from "../documents/items.ts";
-import type { Entry } from "../documents/notebook.ts";
 import { readings, type ReadingStatus } from "../documents/reading.ts";
 import { SaveReadingInput } from "../documents/save-reading.ts";
 import {
@@ -287,14 +286,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
     const pagesPart = async () => {
       const rows = await db
         .selectFrom("document_pages")
-        .select([
-          "position",
-          "file_name",
-          "page_in_file",
-          "state",
-          "state_why",
-          "entry",
-        ])
+        .select(["position", "file_name", "page_in_file", "state", "state_why"])
         .where("person_id", "=", personId)
         .where("document_id", "=", document.id)
         .where("position", ">", part === "pages" ? from : 0)
@@ -304,8 +296,6 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
       const shown = rows.slice(0, PART.pages);
       return {
         pages: shown.map((p) => {
-          const entry =
-            p.state && p.entry ? (JSON.parse(p.entry) as Entry) : undefined;
           const copy = addPages.find((a) => a.position === p.position)?.copy;
           return {
             page: p.position,
@@ -314,8 +304,6 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
             ...(p.state !== null && { state: p.state }),
             ...(p.state_why !== null && { why: p.state_why }),
             ...(copy && { sorted: copy.sorted }),
-            ...(entry?.facts && { facts: entry.facts }),
-            ...(entry?.issues && { issues: entry.issues }),
           };
         }),
         more: rows.length > PART.pages ? shown.at(-1)?.position : undefined,

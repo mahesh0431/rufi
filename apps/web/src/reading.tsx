@@ -1,5 +1,5 @@
-// Reading documents on the screens: Retry through the chat, and View reading: a reading's work as the reader saved it (each
-// page's copy, or an older reader's items), read
+// Reading documents on the screens: Retry through the chat, and View reading:
+// a reading's work as the reader saved it (each page's copy), read
 // only. Rufi's live stream says when readings change; the Documents page
 // also looks again while one reads.
 import { Dialog } from "@base-ui/react/dialog";
@@ -248,16 +248,6 @@ function Sheet({
                   "What the reader read, not saved: these become part of your health record only when you save them in the chat."}
               </p>
             )}
-            {reading.note && (
-              <div>
-                <h3 className="mb-1 text-xs font-semibold text-muted">
-                  The reader's note
-                </h3>
-                <p className="rounded-lg bg-side px-2.5 py-1.5">
-                  {reading.note}
-                </p>
-              </div>
-            )}
             <div>
               <h3 className="mb-1 text-xs font-semibold text-muted">Pages</h3>
               <div className="flex flex-col gap-2">
@@ -268,39 +258,10 @@ function Sheet({
                     personId={personId}
                     documentId={documentId}
                     reading={document?.status === "reading"}
-                    drafts={
-                      items.isSuccess
-                        ? items.data.items.filter(
-                            (i) => i.page === page.position,
-                          )
-                        : undefined
-                    }
                   />
                 ))}
               </div>
             </div>
-            {reading.usage && (
-              <div>
-                <h3 className="mb-1 text-xs font-semibold text-muted">
-                  AI usage
-                </h3>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[0.78125rem]">
-                  <dt className="text-muted">Model</dt>
-                  <dd>
-                    {reading.model ?? "—"}
-                    {reading.effort ? ` · ${reading.effort} effort` : ""}
-                  </dd>
-                  <dt className="text-muted">Pages looked at</dt>
-                  <dd>{reading.usage.looks}</dd>
-                  <dt className="text-muted">Tokens</dt>
-                  <dd>
-                    {reading.usage.totalTokens.toLocaleString("en")} (
-                    {reading.usage.cachedInputTokens.toLocaleString("en")}{" "}
-                    cached)
-                  </dd>
-                </dl>
-              </div>
-            )}
           </>
         )}
       </div>
@@ -312,160 +273,38 @@ function PageWork({
   personId,
   documentId,
   page,
-  drafts,
   reading,
 }: {
   personId: string;
   documentId: string;
   page: ReadingView["pages"][number];
-  /** The page's draft items, once the reading made them. */
-  drafts: readonly DraftItem[] | undefined;
   /** A reader is at work on the document: no Retry meanwhile. */
   reading: boolean;
 }) {
-  const { entry, checks } = page;
-  const outcome = page.state
-    ? OUTCOME[page.state]
-    : entry
-      ? `${OUTCOME[entry.outcome]} so far`
-      : "not read yet";
-  const facts = entry?.facts;
-  const summary = [
-    outcome,
-    ...(entry?.outcome === "read"
-      ? [
-          entry.items.length === 1
-            ? "1 item"
-            : `${String(entry.items.length)} items`,
-        ]
-      : []),
-    ...(facts?.issuer ? [facts.issuer] : []),
-    ...(facts?.dates?.[0]
-      ? [`${facts.dates[0].label} ${facts.dates[0].date}`]
-      : []),
-  ].join(" · ");
-  // A copied page shows the reader's copy as it wrote it, marks and all
-  // (Rufi AI's drafts from it are on the document's page). An older
-  // reader's page shows its own items, with the person's fix, once they
-  // came; a page still being read shows what the reader saved.
-  const rows: readonly Row[] =
-    page.copy !== null
-      ? []
-      : page.state === "read"
-        ? (drafts ?? []).map((draft) => ({
-            key: draft.id,
-            item: draft.fields,
-            why: draft.unsure.join("; "),
-            ...(fixesOf(draft).length > 0 && { fixed: draft }),
-          }))
-        : (entry?.items.map((read, index) => ({
-            key: String(index),
-            item: read,
-            why: [
-              read.unsure,
-              checks?.items.find((c) => c.item === index + 1)?.why,
-            ]
-              .filter(Boolean)
-              .join("; "),
-          })) ?? []);
+  const outcome = page.state ? OUTCOME[page.state] : "not read yet";
   return (
     <section className="rounded-[10px] border border-line">
       <h4 className="flex items-center gap-2 px-2.5 py-1.5 font-normal">
         <b>Page {page.position}</b>
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
-          {summary}
+          {outcome}
         </span>
-        {checks?.incomplete && <Tag>may be incomplete</Tag>}
         {!reading &&
           (page.state === "unreadable" || page.state === "not_looked_at") && (
             <RetryButton personId={personId} documentId={documentId} />
           )}
       </h4>
-      {rows.length > 0 && <ItemTable rows={rows} />}
       {page.copy !== null && (
         <pre className="border-t border-line px-2.5 py-1.5 font-sans text-[0.78125rem] wrap-anywhere whitespace-pre-wrap">
           {page.copy}
         </pre>
       )}
-      {checks?.incomplete && (
+      {page.why && (
         <p className="border-t border-line px-2.5 py-1 text-xs text-muted">
-          The reader counted {checks.incomplete.rows_seen} rows and read{" "}
-          {checks.incomplete.items}.
+          {page.why}
         </p>
       )}
-      {(page.why ?? entry?.why) && (
-        <p className="border-t border-line px-2.5 py-1 text-xs text-muted">
-          {page.why ?? entry?.why}
-        </p>
-      )}
-      {entry?.issues?.map((issue) => (
-        <p
-          key={issue}
-          className="border-t border-line px-2.5 py-1 text-xs text-muted"
-        >
-          The reader noted: {issue}
-        </p>
-      ))}
     </section>
-  );
-}
-
-/** A row of a page: the item's fields now, why it may be wrong, and the item fixed. */
-type Row = {
-  key: string;
-  item: DraftItem["fields"];
-  why: string;
-  fixed?: DraftItem;
-};
-
-/**
- * A page's items; an item the person fixed shows their fix, with the
- * reader's value under its name, as the document's page does.
- */
-function ItemTable({ rows }: { rows: readonly Row[] }) {
-  return (
-    <table className="w-full border-collapse text-[0.78125rem]">
-      <thead>
-        <tr className="text-left text-muted">
-          <th className="border-t border-line px-2.5 py-1 font-medium">Test</th>
-          <th className="border-t border-line px-2.5 py-1 font-medium">
-            Value
-          </th>
-          <th className="border-t border-line px-2.5 py-1 font-medium">
-            Range
-          </th>
-          <th className="border-t border-line px-2.5 py-1 font-medium">
-            <span className="sr-only">Marks</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(({ key, item, why, fixed }) => (
-          <tr key={key} className="align-top">
-            <td className="border-t border-line px-2.5 py-1">
-              {item.test_name}
-              {item.column === "earlier" && (
-                <span className="text-muted"> (earlier)</span>
-              )}
-              {why && <span className="block text-xs text-muted">{why}</span>}
-              {fixed && <ReaderRead item={fixed} />}
-            </td>
-            <td className="border-t border-line px-2.5 py-1">
-              {item.value_text}
-              {item.unit ? ` ${item.unit}` : ""}
-            </td>
-            <td className="border-t border-line px-2.5 py-1">
-              {item.reference_range ?? ""}
-            </td>
-            <td className="border-t border-line px-2.5 py-1 text-right whitespace-nowrap">
-              {item.flag_text && <Tag>{item.flag_text}</Tag>}
-              {fixed && <Tag strong>fixed by you</Tag>}
-              {why && <Tag>unsure</Tag>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 
