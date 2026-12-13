@@ -53,7 +53,9 @@ export async function briefPdf(
   personId: string,
   briefId: string,
 ): Promise<{ name: string; bytes: Uint8Array } | undefined> {
-  const brief = await readBrief(query, personId, briefId);
+  const brief = await readBrief(query, personId, briefId, {
+    includeMessageText: false,
+  });
   if (!brief) return undefined;
   const { display_name: name } = await query
     .selectFrom("people")

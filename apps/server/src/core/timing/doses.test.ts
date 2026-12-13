@@ -1,7 +1,14 @@
 // Medicine dose calendar math (docs/adr/0031): course start/until boundaries
 // and RRULE expansion / rejection.
 import { describe, expect, it } from "vitest";
-import { dosesOn, latestDose, laterDose, type Timing } from "./doses.ts";
+import {
+  daysProblem,
+  daysWords,
+  dosesOn,
+  latestDose,
+  laterDose,
+  type Timing,
+} from "./doses.ts";
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min);
@@ -58,9 +65,55 @@ describe("doses", () => {
       "FREQ=HOURLY",
       "FREQ=DAILY;BYHOUR=9",
       "FREQ=DAILY;COUNT=3",
+      "FREQ=WEEKLY;BYDAY=SU;UNTIL=20261231",
+      "FREQ=DAILY;INTERVAL=0",
+      "FREQ=DAILY;INTERVAL=-1",
+      "FREQ=MONTHLY;BYMONTHDAY=0",
+      "FREQ=MONTHLY;BYMONTHDAY=32",
+      "FREQ=WEEKLY;BYDAY=1SU",
+      "DTSTART:20261101T080000Z\nRRULE:FREQ=DAILY",
+      "DTSTART:20261101T000000Z\nRRULE:FREQ=DAILY",
+      "DTSTART;VALUE=DATE:20260230\nRRULE:FREQ=DAILY",
+      "FREQ=WEEKLY;BYDAY=SU;WKST=XX",
+      "FREQ=DAILY;FREQ=WEEKLY",
+      "DTSTART;VALUE=DATE:20260201\nRRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31",
       "every day",
     ]) {
       expect(november({ ...amoxicillin, days })).toEqual([]);
+      expect(daysProblem(days)).toBeTypeOf("string");
     }
+
+    // Valid monthly rules that skip shorter months or hit leap-year Feb 29 pass.
+    expect(daysProblem("FREQ=MONTHLY;BYMONTHDAY=31")).toBeUndefined();
+    expect(
+      daysProblem(
+        "DTSTART;VALUE=DATE:20260201\nRRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=29",
+      ),
+    ).toBeUndefined();
+    expect(
+      daysProblem("DTSTART:20261101\nRRULE:FREQ=DAILY;INTERVAL=2"),
+    ).toBeUndefined();
+
+    // WKST is standard RFC 5545 and expands + formats cleanly.
+    const weeklyDays = "FREQ=WEEKLY;BYDAY=SU;WKST=MO";
+    const weekly: Timing = {
+      times: ["09:00"],
+      days: weeklyDays,
+      started: "2026-11-01",
+      until: "2026-11-22",
+    };
+    expect(daysProblem(weeklyDays)).toBeUndefined();
+    expect(daysWords(weeklyDays)).toBe("every week on Sunday");
+    expect(november(weekly)).toEqual([
+      "2026-11-01 09:00:00",
+      "2026-11-08 09:00:00",
+      "2026-11-15 09:00:00",
+      "2026-11-22 09:00:00",
+    ]);
+
+    // Targeted guidance for common AI mistakes (COUNT/UNTIL, clock times).
+    expect(daysProblem("FREQ=WEEKLY;BYDAY=SU;COUNT=8")).toMatch(/until/i);
+    expect(daysProblem("FREQ=DAILY;BYHOUR=9")).toMatch(/times/i);
+    expect(daysProblem("FREQ=DAILY;INTERVAL=0")).toMatch(/INTERVAL/i);
   });
 });

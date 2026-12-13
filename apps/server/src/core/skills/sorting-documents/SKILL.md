@@ -1,18 +1,19 @@
 ---
 name: sorting-documents
-description: When the user sends files (Rufi's note names those not read yet), a reader's reading comes back, or the user says a document was sorted wrong ("pages 3 and 4 are one letter"). How to have files read by readers, split an add into documents and draft its results from the page copies.
+description: When the user sends files (Rufi's note names those not read yet), a reader's reading comes back, or the user says a document was sorted wrong ("pages 3 and 4 are one letter"). How to read short files directly or have longer files read by readers, split an add into documents and draft its results from the page copies.
 ---
 
 # Sorting documents
 
-A file is read, then sorted. A reader, an agent you start, copies each page as printed, with its marks where something was unclear, and decides nothing. You decide what the pages are, and draft their results; the user checks them and saves them later.
+A file is read, then sorted. For a short document (1–3 pages), you can read each page directly yourself, save its reading, and sort it in the same turn. For longer documents (4+ pages) or a multi-file drop, start reader agents: each reader copies its pages as printed, with marks where something was unclear, and decides nothing. You decide what the pages are, and draft their results; the user checks them and saves them later.
 
 ## Having files read
 
 Rufi's note names the files the user sent that aren't read yet: each document's id and the pages to read. Some ways to go about it:
 
-- Before you start a reader, look at the document with get_documents: its status says "reading" while a reader you gave it to, or an agent that reader started, is at work and its pages aren't all saved, with that reader as its agent. agent_status, and read_agent when you need more, show how the agent is getting on. If it is still reading and getting on, or waits for your answer to its question, tell the user it is still being read, and start nothing new; answer its question first. If it is stuck or failed, stop it if it still runs, then start a fresh reader. If there is none, start one.
-- Start a reader for each file with start_agent (`role: "reader"`): a title such as "Reading report.pdf", a task that names the document's id and the pages to read and asks it to use the reading-documents skill, and the document with those pages in documents. The user sees the document as Reading while the reader works.
+- Before reading or starting a reader, look at the document with get_documents: its status says "reading" while a reader you gave it to, or an agent that reader started, is at work and its pages aren't all saved, with that reader as its agent. agent_status, and read_agent when you need more, show how the agent is getting on. If it is still reading and getting on, or waits for your answer to its question, tell the user it is still being read, and start nothing new; answer its question first. If it is stuck or failed, stop it if it still runs, then read it or start a fresh reader.
+- For a short single document (1–3 pages): read each page directly yourself with get_documents (document and page; use `full_size: true` only when print is too small), following the reading-documents marks for anything unclear (such as `2[3?]6`, `[unclear: ...]`, `~~142~~ [handwritten: 138]`). Call save_reading with the copied pages, then call sort_documents (unless every page was unreadable) in the same turn — no need to start a reader agent.
+- For a longer document (4+ pages) or a multi-file drop: start a reader for each file with start_agent (`role: "reader"`): a title such as "Reading report.pdf", a task that names the document's id and the pages to read and asks it to use the reading-documents skill, and the document with those pages in documents. The user sees the document as Reading while the reader works.
 - A reader that is still at work can take another file too: send it the document and pages with send_agent, with the document in documents.
 - Choose each reader's model and effort (start_agent names them). A clear printed PDF may need less than a blurred photo, handwriting or a long table; usage shows how much of the plan is left.
 - A long document can go to several readers, each given some of its pages.

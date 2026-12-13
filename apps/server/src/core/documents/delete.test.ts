@@ -11,6 +11,8 @@ import {
   type Transcripts,
 } from "../chat/transcript.ts";
 import { recordViews } from "../record/views.ts";
+import { rufiCaller } from "../tools/tools.ts";
+import { turnScope } from "../../../tests/scope.ts";
 import {
   databasePath,
   openReadOnly,
@@ -134,6 +136,53 @@ describe("document deletion", () => {
     expect(
       rows("SELECT origin FROM chat_queue WHERE origin = 'rufi'"),
     ).toHaveLength(1);
+    const note = (
+      rows("SELECT text FROM chat_queue WHERE origin = 'rufi'") as {
+        text: string;
+      }[]
+    )[0]?.text;
+    expect(note).toContain("single atomic save_changes call");
+    expect(note).not.toContain("each in a save_changes call of its own");
+
+    // Verify a multi-page remove_source works in a single atomic save_changes call.
+    store.db.exec(
+      `INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page)
+       VALUES ('asha', 'result', 'res-a1', 'document_page', '${AUG}', 2)`,
+    );
+    await transcripts.addMessage(chat, {
+      id: "msg-del-yes",
+      kind: "message",
+      text: "Yes, take both pages off res-a1",
+      agentTurnId: "t-1",
+    });
+    const unlinked = await rufiCaller(
+      reader,
+      transcripts,
+      () => undefined,
+    )(turnScope(chat, "t-1"))(
+      "save_changes",
+      {
+        changes: [
+          {
+            kind: "result",
+            action: "remove_source",
+            id: "res-a1",
+            from: [
+              { document: AUG, page: 1 },
+              { document: AUG, page: 2 },
+            ],
+          },
+        ],
+      },
+      "call-unlink-both",
+    );
+    expect(unlinked.ok).toBe(true);
+    expect(
+      rows(
+        "SELECT page FROM record_sources WHERE record_id = 'res-a1' AND document_id = ? AND removed_by IS NULL",
+        AUG,
+      ),
+    ).toEqual([]);
   });
 
   it("preserves shared file bytes when another person's document uses the hash", async () => {

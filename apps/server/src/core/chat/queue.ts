@@ -52,6 +52,8 @@ export interface HandOver {
   refs: Chip[];
   /** Which kind of device sent the message, when known. */
   device?: DeviceKind | undefined;
+  /** When the message entered the queue (ISO UTC). */
+  createdAt?: string | undefined;
 }
 
 /** Rufi's answer when the agent system claims a row (Host.claim). */
@@ -83,12 +85,14 @@ const handOverOf = (row: {
   text: string;
   refs: string;
   device: string | null;
+  created_at: string;
 }): HandOver => ({
   id: row.id,
   origin: row.origin as HandOver["origin"],
   notes: row.origin === "rufi" ? [row.text] : [],
   text: row.origin === "person" ? row.text : undefined,
   refs: row.origin === "person" ? (JSON.parse(row.refs) as Chip[]) : [],
+  ...(row.origin === "person" && { createdAt: row.created_at }),
   ...(row.origin === "person" &&
     (row.device === "mobile" || row.device === "desktop") && {
       device: row.device,
