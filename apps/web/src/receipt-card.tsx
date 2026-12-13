@@ -189,7 +189,7 @@ export function ReceiptCardView({
       data-entry={id}
       data-receipt-card=""
       aria-label={receipt.title}
-      className="overflow-hidden rounded-xl border border-line bg-side"
+      className="receipt overflow-hidden rounded-xl border border-line bg-side"
     >
       <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs text-muted">
         <span
