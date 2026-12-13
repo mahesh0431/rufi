@@ -227,6 +227,72 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     /// A save receipt's structured payload; nil on older Macs or non-structured receipts.
     var receipt: ReceiptData? = nil
 
+    private enum CodingKeys: String, CodingKey {
+        case id, seq, turnId, kind, text, activity, detail, status
+        case createdAt, updatedAt, refs, link, agent, from, card, answer, receipt
+    }
+
+    init(
+        id: String,
+        seq: Double,
+        turnId: String?,
+        kind: String,
+        text: String,
+        activity: String?,
+        detail: String?,
+        status: String?,
+        createdAt: String,
+        updatedAt: String,
+        refs: [Chip]?,
+        link: Link?,
+        agent: String?,
+        from: From?,
+        card: CardWords?,
+        answer: CardAnswer?,
+        receipt: ReceiptData? = nil
+    ) {
+        self.id = id
+        self.seq = seq
+        self.turnId = turnId
+        self.kind = kind
+        self.text = text
+        self.activity = activity
+        self.detail = detail
+        self.status = status
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.refs = refs
+        self.link = link
+        self.agent = agent
+        self.from = from
+        self.card = card
+        self.answer = answer
+        self.receipt = receipt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        seq = try c.decode(Double.self, forKey: .seq)
+        turnId = try c.decodeIfPresent(String.self, forKey: .turnId)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = try c.decode(String.self, forKey: .text)
+        activity = try c.decodeIfPresent(String.self, forKey: .activity)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
+        refs = try c.decodeIfPresent([Chip].self, forKey: .refs)
+        link = try c.decodeIfPresent(Link.self, forKey: .link)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        from = try c.decodeIfPresent(From.self, forKey: .from)
+        card = try c.decodeIfPresent(CardWords.self, forKey: .card)
+        answer = try c.decodeIfPresent(CardAnswer.self, forKey: .answer)
+        // Decode structured receipts tolerantly so a malformed or newer-schema
+        // receipt falls back to Markdown `text` instead of failing the whole page.
+        receipt = (try? c.decodeIfPresent(ReceiptData.self, forKey: .receipt)) ?? nil
+    }
+
     /// A question card the iPhone draws.
     var question: QuestionCard? { kind == "question" ? card?.drawn : nil }
 

@@ -91,7 +91,7 @@ describe("ReceiptCardView", () => {
 
     expect(html).toContain('data-receipt-card=""');
     expect(html).toContain("Saved");
-    expect(html).not.toContain("changes");
+    expect(html).not.toContain("tabular-nums");
     expect(html).toContain("Vitamin D3 10,000 IU");
     expect(html).toContain("Medicine");
     expect(html).toContain(
@@ -142,7 +142,7 @@ describe("ReceiptCardView", () => {
 
     expect(html).toContain("Saved from Sunrise Labs.pdf");
     expect(html).toContain("Lab helper");
-    expect(html).toContain("3 changes");
+    expect(html).toContain("3 items");
     expect(html).toContain("Removed");
     expect(html).toContain("Changed");
     expect(html).not.toContain("href=");
@@ -172,7 +172,7 @@ describe("ReceiptCardView", () => {
         expanded: false,
       }),
     );
-    expect(collapsed).toContain("6 changes");
+    expect(collapsed).toContain("6 items");
     expect(collapsed).toContain("Marker 4");
     expect(collapsed).not.toContain("Marker 5");
     expect(collapsed).toContain("Show 2 more");

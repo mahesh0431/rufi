@@ -5222,6 +5222,69 @@ struct ChatTests {
         #expect(legacy.receipt == nil)
         #expect(legacy.text.contains("Migraine"))
 
+        // 2b) Malformed receipt payload falls back to nil receipt without failing ChatPage or StreamLine.update decoding.
+        let malformedPageJSON = """
+        {
+          "revision": 2,
+          "chat": {"model": "gpt-6-astra", "effort": "medium"},
+          "entries": [
+            {
+              "id": "msg-ok",
+              "seq": 1,
+              "turnId": null,
+              "kind": "message",
+              "text": "Save this",
+              "createdAt": "2026-10-10T09:00:00Z",
+              "updatedAt": "2026-10-10T09:00:00Z"
+            },
+            {
+              "id": "rcpt-bad",
+              "seq": 2,
+              "turnId": null,
+              "kind": "receipt",
+              "text": "**Saved**\\n\\n- Added medicine **Vitamin D3**",
+              "createdAt": "2026-10-10T09:01:00Z",
+              "updatedAt": "2026-10-10T09:01:00Z",
+              "receipt": {"title": "Saved", "items": [{"action": "add", "category": "Medicine", "path": 123}]}
+            }
+          ],
+          "turns": [],
+          "before": null
+        }
+        """
+        let decodedPage = try JSONDecoder().decode(ChatPage.self, from: Data(malformedPageJSON.utf8))
+        #expect(decodedPage.entries.count == 2)
+        #expect(decodedPage.entries[1].receipt == nil)
+        #expect(decodedPage.entries[1].text.contains("Vitamin D3"))
+
+        let malformedUpdateJSON = """
+        {
+          "type": "update",
+          "revision": 3,
+          "entries": [
+            {
+              "id": "rcpt-bad-2",
+              "seq": 3,
+              "turnId": null,
+              "kind": "receipt",
+              "text": "**Saved**\\n\\n- Added condition **Asthma**",
+              "createdAt": "2026-10-10T09:02:00Z",
+              "updatedAt": "2026-10-10T09:02:00Z",
+              "receipt": {"title": "Saved", "items": [{"action": "add", "category": "Condition"}]}
+            }
+          ],
+          "turns": []
+        }
+        """
+        let decodedLine = try JSONDecoder().decode(StreamLine.self, from: Data(malformedUpdateJSON.utf8))
+        if case let .update(_, entries, _, _) = decodedLine {
+            #expect(entries.count == 1)
+            #expect(entries[0].receipt == nil)
+            #expect(entries[0].text.contains("Asthma"))
+        } else {
+            Issue.record("Expected StreamLine.update")
+        }
+
         // 3) Path resolution only allows in-app `.page` routes scoped to the active person (never `.web` or Mac-only Settings).
         #expect(ReceiptItem.pagePath(for: "/tests/tst-hba1c?open=res-1", person: "asha")
             == "/people/asha/tests/tst-hba1c?open=res-1")

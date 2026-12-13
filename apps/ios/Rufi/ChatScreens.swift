@@ -1205,7 +1205,7 @@ struct ReceiptView: View {
                 Spacer(minLength: 4)
 
                 if receipt.items.count > 1 {
-                    Text("\(receipt.items.count) changes")
+                    Text("\(receipt.items.count) items")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(theme.muted)
                         .monospacedDigit()

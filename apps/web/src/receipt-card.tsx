@@ -206,7 +206,7 @@ export function ReceiptCardView({
         )}
         {receipt.items.length > 1 && (
           <span className="ml-auto shrink-0 tabular-nums">
-            {receipt.items.length} changes
+            {receipt.items.length} items
           </span>
         )}
       </div>
