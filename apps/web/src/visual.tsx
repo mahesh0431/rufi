@@ -17,6 +17,10 @@ import {
   useState,
 } from "react";
 import { IconButton } from "./ui.tsx";
+import {
+  sanitizeVisualAskPrompt,
+  validateVisualOpenUrl,
+} from "./visual-actions.ts";
 
 const FRAME = "/visual-frame.html";
 /** Maximum rendered height for a visual frame, so tall visuals expand without an inner scrollbar. */
@@ -76,10 +80,24 @@ export function VisualWaiting() {
   );
 }
 
-export function Visual({ html }: { html: string }) {
+export function Visual({
+  html,
+  onOpen,
+  onAsk,
+}: {
+  html: string;
+  onOpen?: (url: string) => void;
+  onAsk?: (prompt: string) => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
+  const onOpenRef = useRef(onOpen);
+  const onAskRef = useRef(onAsk);
+  useEffect(() => {
+    onOpenRef.current = onOpen;
+    onAskRef.current = onAsk;
+  }, [onOpen, onAsk]);
   const [height, setHeight] = useState<number>();
   const [broken, setBroken] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -111,9 +129,16 @@ export function Visual({ html }: { html: string }) {
       if (!own || event.source !== own) return;
       const data: unknown = event.data;
       if (typeof data !== "object" || data === null) return;
-      const { type, height: told } = data as {
+      const {
+        type,
+        height: told,
+        url,
+        prompt,
+      } = data as {
         type?: unknown;
         height?: unknown;
+        url?: unknown;
+        prompt?: unknown;
       };
       if (
         type === "rufi-visual-height" &&
@@ -124,6 +149,12 @@ export function Visual({ html }: { html: string }) {
         setHeight(Math.min(TALLEST, Math.max(0, Math.ceil(told))));
       } else if (type === "rufi-visual-broken") {
         setBroken(true);
+      } else if (type === "rufi-open" && typeof url === "string") {
+        const safe = validateVisualOpenUrl(url);
+        if (safe !== null) onOpenRef.current?.(safe);
+      } else if (type === "rufi-ask" && typeof prompt === "string") {
+        const safe = sanitizeVisualAskPrompt(prompt);
+        if (safe !== null) onAskRef.current?.(safe);
       }
     };
     addEventListener("message", heard);
@@ -209,6 +240,8 @@ export function Visual({ html }: { html: string }) {
       {expanded && (
         <ExpandedVisual
           html={html}
+          {...(onOpen !== undefined && { onOpen })}
+          {...(onAsk !== undefined && { onAsk })}
           onClose={() => {
             setExpanded(false);
           }}
@@ -224,18 +257,26 @@ const EXPANDED_POPUP =
 
 function ExpandedVisual({
   html,
+  onOpen,
+  onAsk,
   onClose,
 }: {
   html: string;
+  onOpen?: (url: string) => void;
+  onAsk?: (prompt: string) => void;
   onClose: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
   const closeRef = useRef(onClose);
+  const onOpenRef = useRef(onOpen);
+  const onAskRef = useRef(onAsk);
   useEffect(() => {
     closeRef.current = onClose;
-  }, [onClose]);
+    onOpenRef.current = onOpen;
+    onAskRef.current = onAsk;
+  }, [onClose, onOpen, onAsk]);
   const [height, setHeight] = useState<number>();
   const [broken, setBroken] = useState(false);
 
@@ -245,9 +286,16 @@ function ExpandedVisual({
       if (!own || event.source !== own) return;
       const data: unknown = event.data;
       if (typeof data !== "object" || data === null) return;
-      const { type, height: told } = data as {
+      const {
+        type,
+        height: told,
+        url,
+        prompt,
+      } = data as {
         type?: unknown;
         height?: unknown;
+        url?: unknown;
+        prompt?: unknown;
       };
       if (
         type === "rufi-visual-height" &&
@@ -260,6 +308,20 @@ function ExpandedVisual({
         setBroken(true);
       } else if (type === "rufi-visual-escape") {
         closeRef.current();
+      } else if (type === "rufi-open" && typeof url === "string") {
+        const safe = validateVisualOpenUrl(url);
+        if (safe !== null) {
+          closeRef.current();
+          onOpenRef.current?.(safe);
+        }
+      } else if (type === "rufi-ask" && typeof prompt === "string") {
+        const safe = sanitizeVisualAskPrompt(prompt);
+        if (safe !== null) {
+          closeRef.current();
+          requestAnimationFrame(() => {
+            onAskRef.current?.(safe);
+          });
+        }
       }
     };
     addEventListener("message", heard);

@@ -79,8 +79,14 @@ import {
   useWordByWord,
 } from "./reply-flow.ts";
 import { KeepPlace, Visual, VisualWaiting } from "./visual.tsx";
+import {
+  ownPage,
+  resolveVisualOpen,
+  sanitizeVisualAskPrompt,
+} from "./visual-actions.ts";
+import { askRufi } from "./panel.ts";
 import { ApricotDog } from "./dog.tsx";
-import { cardOf, openQuestion } from "./question-card.ts";
+import { cardOf, openCardOf, openQuestion } from "./question-card.ts";
 import { dayLine, dayOf, printedTime } from "./dates.ts";
 import {
   openAgent,
@@ -156,33 +162,47 @@ const textOf = (node: {
 /** A page of Rufi, as a reply links it: rufi:/documents/<id>. */
 const RUFI = /^rufi:(\/[^/].*)$/i;
 
-/**
- * The address of the chat person's page at `path`, or undefined when it
- * would leave their pages ("/../", also written "%2e%2e"): the router
- * resolves those segments, so they are refused, decoded or not.
- */
-function ownPage(personId: string, path: string): string | undefined {
-  let url: URL;
-  let decoded: string;
-  try {
-    url = new URL(`/people/${personId}${path}`, "http://rufi.invalid");
-    decoded = decodeURIComponent(url.pathname);
-  } catch {
-    return undefined; // Not a path Rufi has.
-  }
-  const own = `/people/${personId}/`;
-  if (!url.pathname.startsWith(own) || /[\\]|(^|\/)\.\.?(\/|$)/.test(decoded)) {
-    return undefined;
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 /** Opens a page of Rufi a reply links, in place. */
 function useOpenPage() {
   const navigate = useNavigate();
   return (href: string) => {
     void navigate({ href });
   };
+}
+
+/**
+ * A visual in a reply: handles validated `data-rufi-open` navigation (strictly
+ * scoped to the active person or Settings) and `data-rufi-ask` composer
+ * pre-filling (never auto-sending).
+ */
+function ReplyVisual({ html }: { html: string }) {
+  const personId = use(Whose);
+  const live = use(TranscriptLive);
+  const navigate = useNavigate();
+  return (
+    <Visual
+      html={html}
+      onOpen={(rawUrl) => {
+        const target = resolveVisualOpen(personId, rawUrl);
+        if (target === null) return;
+        if (target.kind === "settings") {
+          void navigate({
+            to: ".",
+            search: (previous) => ({ ...previous, settings: target.group }),
+          });
+        } else {
+          void navigate({ href: target.href });
+        }
+      }}
+      onAsk={(rawPrompt) => {
+        const prompt = sanitizeVisualAskPrompt(rawPrompt);
+        if (prompt === null || personId === "") return;
+        // Never silently append to the hidden regular draft while a question card owns the input.
+        if (live !== null && openCardOf(live.getState()) !== undefined) return;
+        askRufi(personId, [], prompt);
+      }}
+    />
+  );
 }
 
 /**
@@ -213,7 +233,8 @@ const REPLY: Components = {
   pre: ({ node, children, ...rest }) => {
     const visual = node?.properties["dataVisual"];
     if (visual === "wait") return <VisualWaiting />;
-    if (visual === "draw" && node) return <Visual html={visualHtml(node)} />;
+    if (visual === "draw" && node)
+      return <ReplyVisual html={visualHtml(node)} />;
     return <pre {...rest}>{children}</pre>;
   },
   a: ({ href, children, node, ...rest }) => {
@@ -1031,15 +1052,17 @@ export function TranscriptView({
               </div>
             )}
             <KeepPlace value={keepPlace}>
-              <Whose value={personId}>
-                <Today value={now}>
-                  <WorkingClock value={clock}>
-                    {shown.map((line) => (
-                      <Line key={line} live={live} line={line} />
-                    ))}
-                  </WorkingClock>
-                </Today>
-              </Whose>
+              <TranscriptLive value={live}>
+                <Whose value={personId}>
+                  <Today value={now}>
+                    <WorkingClock value={clock}>
+                      {shown.map((line) => (
+                        <Line key={line} live={live} line={line} />
+                      ))}
+                    </WorkingClock>
+                  </Today>
+                </Whose>
+              </TranscriptLive>
             </KeepPlace>
             {status === "open" && (
               <StreamingTailView
@@ -1095,6 +1118,9 @@ function Line({ live, line }: { live: StoreApi<Live>; line: string }) {
 
 /** Whose chat it is, for the lines that open a page of theirs. */
 const Whose = createContext("");
+
+/** The live transcript store, so inline visuals know if a question card owns the input. */
+const TranscriptLive = createContext<StoreApi<Live> | null>(null);
 
 /** The working status's clock, for the running reply's line. */
 const WorkingClock = createContext<Clock | null>(null);

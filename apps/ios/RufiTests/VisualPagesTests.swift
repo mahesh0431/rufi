@@ -13,6 +13,10 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct VisualPagesTests {
+    init() {
+        Door.standIn = StandInDoor.self
+    }
+
     /// The door's two pages as it serves them (ios-fixtures.test.ts).
     private static func served() throws -> [String: VisualPages.Page] {
         struct Served: Decodable {
@@ -1024,6 +1028,164 @@ struct VisualPagesTests {
         pool.evictDetached()
         #expect(!pool.hasStandby(for: ravi))
     }
+
+    @Test func visualActionValidatesAllowlistedRoutesRejectsHostileURLsAndSanitizesPrompts() {
+        // Accepted routes resolve strictly within the active person's native pages.
+        #expect(VisualAction.openPath(for: "rufi:/tests/tst-hba1c", person: "asha") == "/people/asha/tests/tst-hba1c")
+        #expect(VisualAction.openPath(for: "rufi:/tests/tst-hba1c?open=res-a5", person: "asha") == "/people/asha/tests/tst-hba1c?open=res-a5")
+        #expect(VisualAction.openPath(for: "rufi:/documents", person: "asha") == "/people/asha/documents")
+        #expect(VisualAction.openPath(for: "rufi:/documents/doc-asha-aug", person: "asha") == "/people/asha/documents/doc-asha-aug")
+        #expect(VisualAction.openPath(for: "rufi:/visits/vis-a1", person: "asha") == "/people/asha/visits/vis-a1")
+        #expect(VisualAction.openPath(for: "rufi:/record/lab_result", person: "asha") == "/people/asha/record/lab_result")
+        #expect(VisualAction.openPath(for: "rufi:/record/condition?open=cond-a1", person: "asha") == "/people/asha/record/condition?open=cond-a1")
+        #expect(VisualAction.openPath(for: "rufi:/follow-ups", person: "asha") == "/people/asha/follow-ups")
+
+        // Rejected vectors: external schemes, cross-person paths, traversal, query/hash tricks, Mac-only settings.
+        let rejected = [
+            "",
+            "   ",
+            "https://evil.example/tests/tst-hba1c",
+            "http://127.0.0.1:4312/api/people",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "RUFI:/tests/tst-hba1c",
+            "rufi://tests/tst-hba1c",
+            "rufi:/people/ravi/tests/tst-hba1c",
+            "rufi:/chat",
+            "rufi:/api/people",
+            "rufi:/settings",
+            "rufi:/settings/profile",
+            "rufi:/tests/..",
+            "rufi:/tests/../people/ravi/tests/tst-1",
+            "rufi:/tests/%2e%2e/people/ravi/tests/tst-1",
+            "rufi:/tests/%252e%252e/people/ravi/tests/tst-1",
+            "rufi:/tests/a%2fb",
+            "rufi:/tests/a%5cb",
+            "rufi:/tests/tst-hba1c?hba1c=6.4",
+            "rufi:/tests/tst-hba1c?settings=data",
+            "rufi:/tests/tst-hba1c#top",
+            "rufi:/documents/doc-1?open=1",
+            "rufi:/tests/tst-hba1c\nfoo",
+            "rufi:/tests",
+            "rufi:/tests/a/b",
+            "rufi:/visits",
+            "rufi:/record",
+            "rufi:/follow-ups/extra",
+        ]
+        for raw in rejected {
+            #expect(VisualAction.openPath(for: raw, person: "asha") == nil, "Expected rejection for \(raw)")
+        }
+
+        // Prompt sanitizer trims, collapses whitespace, strips control/bidi chars, caps at 240 scalars, and rejects empty.
+        #expect(VisualAction.askPrompt(for: "  Compare\nLDL\tand ApoB  ") == "Compare LDL and ApoB")
+        #expect(VisualAction.askPrompt(for: "Explain \u{0000}HbA1c\u{0007} trend") == "Explain HbA1c trend")
+        #expect(VisualAction.askPrompt(for: "\u{202E}") == nil)
+        #expect(VisualAction.askPrompt(for: "\u{200B}\u{2066}\u{FEFF}") == nil)
+        #expect(VisualAction.askPrompt(for: "Check \u{202E}L\u{0085}DL") == "Check LDL")
+        #expect(VisualAction.askPrompt(for: String(repeating: "a", count: 300)) == String(repeating: "a", count: 240))
+        #expect(VisualAction.askPrompt(for: "  \n\t\u{0000} ") == nil)
+    }
+
+    @Test func askFromVisualPrefillsComposerWithoutAutoSending() async throws {
+        let pairing = ChatTests.pairing(person: "asha", folder: "folder-visual-ask-\(UUID().uuidString)")
+        let testHost = "visual-ask-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: testHost) { req in
+            if req.url?.path.hasSuffix("/chat/draft") == true {
+                return (200, #"{"text":"","refs":[]}"#)
+            }
+            return (200, #"{}"#)
+        }
+        defer { StandInDoor.unregister(host: testHost) }
+
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(
+            door: Door(origin: URL(string: "https://\(testHost)")!, key: "a-key"),
+            person: pairing.person.id,
+            pending: pending,
+            pairing: pairing
+        )
+        defer { chat.end() }
+
+        await chat.load()
+        #expect(chat.loaded)
+        #expect(chat.text.isEmpty)
+        #expect(chat.sends == 0)
+
+        // Pre-fill when empty: sets text, bumps asked + focusComposer, never auto-sends.
+        #expect(chat.askFromVisual("  Ask about\nLDL vs ApoB  "))
+        #expect(chat.text == "Ask about LDL vs ApoB")
+        #expect(chat.asked == 1)
+        #expect(chat.focusComposer == 1)
+        #expect(chat.sends == 0)
+        #expect(pending.messages.isEmpty)
+
+        // Pre-fill when non-empty: appends cleanly after blank line, never auto-sends.
+        #expect(chat.askFromVisual("Check triglycerides too"))
+        #expect(chat.text == "Ask about LDL vs ApoB\n\nCheck triglycerides too")
+        #expect(chat.asked == 2)
+        #expect(chat.focusComposer == 2)
+        #expect(chat.sends == 0)
+        #expect(pending.messages.isEmpty)
+
+        // Empty or control-only prompts are ignored without touching composer state.
+        #expect(!chat.askFromVisual("   \n\u{0000} "))
+        #expect(chat.asked == 2)
+        #expect(chat.focusComposer == 2)
+    }
+
+    @Test func interactiveVisualClicksBridgeThroughSandboxedFrameAndStripHostileAttributes() async throws {
+        let html = """
+        <div class="rufi-card" style="height:140px">
+          <button id="open-btn" data-rufi-open="rufi:/tests/tst-hba1c">Open HbA1c</button>
+          <div id="ask-div" data-rufi-ask="  Explain\nHbA1c  ">Ask about HbA1c</div>
+          <button id="bad-open" data-rufi-open="https://evil.example/steal">Hostile</button>
+          <button id="bad-person" data-rufi-open="rufi:/people/ravi/tests/tst-hba1c">Cross-person</button>
+        </div>
+        """
+        let card = try await Card(pages: Self.pages(), html: html)
+        try await card.until("its height") { !card.heights.isEmpty }
+
+        // Sanitizer preserved valid interactive controls (with role/tabindex on non-button) and stripped hostile ones.
+        let attrs = try #require(try await card.inFrame("""
+            const g = (id, attr) => document.getElementById(id)?.getAttribute(attr) ?? "";
+            return {
+                open: g("open-btn", "data-rufi-open"),
+                ask: g("ask-div", "data-rufi-ask"),
+                askRole: g("ask-div", "role"),
+                askTab: g("ask-div", "tabindex"),
+                badOpen: g("bad-open", "data-rufi-open"),
+                badPerson: g("bad-person", "data-rufi-open")
+            };
+            """) as? [String: String])
+        #expect(attrs["open"] == "rufi:/tests/tst-hba1c")
+        #expect(attrs["ask"] == "Explain HbA1c")
+        #expect(attrs["askRole"] == "button")
+        #expect(attrs["askTab"] == "0")
+        #expect(attrs["badOpen"] == "")
+        #expect(attrs["badPerson"] == "")
+
+        // Click hostile buttons first: zero callbacks fire.
+        _ = try await card.inFrame("""
+            document.getElementById("bad-open").click();
+            document.getElementById("bad-person").click();
+            return true;
+            """)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(card.opened.isEmpty)
+        #expect(card.asked.isEmpty)
+
+        // Click valid open and ask controls: callbacks receive validated payloads.
+        _ = try await card.inFrame("""
+            document.getElementById("open-btn").click();
+            document.getElementById("ask-div").click();
+            return true;
+            """)
+        try await card.until("open and ask actions") { !card.opened.isEmpty && !card.asked.isEmpty }
+        #expect(card.opened == ["rufi:/tests/tst-hba1c"])
+        #expect(card.asked == ["Explain HbA1c"])
+        #expect(VisualAction.openPath(for: card.opened[0], person: "asha") == "/people/asha/tests/tst-hba1c")
+    }
 }
 
 /// What the test puts into the visual's frame, past its markup guard.
@@ -1050,6 +1212,8 @@ private final class Card: NSObject {
         """
 
     private(set) var heights: [Double] = []
+    private(set) var opened: [String] = []
+    private(set) var asked: [String] = []
     private(set) var broken = false
     private(set) var ended = false
     private var coordinator: CardView.Coordinator!
@@ -1083,7 +1247,17 @@ private final class Card: NSObject {
     }
 
     private func card(pages: VisualPages, html: String, theme: [String: Any]) -> CardView {
-        CardView(html: html, theme: theme, pages: pages) { [weak self] in
+        CardView(
+            html: html,
+            theme: theme,
+            pages: pages,
+            onOpen: { [weak self] in
+                self?.opened.append($0)
+            },
+            onAsk: { [weak self] in
+                self?.asked.append($0)
+            }
+        ) { [weak self] in
             self?.heights.append($0)
         } broke: { [weak self] in
             self?.broken = true

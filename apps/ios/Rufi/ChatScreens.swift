@@ -113,6 +113,8 @@ struct ChatView: View {
                 },
                 onOpenQuestion: { quoted = $0 },
                 onExpandVisual: { expandedVisual = ExpandedVisualItem(html: $0) },
+                onOpenVisual: openFromVisual,
+                onAskVisual: askFromVisual,
                 activityToggles: activityToggles,
                 onToggleActivity: { turnId, running, open in
                     activityToggles[turnId] = (running: running, open: open)
@@ -191,6 +193,8 @@ struct ChatView: View {
             }
         })
         .environment(\.openQuestion) { quoted = $0 }
+        .environment(\.visualOpen, openFromVisual)
+        .environment(\.visualAsk, askFromVisual)
         .sheet(isPresented: Binding { quoted != nil } set: { if !$0 { quoted = nil } }) {
             if let quoted { QuestionSheet(quote: quoted, chat: chat) }
         }
@@ -205,9 +209,14 @@ struct ChatView: View {
             }
         }
         .sheet(item: $expandedVisual) { item in
-            ExpandedVisualSheet(html: item.html, pages: chat.pages)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            ExpandedVisualSheet(
+                html: item.html,
+                pages: chat.pages,
+                onOpen: openFromVisual,
+                onAsk: askFromVisual
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .onChange(of: chat.status) { _, next in
             if next == .missing {
@@ -217,6 +226,17 @@ struct ChatView: View {
         }
         .environment(chat)
         .background(shell.theme.page)
+    }
+
+    private func openFromVisual(_ rawURL: String) {
+        guard let path = VisualAction.openPath(for: rawURL, person: shell.pairing.person.id) else { return }
+        expandedVisual = nil
+        Task { await shell.follow(path, fromSheet: sheet) }
+    }
+
+    private func askFromVisual(_ rawPrompt: String) {
+        guard chat.askFromVisual(rawPrompt) else { return }
+        expandedVisual = nil
     }
 
     /// Expands completed replies and paragraph-streamed (or cached) replies into

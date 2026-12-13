@@ -245,6 +245,7 @@ function Open({
                     !event.nativeEvent.isComposing
                   ) {
                     event.preventDefault();
+                    if (event.repeat) return;
                     if (canSend) answer(undefined, words);
                   }
                 }}

@@ -27,6 +27,194 @@ const VISUAL_FRAME_PATH = "/visual-frame.html";
 /** Where the written document keeps the theme it starts with. */
 const THEME_ID = "rufi-theme";
 
+/** Maximum length accepted for a `data-rufi-open` in-app route. */
+const VISUAL_OPEN_MAX_CHARS = 256;
+
+/** Maximum length kept for a `data-rufi-ask` follow-up prompt. */
+export const VISUAL_ASK_MAX_CHARS = 240;
+
+/** HTML elements allowed to carry `data-rufi-open` or `data-rufi-ask`. */
+const SAFE_ACTION_TAGS = [
+  "BUTTON",
+  "SPAN",
+  "DIV",
+  "TD",
+  "TR",
+  "LI",
+  "P",
+  "SECTION",
+  "ARTICLE",
+  "DT",
+  "DD",
+] as const;
+
+const OPEN_ROUTE =
+  /^rufi:\/(?:(?:tests|visits|record)\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$/;
+const OPEN_QUERY_ROUTE = /^rufi:\/(record|tests|follow-ups)(?:\/|$)/;
+const OPEN_QUERY = /^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$/;
+const OPEN_SETTINGS =
+  /^rufi:\/settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?$/;
+const isForbiddenAskChar = (code: number): boolean =>
+  code <= 0x1f ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code === 0x061c ||
+  code === 0x200e ||
+  code === 0x200f ||
+  (code >= 0x200b && code <= 0x200d) ||
+  (code >= 0x202a && code <= 0x202e) ||
+  code === 0x2060 ||
+  (code >= 0x2066 && code <= 0x2069) ||
+  code === 0xfeff;
+
+const hasControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (isForbiddenAskChar(code)) return true;
+  }
+  return false;
+};
+
+const stripControlChars = (value: string): string => {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (!isForbiddenAskChar(code)) out += ch;
+  }
+  return out;
+};
+
+/**
+ * Validates a `data-rufi-open` attribute value: strictly allows only Rufi's
+ * read-only in-app routes (`tests`, `documents`, `visits`, `record`,
+ * `follow-ups`, `settings`), rejecting traversal, control chars, hashes,
+ * external schemes, and arbitrary query params.
+ */
+export function validateVisualOpenUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (
+    value === "" ||
+    value.length > VISUAL_OPEN_MAX_CHARS ||
+    hasControlChar(value) ||
+    value.includes("#") ||
+    value.includes("..")
+  ) {
+    return null;
+  }
+  const qIndex = value.indexOf("?");
+  const pathPart = qIndex === -1 ? value : value.slice(0, qIndex);
+  const queryPart = qIndex === -1 ? null : value.slice(qIndex + 1);
+  if (!OPEN_ROUTE.test(pathPart) || pathPart.includes("//")) return null;
+  if (pathPart.startsWith("rufi:/settings") && !OPEN_SETTINGS.test(pathPart)) {
+    return null;
+  }
+  if (
+    queryPart !== null &&
+    (!OPEN_QUERY_ROUTE.test(pathPart) || !OPEN_QUERY.test(queryPart))
+  ) {
+    return null;
+  }
+  const segments = pathPart.slice("rufi:/".length).split("/");
+  for (const seg of segments) {
+    if (seg === "" || seg === "." || seg === "..") return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return null;
+    }
+    if (
+      decoded === "" ||
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("..") ||
+      /[\\/]/.test(decoded) ||
+      hasControlChar(decoded)
+    ) {
+      return null;
+    }
+    if (decoded.includes("%")) {
+      let twice: string;
+      try {
+        twice = decodeURIComponent(decoded);
+      } catch {
+        return null;
+      }
+      if (
+        twice === "" ||
+        twice === "." ||
+        twice === ".." ||
+        twice.includes("..") ||
+        /[\\/]/.test(twice) ||
+        hasControlChar(twice)
+      ) {
+        return null;
+      }
+    }
+  }
+  return value;
+}
+
+/**
+ * Sanitizes a `data-rufi-ask` follow-up prompt: normalizes whitespace, strips
+ * control chars, trims, caps at `VISUAL_ASK_MAX_CHARS`, and rejects empty text.
+ */
+export function sanitizeVisualAskPrompt(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = stripControlChars(raw.replace(/[\r\n\t]+/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned === "") return null;
+  const capped = Array.from(cleaned)
+    .slice(0, VISUAL_ASK_MAX_CHARS)
+    .join("")
+    .trim();
+  return capped === "" ? null : capped;
+}
+
+/**
+ * Shared validator snippet embedded in the frame sanitizer, card script, and
+ * iPhone card wrapper so every hop enforces the exact same allowlist.
+ */
+const ACTION_VALIDATORS_JS = `const ACTION_TAGS = new Set(${JSON.stringify(SAFE_ACTION_TAGS)});
+  const OPEN_ROUTE = /^rufi:\\/(?:(?:tests|visits|record)\\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:\\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:\\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$/;
+  const OPEN_QUERY_ROUTE = /^rufi:\\/(record|tests|follow-ups)(?:\\/|$)/;
+  const OPEN_QUERY = /^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$/;
+  const OPEN_SETTINGS = /^rufi:\\/settings(?:\\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?$/;
+  const CTRL = /[\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]/;
+  const CTRL_G = /[\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]/g;
+  const validOpen = (raw) => {
+    if (typeof raw !== "string") return null;
+    const value = raw.trim();
+    if (!value || value.length > ${String(VISUAL_OPEN_MAX_CHARS)} || CTRL.test(value) || value.includes("#") || value.includes("..")) return null;
+    const q = value.indexOf("?");
+    const pathPart = q === -1 ? value : value.slice(0, q);
+    const queryPart = q === -1 ? null : value.slice(q + 1);
+    if (!OPEN_ROUTE.test(pathPart) || pathPart.includes("//")) return null;
+    if (pathPart.startsWith("rufi:/settings") && !OPEN_SETTINGS.test(pathPart)) return null;
+    if (queryPart !== null && (!OPEN_QUERY_ROUTE.test(pathPart) || !OPEN_QUERY.test(queryPart))) return null;
+    const segments = pathPart.slice(6).split("/");
+    for (const seg of segments) {
+      if (!seg || seg === "." || seg === "..") return null;
+      let decoded;
+      try { decoded = decodeURIComponent(seg); } catch { return null; }
+      if (!decoded || decoded === "." || decoded === ".." || decoded.includes("..") || /[\\\\/]/.test(decoded) || CTRL.test(decoded)) return null;
+      if (decoded.includes("%")) {
+        let twice;
+        try { twice = decodeURIComponent(decoded); } catch { return null; }
+        if (!twice || twice === "." || twice === ".." || twice.includes("..") || /[\\\\/]/.test(twice) || CTRL.test(twice)) return null;
+      }
+    }
+    return value;
+  };
+  const validAsk = (raw) => {
+    if (typeof raw !== "string") return null;
+    const cleaned = raw.replace(/[\\r\\n\\t]+/g, " ").replace(CTRL_G, "").replace(/\\s+/g, " ").trim();
+    if (!cleaned) return null;
+    const capped = Array.from(cleaned).slice(0, ${String(VISUAL_ASK_MAX_CHARS)}).join("").trim();
+    return capped || null;
+  };`;
+
 /**
  * Tailwind in a visual: keeps Tailwind's default colours and shadows so
  * visuals can use standard utility classes alongside Rufi's semantic theme
@@ -51,9 +239,10 @@ const TAILWIND =
  */
 const CARD = `(() => {
   const parent = window.parent;
+  ${ACTION_VALIDATORS_JS}
   const style = document.createElement("style");
   document.head.append(style);
-  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios],html[data-framed=ios] body{overflow:hidden}html[data-framed=ios] .rufi-card{border:0;border-radius:0}";
+  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios],html[data-framed=ios] body{overflow:hidden}html[data-framed=ios] .rufi-card{border:0;border-radius:0}[data-rufi-open],[data-rufi-ask]{cursor:pointer;transition:opacity .15s ease,background-color .15s ease}[data-rufi-open]:hover,[data-rufi-ask]:hover{opacity:.85}[data-rufi-open]:active,[data-rufi-ask]:active{opacity:.7}[data-rufi-open]:focus-visible,[data-rufi-ask]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media (prefers-reduced-motion:reduce){[data-rufi-open],[data-rufi-ask]{transition:none}}";
   const CHARTS = ${JSON.stringify(CHART_PALETTE)};
   const paint = (t) => {
     if (!t || typeof t !== "object") return;
@@ -118,8 +307,45 @@ const CARD = `(() => {
   };
   document.addEventListener("securitypolicyviolation", broke);
   addEventListener("error", broke, true);
+  const INNER_CONTROL = "canvas, button, input, select, textarea, summary, label, [role='button'], [tabindex]";
+  const actionTarget = (start) => {
+    if (!(start instanceof Element)) return null;
+    const target = start.closest("[data-rufi-open], [data-rufi-ask]");
+    if (!target) return null;
+    if (target.closest("summary") && target.tagName.toUpperCase() !== "BUTTON") return null;
+    for (let node = start; node && node !== target; node = node.parentElement) {
+      if (node.matches(INNER_CONTROL)) return null;
+    }
+    return target;
+  };
+  const activate = (target, event) => {
+    if (!target || target.namespaceURI !== "http://www.w3.org/1999/xhtml" || !ACTION_TAGS.has(target.tagName.toUpperCase())) return;
+    const openUrl = validOpen(target.getAttribute("data-rufi-open"));
+    if (openUrl) {
+      event.preventDefault();
+      parent.postMessage({ type: "rufi-open", url: openUrl }, "*");
+      return;
+    }
+    const askPrompt = validAsk(target.getAttribute("data-rufi-ask"));
+    if (askPrompt) {
+      event.preventDefault();
+      parent.postMessage({ type: "rufi-ask", prompt: askPrompt }, "*");
+    }
+  };
+  document.addEventListener("click", (event) => {
+    const target = actionTarget(event.target);
+    if (target) activate(target, event);
+  });
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape") parent.postMessage({ type: "rufi-visual-escape" }, "*");
+    if (event.key === "Escape") {
+      parent.postMessage({ type: "rufi-visual-escape" }, "*");
+      return;
+    }
+    if (event.repeat) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = actionTarget(event.target);
+    if (!target || target.tagName.toUpperCase() === "BUTTON") return;
+    activate(target, event);
   });
   if (document.body) attach();
   document.addEventListener("DOMContentLoaded", attach);
@@ -155,6 +381,7 @@ const inScript = (value: unknown) =>
 const hostOf = (kit: string) => `(() => {
   const parent = window.parent;
   if (parent === window) return;
+  ${ACTION_VALIDATORS_JS}
   const card = ${inScript(CARD)};
   const kit = ${inScript(kit)};
   const take = (event) => {
@@ -179,6 +406,32 @@ const hostOf = (kit: string) => `(() => {
     }
     for (const element of inert.content.querySelectorAll(${JSON.stringify(REFUSED)})) element.remove();
     for (const link of inert.content.querySelectorAll("a")) link.replaceWith(...link.childNodes);
+    for (const element of inert.content.querySelectorAll("[data-rufi-open], [data-rufi-ask]")) {
+      const tag = element.tagName.toUpperCase();
+      const nestedInButton = Boolean(element.parentElement && element.parentElement.closest("button"));
+      const allowed = element.namespaceURI === "http://www.w3.org/1999/xhtml" && ACTION_TAGS.has(tag) && !nestedInButton;
+      const openUrl = allowed ? validOpen(element.getAttribute("data-rufi-open")) : null;
+      const askPrompt = allowed && !openUrl ? validAsk(element.getAttribute("data-rufi-ask")) : null;
+      if (openUrl) {
+        element.setAttribute("data-rufi-open", openUrl);
+        element.removeAttribute("data-rufi-ask");
+      } else {
+        element.removeAttribute("data-rufi-open");
+        if (askPrompt) {
+          element.setAttribute("data-rufi-ask", askPrompt);
+        } else {
+          element.removeAttribute("data-rufi-ask");
+        }
+      }
+      if (openUrl || askPrompt) {
+        if (tag === "BUTTON") {
+          if (!element.hasAttribute("type")) element.setAttribute("type", "button");
+        } else if (!element.closest("summary")) {
+          if (!element.hasAttribute("role")) element.setAttribute("role", "button");
+          if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "0");
+        }
+      }
+    }
     const theme = JSON.stringify(data.theme ?? null).replace(/</g, "\\\\u003c");
     document.open();
     document.write('<!doctype html><html><head><meta charset="utf-8"><script type="application/json" id="${THEME_ID}">' + theme + '</' + 'script><script>' + card + '</' + 'script><style type="text/tailwindcss">${TAILWIND}</style><script>' + kit + '</' + 'script></head><body></body></html>');
@@ -317,6 +570,7 @@ const VISUAL_CARD_PATH = "/visual-card.html";
  * frame alone.
  */
 const CARD_HOST = `(() => {
+  ${ACTION_VALIDATORS_JS}
   let frame = document.querySelector("iframe");
   let visual = null;
   let frameUsed = false;
@@ -356,17 +610,22 @@ const CARD_HOST = `(() => {
   addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== frame.contentWindow || !data) return;
-    const post = (type, height) => {
-      const payload = { type, height };
+    const post = (payload) => {
       if (showToken !== null) payload.token = showToken;
       window.webkit?.messageHandlers?.card?.postMessage(payload);
     };
     if (data.type === "rufi-visual-height") {
       if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) {
-        post(data.type, data.height);
+        post({ type: data.type, height: data.height });
       }
     } else if (data.type === "rufi-visual-broken") {
-      post(data.type, 0);
+      post({ type: data.type, height: 0 });
+    } else if (data.type === "rufi-open" && typeof data.url === "string") {
+      const url = validOpen(data.url);
+      if (url) post({ type: "rufi-open", url });
+    } else if (data.type === "rufi-ask" && typeof data.prompt === "string") {
+      const prompt = validAsk(data.prompt);
+      if (prompt) post({ type: "rufi-ask", prompt });
     }
   });
 })();`;

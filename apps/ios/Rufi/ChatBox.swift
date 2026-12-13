@@ -83,6 +83,11 @@ struct ChatBoxView: View {
                 lit = false
             }
         }
+        .onChange(of: chat.focusComposer) {
+            if editable {
+                focused = true
+            }
+        }
         // Leaving the screen keeps what is typed now.
         .onDisappear {
             if focused { focused = false }

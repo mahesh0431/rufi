@@ -3,6 +3,144 @@ import SwiftUI
 import UIKit
 import WebKit
 
+extension EnvironmentValues {
+    @Entry var visualOpen: (String) -> Void = { _ in }
+    @Entry var visualAsk: (String) -> Void = { _ in }
+}
+
+/// Validation and routing helpers for declarative visual actions
+/// (`data-rufi-open` and `data-rufi-ask`) received from a sandboxed visual card.
+enum VisualAction: Equatable, Sendable {
+    static let maxOpenLength = 256
+    static let maxAskLength = 240
+
+    private static let allowedPrefixes: Set<String> = [
+        "tests", "documents", "visits", "record", "follow-ups", "settings",
+    ]
+    private static let queryAllowedPrefixes: Set<String> = [
+        "record", "tests", "follow-ups",
+    ]
+    private static let allowedSettingsGroups: Set<String> = [
+        "general", "ai", "iphone", "data", "sign-in", "profile", "appearance", "chat", "advanced",
+    ]
+    private static let openRouteRegex = try! NSRegularExpression(
+        pattern: #"^rufi:/(?:(?:tests|visits|record)/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$"#
+    )
+    private static let openQueryRegex = try! NSRegularExpression(
+        pattern: #"^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$"#
+    )
+
+    private static func isForbiddenScalar(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        return v <= 0x1F
+            || (v >= 0x7F && v <= 0x9F)
+            || v == 0x061C
+            || v == 0x200E
+            || v == 0x200F
+            || (v >= 0x200B && v <= 0x200D)
+            || (v >= 0x202A && v <= 0x202E)
+            || v == 0x2060
+            || (v >= 0x2066 && v <= 0x2069)
+            || v == 0xFEFF
+    }
+
+    private static func hasControlChar(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: isForbiddenScalar)
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    /// Validates a `data-rufi-open` URL against the strict Rufi in-app allowlist.
+    static func validateOpenURL(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty,
+              value.count <= maxOpenLength,
+              !hasControlChar(value),
+              !value.contains("#"),
+              !value.contains(".."),
+              value.hasPrefix("rufi:/"),
+              !value.hasPrefix("rufi://") else { return nil }
+
+        let pathPart: String
+        let queryPart: String?
+        if let qIndex = value.firstIndex(of: "?") {
+            pathPart = String(value[..<qIndex])
+            queryPart = String(value[value.index(after: qIndex)...])
+        } else {
+            pathPart = value
+            queryPart = nil
+        }
+        guard !pathPart.contains("//"), matches(openRouteRegex, pathPart) else { return nil }
+
+        let segments = pathPart.dropFirst("rufi:/".count)
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        guard let prefix = segments.first, allowedPrefixes.contains(prefix) else { return nil }
+        if prefix == "settings" {
+            if segments.count > 2 { return nil }
+            if segments.count == 2, !allowedSettingsGroups.contains(segments[1]) { return nil }
+        }
+        if let queryPart {
+            guard queryAllowedPrefixes.contains(prefix), matches(openQueryRegex, queryPart) else { return nil }
+        }
+
+        for seg in segments {
+            guard !seg.isEmpty, seg != ".", seg != ".." else { return nil }
+            guard let decoded = seg.removingPercentEncoding,
+                  !decoded.isEmpty,
+                  decoded != ".",
+                  decoded != "..",
+                  !decoded.contains(".."),
+                  !decoded.contains("/"),
+                  !decoded.contains("\\"),
+                  !hasControlChar(decoded) else { return nil }
+            if decoded.contains("%") {
+                guard let twice = decoded.removingPercentEncoding,
+                      !twice.isEmpty,
+                      twice != ".",
+                      twice != "..",
+                      !twice.contains(".."),
+                      !twice.contains("/"),
+                      !twice.contains("\\"),
+                      !hasControlChar(twice) else { return nil }
+            }
+        }
+        return value
+    }
+
+    /// Validates a `data-rufi-open` URL and resolves it to an in-app page path
+    /// strictly scoped to `person`. Never returns `.web` external URLs.
+    static func openPath(for raw: String, person: String) -> String? {
+        guard let validated = validateOpenURL(raw), let url = URL(string: validated) else { return nil }
+        guard case let .page(path) = ReplyLink.of(url, person: person) else { return nil }
+        return path
+    }
+
+    /// Sanitizes a `data-rufi-ask` follow-up prompt (trimmed, control chars
+    /// stripped, whitespace normalized, capped at 240 characters).
+    static func askPrompt(for raw: String) -> String? {
+        var normalized = ""
+        normalized.reserveCapacity(min(raw.count, maxAskLength))
+        for scalar in raw.unicodeScalars {
+            if scalar == "\r" || scalar == "\n" || scalar == "\t" {
+                normalized.append(" ")
+            } else if !isForbiddenScalar(scalar) {
+                normalized.unicodeScalars.append(scalar)
+            }
+        }
+        let collapsed = normalized
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        let scalars = collapsed.unicodeScalars.prefix(maxAskLength)
+        let capped = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return capped.isEmpty ? nil : capped
+    }
+}
+
 /// A visual in a reply: crisp, live, interactive `WKWebView` hosted via
 /// `LiveVisualPool` so scrolling back and forth re-attaches the already-rendered
 /// view in `< 0.5 ms` with zero reload or blurry PNG snapshots. Tapping `⤢`
@@ -17,6 +155,8 @@ struct VisualCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isMeasuringRow) private var isMeasuringRow
     @Environment(\.measuringRowWidth) private var measuringRowWidth
+    @Environment(\.visualOpen) private var visualOpen
+    @Environment(\.visualAsk) private var visualAsk
     @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
 
     @State private var width: CGFloat = 0
@@ -53,6 +193,8 @@ struct VisualCard: View {
                 reaches: chat.reaches,
                 chat: chat,
                 onExpand: { expanded = true },
+                onOpen: visualOpen,
+                onAsk: visualAsk,
                 onHeightChange: { next in
                     if height == nil || abs((height ?? 0) - next) > 1 {
                         height = next
@@ -67,7 +209,7 @@ struct VisualCard: View {
                 }
             }
             .sheet(isPresented: $expanded) {
-                ExpandedVisualSheet(html: html, pages: chat.pages)
+                ExpandedVisualSheet(html: html, pages: chat.pages, onOpen: visualOpen, onAsk: visualAsk)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -140,6 +282,8 @@ private struct LiveVisualRepresentable: UIViewRepresentable {
     let reaches: Int
     let chat: ChatModel
     let onExpand: () -> Void
+    let onOpen: (String) -> Void
+    let onAsk: (String) -> Void
     let onHeightChange: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> LiveVisualCellView {
@@ -158,6 +302,8 @@ private struct LiveVisualRepresentable: UIViewRepresentable {
             reaches: reaches,
             chat: chat,
             onExpand: onExpand,
+            onOpen: onOpen,
+            onAsk: onAsk,
             onHeightChange: onHeightChange
         )
     }
@@ -585,6 +731,8 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onHeight: ((Double) -> Void)?
     var onBroken: (() -> Void)?
     var onFailed: (() -> Void)?
+    var onOpen: ((String) -> Void)?
+    var onAsk: ((String) -> Void)?
 
     private weak var schemeHandler: VisualPages?
     private var firstResultTimeout: Duration
@@ -721,13 +869,17 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         owner: ObjectIdentifier,
         onHeight: @escaping (Double) -> Void,
         onBroken: @escaping () -> Void,
-        onFailed: @escaping () -> Void
+        onFailed: @escaping () -> Void,
+        onOpen: ((String) -> Void)? = nil,
+        onAsk: ((String) -> Void)? = nil
     ) {
         guard !isTornDown, ownerContainer == nil || ownerContainer == owner else { return }
         ownerContainer = owner
         self.onHeight = onHeight
         self.onBroken = onBroken
         self.onFailed = onFailed
+        self.onOpen = onOpen
+        self.onAsk = onAsk
     }
 
     func detach(from owner: ObjectIdentifier) {
@@ -783,6 +935,8 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
         onHeight = nil
         onBroken = nil
         onFailed = nil
+        onOpen = nil
+        onAsk = nil
     }
 
     func tearDown() {
@@ -947,6 +1101,14 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             isBroken = true
             onBroken?()
+        case "rufi-open":
+            if let url = body["url"] as? String, let validated = VisualAction.validateOpenURL(url) {
+                onOpen?(validated)
+            }
+        case "rufi-ask":
+            if let prompt = body["prompt"] as? String, let sanitized = VisualAction.askPrompt(for: prompt) {
+                onAsk?(sanitized)
+            }
         default:
             break
         }
@@ -1213,6 +1375,8 @@ final class LiveVisualCellView: UIView {
     private var currentReportedTotalHeight: CGFloat = 0
     private(set) var isEmptyVisual = false
     private var onExpand: (() -> Void)?
+    private var onOpen: ((String) -> Void)?
+    private var onAsk: ((String) -> Void)?
     private var onHeightChange: ((CGFloat) -> Void)?
     private var currentTheme: Theme?
     private var currentDark: Bool?
@@ -1337,10 +1501,14 @@ final class LiveVisualCellView: UIView {
         reaches: Int,
         chat: ChatModel,
         onExpand: @escaping () -> Void,
+        onOpen: ((String) -> Void)? = nil,
+        onAsk: ((String) -> Void)? = nil,
         onHeightChange: @escaping (CGFloat) -> Void
     ) {
         self.chat = chat
         self.onExpand = onExpand
+        self.onOpen = onOpen
+        self.onAsk = onAsk
         self.onHeightChange = onHeightChange
         self.currentTheme = theme
         self.currentDark = dark
@@ -1424,6 +1592,8 @@ final class LiveVisualCellView: UIView {
         currentReportedTotalHeight = 0
         isEmptyVisual = false
         onExpand = nil
+        onOpen = nil
+        onAsk = nil
         onHeightChange = nil
         placeholderView.setAnimating(false)
     }
@@ -1449,6 +1619,12 @@ final class LiveVisualCellView: UIView {
                 self.zeroSettleTask?.cancel()
                 self.zeroSettleTask = nil
                 self.handleStateChange()
+            },
+            onOpen: { [weak self] url in
+                self?.onOpen?(url)
+            },
+            onAsk: { [weak self] prompt in
+                self?.onAsk?(prompt)
             }
         )
     }
@@ -1694,6 +1870,8 @@ final class LiveVisualCellView: UIView {
 struct ExpandedVisualSheet: View {
     let html: String
     let pages: VisualPages
+    var onOpen: ((String) -> Void)?
+    var onAsk: ((String) -> Void)?
     @Environment(Theme.self) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
@@ -1730,6 +1908,12 @@ struct ExpandedVisualSheet: View {
                                 if zoomed != isZoomed {
                                     zoomed = isZoomed
                                 }
+                            },
+                            onOpen: { url in
+                                onOpen?(url)
+                            },
+                            onAsk: { prompt in
+                                onAsk?(prompt)
                             }
                         ) { _ in
                         } broke: {
@@ -1780,6 +1964,8 @@ struct CardView: UIViewRepresentable {
     var zoomScale: CGFloat = 1.0
     var zoomTrigger = 0
     var onZoomChange: ((Bool) -> Void)?
+    var onOpen: ((String) -> Void)?
+    var onAsk: ((String) -> Void)?
     let measured: (Double) -> Void
     let broke: () -> Void
     let ended: () -> Void
@@ -1977,6 +2163,14 @@ struct CardView: UIViewRepresentable {
                 receivedResult = true
                 cancelLoadTimeout()
                 card.broke()
+            case "rufi-open":
+                if let url = body["url"] as? String, let validated = VisualAction.validateOpenURL(url) {
+                    card.onOpen?(validated)
+                }
+            case "rufi-ask":
+                if let prompt = body["prompt"] as? String, let sanitized = VisualAction.askPrompt(for: prompt) {
+                    card.onAsk?(sanitized)
+                }
             default: break
             }
         }

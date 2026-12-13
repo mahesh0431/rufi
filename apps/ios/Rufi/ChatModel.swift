@@ -124,6 +124,8 @@ final class ChatModel {
     private(set) var saidProvider: String?
     /// Goes up when a page puts something in the box: it lights.
     private(set) var asked = 0
+    /// Goes up when a visual asks to focus the chat composer.
+    private(set) var focusComposer = 0
     /// The draft as the Mac last kept it.
     @ObservationIgnored private var kept: Draft?
     /// Refused messages whose words are back in the box: they leave
@@ -1197,6 +1199,18 @@ final class ChatModel {
         merge(added)
         asked += 1
         save()
+        return true
+    }
+
+    /// Pre-fills the chat composer from a visual's `data-rufi-ask` control
+    /// (never auto-sending) and requests focus so the person can edit or send.
+    @discardableResult
+    func askFromVisual(_ rawPrompt: String) -> Bool {
+        // Leave the hidden regular draft untouched while an open question card owns the input.
+        guard openQuestion == nil else { return false }
+        guard let prompt = VisualAction.askPrompt(for: rawPrompt) else { return false }
+        guard append(prompt, []) else { return false }
+        focusComposer += 1
         return true
     }
 
