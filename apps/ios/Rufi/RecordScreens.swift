@@ -107,7 +107,7 @@ extension Door.Problem {
         switch self {
         case .unreachable, .unpaired: nil
         case .codeExpired, .mismatch: "Update Rufi on your iPhone (or on your Mac) so they match."
-        case let .refused(words): words
+        case let .refused(words), let .signedOut(words, _): words
         }
     }
 }

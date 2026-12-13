@@ -890,9 +890,10 @@ describe("chat security, auditability, and provider isolation", () => {
     const signedOutClaude = await scriptedClaude({ signedIn: false });
     await startChat({ other: signedOutClaude.adapter });
     signIns["claude"] = { state: "signed_out", account: null, text: null };
-    await expect(say(await chatRow(), "Blocked")).rejects.toThrow(
-      CLAUDE_SIGNED_OUT,
-    );
+    await expect(say(await chatRow(), "Blocked")).rejects.toMatchObject({
+      message: CLAUDE_SIGNED_OUT,
+      heldProvider: "claude",
+    });
     expect(await waiting()).toEqual([]);
 
     const signedInClaude = await scriptedClaude();
@@ -921,11 +922,24 @@ describe("chat security, auditability, and provider isolation", () => {
     await until(async () =>
       (await waiting()).some(([, , held]) => held === "signed_out"),
     );
+    expect((await chat?.queue.list(await chatRow()))?.items).toEqual([
+      expect.objectContaining({
+        held: "signed_out",
+        heldProvider: "codex",
+      }),
+    ]);
 
-    // Switching to another signed-out provider leaves the held message asleep.
+    // Switching to another signed-out provider leaves the held message asleep
+    // and updates its structured heldProvider to the newly chosen provider.
     await chat?.selectModel(await chatRow(), "gemini-4-neon");
     expect(await waiting()).toEqual([
       ["Deleted report.pdf", "waiting", "signed_out"],
+    ]);
+    expect((await chat?.queue.list(await chatRow()))?.items).toEqual([
+      expect.objectContaining({
+        held: "signed_out",
+        heldProvider: "antigravity",
+      }),
     ]);
 
     // Switching to a signed-in provider configures the agent and wakes it.

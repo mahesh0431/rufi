@@ -1171,6 +1171,21 @@ describe("remote door", () => {
     expect(JSON.stringify(doorAfterMacFail.body)).not.toContain(
       "RAW_MAC_SECRET_LINE",
     );
+
+    // A direct chat send refused as signed out carries structured heldProvider
+    // alongside the existing human-readable error message.
+    const blockedSend = await door(
+      app3.port,
+      "POST",
+      "/api/people/asha/chat/messages",
+      { key: app3.key },
+      { id: randomUUID(), text: "Hello", refs: [] },
+    );
+    expect(blockedSend.status).toBe(409);
+    expect(blockedSend.body).toEqual({
+      heldProvider: "codex",
+      error: "You're signed out. Sign in with ChatGPT to chat.",
+    });
   });
 
   it("requires a fresh affirmative signed_out probe on POST /api/signin (409 on stale signed_out, 503 on unavailable)", async () => {

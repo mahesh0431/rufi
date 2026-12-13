@@ -255,9 +255,24 @@ nonisolated struct QueueItem: Decodable, Equatable, Identifiable, Sendable {
     /// or open_failed; none: it goes in turn.
     let held: String?
     let heldText: String?
+    /// Which provider a `signed_out` hold waits on; absent from older Macs.
+    let heldProvider: String?
     /// Which open_failed hold it is: the person's choice names it.
     let holdId: String?
     let refs: [Chip]
+
+    init(id: String, origin: String, text: String, state: String, held: String?, heldText: String?,
+         heldProvider: String? = nil, holdId: String?, refs: [Chip]) {
+        self.id = id
+        self.origin = origin
+        self.text = text
+        self.state = state
+        self.held = held
+        self.heldText = heldText
+        self.heldProvider = heldProvider
+        self.holdId = holdId
+        self.refs = refs
+    }
 }
 
 nonisolated struct Queue: Decodable, Equatable, Sendable {

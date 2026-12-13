@@ -21,6 +21,8 @@ nonisolated struct Door: Sendable {
         case mismatch
         /// The door refused, in its own words.
         case refused(String)
+        /// The door refused because a provider is signed out, with its words and provider id.
+        case signedOut(String, provider: String)
     }
 
     struct Person: Codable, Equatable, Sendable {
@@ -668,7 +670,11 @@ nonisolated struct Door: Sendable {
         // Cloudflare's limit on what one request may carry, below Rufi's own.
         case 413 where refusal?.error == nil: throw .refused(Self.tooLarge)
         default:
-            throw .refused(refusal?.error ?? "Rufi on your Mac refused (\(http.statusCode)).")
+            let words = refusal?.error ?? "Rufi on your Mac refused (\(http.statusCode))."
+            if let provider = refusal?.heldProvider, !provider.isEmpty {
+                throw .signedOut(words, provider: provider)
+            }
+            throw .refused(words)
         }
     }
 
@@ -699,6 +705,7 @@ nonisolated struct Door: Sendable {
 nonisolated private struct Refusal: Decodable {
     let error: String?
     let problem: String?
+    let heldProvider: String?
 }
 
 /// A redirect is refused: the key goes only to the door.

@@ -232,6 +232,112 @@ struct ChatTests {
         #expect(WaitingRow.actions(failedHold, running: false, canSignInCodex: false) == [.send, .edit, .remove])
     }
 
+    @Test func structuredHeldProviderDrivesSignInRegardlessOfErrorWording() async throws {
+        // 1) Queue decoding and holds: structured heldProvider wins over arbitrary or misleading text,
+        //    while older Macs omitting heldProvider still decode and fall back cleanly.
+        let decodedQueue = try JSONDecoder().decode(Queue.self, from: Data("""
+        {"items":[
+          {"id":"q-codex","origin":"person","text":"Check labs","state":"waiting","held":"signed_out","heldText":"Bitte anmelden","heldProvider":"codex","holdId":null,"refs":[]},
+          {"id":"q-claude","origin":"person","text":"Check labs","state":"waiting","held":"signed_out","heldText":"You're signed out. Sign in with ChatGPT to chat.","heldProvider":"claude","holdId":null,"refs":[]},
+          {"id":"q-ag","origin":"person","text":"Check labs","state":"waiting","held":"signed_out","heldText":"Non-English notice","heldProvider":"antigravity","holdId":null,"refs":[]},
+          {"id":"q-legacy","origin":"person","text":"Check labs","state":"waiting","held":"signed_out","heldText":"You're signed out. Sign in with ChatGPT to chat.","holdId":null,"refs":[]}
+        ]}
+        """.utf8))
+        #expect(decodedQueue.items.map(\.heldProvider) == ["codex", "claude", "antigravity", nil])
+        #expect(WaitingRow.isCodexSignedOutHold(decodedQueue.items[0], chatModel: "claude-opus-5-5"))
+        #expect(!WaitingRow.isCodexSignedOutHold(decodedQueue.items[1], chatModel: "gpt-6-astra"))
+        #expect(!WaitingRow.isCodexSignedOutHold(decodedQueue.items[2], chatModel: "gpt-6-astra"))
+        #expect(WaitingRow.isCodexSignedOutHold(decodedQueue.items[3], chatModel: "claude-opus-5-5"))
+
+        #expect(Words.signedOutProvider(of: "Bitte anmelden", provider: "codex") == "codex")
+        #expect(Words.signedOutProvider(of: Words.codexSignedOut, provider: "claude") == "claude")
+        #expect(Words.signedOutProvider(of: "Arbitrary text", provider: "antigravity") == "antigravity")
+        #expect(Words.isCodexSignedOut("Bitte anmelden", provider: "codex"))
+        #expect(!Words.isCodexSignedOut(Words.codexSignedOut, provider: "claude"))
+        #expect(!Words.isCodexSignedOut("Arbitrary text", provider: "antigravity"))
+
+        // 2) Direct HTTP 409 chat send and question answer refusals with structured heldProvider.
+        let host = "held-provider-\(UUID().uuidString.lowercased()).test"
+        let lock = NSLock()
+        nonisolated(unsafe) var refusalPayload = #"{"error":"Bitte anmelden","heldProvider":"codex"}"#
+        let statusPayload = #"{"codex":{"state":"signed_in","account":"asha@example.com","text":null},"claude":{"state":"signed_in","account":null,"text":null},"antigravity":{"state":"signed_out","account":null,"text":null}}"#
+        StandInDoor.register(host: host) { request in
+            lock.withLock {
+                switch (request.httpMethod, request.url?.path()) {
+                case ("GET", "/api/status"):
+                    return (200, statusPayload)
+                case ("GET", "/api/people/asha/chat/draft"), ("PUT", "/api/people/asha/chat/draft"):
+                    return (200, #"{"text":"","refs":[]}"#)
+                case ("GET", "/api/people/asha/chat/queue"), ("GET", "/api/people/asha/chat/agents"):
+                    return (200, #"{"items":[]}"#)
+                case ("POST", "/api/people/asha/chat/messages"):
+                    return (409, refusalPayload)
+                default:
+                    return (200, #"{}"#)
+                }
+            }
+        }
+        defer { StandInDoor.unregister(host: host) }
+
+        let door = Door(origin: URL(string: "https://\(host)")!, key: "a-key")
+        let pending = Pending(file: PendingTests.file())
+        let chat = ChatModel(door: door, person: "asha", pending: pending)
+        await chat.readStatus()
+        #expect(chat.signedIn.contains("codex"))
+        #expect(chat.signedIn.contains("claude"))
+        await chat.load()
+
+        // Codex refusal with non-English text marks Codex signed out, enables Sign in, and clears once signed back in.
+        chat.typed("Check my HbA1c")
+        chat.send()
+        for _ in 0..<50 {
+            if chat.said != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(chat.said == "Bitte anmelden")
+        #expect(chat.saidProvider == "codex")
+        #expect(chat.canSignInCodex)
+        #expect(!chat.signedIn.contains("codex"))
+
+        await chat.readStatus(confirmed: ["codex"])
+        #expect(chat.said == nil)
+        #expect(chat.saidProvider == nil)
+        #expect(!chat.canSignInCodex)
+
+        // Claude refusal with misleading ChatGPT text marks Claude signed out and does NOT offer ChatGPT Sign In.
+        lock.withLock {
+            refusalPayload = #"{"error":"You're signed out. Sign in with ChatGPT to chat.","heldProvider":"claude"}"#
+        }
+        chat.typed("Try again on Claude")
+        chat.send()
+        for _ in 0..<50 {
+            if chat.said != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(chat.saidProvider == "claude")
+        #expect(!chat.canSignInCodex)
+        #expect(!chat.signedIn.contains("claude"))
+
+        // Question panel refusal with structured heldProvider "codex" and non-English text.
+        let questionPending = Pending(file: PendingTests.file())
+        let quote = Chip(ref: Pointer(type: "question", id: "q-locale", answer: nil),
+                         label: "HbA1c", detail: "Rufi AI's question")
+        try questionPending.add("Save it", refs: [quote], kind: nil)
+        _ = try await questionPending.send(for: questionPending.generation) { (_: PendingMessage) async throws(Door.Problem) in
+            throw Door.Problem.signedOut("Anmeldung erforderlich", provider: "codex")
+        }
+        #expect(questionPending.messages.first?.refused == "Anmeldung erforderlich")
+        #expect(questionPending.messages.first?.refusedProvider == "codex")
+
+        let questionChat = ChatModel(door: door, person: "asha", pending: questionPending)
+        #expect(questionChat.answerLine(for: "q-locale") == "Anmeldung erforderlich")
+        #expect(questionChat.canSignInCodexAnswer(for: "q-locale"))
+
+        await questionChat.readStatus(confirmed: ["codex"])
+        #expect(questionChat.answerLine(for: "q-locale") == nil)
+        #expect(!questionChat.canSignInCodexAnswer(for: "q-locale"))
+    }
+
     @Test func signInModelPollsToDoneCancelsMidStartAndIsolatesPairings() async throws {
         let lock = NSLock()
         let pairing = Self.pairing()
