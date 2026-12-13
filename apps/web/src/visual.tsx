@@ -83,7 +83,27 @@ export function Visual({ html }: { html: string }) {
   const [height, setHeight] = useState<number>();
   const [broken, setBroken] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [overlayDone, setOverlayDone] = useState(false);
   const keepPlace = use(KeepPlace);
+  const loading = height === undefined && !broken;
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const showOverlay =
+    loading || (!overlayDone && !broken && height !== 0 && !reducedMotion);
+
+  useEffect(() => {
+    if (loading || overlayDone || broken || height === 0 || reducedMotion) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setOverlayDone(true);
+    }, 240);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [loading, overlayDone, broken, height, reducedMotion]);
 
   useEffect(() => {
     const heard = (event: MessageEvent) => {
@@ -156,11 +176,15 @@ export function Visual({ html }: { html: string }) {
           );
         }}
       />
-      {height === undefined && !broken && (
+      {showOverlay && (
         <div
-          className="visual-shimmer pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted"
-          role="status"
-          aria-live="polite"
+          className={`${loading ? "visual-shimmer opacity-100" : "opacity-0"} pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted transition-opacity duration-200 ease-out motion-reduce:transition-none`}
+          role={loading ? "status" : undefined}
+          aria-live={loading ? "polite" : undefined}
+          aria-hidden={!loading || undefined}
+          onTransitionEnd={() => {
+            if (!loading) setOverlayDone(true);
+          }}
         >
           <span>Loading…</span>
         </div>

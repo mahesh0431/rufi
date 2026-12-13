@@ -4172,6 +4172,463 @@ struct ChatTests {
         #expect(card.isShimmerAnimating == false)
     }
 
+    @Test func gelScrollSpringMathZeroOvershootRetargetShrinkAndSettle() {
+        var spring = GelScrollSpring()
+        #expect(spring.omega == 18.0)
+        #expect(!spring.isActive)
+
+        // 172 pt chart arrival from rest: monotonic, zero overshoot, ~95% at 264 ms.
+        let start = 100.0
+        let target = 272.0
+        #expect(spring.retarget(to: target, currentOffset: start) == .chasing)
+        #expect(spring.isActive)
+
+        let dt = 1.0 / 120.0
+        var prev = spring.position
+        var deltaAt50 = 0.0
+        var deltaAt100 = 0.0
+        var deltaAt264 = 0.0
+        var settled = false
+
+        for i in 1...120 {
+            let (pos, done) = spring.step(dt: dt)
+            #expect(pos >= prev)
+            #expect(pos <= target)
+            prev = pos
+            let ms = Double(i) * dt * 1000.0
+            if abs(ms - 50.0) < 4.5 { deltaAt50 = pos - start }
+            if abs(ms - 100.0) < 4.5 { deltaAt100 = pos - start }
+            if abs(ms - 264.0) < 4.5 { deltaAt264 = pos - start }
+            if done {
+                settled = true
+                break
+            }
+        }
+        #expect(deltaAt50 > 36.0 && deltaAt50 < 43.0)
+        #expect(deltaAt100 > 88.0 && deltaAt100 < 96.0)
+        #expect(deltaAt264 / 172.0 > 0.94 && deltaAt264 / 172.0 < 0.965)
+        #expect(settled)
+        #expect(!spring.isActive)
+        #expect(spring.position == target)
+        #expect(spring.velocity == 0)
+
+        // Retarget velocity continuity on growth, and velocity clamp on nearer target.
+        var burst = GelScrollSpring()
+        #expect(burst.retarget(to: 500.0, currentOffset: 0.0) == .chasing)
+        for _ in 0..<10 {
+            _ = burst.step(dt: dt)
+        }
+        let vBefore = burst.velocity
+        #expect(vBefore > 100.0)
+        #expect(burst.retarget(to: 750.0, currentOffset: burst.position) == .chasing)
+        #expect(burst.velocity == vBefore)
+
+        let nearerTarget = burst.position + 10.0
+        #expect(burst.retarget(to: nearerTarget, currentOffset: burst.position) == .chasing)
+        #expect(burst.velocity <= burst.omega * 10.0 + 1e-9)
+        for _ in 0..<120 {
+            let (pos, done) = burst.step(dt: dt)
+            #expect(pos <= nearerTarget)
+            if done { break }
+        }
+        #expect(burst.position == nearerTarget)
+        #expect(!burst.isActive)
+
+        // Shrink below current position accepts clamped offset immediately and clears velocity.
+        var shrink = GelScrollSpring()
+        #expect(shrink.retarget(to: 400.0, currentOffset: 100.0) == .chasing)
+        for _ in 0..<12 {
+            _ = shrink.step(dt: dt)
+        }
+        let posBeforeShrink = shrink.position
+        #expect(posBeforeShrink > 150.0)
+        #expect(shrink.retarget(to: 120.0, currentOffset: posBeforeShrink) == .snapped(120.0))
+        #expect(!shrink.isActive)
+        #expect(shrink.position == 120.0)
+        #expect(shrink.velocity == 0.0)
+
+        // Suspension dt clamp prevents huge replay jumps.
+        var suspended = GelScrollSpring()
+        #expect(suspended.retarget(to: 500.0, currentOffset: 0.0) == .chasing)
+        let (afterPause, doneAfterPause) = suspended.step(dt: 5.0)
+        #expect(!doneAfterPause)
+        #expect(afterPause < 150.0)
+        #expect(suspended.tailYieldOffset > 0.0 && suspended.tailYieldOffset <= 3.0)
+    }
+
+    @Test @MainActor func gelFlowLiveChaseTouchInterruptionPrependReduceMotionAndProMotionPlist() async throws {
+        // 1. ProMotion 120 Hz plist key is enabled in the built app bundle.
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool == true)
+
+        let host = "gel-flow-\(UUID().uuidString.lowercased()).test"
+        let pairing = Self.pairing(folder: "gel-flow-\(UUID().uuidString)")
+        let pending = Pending(file: PendingTests.file())
+        let outbox = Outbox(file: FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID()).json"))
+        let shell = Shell(
+            pairing: pairing,
+            key: "a-key",
+            theme: Theme(),
+            pending: pending,
+            outbox: outbox,
+            cache: nil,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        let filler = String(repeating: "Steady daily fictional summary line covering recent walks and sleep. ", count: 6)
+        var initialEntries: [Entry] = []
+        var initialTurns: [Turn] = []
+        for idx in 1...6 {
+            let tid = "t-\(idx)"
+            initialTurns.append(Self.turn(id: tid, status: "completed"))
+            initialEntries.append(Entry(
+                id: "m-\(idx)", seq: Double(idx * 2 - 1), turnId: tid, kind: "message", text: "Check day \(idx)",
+                activity: nil, detail: nil, status: "done",
+                createdAt: "2026-10-12T09:0\(idx):00Z", updatedAt: "2026-10-12T09:0\(idx):00Z",
+                refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+            ))
+            initialEntries.append(Entry(
+                id: "r-\(idx)", seq: Double(idx * 2), turnId: tid, kind: "reply", text: filler,
+                activity: nil, detail: nil, status: "done",
+                createdAt: "2026-10-12T09:0\(idx):05Z", updatedAt: "2026-10-12T09:0\(idx):05Z",
+                refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+            ))
+        }
+        // Live turn t-7 with first finished paragraph so `.streamingTail("t-7")` is mounted.
+        initialTurns.append(Self.turn(id: "t-7", status: "running"))
+        initialEntries.append(Entry(
+            id: "m-7", seq: 13, turnId: "t-7", kind: "message", text: "Show weekly trend",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-12T09:07:00Z", updatedAt: "2026-10-12T09:07:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        ))
+        initialEntries.append(Entry(
+            id: "r-7", seq: 14, turnId: "t-7", kind: "reply", text: "First live paragraph.\n\nDraft",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        ))
+
+        shell.chat.take(.snapshot(Self.page(entries: initialEntries, turns: initialTurns, before: 1)), first: false)
+
+        func makeView(canLoadOlder: Bool = true) -> (ChatCollectionView, [ChatCollectionRow]) {
+            let proj = shell.chat.projection()
+            let rows = shell.chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: canLoadOlder,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: false,
+                live: true,
+                activitySetting: "working",
+                clockKey: shell.chat.transcript.running?.id,
+                clockSince: nil,
+                replyFlow: .paragraphs
+            )
+            let bottomKey = ChatView.bottomKey(
+                transcript: shell.chat.transcript,
+                lines: proj.lines,
+                stepsByTurn: proj.stepsByTurn,
+                outgoing: [],
+                starting: false,
+                live: true,
+                replyFlow: .paragraphs
+            )
+            let view = ChatCollectionView(
+                shell: shell,
+                chat: shell.chat,
+                sheet: false,
+                rows: rows,
+                bottomKey: bottomKey,
+                canLoadOlder: canLoadOlder,
+                topInset: 59,
+                bottomInset: 100,
+                dark: false,
+                fontSize: 17,
+                contentSizeCategory: .large,
+                onOpenStep: { _ in },
+                onOpenQuestion: { _ in },
+                onExpandVisual: { _ in }
+            )
+            return (view, rows)
+        }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let (initialView, _) = makeView()
+        let coordinator = initialView.makeCoordinator()
+        var reduceMotionEnabled = false
+        coordinator.reduceMotionEnabledProvider = { reduceMotionEnabled }
+        let collectionView = coordinator.makeCollectionView()
+        collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.addSubview(collectionView)
+        window.makeKeyAndVisible()
+        defer {
+            coordinator.tearDown()
+            collectionView.removeFromSuperview()
+        }
+
+        // Verify passive TouchDownObserverGestureRecognizer configuration.
+        let touchObserver = try #require(coordinator.touchDownObserver)
+        #expect(touchObserver.cancelsTouchesInView == false)
+        #expect(touchObserver.delaysTouchesBegan == false)
+        #expect(touchObserver.delaysTouchesEnded == false)
+        #expect(coordinator.gestureRecognizer(touchObserver, shouldRecognizeSimultaneouslyWith: collectionView.panGestureRecognizer))
+
+        // 2. Cold open snaps immediately with zero Gel chase.
+        coordinator.applyUpdate(initialView)
+        collectionView.layoutIfNeeded()
+        let layout = try #require(coordinator.layout)
+        let maxAfterColdOpen = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(!coordinator.isGelChaseActive)
+        #expect(!coordinator.isDisplayLinkRunning)
+        #expect(abs(collectionView.contentOffset.y - maxAfterColdOpen) <= 1.0)
+
+        // 3. Live paragraph + placeholder arrival triggers Gel chase and floating tail continuity.
+        let grownReply = Entry(
+            id: "r-7", seq: 14, turnId: "t-7", kind: "reply",
+            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\n```rufi-visual\n<div>streaming",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 2, entries: [grownReply], turns: [], chat: nil), first: false)
+        let (liveView, _) = makeView()
+        coordinator.applyUpdate(liveView)
+
+        let maxAfterGrow = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+        #expect(maxAfterGrow > maxAfterColdOpen + 150)
+        #expect(coordinator.isGelChaseActive)
+        #expect(coordinator.isDisplayLinkRunning)
+        #expect(coordinator.isFloatingTailVisible)
+        // Offset did not snap in one frame.
+        #expect(collectionView.contentOffset.y < maxAfterGrow - 100)
+
+        // Duplicate update mid-chase does NOT snap to bottom.
+        coordinator.applyUpdate(liveView)
+        #expect(coordinator.isGelChaseActive)
+        #expect(collectionView.contentOffset.y < maxAfterGrow - 100)
+
+        // Step one 120 Hz tick: moves monotonically without snapping.
+        coordinator.stepGelChase(dt: 1.0 / 120.0)
+        let midOffset = collectionView.contentOffset.y
+        #expect(midOffset > maxAfterColdOpen)
+        #expect(midOffset < maxAfterGrow)
+
+        // 4. Stationary touch-down cancels the active chase, freezes offset & floating tail, and keeps clean tap pinned.
+        coordinator.handleTouchDown()
+        #expect(!coordinator.isGelChaseActive)
+        #expect(!coordinator.isDisplayLinkRunning)
+        #expect(coordinator.isFloatingTailVisible)
+        #expect(abs(collectionView.contentOffset.y - midOffset) < 0.01)
+        #expect(coordinator.isPinned)
+
+        // Duplicate update during stationary hold does NOT snap or hide the frozen floating tail.
+        coordinator.applyUpdate(liveView)
+        #expect(!coordinator.isGelChaseActive)
+        #expect(coordinator.isFloatingTailVisible)
+
+        // Stationary tap release resumes smoothly toward bottom while remaining pinned.
+        coordinator.handleTouchUp()
+        #expect(coordinator.isPinned)
+        #expect(coordinator.isGelChaseActive)
+
+        // A real drag immediately releases the floating tail copy.
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        #expect(!coordinator.isFloatingTailVisible)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        // Re-pin & re-trigger a fresh live paragraph for the Reduce Motion check below.
+        let bonusReply = Entry(
+            id: "r-7", seq: 14, turnId: "t-7", kind: "reply",
+            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\nBonus paragraph before reduce motion check.\n\nDraft",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 3, entries: [bonusReply], turns: [], chat: nil), first: false)
+        collectionView.contentOffset = CGPoint(x: 0, y: maxAfterGrow)
+        coordinator.scrollViewDidEndDecelerating(collectionView)
+        let (preRMView, _) = makeView()
+        coordinator.applyUpdate(preRMView)
+        let maxAfterBonus = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
+
+        // 5. Mid-flight Reduce Motion immediately stops chase and snaps following view to bottom.
+        reduceMotionEnabled = true
+        coordinator.handleReduceMotionChanged()
+        #expect(!coordinator.isGelChaseActive)
+        #expect(!coordinator.isDisplayLinkRunning)
+        #expect(!coordinator.isFloatingTailVisible)
+        #expect(abs(collectionView.contentOffset.y - maxAfterBonus) <= 1.0)
+
+        // With Reduce Motion enabled, further live growth snaps immediately with zero chase.
+        let thirdParagraphReply = Entry(
+            id: "r-7", seq: 14, turnId: "t-7", kind: "reply",
+            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\nBonus paragraph before reduce motion check.\n\nThird paragraph under reduce motion.\n\nDraft",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:04Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 4, entries: [thirdParagraphReply], turns: [], chat: nil), first: false)
+        let (rmView, _) = makeView()
+        coordinator.applyUpdate(rmView)
+        #expect(!coordinator.isGelChaseActive)
+        #expect(!coordinator.isDisplayLinkRunning)
+
+        // 5b. Pinned reader + delayed loadOlder prepend preserves exact surviving anchor (0.00 px drift).
+        reduceMotionEnabled = false
+        let pinnedVisibleTop = collectionView.contentOffset.y + 59
+        let (_, pinnedRowsBefore) = makeView()
+        let pinnedAnchorRow = try #require(pinnedRowsBefore.first { row in
+            guard row.isContentAnchor, let frame = layout.frame(for: row.id) else { return false }
+            return frame.maxY >= pinnedVisibleTop
+        })
+        let pinnedAnchorBefore = try #require(layout.frame(for: pinnedAnchorRow.id))
+        let pinnedScreenYBefore = pinnedAnchorBefore.minY - collectionView.contentOffset.y
+        let pinnedOlderEntry = Entry(
+            id: "r-pinned-old", seq: -1, turnId: "t-pinned-old", kind: "reply", text: filler,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-11T08:00:00Z", updatedAt: "2026-10-11T08:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let pinnedOlderPage = Self.page(
+            entries: [pinnedOlderEntry],
+            turns: [Self.turn(id: "t-pinned-old", status: "completed")],
+            before: nil
+        )
+        var pinnedTranscript = shell.chat.transcript
+        pinnedTranscript.addOlder(pinnedOlderPage, window: pinnedTranscript.window)
+        let pinnedPrependedRows = ChatView.collectionRows(
+            transcript: pinnedTranscript,
+            lines: pinnedTranscript.lines(),
+            stepsByTurn: pinnedTranscript.stepsByTurn(),
+            outgoing: [],
+            canLoadOlder: false,
+            olderStatus: .idle,
+            startingSince: nil,
+            away: false,
+            live: true,
+            activitySetting: "working",
+            clockKey: nil,
+            clockSince: nil,
+            replyFlow: .paragraphs
+        )
+        let pinnedPrependedView = ChatCollectionView(
+            shell: shell,
+            chat: shell.chat,
+            sheet: false,
+            rows: pinnedPrependedRows,
+            bottomKey: rmView.bottomKey,
+            canLoadOlder: false,
+            topInset: 59,
+            bottomInset: 100,
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            onOpenStep: { _ in },
+            onOpenQuestion: { _ in },
+            onExpandVisual: { _ in }
+        )
+        coordinator.applyUpdate(pinnedPrependedView)
+        let pinnedAnchorAfter = try #require(layout.frame(for: pinnedAnchorRow.id))
+        let pinnedScreenYAfter = pinnedAnchorAfter.minY - collectionView.contentOffset.y
+        #expect(!coordinator.isGelChaseActive)
+        #expect(abs(pinnedScreenYAfter - pinnedScreenYBefore) * 3.0 < 0.01)
+        // Restore baseline rows before step 6 unpinned prepend test.
+        coordinator.applyUpdate(rmView)
+
+        // 6. Unpinned reader + loadOlder prepend: zero chase, 0.00 px anchor drift, and Reduce Motion never repositions an unpinned reader.
+        reduceMotionEnabled = false
+        let midY = max(-59, (layout.contentSize.height - collectionView.bounds.height) * 0.4)
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(x: 0, y: midY)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        collectionView.layoutIfNeeded()
+        #expect(!coordinator.isPinned)
+
+        let unpinnedOffsetBeforeRM = collectionView.contentOffset.y
+        reduceMotionEnabled = true
+        coordinator.handleReduceMotionChanged()
+        #expect(abs(collectionView.contentOffset.y - unpinnedOffsetBeforeRM) < 0.01)
+        reduceMotionEnabled = false
+
+        let visibleTopY = collectionView.contentOffset.y + 59
+        let (_, currentRows) = makeView()
+        let anchorRow = try #require(currentRows.first { row in
+            guard row.isContentAnchor, let frame = layout.frame(for: row.id) else { return false }
+            return frame.maxY >= visibleTopY
+        })
+        let anchorFrameBefore = try #require(layout.frame(for: anchorRow.id))
+        let screenYBefore = anchorFrameBefore.minY - collectionView.contentOffset.y
+
+        let olderEntry = Entry(
+            id: "r-0", seq: 0, turnId: "t-0", kind: "reply", text: filler + "\n\n" + filler,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-11T09:00:00Z", updatedAt: "2026-10-11T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let olderPage = Self.page(entries: [olderEntry], turns: [Self.turn(id: "t-0", status: "completed")], before: nil)
+        let olderJSON = String(decoding: try JSONEncoder().encode(olderPage), as: UTF8.self)
+        StandInDoor.register(host: host) { _ in (200, olderJSON) }
+        defer { StandInDoor.unregister(host: host) }
+
+        // Direct transcript prepend via addOlder preserves 0.00 px drift and starts no chase.
+        let prependedShell = shell
+        let olderWindow = prependedShell.chat.transcript.window
+        var nextTranscript = prependedShell.chat.transcript
+        nextTranscript.addOlder(olderPage, window: olderWindow)
+        let olderProj = nextTranscript.lines()
+        let olderSteps = nextTranscript.stepsByTurn()
+        let prependedRows = ChatView.collectionRows(
+            transcript: nextTranscript,
+            lines: olderProj,
+            stepsByTurn: olderSteps,
+            outgoing: [],
+            canLoadOlder: false,
+            olderStatus: .idle,
+            startingSince: nil,
+            away: false,
+            live: true,
+            activitySetting: "working",
+            clockKey: "t-7",
+            replyFlow: .paragraphs
+        )
+        let prependedView = ChatCollectionView(
+            shell: shell,
+            chat: shell.chat,
+            sheet: false,
+            rows: prependedRows,
+            bottomKey: ChatView.bottomKey(
+                transcript: nextTranscript,
+                lines: olderProj,
+                stepsByTurn: olderSteps,
+                outgoing: [],
+                starting: false,
+                live: true,
+                replyFlow: .paragraphs
+            ),
+            canLoadOlder: false,
+            topInset: 59,
+            bottomInset: 100,
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            onOpenStep: { _ in },
+            onOpenQuestion: { _ in },
+            onExpandVisual: { _ in }
+        )
+        coordinator.applyUpdate(prependedView)
+        collectionView.layoutIfNeeded()
+        #expect(!coordinator.isGelChaseActive)
+        #expect(!coordinator.isDisplayLinkRunning)
+
+        let anchorFrameAfter = try #require(layout.frame(for: anchorRow.id))
+        let screenYAfter = anchorFrameAfter.minY - collectionView.contentOffset.y
+        let driftPx3x = abs(screenYAfter - screenYBefore) * 3.0
+        #expect(driftPx3x < 0.01)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {
