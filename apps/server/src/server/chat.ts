@@ -88,7 +88,12 @@ export interface ChatDeps {
      */
     caller: (
       scope: TurnScope,
-    ) => (name: string, input: unknown, callId: string) => Promise<ToolAnswer>;
+    ) => (
+      name: string,
+      input: unknown,
+      callId: string,
+      signal?: AbortSignal,
+    ) => Promise<ToolAnswer>;
   };
   log: Log;
   /**
@@ -132,6 +137,7 @@ export function chat(deps: ChatDeps) {
         name: string,
         input: unknown,
         callId: string,
+        signal?: AbortSignal,
       ) => Promise<ToolAnswer>;
     }
   >();
@@ -332,7 +338,7 @@ export function chat(deps: ChatDeps) {
       callers.set(scope.agent, caller);
     }
     const startedAt = transcripts.now();
-    const answer = await caller.call(tool, input, callId);
+    const answer = await caller.call(tool, input, callId, scope.signal);
     // Kept before the AI has it: Rufi keeps every answer the AI got (a
     // write keeps its own, with what it changed; a reading not saved, without
     // its page text).

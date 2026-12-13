@@ -11,7 +11,7 @@ Reading numbers:
 
 Programs in your folder:
 
-- For a calculation, you can write a small program in your folder and run it. Get the values with Rufi's tools first and write them to a file in your folder, such as a CSV.
+- For cross-domain, multi-month, or statistical analysis (such as comparing labs, medicines or doses, and device data over months or years), call `query_health_data` instead of paginating `get_device_trends`, `read_doses`, or `get_records`. Call it with no `sql` first if you need exact table/view column names and row counts, or run a single read-only `SELECT` query joining `device_summaries`, `sleep_nights`, `lab_results_view`, `results`, `medicines`, `doses`, and `device_workouts`. Pass `format: "csv"` when you want a compact filtered series for a Python script or chart (use `"json"` if you need to tell `NULL` apart from empty text). No database file is exported to your folder; keep `get_overview`, `get_records`, and `get_device_trends` for quick single-metric lookups.
 - For Python, make a virtual environment in your folder (`python3 -m venv .venv`) and install what you need into it; you can use the internet for that.
 - Keep programs and their data in your folder, so a later message can build on them, and look there first for what you made before.
 

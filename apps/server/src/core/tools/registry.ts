@@ -75,6 +75,8 @@ export interface ToolContext {
   ask?: ((input: AskInput, callId: string) => Promise<Asked>) | undefined;
   /** What the calling agent does with agents: only in Rufi's own chat. */
   agents?: AgentTools | undefined;
+  /** Optional cancellation signal for bounded long-running read tools. */
+  signal?: AbortSignal | undefined;
 }
 
 /** The calling agent's agents (core/tools/agents.ts). */

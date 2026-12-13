@@ -2922,6 +2922,45 @@
       ]
     },
     {
+      "name": "rufi.query_health_data",
+      "description": "Queries ONLY the active person's health record and device data in an ephemeral, read-only, in-memory SQLite database (no shared database file is exported to the workspace; as with other chat tools, the query and returned answer are kept in this person's chat tool history). Tables: profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries (canonical 1 row per metric/day or metric/15m, newest source wins), device_summaries_raw (per-source), device_readings, device_workouts, sleep_episodes; views: lab_results_view (labs joined with tests), results_view (all results joined with tests), sleep_nights (nightly wake-day aggregates). Omit `sql` to get `reporting_zone`, non-zero `row_counts`, and column schemas. Pass a single read-only `SELECT` query in `sql` for cross-domain joins, multi-month trends, or aggregations; use `format: 'csv'` for compact series to pass to Python (in CSV, NULL and empty string both serialize as empty—quote-preserved as \"\" for single-column rows; use 'json' when distinguishing NULL from empty text). Capped at 500 rows (json) / 2000 rows (csv), 48 KB serialized answer, and a 5 s timeout.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "description": "Single read-only SQLite SELECT query. Omit to return `reporting_zone`, non-zero `row_counts`, and table/view column schemas."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ],
+            "description": "Output format when `sql` is given: 'json' (default, compact `{ columns, rows, row_count, truncated }`) or 'csv' (`{ csv, row_count, truncated }`)."
+          },
+          "include_removed": {
+            "type": "boolean",
+            "description": "Include soft-removed/superseded records and cleared/superseded dose logs (default false)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "examples": [
+        {},
+        {
+          "sql": "SELECT wake_date, main_asleep_min, main_deep_min FROM sleep_nights ORDER BY wake_date DESC LIMIT 30"
+        },
+        {
+          "sql": "SELECT day, avg FROM device_summaries WHERE metric = 'resting_heart_rate' AND grain = 'day' ORDER BY day",
+          "format": "csv"
+        }
+      ]
+    },
+    {
       "name": "rufi.show_face",
       "description": "Optionally shows an expression on Rufi in the sidebar until your next reply: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
       "callers": "model",
