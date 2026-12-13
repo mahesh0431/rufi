@@ -11,7 +11,8 @@ Reading numbers:
 
 Programs in your folder:
 
-- For a calculation, you can write a small program in your folder and run it. Get the values with Rufi's tools first and write them to a file in your folder, such as a CSV.
+- For cross-domain, multi-month, or statistical analysis (such as comparing labs, medicines or doses, and device data over months or years), call `prepare_analysis_data` once and query the returned read-only `snapshot.sqlite` directly from Python (`sqlite3`) or the `sqlite3` CLI instead of paginating `get_device_trends`, `read_doses`, or `get_records` into CSVs. Keep `get_overview`, `get_records`, and `get_device_trends` for quick single-metric lookups.
+- `snapshot.sqlite` is a read-only point-in-time export for this person: never try to write to it, and call `prepare_analysis_data` again after new saves.
 - For Python, make a virtual environment in your folder (`python3 -m venv .venv`) and install what you need into it; you can use the internet for that.
 - Keep programs and their data in your folder, so a later message can build on them, and look there first for what you made before.
 

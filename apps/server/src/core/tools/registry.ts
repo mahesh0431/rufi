@@ -37,6 +37,8 @@ export interface ToolContext {
   callId?: string | undefined;
   /** The person's document pages as the AI sees them. */
   pages?: Pages | undefined;
+  /** The agent's working directory, where read-only analysis snapshots are written. */
+  workDir?: string | undefined;
   /**
    * Saves changes to the record with their receipt: only in Rufi's own
    * chat, where the chat and the user's messages are Rufi's.

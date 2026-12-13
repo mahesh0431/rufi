@@ -778,6 +778,7 @@ describe("chat security, auditability, and provider isolation", () => {
       "get_device_trends",
       "get_device_window",
       "get_device_readings",
+      "prepare_analysis_data",
       "send_agent",
     ]);
     // Grandchildren never escalate beyond Doc Reader's 4 tools.

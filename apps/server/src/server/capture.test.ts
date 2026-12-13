@@ -297,6 +297,7 @@ const RUFI_TOOLS = [
   "mcp__rufi__get_overview",
   "mcp__rufi__get_records",
   "mcp__rufi__log_dose",
+  "mcp__rufi__prepare_analysis_data",
   "mcp__rufi__read_agent",
   "mcp__rufi__read_chat",
   "mcp__rufi__read_doses",

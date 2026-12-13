@@ -2922,6 +2922,29 @@
       ]
     },
     {
+      "name": "rufi.prepare_analysis_data",
+      "description": "Exports a fresh, read-only (`0444`) SQLite snapshot (`snapshot.sqlite`) in your working directory containing ONLY the active person's health record and device data (profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries, device_readings, device_workouts, sleep_episodes, plus `lab_results_view` and `sleep_nights` views). Use this once before cross-domain, multi-month, or statistical Python/SQL analysis instead of paginating MCP reads. Returns the file path, `generated_at`, `reporting_zone`, non-zero `row_counts`, and one-line column schemas for non-empty tables/views. Read-only snapshot; re-call after new saves.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_removed": {
+            "type": "boolean",
+            "description": "Include removed/superseded records and cleared/superseded dose logs (default false)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "examples": [
+        {},
+        {
+          "include_removed": true
+        }
+      ]
+    },
+    {
       "name": "rufi.show_face",
       "description": "Optionally shows an expression on Rufi in the sidebar until your next reply: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
       "callers": "model",
