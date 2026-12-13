@@ -75,6 +75,117 @@ nonisolated enum ChatAnchorMath {
     }
 }
 
+/// Critically damped scalar scroll spring (`ω = 18/s`, 264 ms to 95%, zero bounce)
+/// for Gel Flow live streaming motion. Keeps a fractional accumulator independent
+/// of pixel rounding, preserves velocity across growing targets, clamps velocity
+/// against overshooting a nearer target, and accepts shrinks immediately.
+nonisolated struct GelScrollSpring: Equatable, Sendable {
+    static let defaultOmega: Double = 18.0
+    static let settleDistance: Double = 0.25
+    static let settleVelocity: Double = 5.0
+    static let minDt: Double = 1.0 / 240.0
+    static let maxDt: Double = 1.0 / 20.0
+
+    let omega: Double
+    private(set) var position: Double = 0
+    private(set) var velocity: Double = 0
+    private(set) var target: Double = 0
+    private(set) var isActive: Bool = false
+
+    init(omega: Double = Self.defaultOmega) {
+        self.omega = omega
+    }
+
+    enum RetargetOutcome: Equatable, Sendable {
+        case chasing
+        case snapped(Double)
+    }
+
+    /// Starts or retargets the spring toward `newTarget` (absolute bottom offset).
+    /// Returns `.snapped(newTarget)` when the target shrank below current position,
+    /// did not grow, or is already within settle thresholds.
+    @discardableResult
+    mutating func retarget(to newTarget: Double, currentOffset: Double) -> RetargetOutcome {
+        if !isActive {
+            if newTarget <= currentOffset || abs(newTarget - currentOffset) < Self.settleDistance {
+                position = newTarget
+                velocity = 0
+                target = newTarget
+                isActive = false
+                return .snapped(newTarget)
+            }
+            position = currentOffset
+            velocity = 0
+            target = newTarget
+            isActive = true
+            return .chasing
+        }
+
+        if newTarget <= position {
+            position = newTarget
+            velocity = 0
+            target = newTarget
+            isActive = false
+            return .snapped(newTarget)
+        }
+
+        target = newTarget
+        let d = position - target
+        velocity = min(max(velocity, 0.0), -omega * d)
+        if abs(target - position) < Self.settleDistance && abs(velocity) < Self.settleVelocity {
+            position = target
+            velocity = 0
+            isActive = false
+            return .snapped(target)
+        }
+        return .chasing
+    }
+
+    /// Advances the spring by `dt` seconds (clamped to `[1/240, 1/20]` so suspension
+    /// never replays a giant jump). Returns the next fractional offset and whether
+    /// the spring has settled on `target`.
+    @discardableResult
+    mutating func step(dt rawDt: Double) -> (position: Double, settled: Bool) {
+        guard isActive else {
+            return (position, true)
+        }
+        let dt = min(max(rawDt, Self.minDt), Self.maxDt)
+        let d = position - target
+        if d >= 0 {
+            position = target
+            velocity = 0
+            isActive = false
+            return (target, true)
+        }
+        velocity = min(max(velocity, 0.0), -omega * d)
+        let b = velocity + omega * d
+        let e = exp(-omega * dt)
+        let nextX = target + (d + b * dt) * e
+        let nextV = (velocity - omega * b * dt) * e
+        position = min(target, nextX)
+        velocity = max(0.0, nextV)
+        if abs(target - position) < Self.settleDistance && abs(velocity) < Self.settleVelocity {
+            position = target
+            velocity = 0
+            isActive = false
+            return (target, true)
+        }
+        return (position, false)
+    }
+
+    /// Stops any active chase immediately, preserving `position` and clearing velocity.
+    mutating func stop() {
+        velocity = 0
+        isActive = false
+    }
+
+    /// Subtle downward yield (`min(3, 0.003 * v) pt`) for the floating `Writing…` tail copy.
+    var tailYieldOffset: Double {
+        guard isActive else { return 0 }
+        return min(3.0, max(0.0, 0.003 * velocity))
+    }
+}
+
 /// Identity and size of the bottommost transcript content so only bottom growth
 /// triggers auto-scroll while pinned.
 struct ChatBottomKey: Equatable {
@@ -409,10 +520,33 @@ struct ChatCollectionView: UIViewRepresentable {
         context.coordinator.applyUpdate(self)
     }
 
+    static func dismantleUIView(_ uiView: ChatUICollectionView, coordinator: Coordinator) {
+        coordinator.tearDown()
+    }
+
     // MARK: - Coordinator
 
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDataSourcePrefetching, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+        private final class DisplayLinkProxy: NSObject {
+            weak var coordinator: Coordinator?
+
+            init(_ coordinator: Coordinator) {
+                self.coordinator = coordinator
+            }
+
+            @objc func tick(_ link: CADisplayLink) {
+                MainActor.assumeIsolated {
+                    coordinator?.handleDisplayLinkTick(link)
+                }
+            }
+        }
+
+        private struct RowUpdateOutcome {
+            let isLiveContinuation: Bool
+            let isPrepend: Bool
+        }
+
         var parent: ChatCollectionView
         weak var collectionView: ChatUICollectionView?
         weak var layout: ChatTranscriptLayout?
@@ -426,6 +560,7 @@ struct ChatCollectionView: UIViewRepresentable {
         // Scroll state owned strictly here (never SwiftUI @State).
         private(set) var isUserDragging = false
         private(set) var isPinned = true
+        private(set) var isTouchDown = false
         private var interactions = 0
         private var lastBottomKey: ChatBottomKey?
         private var loadingOlder = false
@@ -439,6 +574,26 @@ struct ChatCollectionView: UIViewRepresentable {
         private var lastDark: Bool
         private var lastFontSize: CGFloat
         private var lastContentSizeCategory: UIContentSizeCategory
+        private var lastTranscriptWindow: Int
+        private var lastLiveTurnID: String?
+        private var recentLiveTurnID: String?
+
+        // Gel Flow streaming motion state (all owned here; zero SwiftUI writes per frame).
+        private(set) var gelSpring = GelScrollSpring()
+        private var displayLink: CADisplayLink?
+        private var lastDisplayTargetTimestamp: CFTimeInterval?
+        private var didDragSinceTouchDown = false
+        private weak var backgroundTapGesture: UITapGestureRecognizer?
+        private(set) weak var touchDownObserver: TouchDownObserverGestureRecognizer?
+        private var floatingTailView: FloatingStreamingTailView?
+        private weak var obscuredTailCell: StreamingTailCell?
+        private nonisolated(unsafe) var reduceMotionObserver: NSObjectProtocol?
+        /// Overridable in unit tests to verify OS Reduce Motion gating deterministically.
+        var reduceMotionEnabledProvider: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+        var isGelChaseActive: Bool { gelSpring.isActive }
+        var isDisplayLinkRunning: Bool { displayLink != nil }
+        var isFloatingTailVisible: Bool { floatingTailView?.isHidden == false }
 
         private var isUpdatingCollectionView = false
         private var pendingBoundsChange = false
@@ -467,8 +622,30 @@ struct ChatCollectionView: UIViewRepresentable {
             self.lastDark = parent.dark
             self.lastFontSize = parent.fontSize
             self.lastContentSizeCategory = parent.contentSizeCategory
+            self.lastTranscriptWindow = parent.chat.transcript.window
             super.init()
             hostSizer.safeAreaRegions = []
+            reduceMotionObserver = NotificationCenter.default.addObserver(
+                forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleReduceMotionChanged()
+                }
+            }
+        }
+
+        deinit {
+            if let observer = reduceMotionObserver {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        func tearDown() {
+            stopGelChase(hideOverlay: true)
+            floatingTailView?.removeFromSuperview()
+            floatingTailView = nil
         }
 
         func makeCollectionView() -> ChatUICollectionView {
@@ -504,11 +681,28 @@ struct ChatCollectionView: UIViewRepresentable {
             tap.cancelsTouchesInView = false
             tap.delegate = self
             collectionView.addGestureRecognizer(tap)
+            self.backgroundTapGesture = tap
+
+            let touchObserver = TouchDownObserverGestureRecognizer(target: nil, action: nil)
+            touchObserver.delegate = self
+            touchObserver.onTouchDown = { [weak self] in
+                self?.handleTouchDown()
+            }
+            touchObserver.onTouchUp = { [weak self] in
+                self?.handleTouchUp()
+            }
+            collectionView.addGestureRecognizer(touchObserver)
+            self.touchDownObserver = touchObserver
 
             self.collectionView = collectionView
             self.layout = layout
             collectionView.onLayoutSizeChange = { [weak self] in
                 self?.handleBoundsChange(fromLayoutSubviews: true)
+            }
+            collectionView.onWindowChange = { [weak self] hasWindow in
+                if !hasWindow {
+                    self?.stopGelChase(hideOverlay: true)
+                }
             }
             return collectionView
         }
@@ -522,6 +716,14 @@ struct ChatCollectionView: UIViewRepresentable {
             lastComposerFocused = composerFocused
 
             layout.topPadding = next.sheet ? 12 : 16
+
+            let windowChanged = next.chat.transcript.window != lastTranscriptWindow
+            if windowChanged {
+                lastTranscriptWindow = next.chat.transcript.window
+                lastLiveTurnID = nil
+                recentLiveTurnID = nil
+                stopGelChase(hideOverlay: true)
+            }
 
             let environmentChanged = (next.dark != lastDark)
                 || abs(next.fontSize - lastFontSize) > 0.1
@@ -537,6 +739,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 lastFontSize = next.fontSize
                 lastContentSizeCategory = next.contentSizeCategory
                 measuredHostHeights.removeAll(keepingCapacity: true)
+                stopGelChase(hideOverlay: true)
             }
 
             let topChanged = abs(next.topInset - lastTopInset) > 0.5
@@ -549,20 +752,40 @@ struct ChatCollectionView: UIViewRepresentable {
                 let insets = UIEdgeInsets(top: next.topInset, left: 0, bottom: next.bottomInset, right: 0)
                 collectionView.contentInset = insets
                 collectionView.verticalScrollIndicatorInsets = insets
+                stopGelChase(hideOverlay: true)
             }
 
             let width = collectionView.bounds.width
             let contentHeightBefore = layout.contentSize.height
+            let widthChanged = widthChangedSignificantly(width)
+            if widthChanged {
+                stopGelChase(hideOverlay: true)
+            }
             let rowsChanged = environmentChanged
-                || widthChangedSignificantly(width)
+                || widthChanged
                 || hasRowChanges(from: rows, to: next.rows)
 
+            var rowOutcome = RowUpdateOutcome(isLiveContinuation: false, isPrepend: false)
             if rowsChanged, width > 0 {
-                applyRows(next.rows, width: width, forceReloadAll: environmentChanged || widthChangedSignificantly(width))
+                rowOutcome = applyRows(
+                    next.rows,
+                    width: width,
+                    forceReloadAll: environmentChanged || widthChanged,
+                    windowChanged: windowChanged
+                )
             } else if width <= 0 {
                 rows = next.rows
                 signatureByID = Dictionary(next.rows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
             }
+
+            let isLiveConnection = next.chat.status == .open && !next.shell.away
+            let currentLiveTurnID = isLiveConnection ? next.chat.transcript.running?.id : nil
+            if let currentLiveTurnID {
+                recentLiveTurnID = currentLiveTurnID
+            } else if windowChanged || rowOutcome.isPrepend {
+                recentLiveTurnID = nil
+            }
+            lastLiveTurnID = currentLiveTurnID
 
             if reachesChanged, !environmentChanged, width > 0 {
                 reconfigureVisibleVisualsForReconnect(in: collectionView, width: width)
@@ -570,6 +793,7 @@ struct ChatCollectionView: UIViewRepresentable {
 
             // Cold open: synchronously jump straight to the bottom on first non-empty layout.
             if !hasInitialScrolled, !rows.isEmpty, collectionView.bounds.width > 0, collectionView.bounds.height > 0 {
+                stopGelChase(hideOverlay: true)
                 scrollToBottom(animated: false)
                 hasInitialScrolled = true
                 isPinned = true
@@ -581,14 +805,17 @@ struct ChatCollectionView: UIViewRepresentable {
             // User sent a message: re-pin and scroll to bottom.
             if next.chat.sends != lastSends {
                 lastSends = next.chat.sends
+                stopGelChase(hideOverlay: true)
+                recentLiveTurnID = nil
                 isPinned = true
                 lastBottomKey = next.bottomKey
-                scrollToBottom(animated: hasInitialScrolled)
+                scrollToBottom(animated: hasInitialScrolled && !reduceMotionEnabledProvider())
                 return
             }
 
             // Keyboard / composer inset transition.
             if bottomChanged, hasInitialScrolled, !isUserDragging {
+                stopGelChase(hideOverlay: true)
                 let targetY = ChatAnchorMath.adjustedOffsetForViewportShrink(
                     currentOffsetY: collectionView.contentOffset.y,
                     topInset: lastTopInset,
@@ -599,7 +826,7 @@ struct ChatCollectionView: UIViewRepresentable {
                     pinned: isPinned
                 )
                 if abs(targetY - collectionView.contentOffset.y) > 0.5 {
-                    if composerToggled {
+                    if composerToggled && !reduceMotionEnabledProvider() {
                         UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
                             collectionView.contentOffset = CGPoint(x: 0, y: targetY)
                         }
@@ -613,14 +840,30 @@ struct ChatCollectionView: UIViewRepresentable {
                 return
             }
 
-            // While pinned and idle, reconcile to the actual new bottom after any
-            // content height growth, status-only transition, or bottom advancement.
+            if rowOutcome.isPrepend {
+                stopGelChase(hideOverlay: true)
+                lastBottomKey = next.bottomKey
+                return
+            }
+
+            // While pinned and idle, reconcile to the actual new bottom through one decision:
+            // eligible live-turn growth retargets the Gel spring; everything else snaps cleanly.
             let bottomAdvanced = ChatBottomKey.advanced(from: lastBottomKey, to: next.bottomKey)
             lastBottomKey = next.bottomKey
             let contentHeightChanged = abs(layout.contentSize.height - contentHeightBefore) > 0.5
-            if hasInitialScrolled, isPinned, !isUserDragging,
-               contentHeightChanged || bottomAdvanced || rowsChanged || topChanged {
-                scrollToBottom(animated: false)
+            let preserveExistingChase = gelSpring.isActive
+                && !windowChanged
+                && !environmentChanged
+                && !topChanged
+                && !widthChanged
+                && !rowOutcome.isPrepend
+            let allowGelChase = rowOutcome.isLiveContinuation || preserveExistingChase
+
+            if hasInitialScrolled, isPinned, !isUserDragging, !isTouchDown,
+               contentHeightChanged || bottomAdvanced || rowsChanged || topChanged || gelSpring.isActive {
+                reconcilePinnedBottom(allowGelChase: allowGelChase)
+            } else if !gelSpring.isActive {
+                hideFloatingTailOverlay()
             }
         }
 
@@ -654,13 +897,14 @@ struct ChatCollectionView: UIViewRepresentable {
                 scheduleBoundsChange()
                 return
             }
+            stopGelChase(hideOverlay: true)
             if widthChangedSignificantly(width), !rows.isEmpty {
                 if fromLayoutSubviews, hasInitialScrolled {
                     scheduleBoundsChange()
                     return
                 }
                 measuredHostHeights.removeAll(keepingCapacity: true)
-                applyRows(rows, width: width, forceReloadAll: true)
+                _ = applyRows(rows, width: width, forceReloadAll: true, windowChanged: false)
             }
             if !hasInitialScrolled, !rows.isEmpty, collectionView.bounds.height > 0 {
                 isUpdatingCollectionView = true
@@ -669,7 +913,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 hasInitialScrolled = true
                 isPinned = true
                 lastBottomKey = parent.bottomKey
-            } else if hasInitialScrolled, isPinned, !isUserDragging, collectionView.bounds.height > 0 {
+            } else if hasInitialScrolled, isPinned, !isUserDragging, !isTouchDown, collectionView.bounds.height > 0 {
                 isUpdatingCollectionView = true
                 defer { isUpdatingCollectionView = false }
                 scrollToBottom(animated: false)
@@ -690,8 +934,66 @@ struct ChatCollectionView: UIViewRepresentable {
             return false
         }
 
-        private func applyRows(_ nextRows: [ChatCollectionRow], width: CGFloat, forceReloadAll: Bool) {
-            guard let collectionView, let layout else { return }
+        private func rowTurnID(forID id: ChatCollectionRow.ID, in transcript: Transcript) -> String? {
+            switch id {
+            case let .replyBlock(entryId, _), let .streamingVisualPlaceholder(entryId):
+                return transcript.entries[entryId]?.turnId
+            case let .streamingTail(turnId):
+                return turnId
+            case let .line(line):
+                switch line {
+                case let .entry(entryId):
+                    return transcript.entries[entryId]?.turnId
+                case let .activity(turnId), let .model(turnId), let .ending(turnId):
+                    return turnId
+                case let .day(entryId), let .compacting(entryId), let .compacted(entryId):
+                    return transcript.entries[entryId]?.turnId
+                }
+            case .earlier, .outgoing, .starting:
+                return nil
+            }
+        }
+
+        private func isGeneralReloadLiveContinuation(
+            oldRows: [ChatCollectionRow],
+            nextRows: [ChatCollectionRow],
+            oldTurnID: String,
+            currentLiveTurnID: String?,
+            transcript: Transcript
+        ) -> Bool {
+            guard currentLiveTurnID == oldTurnID || currentLiveTurnID == nil else { return false }
+            let minCount = min(oldRows.count, nextRows.count)
+            var diffIdx = 0
+            while diffIdx < minCount,
+                  oldRows[diffIdx].id == nextRows[diffIdx].id,
+                  oldRows[diffIdx].payload.cellKind == nextRows[diffIdx].payload.cellKind {
+                diffIdx += 1
+            }
+            if diffIdx == oldRows.count && diffIdx == nextRows.count {
+                return false
+            }
+            for i in diffIdx..<oldRows.count {
+                guard rowTurnID(forID: oldRows[i].id, in: transcript) == oldTurnID else {
+                    return false
+                }
+            }
+            for i in diffIdx..<nextRows.count {
+                guard rowTurnID(forID: nextRows[i].id, in: transcript) == oldTurnID else {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func applyRows(
+            _ nextRows: [ChatCollectionRow],
+            width: CGFloat,
+            forceReloadAll: Bool,
+            windowChanged: Bool
+        ) -> RowUpdateOutcome {
+            guard let collectionView, let layout else {
+                return RowUpdateOutcome(isLiveContinuation: false, isPrepend: false)
+            }
             isUpdatingCollectionView = true
             defer { isUpdatingCollectionView = false }
             lastLayoutWidth = width
@@ -701,6 +1003,28 @@ struct ChatCollectionView: UIViewRepresentable {
             let oldIDs = oldRows.map(\.id)
             let newIDs = nextRows.map(\.id)
             let survivingIDs = Set(newIDs)
+            let transcript = parent.chat.transcript
+            let isLiveConnection = parent.chat.status == .open && !parent.shell.away
+            let currentLiveTurnID = isLiveConnection ? transcript.running?.id : nil
+
+            // Prepend wins over any simultaneous append: never chase or animate entrance.
+            let isPrepend: Bool = {
+                guard !oldRows.isEmpty,
+                      let firstOldAnchor = oldRows.first(where: { $0.isContentAnchor && survivingIDs.contains($0.id) }),
+                      let newFirstAnchorIndex = newIDs.firstIndex(of: firstOldAnchor.id) else {
+                    return false
+                }
+                let oldIDSet = Set(oldIDs)
+                for i in 0..<newFirstAnchorIndex {
+                    if nextRows[i].isContentAnchor && !oldIDSet.contains(nextRows[i].id) {
+                        return true
+                    }
+                }
+                return false
+            }()
+            if isPrepend {
+                stopGelChase(hideOverlay: true)
+            }
 
             // Capture one surviving visible row BEFORE any unpinned mutation so final older
             // pages, simultaneous appends, and above-viewport updates during drag/coast
@@ -766,9 +1090,23 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
             }
 
+            let baseEligibleForContinuation = !forceReloadAll
+                && !windowChanged
+                && !isPrepend
+                && hasInitialScrolled
+                && !oldRows.isEmpty
+
             if sameIDs {
                 rows = nextRows
                 signatureByID = nextSignatures
+                let isLiveContinuation: Bool = {
+                    guard baseEligibleForContinuation,
+                          let activeTurn = currentLiveTurnID ?? lastLiveTurnID,
+                          lastLiveTurnID == activeTurn || currentLiveTurnID != nil else {
+                        return false
+                    }
+                    return changedIndices.contains { rowTurnID(forID: nextRows[$0].id, in: transcript) == activeTurn }
+                }()
                 // Fast path: streaming delta or in-place update without reloadData().
                 UIView.performWithoutAnimation {
                     for index in changedIndices {
@@ -784,7 +1122,7 @@ struct ChatCollectionView: UIViewRepresentable {
                     collectionView.layoutIfNeeded()
                     preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
                 }
-                return
+                return RowUpdateOutcome(isLiveContinuation: isLiveContinuation, isPrepend: false)
             }
 
             if pureAppend || insertBeforeTail {
@@ -792,7 +1130,27 @@ struct ChatCollectionView: UIViewRepresentable {
                 // the live trailing `.streamingTail`) without disturbing mounted cells.
                 let prefixCount = insertBeforeTail ? (oldIDs.count - 1) : oldIDs.count
                 let insertEnd = insertBeforeTail ? (newIDs.count - 1) : newIDs.count
-                let insertedPaths = (prefixCount..<insertEnd).map { IndexPath(item: $0, section: 0) }
+                let insertedRange = prefixCount..<insertEnd
+                let insertedPaths = insertedRange.map { IndexPath(item: $0, section: 0) }
+                let activeTurn = currentLiveTurnID ?? lastLiveTurnID
+                let isLiveContinuation: Bool = {
+                    guard baseEligibleForContinuation,
+                          let activeTurn,
+                          lastLiveTurnID == activeTurn || (lastLiveTurnID == nil && currentLiveTurnID != nil) else {
+                        return false
+                    }
+                    return insertedRange.contains { rowTurnID(forID: nextRows[$0].id, in: transcript) == activeTurn }
+                }()
+                var emergentMarkdownIndices: [Int] = []
+                if isLiveContinuation, let activeTurn {
+                    for idx in insertedRange {
+                        let row = nextRows[idx]
+                        if case .nativeMarkdown = row.payload,
+                           rowTurnID(forID: row.id, in: transcript) == activeTurn {
+                            emergentMarkdownIndices.append(idx)
+                        }
+                    }
+                }
                 UIView.performWithoutAnimation {
                     collectionView.performBatchUpdates({
                         self.rows = nextRows
@@ -811,13 +1169,46 @@ struct ChatCollectionView: UIViewRepresentable {
                     collectionView.layoutIfNeeded()
                     preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
                 }
-                return
+
+                // One-shot additive CoreAnimation emergence on genuinely newly inserted visible
+                // NativeMarkdownCell rows of the live turn (never offscreen, recycled, or non-prose).
+                if !emergentMarkdownIndices.isEmpty,
+                   isPinned,
+                   !isUserDragging,
+                   !isTouchDown,
+                   !reduceMotionEnabledProvider(),
+                   collectionView.window != nil {
+                    let visibleTop = collectionView.contentOffset.y + lastTopInset
+                    let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - lastBottomInset
+                    for idx in emergentMarkdownIndices {
+                        let row = nextRows[idx]
+                        guard let frame = layout.frame(for: row.id),
+                              frame.minY < visibleBottom,
+                              frame.maxY > visibleTop,
+                              let mdCell = collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? NativeMarkdownCell else {
+                            continue
+                        }
+                        mdCell.playGelEmergence(reduceMotion: reduceMotionEnabledProvider())
+                    }
+                }
+                return RowUpdateOutcome(isLiveContinuation: isLiveContinuation, isPrepend: false)
             }
+
+            let generalLiveContinuation: Bool = {
+                guard baseEligibleForContinuation, let oldTurn = lastLiveTurnID else { return false }
+                return isGeneralReloadLiveContinuation(
+                    oldRows: oldRows,
+                    nextRows: nextRows,
+                    oldTurnID: oldTurn,
+                    currentLiveTurnID: currentLiveTurnID,
+                    transcript: transcript
+                )
+            }()
 
             rows = nextRows
             signatureByID = nextSignatures
 
-            // General update or prepend (loadOlder / snapshot replacement).
+            // General update or prepend (loadOlder / snapshot replacement / live completion).
             UIView.performWithoutAnimation {
                 for cell in collectionView.visibleCells {
                     if let visualCell = cell as? LiveVisualCollectionCell {
@@ -843,6 +1234,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 collectionView.layoutIfNeeded()
                 preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
             }
+            return RowUpdateOutcome(isLiveContinuation: generalLiveContinuation, isPrepend: isPrepend)
         }
 
         private func preserveUnpinnedAnchor(
@@ -1057,6 +1449,7 @@ struct ChatCollectionView: UIViewRepresentable {
             guard let change = layout.updateHeights(validUpdates) else { return }
             applyRowHeightLayoutChange(
                 change,
+                updatedIDs: Array(validUpdates.keys),
                 anchor: anchor,
                 currentOffsetY: currentOffsetY,
                 in: collectionView,
@@ -1088,6 +1481,7 @@ struct ChatCollectionView: UIViewRepresentable {
             guard let change = layout.updateHeight(newHeight, for: id) else { return }
             applyRowHeightLayoutChange(
                 change,
+                updatedIDs: [id],
                 anchor: anchor,
                 currentOffsetY: currentOffsetY,
                 in: collectionView,
@@ -1097,6 +1491,7 @@ struct ChatCollectionView: UIViewRepresentable {
 
         private func applyRowHeightLayoutChange(
             _ change: (oldMaxY: CGFloat, delta: CGFloat),
+            updatedIDs: [ChatCollectionRow.ID],
             anchor: (id: ChatCollectionRow.ID, minY: CGFloat)?,
             currentOffsetY: CGFloat,
             in collectionView: ChatUICollectionView,
@@ -1106,8 +1501,16 @@ struct ChatCollectionView: UIViewRepresentable {
             defer { isUpdatingCollectionView = false }
             heightLayoutPassCount += 1
 
-            if hasInitialScrolled, isPinned, !isUserDragging {
-                scrollToBottom(animated: false)
+            if hasInitialScrolled, isPinned, !isUserDragging, !isTouchDown {
+                let transcript = parent.chat.transcript
+                let isLiveResize = gelSpring.isActive || updatedIDs.contains { id in
+                    guard let turnID = rowTurnID(forID: id, in: transcript) else { return false }
+                    return turnID == lastLiveTurnID || turnID == recentLiveTurnID
+                }
+                UIView.performWithoutAnimation {
+                    collectionView.layoutIfNeeded()
+                }
+                reconcilePinnedBottom(allowGelChase: isLiveResize)
                 return
             }
 
@@ -1135,6 +1538,237 @@ struct ChatCollectionView: UIViewRepresentable {
                         }
                     }
                 }
+            }
+        }
+
+        // MARK: - Gel Flow Spring Chase & Floating Tail Continuity
+
+        private func bottomOffsetY(in collectionView: ChatUICollectionView, layout: ChatTranscriptLayout) -> CGFloat {
+            let minOffsetY = -lastTopInset
+            return max(minOffsetY, layout.contentSize.height - collectionView.bounds.height + lastBottomInset)
+        }
+
+        private func reconcilePinnedBottom(allowGelChase: Bool) {
+            guard let collectionView, let layout,
+                  hasInitialScrolled, isPinned, !isUserDragging, !isTouchDown else { return }
+            let targetY = bottomOffsetY(in: collectionView, layout: layout)
+            let canAnimate = allowGelChase
+                && !reduceMotionEnabledProvider()
+                && collectionView.window != nil
+
+            if gelSpring.isActive {
+                if !canAnimate {
+                    stopGelChase(hideOverlay: true)
+                    scrollToBottom(animated: false)
+                    return
+                }
+                switch gelSpring.retarget(to: Double(targetY), currentOffset: Double(collectionView.contentOffset.y)) {
+                case .chasing:
+                    ensureDisplayLinkRunning()
+                    updateFloatingTailOverlay(in: collectionView, layout: layout)
+                case let .snapped(snappedY):
+                    stopGelChase(hideOverlay: true)
+                    applySnappedOffset(CGFloat(snappedY), in: collectionView)
+                }
+                return
+            }
+
+            let currentY = Double(collectionView.contentOffset.y)
+            let target = Double(targetY)
+            if canAnimate, target > currentY + GelScrollSpring.settleDistance {
+                switch gelSpring.retarget(to: target, currentOffset: currentY) {
+                case .chasing:
+                    ensureDisplayLinkRunning()
+                    updateFloatingTailOverlay(in: collectionView, layout: layout)
+                case let .snapped(snappedY):
+                    stopGelChase(hideOverlay: true)
+                    applySnappedOffset(CGFloat(snappedY), in: collectionView)
+                }
+            } else {
+                stopGelChase(hideOverlay: true)
+                scrollToBottom(animated: false)
+            }
+        }
+
+        private func applySnappedOffset(_ y: CGFloat, in collectionView: ChatUICollectionView) {
+            if abs(y - collectionView.contentOffset.y) <= 0.25 {
+                return
+            }
+            UIView.performWithoutAnimation {
+                collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+                collectionView.layoutIfNeeded()
+            }
+        }
+
+        private func ensureDisplayLinkRunning() {
+            guard displayLink == nil else { return }
+            let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            lastDisplayTargetTimestamp = nil
+        }
+
+        private func stopGelChase(hideOverlay: Bool) {
+            gelSpring.stop()
+            displayLink?.invalidate()
+            displayLink = nil
+            lastDisplayTargetTimestamp = nil
+            if hideOverlay {
+                hideFloatingTailOverlay()
+            }
+        }
+
+        private func handleDisplayLinkTick(_ link: CADisplayLink) {
+            let dt: Double
+            if let lastTarget = lastDisplayTargetTimestamp {
+                dt = link.targetTimestamp - lastTarget
+            } else {
+                let firstInterval = link.targetTimestamp - link.timestamp
+                dt = firstInterval > 0 ? firstInterval : (link.duration > 0 ? link.duration : 1.0 / 60.0)
+            }
+            lastDisplayTargetTimestamp = link.targetTimestamp
+            stepGelChase(dt: dt)
+        }
+
+        /// Advances the Gel scroll spring by one tick (`dt` seconds). Writes ONLY
+        /// `setContentOffset(..., animated: false)` with zero layout invalidation.
+        func stepGelChase(dt: Double) {
+            guard let collectionView, let layout, gelSpring.isActive else {
+                stopGelChase(hideOverlay: true)
+                return
+            }
+            guard collectionView.window != nil,
+                  isPinned,
+                  !isUserDragging,
+                  !isTouchDown,
+                  !collectionView.isTracking,
+                  !collectionView.isDragging,
+                  !collectionView.isDecelerating,
+                  !reduceMotionEnabledProvider() else {
+                stopGelChase(hideOverlay: true)
+                return
+            }
+
+            let (nextY, settled) = gelSpring.step(dt: dt)
+            let wasUpdating = isUpdatingCollectionView
+            isUpdatingCollectionView = true
+            collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(nextY)), animated: false)
+            isUpdatingCollectionView = wasUpdating
+
+            if settled {
+                stopGelChase(hideOverlay: true)
+            } else {
+                updateFloatingTailOverlay(in: collectionView, layout: layout)
+            }
+        }
+
+        private func updateFloatingTailOverlay(in collectionView: ChatUICollectionView, layout: ChatTranscriptLayout) {
+            guard gelSpring.isActive,
+                  !reduceMotionEnabledProvider(),
+                  let lastRow = rows.last,
+                  case let .streamingTail(label) = lastRow.payload,
+                  let tailFrame = layout.frame(for: lastRow.id) else {
+                hideFloatingTailOverlay()
+                return
+            }
+
+            let visibleHeight = collectionView.bounds.height - lastTopInset - lastBottomInset
+            guard layout.contentSize.height > visibleHeight + 1 else {
+                hideFloatingTailOverlay()
+                return
+            }
+
+            let viewportBottomY = collectionView.contentOffset.y + collectionView.bounds.height - lastBottomInset
+            let anchoredY = viewportBottomY - ChatTranscriptLayout.bottomPadding - tailFrame.height
+            guard tailFrame.minY > anchoredY + 0.5 else {
+                hideFloatingTailOverlay()
+                return
+            }
+
+            let overlay: FloatingStreamingTailView
+            if let existing = floatingTailView {
+                overlay = existing
+            } else {
+                let created = FloatingStreamingTailView()
+                collectionView.addSubview(created)
+                floatingTailView = created
+                overlay = created
+            }
+
+            overlay.configure(
+                label: label,
+                theme: parent.shell.theme,
+                dark: parent.dark,
+                contentSizeCategory: parent.contentSizeCategory,
+                horizontalInset: ChatTranscriptLayout.horizontalPadding,
+                rowHeight: tailFrame.height
+            )
+            overlay.isHidden = false
+            overlay.frame = CGRect(
+                x: 0,
+                y: anchoredY,
+                width: collectionView.bounds.width,
+                height: tailFrame.height + ChatTranscriptLayout.bottomPadding
+            )
+            overlay.setYieldOffset(CGFloat(gelSpring.tailYieldOffset))
+            overlay.updatePulseAnimation(reduceMotion: reduceMotionEnabledProvider())
+
+            // Obscure the real cell's visual content while the anchored copy stands in
+            // so no duplicate tail peeks behind the translucent bottom composer veil.
+            let tailIndexPath = IndexPath(item: rows.count - 1, section: 0)
+            let realCell = collectionView.cellForItem(at: tailIndexPath) as? StreamingTailCell
+            if obscuredTailCell !== realCell {
+                obscuredTailCell?.contentView.alpha = 1
+                obscuredTailCell = realCell
+            }
+            obscuredTailCell?.contentView.alpha = 0
+        }
+
+        private func hideFloatingTailOverlay() {
+            obscuredTailCell?.contentView.alpha = 1
+            obscuredTailCell = nil
+            guard let overlay = floatingTailView else { return }
+            overlay.setYieldOffset(0)
+            overlay.stopPulseAnimation()
+            overlay.isHidden = true
+        }
+
+        func handleTouchDown() {
+            isTouchDown = true
+            didDragSinceTouchDown = false
+            stopGelChase(hideOverlay: true)
+        }
+
+        func handleTouchUp() {
+            isTouchDown = false
+            guard !didDragSinceTouchDown,
+                  !isUserDragging,
+                  let collectionView,
+                  let layout,
+                  !collectionView.isDragging,
+                  !collectionView.isDecelerating,
+                  hasInitialScrolled,
+                  isPinned else {
+                return
+            }
+            let targetY = bottomOffsetY(in: collectionView, layout: layout)
+            if Double(targetY) > Double(collectionView.contentOffset.y) + GelScrollSpring.settleDistance {
+                let canChase = (lastLiveTurnID != nil || recentLiveTurnID != nil)
+                reconcilePinnedBottom(allowGelChase: canChase)
+            }
+        }
+
+        func handleReduceMotionChanged() {
+            guard reduceMotionEnabledProvider() else { return }
+            let wasChasing = gelSpring.isActive
+            stopGelChase(hideOverlay: true)
+            if wasChasing,
+               hasInitialScrolled,
+               isPinned,
+               !isUserDragging,
+               !isTouchDown {
+                scrollToBottom(animated: false)
             }
         }
 
@@ -1406,6 +2040,13 @@ struct ChatCollectionView: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
             if let tailCell = cell as? StreamingTailCell {
                 tailCell.updatePulseAnimation()
+                if floatingTailView?.isHidden == false, indexPath.item == rows.count - 1 {
+                    obscuredTailCell?.contentView.alpha = 1
+                    obscuredTailCell = tailCell
+                    tailCell.contentView.alpha = 0
+                } else if tailCell.contentView.alpha != 1 {
+                    tailCell.contentView.alpha = 1
+                }
                 return
             }
             guard let visualCell = cell as? LiveVisualCollectionCell,
@@ -1422,13 +2063,21 @@ struct ChatCollectionView: UIViewRepresentable {
             if let visualCell = cell as? LiveVisualCollectionCell {
                 visualCell.visualView.detach()
             } else if let tailCell = cell as? StreamingTailCell {
+                if obscuredTailCell === tailCell {
+                    tailCell.contentView.alpha = 1
+                    obscuredTailCell = nil
+                }
                 tailCell.stopPulseAnimation()
+            } else if let mdCell = cell as? NativeMarkdownCell {
+                mdCell.clearGelEmergence()
             }
         }
 
         // MARK: - UIScrollViewDelegate
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            didDragSinceTouchDown = true
+            stopGelChase(hideOverlay: true)
             isUserDragging = true
             interactions += 1
             isPinned = false
@@ -1455,6 +2104,7 @@ struct ChatCollectionView: UIViewRepresentable {
         }
 
         func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+            stopGelChase(hideOverlay: true)
             isPinned = false
             interactions += 1
             return true
@@ -1474,7 +2124,13 @@ struct ChatCollectionView: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            parent.shell.composerFocused
+            if gestureRecognizer === backgroundTapGesture {
+                return parent.shell.composerFocused
+            }
+            if gestureRecognizer === touchDownObserver {
+                return false
+            }
+            return true
         }
 
         func gestureRecognizer(
@@ -1486,11 +2142,217 @@ struct ChatCollectionView: UIViewRepresentable {
     }
 }
 
-/// `UICollectionView` subclass forwarding bounds changes for synchronous initial bottom scroll.
+/// Passive touch-down observer installed on `ChatUICollectionView` to cancel any active
+/// Gel scroll chase immediately on `touchesBegan` (before `scrollViewWillBeginDragging`),
+/// without cancelling or delaying touches for buttons, links, or scroll gestures.
+@MainActor
+final class TouchDownObserverGestureRecognizer: UIGestureRecognizer {
+    var onTouchDown: (() -> Void)?
+    var onTouchUp: (() -> Void)?
+    private var activeTouchCount = 0
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        let wasZero = activeTouchCount == 0
+        activeTouchCount += touches.count
+        if wasZero {
+            onTouchDown?()
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        activeTouchCount = max(0, activeTouchCount - touches.count)
+        if activeTouchCount == 0 {
+            onTouchUp?()
+            state = .failed
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        activeTouchCount = max(0, activeTouchCount - touches.count)
+        if activeTouchCount == 0 {
+            onTouchUp?()
+            state = .failed
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        activeTouchCount = 0
+    }
+}
+
+/// Non-interactive, accessibility-hidden anchored copy of `StreamingTailCell`'s dot and label
+/// displayed at the lower edge while a Gel spring chase lifts incoming content above it.
+@MainActor
+private final class FloatingStreamingTailView: UIView {
+    private static let pulseCycleDuration: CFTimeInterval = 2.8
+
+    private let innerContainer = UIView()
+    private let dotView = UIView()
+    private let titleLabel = UILabel()
+
+    private var configuredLabel: String?
+    private var configuredDark: Bool?
+    private var configuredCategory: UIContentSizeCategory?
+    private var horizontalInset: CGFloat = ChatTranscriptLayout.horizontalPadding
+    private var rowHeight: CGFloat = 24
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        layer.zPosition = 1000
+        clipsToBounds = false
+
+        innerContainer.backgroundColor = .clear
+        innerContainer.isUserInteractionEnabled = false
+        innerContainer.isAccessibilityElement = false
+
+        dotView.layer.cornerRadius = StreamingTailCell.dotDiameter * 0.5
+        dotView.isUserInteractionEnabled = false
+        dotView.isAccessibilityElement = false
+
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isUserInteractionEnabled = false
+        titleLabel.isAccessibilityElement = false
+        titleLabel.adjustsFontForContentSizeCategory = false
+
+        innerContainer.addSubview(dotView)
+        innerContainer.addSubview(titleLabel)
+        addSubview(innerContainer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        label: String,
+        theme: Theme,
+        dark: Bool,
+        contentSizeCategory: UIContentSizeCategory,
+        horizontalInset: CGFloat,
+        rowHeight: CGFloat
+    ) {
+        let insetChanged = abs(self.horizontalInset - horizontalInset) > 0.5 || abs(self.rowHeight - rowHeight) > 0.5
+        self.horizontalInset = horizontalInset
+        self.rowHeight = rowHeight
+
+        let textChanged = configuredLabel != label
+        let appearanceChanged = configuredDark != dark
+        let categoryChanged = configuredCategory != contentSizeCategory
+
+        configuredLabel = label
+        configuredDark = dark
+        configuredCategory = contentSizeCategory
+
+        if textChanged {
+            titleLabel.text = label
+        }
+        if categoryChanged {
+            let sizeTraits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: sizeTraits)
+        }
+        if appearanceChanged {
+            let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            backgroundColor = theme.uiPage.resolvedColor(with: styleTraits)
+            dotView.backgroundColor = theme.uiAccent.resolvedColor(with: styleTraits)
+            titleLabel.textColor = UIColor.secondaryLabel.resolvedColor(with: styleTraits)
+        }
+        if textChanged || categoryChanged || insetChanged {
+            setNeedsLayout()
+        }
+    }
+
+    func setYieldOffset(_ offset: CGFloat) {
+        innerContainer.layer.transform = offset > 0.01
+            ? CATransform3DMakeTranslation(0, offset, 0)
+            : CATransform3DIdentity
+    }
+
+    func updatePulseAnimation(reduceMotion: Bool) {
+        guard window != nil, !isHidden, !reduceMotion else {
+            stopPulseAnimation()
+            return
+        }
+        guard dotView.layer.animation(forKey: StreamingTailCell.pulseAnimationKey) == nil else {
+            return
+        }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1.0
+        pulse.toValue = 0.32
+        pulse.duration = Self.pulseCycleDuration * 0.5
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: Self.pulseCycleDuration)
+        dotView.layer.add(pulse, forKey: StreamingTailCell.pulseAnimationKey)
+    }
+
+    func stopPulseAnimation() {
+        dotView.layer.removeAnimation(forKey: StreamingTailCell.pulseAnimationKey)
+        dotView.layer.opacity = 1.0
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let contentW = max(0, bounds.width - horizontalInset * 2)
+        let innerFrame = CGRect(x: horizontalInset, y: 0, width: contentW, height: min(rowHeight, bounds.height))
+        // Preserve active yield transform while updating bounds/position cleanly.
+        let savedTransform = innerContainer.layer.transform
+        innerContainer.layer.transform = CATransform3DIdentity
+        innerContainer.frame = innerFrame
+        innerContainer.layer.transform = savedTransform
+
+        let innerBounds = innerContainer.bounds
+        let dotY = floor((innerBounds.height - StreamingTailCell.dotDiameter) * 0.5)
+        let maxLabelW = max(0, innerBounds.width - StreamingTailCell.dotDiameter - StreamingTailCell.spacing)
+        let labelFit = titleLabel.sizeThatFits(CGSize(width: maxLabelW, height: innerBounds.height))
+        let labelW = min(maxLabelW, ceil(labelFit.width))
+        let labelH = min(innerBounds.height, ceil(labelFit.height))
+        let labelY = floor((innerBounds.height - labelH) * 0.5)
+
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        titleLabel.textAlignment = isRTL ? .right : .left
+        if isRTL {
+            let dotX = max(0, innerBounds.width - StreamingTailCell.dotDiameter)
+            dotView.frame = CGRect(x: dotX, y: dotY, width: StreamingTailCell.dotDiameter, height: StreamingTailCell.dotDiameter)
+            let labelX = max(0, dotX - StreamingTailCell.spacing - labelW)
+            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+        } else {
+            dotView.frame = CGRect(x: 0, y: dotY, width: StreamingTailCell.dotDiameter, height: StreamingTailCell.dotDiameter)
+            let labelX = StreamingTailCell.dotDiameter + StreamingTailCell.spacing
+            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+        }
+    }
+}
+
+/// `UICollectionView` subclass forwarding bounds and window changes for synchronous initial bottom scroll
+/// and deterministic display-link teardown.
 @MainActor
 final class ChatUICollectionView: UICollectionView {
     var onLayoutSizeChange: (() -> Void)?
+    var onWindowChange: ((Bool) -> Void)?
     private var lastReportedSize: CGSize = .zero
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?(window != nil)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -2060,6 +2922,7 @@ final class StreamingTailCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        contentView.alpha = 1
         stopPulseAnimation()
     }
 
@@ -2087,6 +2950,7 @@ final class StreamingTailCell: UICollectionViewCell {
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: 2.8)
         dotView.layer.add(pulse, forKey: Self.pulseAnimationKey)
     }
 
@@ -2129,6 +2993,8 @@ final class StreamingTailCell: UICollectionViewCell {
 @MainActor
 final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate {
     static let reuseIdentifier = "native-markdown"
+    static let emergeTranslationKey = "rufi.gel.emerge.y"
+    static let emergeOpacityKey = "rufi.gel.emerge.opacity"
 
     let textView = UITextView(usingTextLayoutManager: false)
     private var lastAttributed: NSAttributedString?
@@ -2139,6 +3005,11 @@ final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate {
     private(set) var attributedTextAssignCount = 0
     private var person = ""
     private var onFollowPath: ((String) -> Void)?
+
+    var hasActiveGelEmergence: Bool {
+        textView.layer.animation(forKey: Self.emergeTranslationKey) != nil
+            || textView.layer.animation(forKey: Self.emergeOpacityKey) != nil
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2163,7 +3034,37 @@ final class NativeMarkdownCell: UICollectionViewCell, UITextViewDelegate {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        clearGelEmergence()
         textView.selectedTextRange = nil
+    }
+
+    /// One-shot additive CoreAnimation emergence (`+6 pt → 0`, `opacity 0.45 → 1.0`,
+    /// 180 ms cubic ease-out `(0.33, 1.0, 0.67, 1.0)`). Keeps model layer values at
+    /// `.identity` and `1.0` with zero offscreen masks.
+    func playGelEmergence(reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+        guard !reduceMotion, window != nil else { return }
+        let timing = CAMediaTimingFunction(controlPoints: 0.33, 1.0, 0.67, 1.0)
+
+        let translate = CABasicAnimation(keyPath: "transform.translation.y")
+        translate.fromValue = 6.0
+        translate.toValue = 0.0
+        translate.duration = 0.18
+        translate.timingFunction = timing
+        translate.isAdditive = true
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.45
+        fade.toValue = 1.0
+        fade.duration = 0.18
+        fade.timingFunction = timing
+
+        textView.layer.add(translate, forKey: Self.emergeTranslationKey)
+        textView.layer.add(fade, forKey: Self.emergeOpacityKey)
+    }
+
+    func clearGelEmergence() {
+        textView.layer.removeAnimation(forKey: Self.emergeTranslationKey)
+        textView.layer.removeAnimation(forKey: Self.emergeOpacityKey)
     }
 
     override func layoutSubviews() {

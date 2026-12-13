@@ -1217,10 +1217,14 @@ final class LiveVisualCellView: UIView {
     private var currentTheme: Theme?
     private var currentDark: Bool?
     private var zeroSettleTask: Task<Void, Never>?
+    private var placeholderFadeToken = 0
+    private var isFadingPlaceholder = false
     var zeroSettleDelay: Duration = .milliseconds(400)
 
     var isAttached: Bool { controller != nil }
     var currentController: LiveVisualController? { controller }
+    var isPlaceholderVisible: Bool { !placeholderView.isHidden }
+    var isPlaceholderFading: Bool { isFadingPlaceholder }
     private var ownerID: ObjectIdentifier { ObjectIdentifier(self) }
 
     override init(frame: CGRect) {
@@ -1361,6 +1365,7 @@ final class LiveVisualCellView: UIView {
         self.poolKey = nextPoolKey
         self.heightKey = nextHeightKey
         if rowChanged {
+            cancelPlaceholderFade(resetAlpha: true)
             let cached = chat.heights[nextHeightKey]
             let baselineWeb = cached.map { VisualCard.height($0) } ?? VisualCard.waiting
             currentReportedTotalHeight = Self.totalHeight(forWebHeight: CGFloat(baselineWeb))
@@ -1370,15 +1375,16 @@ final class LiveVisualCellView: UIView {
         bindCallbacks(of: acquired)
 
         if acquired.hasFailed, acquired.attemptReaches != reaches {
+            cancelPlaceholderFade(resetAlpha: true)
             activeWebHeight = nil
             isEmptyVisual = false
             acquired.reload(reaches: reaches)
         }
 
         if let measured = acquired.measuredHeight {
-            applyMeasuredHeight(measured, notifyLayout: true, deferHeightNotification: true)
+            applyMeasuredHeight(measured, notifyLayout: true, deferHeightNotification: true, allowCrossfade: false)
         } else {
-            handleStateChange(notifyLayout: true, deferHeightNotification: true)
+            handleStateChange(notifyLayout: true, deferHeightNotification: true, allowCrossfade: false)
         }
         setNeedsLayout()
     }
@@ -1387,6 +1393,7 @@ final class LiveVisualCellView: UIView {
     func detach() {
         zeroSettleTask?.cancel()
         zeroSettleTask = nil
+        cancelPlaceholderFade(resetAlpha: true)
         if let controller {
             LiveVisualPool.shared.release(controller, owner: ownerID)
         }
@@ -1427,7 +1434,12 @@ final class LiveVisualCellView: UIView {
         )
     }
 
-    func applyMeasuredHeight(_ said: Double, notifyLayout: Bool, deferHeightNotification: Bool = false) {
+    func applyMeasuredHeight(
+        _ said: Double,
+        notifyLayout: Bool,
+        deferHeightNotification: Bool = false,
+        allowCrossfade: Bool = true
+    ) {
         guard let heightKey, let chat else { return }
         let cached = chat.heights[heightKey]
         guard let resolved = VisualCard.resolvedHeight(said: said, current: activeWebHeight, cached: cached) else {
@@ -1449,7 +1461,11 @@ final class LiveVisualCellView: UIView {
                 chat.rememberHeight(resolved.height, for: heightKey)
             }
         }
-        handleStateChange(notifyLayout: notifyLayout, deferHeightNotification: deferHeightNotification)
+        handleStateChange(
+            notifyLayout: notifyLayout,
+            deferHeightNotification: deferHeightNotification,
+            allowCrossfade: allowCrossfade
+        )
     }
 
     private func scheduleZeroSettle(expectedController: LiveVisualController?) {
@@ -1470,8 +1486,12 @@ final class LiveVisualCellView: UIView {
         }
     }
 
-    private func handleStateChange(notifyLayout: Bool = true, deferHeightNotification: Bool = false) {
-        updateStateViews()
+    private func handleStateChange(
+        notifyLayout: Bool = true,
+        deferHeightNotification: Bool = false,
+        allowCrossfade: Bool = false
+    ) {
+        updateStateViews(allowPlaceholderCrossfade: allowCrossfade)
         let nextTotal = computedTotalHeight()
         if notifyLayout, abs(nextTotal - currentReportedTotalHeight) > 1 {
             currentReportedTotalHeight = nextTotal
@@ -1510,7 +1530,16 @@ final class LiveVisualCellView: UIView {
         return Self.totalHeight(forWebHeight: CGFloat(webHeight), showFooter: showFooter, failed: false)
     }
 
-    private func updateStateViews() {
+    private func cancelPlaceholderFade(resetAlpha: Bool) {
+        placeholderFadeToken += 1
+        isFadingPlaceholder = false
+        placeholderView.layer.removeAllAnimations()
+        if resetAlpha {
+            placeholderView.alpha = 1
+        }
+    }
+
+    private func updateStateViews(allowPlaceholderCrossfade: Bool = false) {
         let failed = controller?.hasFailed ?? false
         let broken = controller?.isBroken ?? false
         let hasPainted = (controller?.isReady ?? false) && activeWebHeight != nil
@@ -1521,8 +1550,42 @@ final class LiveVisualCellView: UIView {
         expandButton.isHidden = failed || isEmptyVisual || !canExpand
 
         let showPlaceholder = !failed && !isEmptyVisual && !hasPainted
-        placeholderView.isHidden = !showPlaceholder
-        placeholderView.setAnimating(showPlaceholder)
+        if showPlaceholder {
+            cancelPlaceholderFade(resetAlpha: true)
+            placeholderView.isHidden = false
+            placeholderView.setAnimating(true)
+        } else if allowPlaceholderCrossfade,
+                  hasPainted,
+                  !failed,
+                  !isEmptyVisual,
+                  !placeholderView.isHidden,
+                  !isFadingPlaceholder,
+                  !UIAccessibility.isReduceMotionEnabled,
+                  window != nil {
+            placeholderFadeToken += 1
+            let token = placeholderFadeToken
+            isFadingPlaceholder = true
+            placeholderView.alpha = 1
+            UIView.animate(
+                withDuration: 0.20,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                animations: {
+                    self.placeholderView.alpha = 0
+                },
+                completion: { [weak self] _ in
+                    guard let self, self.placeholderFadeToken == token else { return }
+                    self.isFadingPlaceholder = false
+                    self.placeholderView.isHidden = true
+                    self.placeholderView.alpha = 1
+                    self.placeholderView.setAnimating(false)
+                }
+            )
+        } else {
+            cancelPlaceholderFade(resetAlpha: true)
+            placeholderView.isHidden = true
+            placeholderView.setAnimating(false)
+        }
 
         let showFooter = !failed && (broken || isEmptyVisual)
         footerStack.isHidden = !showFooter
