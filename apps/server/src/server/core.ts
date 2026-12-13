@@ -487,7 +487,6 @@ export const startCore = (options: CoreOptions) =>
                 },
               },
               doses,
-              aiSandbox(home).folder,
             ),
           },
           log,

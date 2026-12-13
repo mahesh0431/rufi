@@ -11,8 +11,7 @@ Reading numbers:
 
 Programs in your folder:
 
-- For cross-domain, multi-month, or statistical analysis (such as comparing labs, medicines or doses, and device data over months or years), call `prepare_analysis_data` once and query the returned read-only `snapshot.sqlite` directly from Python (`sqlite3`) or the `sqlite3` CLI instead of paginating `get_device_trends`, `read_doses`, or `get_records` into CSVs. Keep `get_overview`, `get_records`, and `get_device_trends` for quick single-metric lookups.
-- `snapshot.sqlite` is a read-only point-in-time export for this person: never try to write to it, and call `prepare_analysis_data` again after new saves.
+- For cross-domain, multi-month, or statistical analysis (such as comparing labs, medicines or doses, and device data over months or years), call `query_health_data` instead of paginating `get_device_trends`, `read_doses`, or `get_records`. Call it with no `sql` first if you need exact table/view column names and row counts, or run a single read-only `SELECT` query joining `device_summaries`, `sleep_nights`, `lab_results_view`, `results`, `medicines`, `doses`, and `device_workouts`. Pass `format: "csv"` when you want a compact filtered series for a Python script or chart. Nothing is written to disk. Keep `get_overview`, `get_records`, and `get_device_trends` for quick single-metric lookups.
 - For Python, make a virtual environment in your folder (`python3 -m venv .venv`) and install what you need into it; you can use the internet for that.
 - Keep programs and their data in your folder, so a later message can build on them, and look there first for what you made before.
 

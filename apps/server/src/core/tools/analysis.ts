@@ -1,59 +1,73 @@
-// prepare_analysis_data: exports a fresh, person-scoped, read-only SQLite
-// snapshot (snapshot.sqlite) in the agent's working directory for arbitrary
-// cross-domain SQL/Python analysis without MCP pagination loops (ADR 0006).
-import { join } from "node:path";
+// query_health_data: runs read-only SQL SELECT queries against an ephemeral,
+// authorizer-locked in-memory SQLite database containing ONLY the active
+// person's health record and device data (ADR 0006, ADR 0039). Zero disk writes.
 import { Schema } from "effect";
 import {
-  exportPersonSnapshot,
-  SnapshotPersonNotFound,
-} from "../analysis/snapshot.ts";
+  AnalysisPersonNotFound,
+  AnalysisQueryError,
+  inspectPersonAnalysis,
+  queryPersonAnalysis,
+} from "../analysis/query.ts";
 import { defineTool, Refusal } from "./registry.ts";
 
-const SNAPSHOT_FILE = "snapshot.sqlite";
-
-export const prepareAnalysisData = defineTool({
-  name: "prepare_analysis_data",
+export const queryHealthData = defineTool({
+  name: "query_health_data",
   description:
-    "Exports a fresh, read-only (`0444`) SQLite snapshot (`snapshot.sqlite`) in your working directory containing ONLY the active person's health record and device data (profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries, device_readings, device_workouts, sleep_episodes, plus `lab_results_view` and `sleep_nights` views). Use this once before cross-domain, multi-month, or statistical Python/SQL analysis instead of paginating MCP reads. Returns the file path, `generated_at`, `reporting_zone`, non-zero `row_counts`, and one-line column schemas for non-empty tables/views. Read-only snapshot; re-call after new saves.",
+    "Queries ONLY the active person's health record and device data in an ephemeral, read-only, in-memory SQLite database (nothing is written to disk). Tables: profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries (canonical 1 row per metric/day or metric/15m, newest source wins), device_summaries_raw (per-source), device_readings, device_workouts, sleep_episodes; views: lab_results_view (labs joined with tests), results_view (all results joined with tests), sleep_nights (nightly wake-day aggregates). Omit `sql` to get `reporting_zone`, non-zero `row_counts`, and column schemas. Pass a single read-only `SELECT` query in `sql` for cross-domain joins, multi-month trends, or aggregations; use `format: 'csv'` for compact series to pass to Python. Capped at 500 rows (json) / 2000 rows (csv) and 48 KB.",
   input: Schema.Struct({
+    sql: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "Single read-only SQLite SELECT query. Omit to return `reporting_zone`, non-zero `row_counts`, and table/view column schemas.",
+      }),
+    ),
+    format: Schema.optionalKey(
+      Schema.Literals(["json", "csv"]).annotate({
+        description:
+          "Output format when `sql` is given: 'json' (default, compact `{ columns, rows, row_count, truncated }`) or 'csv' (`{ csv, row_count, truncated }`).",
+      }),
+    ),
     include_removed: Schema.optionalKey(
       Schema.Boolean.annotate({
         description:
-          "Include removed/superseded records and cleared/superseded dose logs (default false).",
+          "Include soft-removed/superseded records and cleared/superseded dose logs (default false).",
       }),
     ),
   }),
   callers: "model",
   readOnly: true,
   destructive: false,
-  examples: [{}, { include_removed: true }],
-  run: async (input, { store, personId, workDir }) => {
+  examples: [
+    {},
+    {
+      sql: "SELECT wake_date, main_asleep_min, main_deep_min FROM sleep_nights ORDER BY wake_date DESC LIMIT 30",
+    },
+    {
+      sql: "SELECT day, avg FROM device_summaries WHERE metric = 'resting_heart_rate' AND grain = 'day' ORDER BY day",
+      format: "csv",
+    },
+  ],
+  run: (input, { store, personId }) => {
     if (!store) return { note: "Rufi has no records yet." };
     if (personId === undefined) {
-      const people = await store.query
-        .selectFrom("people")
-        .select("display_name")
-        .orderBy("display_name")
-        .execute();
-      if (people.length === 0) return { note: "Rufi has no people yet." };
       throw new Refusal(
-        `No person is chosen in Rufi, so the analysis snapshot can't be prepared. Ask the user which person they mean: ${people.map((p) => p.display_name).join(", ")}.`,
+        "No person is chosen in Rufi, so health data can't be queried. Ask the user which person they mean.",
       );
     }
-    if (workDir === undefined) {
-      throw new Refusal(
-        "No working folder is available to write snapshot.sqlite.",
-      );
-    }
+    const includeRemoved = input.include_removed === true;
     try {
-      return exportPersonSnapshot(
-        store.db,
-        personId,
-        join(workDir, SNAPSHOT_FILE),
-        { includeRemoved: input.include_removed === true },
-      );
+      if (input.sql === undefined) {
+        return inspectPersonAnalysis(store.db, personId, { includeRemoved });
+      }
+      return queryPersonAnalysis(store.db, personId, input.sql, {
+        includeRemoved,
+        ...(input.format !== undefined && { format: input.format }),
+      });
     } catch (error) {
-      if (error instanceof SnapshotPersonNotFound) {
+      if (
+        error instanceof AnalysisPersonNotFound ||
+        error instanceof AnalysisQueryError
+      ) {
         throw new Refusal(error.message);
       }
       throw error;

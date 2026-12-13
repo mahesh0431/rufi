@@ -2922,17 +2922,29 @@
       ]
     },
     {
-      "name": "rufi.prepare_analysis_data",
-      "description": "Exports a fresh, read-only (`0444`) SQLite snapshot (`snapshot.sqlite`) in your working directory containing ONLY the active person's health record and device data (profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries, device_readings, device_workouts, sleep_episodes, plus `lab_results_view` and `sleep_nights` views). Use this once before cross-domain, multi-month, or statistical Python/SQL analysis instead of paginating MCP reads. Returns the file path, `generated_at`, `reporting_zone`, non-zero `row_counts`, and one-line column schemas for non-empty tables/views. Read-only snapshot; re-call after new saves.",
+      "name": "rufi.query_health_data",
+      "description": "Queries ONLY the active person's health record and device data in an ephemeral, read-only, in-memory SQLite database (nothing is written to disk). Tables: profile, tests, results, medicines, doses, visits, conditions, allergies, symptoms, follow_ups, care_events, device_summaries (canonical 1 row per metric/day or metric/15m, newest source wins), device_summaries_raw (per-source), device_readings, device_workouts, sleep_episodes; views: lab_results_view (labs joined with tests), results_view (all results joined with tests), sleep_nights (nightly wake-day aggregates). Omit `sql` to get `reporting_zone`, non-zero `row_counts`, and column schemas. Pass a single read-only `SELECT` query in `sql` for cross-domain joins, multi-month trends, or aggregations; use `format: 'csv'` for compact series to pass to Python. Capped at 500 rows (json) / 2000 rows (csv) and 48 KB.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
       "inputSchema": {
         "type": "object",
         "properties": {
+          "sql": {
+            "type": "string",
+            "description": "Single read-only SQLite SELECT query. Omit to return `reporting_zone`, non-zero `row_counts`, and table/view column schemas."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ],
+            "description": "Output format when `sql` is given: 'json' (default, compact `{ columns, rows, row_count, truncated }`) or 'csv' (`{ csv, row_count, truncated }`)."
+          },
           "include_removed": {
             "type": "boolean",
-            "description": "Include removed/superseded records and cleared/superseded dose logs (default false)."
+            "description": "Include soft-removed/superseded records and cleared/superseded dose logs (default false)."
           }
         },
         "additionalProperties": false
@@ -2940,7 +2952,11 @@
       "examples": [
         {},
         {
-          "include_removed": true
+          "sql": "SELECT wake_date, main_asleep_min, main_deep_min FROM sleep_nights ORDER BY wake_date DESC LIMIT 30"
+        },
+        {
+          "sql": "SELECT day, avg FROM device_summaries WHERE metric = 'resting_heart_rate' AND grain = 'day' ORDER BY day",
+          "format": "csv"
         }
       ]
     },

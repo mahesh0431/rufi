@@ -49,7 +49,7 @@ const ROLE_TOOLS: Record<"reader" | "researcher", readonly string[]> = {
     "get_device_trends",
     "get_device_window",
     "get_device_readings",
-    "prepare_analysis_data",
+    "query_health_data",
     "send_agent",
   ],
 };

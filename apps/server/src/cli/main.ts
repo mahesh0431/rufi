@@ -65,7 +65,6 @@ import {
 } from "../platform/logs.ts";
 import {
   agentSetup,
-  aiSandbox,
   antigravitySetup,
   claudeSetup,
   runningLink,
@@ -640,15 +639,7 @@ const askCommand = (question: string, person: string | undefined) =>
     const personId =
       person ?? (store ? yield* run(() => onlyPersonId(store)) : undefined);
     const pagesOf = store && pages(store, home);
-    const tools = forAgent(
-      () => ({
-        store,
-        personId,
-        pages: pagesOf,
-        workDir: aiSandbox(home).folder,
-      }),
-      log,
-    );
+    const tools = forAgent(() => ({ store, personId, pages: pagesOf }), log);
     const file = yield* run(() => codexBinary());
     const { version } = createRequire(import.meta.url)(
       "../../package.json",

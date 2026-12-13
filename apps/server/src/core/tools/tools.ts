@@ -10,7 +10,7 @@ import {
   usage,
   waitingMessages,
 } from "./agents.ts";
-import { prepareAnalysisData } from "./analysis.ts";
+import { queryHealthData } from "./analysis.ts";
 import { ask, askedResult } from "./ask.ts";
 import { briefResult, createBrief } from "./brief.ts";
 import { readChat } from "./chat.ts";
@@ -76,7 +76,7 @@ export const TOOLS: readonly Tool[] = [
   getDeviceTrends,
   getDeviceWindow,
   getDeviceReadings,
-  prepareAnalysisData,
+  queryHealthData,
   showFace,
   startAgent,
   agentStatus,
@@ -195,8 +195,6 @@ export function rufiCaller(
   },
   /** The dose log, which log_dose adds to. */
   doses?: Pick<DoseLog, "add">,
-  /** The agent's working directory for read-only analysis snapshots. */
-  workDir?: string,
 ) {
   return (scope: TurnScope) => {
     const { chat, ref } = scope;
@@ -207,7 +205,6 @@ export function rufiCaller(
         personId: chat.personId,
         chatId: chat.id,
         pages,
-        workDir,
         agents: below,
       }),
       log,
