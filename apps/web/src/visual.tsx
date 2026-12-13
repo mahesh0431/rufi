@@ -66,10 +66,13 @@ function themeAt(element: Element) {
 export function VisualWaiting() {
   return (
     <div
-      className="visual rounded-lg bg-side"
+      className="visual visual-shimmer relative flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted"
       style={{ height: WAITING }}
-      aria-hidden
-    />
+      role="status"
+      aria-live="polite"
+    >
+      <span>Loading…</span>
+    </div>
   );
 }
 
@@ -153,6 +156,15 @@ export function Visual({ html }: { html: string }) {
           );
         }}
       />
+      {height === undefined && !broken && (
+        <div
+          className="visual-shimmer pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-line/60 bg-side text-sm text-muted"
+          role="status"
+          aria-live="polite"
+        >
+          <span>Loading…</span>
+        </div>
+      )}
       {height !== undefined && height > 0 && (
         <button
           type="button"

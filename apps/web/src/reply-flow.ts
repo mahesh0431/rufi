@@ -22,6 +22,17 @@ export function finishedBlocks(text: string): string {
   return text.slice(0, at).trimEnd();
 }
 
+/**
+ * Whether `text`'s trailing block (withheld by `finishedBlocks`) is a
+ * `rufi-visual` fenced code block so Paragraph by paragraph can show a
+ * loading card right away while the visual generates.
+ */
+export function hasTrailingVisualBlock(text: string): boolean {
+  if (!text.includes("rufi-visual")) return false;
+  const last = blocks.parse(text).children.at(-1);
+  return last?.type === "code" && last.lang === "rufi-visual";
+}
+
 const SPACE = /\s/;
 /** A line so far only a block's marks: a bullet, a number, a heading, a quote. */
 const MARK = String.raw`(?:[-*+>]|#{1,6}|\d{1,9}[.)])`;
@@ -43,6 +54,10 @@ function wordsEnd(text: string, upTo: number): number {
   }
   return 0;
 }
+
+/** Whether Word by word shows at least one whole word of `text`. */
+export const hasVisibleWords = (text: string): boolean =>
+  wordsEnd(text, text.length) > 0;
 
 /** At least one character every 5 ms; what waits shows within 250 ms. */
 const MS_PER_CHARACTER = 5;

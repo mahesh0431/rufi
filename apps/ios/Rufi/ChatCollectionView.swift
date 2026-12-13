@@ -99,6 +99,7 @@ struct ChatCollectionRow: Identifiable {
         case line(Transcript.Line)
         case replyBlock(entryId: String, blockIndex: Int)
         case streamingVisualPlaceholder(entryId: String)
+        case streamingTail(turnId: String)
         case outgoing(String)
         case starting
     }
@@ -114,6 +115,7 @@ struct ChatCollectionRow: Identifiable {
         case complexMarkdown(entryId: String, blockIndex: Int, text: String, visualOffset: Int)
         case visual(entryId: String, blockIndex: Int, html: String, visualIndex: Int)
         case streamingVisualPlaceholder(entryId: String)
+        case streamingTail(label: String)
         case activity(turn: Turn, steps: [Entry], running: Bool, unfolded: Bool, since: Date?)
         case line(Transcript.Line)
         case outgoing(ChatModel.Outgoing, away: Bool)
@@ -128,6 +130,7 @@ struct ChatCollectionRow: Identifiable {
             case markdownTable
             case visual
             case streamingVisualPlaceholder
+            case streamingTail
             case hosted
         }
 
@@ -141,6 +144,7 @@ struct ChatCollectionRow: Identifiable {
             case .markdownTable: .markdownTable
             case .visual: .visual
             case .streamingVisualPlaceholder: .streamingVisualPlaceholder
+            case .streamingTail: .streamingTail
             case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting: .hosted
             }
         }
@@ -153,7 +157,7 @@ struct ChatCollectionRow: Identifiable {
 
     var isContentAnchor: Bool {
         switch id {
-        case .earlier, .starting:
+        case .earlier, .starting, .streamingTail:
             return false
         case let .line(line):
             if case .day = line { return false }
@@ -493,6 +497,7 @@ struct ChatCollectionView: UIViewRepresentable {
                 StreamingVisualPlaceholderCell.self,
                 forCellWithReuseIdentifier: StreamingVisualPlaceholderCell.reuseIdentifier
             )
+            collectionView.register(StreamingTailCell.self, forCellWithReuseIdentifier: StreamingTailCell.reuseIdentifier)
             collectionView.register(HostedRowCell.self, forCellWithReuseIdentifier: HostedRowCell.reuseIdentifier)
 
             let tap = UITapGestureRecognizer(target: self, action: #selector(Coordinator.handleBackgroundTap))
@@ -730,6 +735,25 @@ struct ChatCollectionView: UIViewRepresentable {
                 && samePrefixCellKinds
                 && layout.rowIDs == oldIDs
                 && collectionView.numberOfItems(inSection: 0) == oldIDs.count
+            let insertBeforeTail: Bool = {
+                guard !forceReloadAll,
+                      !pureAppend,
+                      oldIDs.count >= 1,
+                      newIDs.count > oldIDs.count,
+                      let lastOld = oldIDs.last,
+                      case .streamingTail = lastOld,
+                      newIDs.last == lastOld,
+                      layout.rowIDs == oldIDs,
+                      collectionView.numberOfItems(inSection: 0) == oldIDs.count else {
+                    return false
+                }
+                let prefixCount = oldIDs.count - 1
+                guard Array(newIDs.prefix(prefixCount)) == Array(oldIDs.prefix(prefixCount)) else {
+                    return false
+                }
+                return zip(rows.prefix(prefixCount), nextRows.prefix(prefixCount))
+                    .allSatisfy { $0.payload.cellKind == $1.payload.cellKind }
+            }()
 
             let nextSignatures = Dictionary(nextRows.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, latest in latest })
             if !pendingHeightChanges.isEmpty {
@@ -763,11 +787,12 @@ struct ChatCollectionView: UIViewRepresentable {
                 return
             }
 
-            if pureAppend {
-                // Fast path: appending new messages/bubbles at the bottom without disturbing mounted cells.
-                // Stage layout changes for `prepare()` inside `performBatchUpdates` so UIKit never sees
-                // new index paths before `insertItems(at:)` updates its internal section count.
-                let insertedPaths = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
+            if pureAppend || insertBeforeTail {
+                // Fast path: appending new messages/blocks (or splicing blocks right before
+                // the live trailing `.streamingTail`) without disturbing mounted cells.
+                let prefixCount = insertBeforeTail ? (oldIDs.count - 1) : oldIDs.count
+                let insertEnd = insertBeforeTail ? (newIDs.count - 1) : newIDs.count
+                let insertedPaths = (prefixCount..<insertEnd).map { IndexPath(item: $0, section: 0) }
                 UIView.performWithoutAnimation {
                     collectionView.performBatchUpdates({
                         self.rows = nextRows
@@ -776,8 +801,8 @@ struct ChatCollectionView: UIViewRepresentable {
                         collectionView.insertItems(at: insertedPaths)
                     })
                     layout.commitPendingUpdateIfNeeded()
-                    // Also update any pre-existing visible rows whose signature changed.
-                    for index in changedIndices where index < oldIDs.count {
+                    // Also update any pre-existing visible rows (or the shifted tail) whose signature changed.
+                    for index in changedIndices where index < prefixCount || (insertBeforeTail && index == newIDs.count - 1) {
                         let indexPath = IndexPath(item: index, section: 0)
                         if let cell = collectionView.cellForItem(at: indexPath) {
                             configure(cell: cell, with: nextRows[index], contentWidth: contentWidth)
@@ -909,6 +934,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 return LiveVisualCellView.totalHeight(forWebHeight: CGFloat(webHeight))
             case .streamingVisualPlaceholder:
                 return StreamingVisualPlaceholderCell.totalHeight
+            case .streamingTail:
+                return StreamingTailCell.height(contentSizeCategory: parent.contentSizeCategory)
             case .complexMarkdown, .activity, .line, .outgoing:
                 let key = HostMeasureKey(id: row.id, signature: row.signature, width: Int(contentWidth.rounded()))
                 if let cached = measuredHostHeights[key] {
@@ -1173,6 +1200,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 LiveVisualCollectionCell.reuseIdentifier
             case .streamingVisualPlaceholder:
                 StreamingVisualPlaceholderCell.reuseIdentifier
+            case .streamingTail:
+                StreamingTailCell.reuseIdentifier
             case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 HostedRowCell.reuseIdentifier
             }
@@ -1283,7 +1312,17 @@ struct ChatCollectionView: UIViewRepresentable {
                 )
 
             case .streamingVisualPlaceholder:
-                break
+                guard let placeholderCell = cell as? StreamingVisualPlaceholderCell else { return }
+                placeholderCell.configure(theme: parent.shell.theme, dark: parent.dark)
+
+            case let .streamingTail(label):
+                guard let tailCell = cell as? StreamingTailCell else { return }
+                tailCell.configure(
+                    label: label,
+                    theme: parent.shell.theme,
+                    dark: parent.dark,
+                    contentSizeCategory: parent.contentSizeCategory
+                )
 
             case .earlier, .complexMarkdown, .activity, .line, .outgoing, .starting:
                 guard let hostedCell = cell as? HostedRowCell else { return }
@@ -1365,6 +1404,10 @@ struct ChatCollectionView: UIViewRepresentable {
         // MARK: - UICollectionViewDelegate
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            if let tailCell = cell as? StreamingTailCell {
+                tailCell.updatePulseAnimation()
+                return
+            }
             guard let visualCell = cell as? LiveVisualCollectionCell,
                   !visualCell.visualView.isAttached,
                   indexPath.item < rows.count else { return }
@@ -1378,6 +1421,8 @@ struct ChatCollectionView: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
             if let visualCell = cell as? LiveVisualCollectionCell {
                 visualCell.visualView.detach()
+            } else if let tailCell = cell as? StreamingTailCell {
+                tailCell.stopPulseAnimation()
             }
         }
 
@@ -1909,6 +1954,176 @@ final class CollapsedActivityCell: UICollectionViewCell {
     }
 }
 
+/// Pure UIKit live streaming tail line shown at the bottom of an active reply once
+/// at least one visible reply block has rendered: a 7pt accent pulsing dot (pure GPU
+/// `CABasicAnimation`, zero timers, Reduce Motion aware) + 1-line secondary label.
+@MainActor
+final class StreamingTailCell: UICollectionViewCell {
+    static let reuseIdentifier = "streaming-tail"
+    static let pulseAnimationKey = "rufi.streamingTail.pulse"
+    static let dotDiameter: CGFloat = 7
+    static let spacing: CGFloat = 8
+
+    let dotView = UIView()
+    let titleLabel = UILabel()
+
+    private var configuredLabel: String?
+    private var configuredDark: Bool?
+    private var configuredCategory: UIContentSizeCategory?
+
+    var labelText: String? { titleLabel.text }
+    var dotFrameInContent: CGRect { dotView.frame }
+    var titleFrameInContent: CGRect { titleLabel.frame }
+    var isPulseAnimating: Bool { dotView.layer.animation(forKey: Self.pulseAnimationKey) != nil }
+
+    static func height(contentSizeCategory: UIContentSizeCategory) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        return max(24, ceil(font.lineHeight) + 4)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        clipsToBounds = true
+        isAccessibilityElement = true
+
+        dotView.layer.cornerRadius = Self.dotDiameter * 0.5
+        dotView.isUserInteractionEnabled = false
+        dotView.isAccessibilityElement = false
+
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isUserInteractionEnabled = false
+        titleLabel.isAccessibilityElement = false
+        titleLabel.adjustsFontForContentSizeCategory = false
+
+        contentView.addSubview(dotView)
+        contentView.addSubview(titleLabel)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleReduceMotionChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func configure(
+        label: String,
+        theme: Theme,
+        dark: Bool,
+        contentSizeCategory: UIContentSizeCategory
+    ) {
+        if configuredLabel == label,
+           configuredDark == dark,
+           configuredCategory == contentSizeCategory {
+            updatePulseAnimation()
+            return
+        }
+        let textChanged = configuredLabel != label
+        let appearanceChanged = configuredDark != dark
+        let categoryChanged = configuredCategory != contentSizeCategory
+
+        configuredLabel = label
+        configuredDark = dark
+        configuredCategory = contentSizeCategory
+
+        if textChanged {
+            titleLabel.text = label
+            accessibilityLabel = label
+        }
+        if categoryChanged {
+            let sizeTraits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: sizeTraits)
+        }
+        if appearanceChanged {
+            let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            dotView.backgroundColor = theme.uiAccent.resolvedColor(with: styleTraits)
+            titleLabel.textColor = UIColor.secondaryLabel.resolvedColor(with: styleTraits)
+        }
+        updatePulseAnimation()
+        if textChanged || categoryChanged {
+            setNeedsLayout()
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        stopPulseAnimation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopPulseAnimation()
+        } else {
+            updatePulseAnimation()
+        }
+    }
+
+    func updatePulseAnimation() {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            stopPulseAnimation()
+            return
+        }
+        guard dotView.layer.animation(forKey: Self.pulseAnimationKey) == nil else {
+            return
+        }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1.0
+        pulse.toValue = 0.32
+        pulse.duration = 1.4
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        dotView.layer.add(pulse, forKey: Self.pulseAnimationKey)
+    }
+
+    func stopPulseAnimation() {
+        dotView.layer.removeAnimation(forKey: Self.pulseAnimationKey)
+        dotView.layer.opacity = 1.0
+    }
+
+    @objc private func handleReduceMotionChanged() {
+        updatePulseAnimation()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let dotY = floor((bounds.height - Self.dotDiameter) * 0.5)
+        let maxLabelW = max(0, bounds.width - Self.dotDiameter - Self.spacing)
+        let labelFit = titleLabel.sizeThatFits(CGSize(width: maxLabelW, height: bounds.height))
+        let labelW = min(maxLabelW, ceil(labelFit.width))
+        let labelH = min(bounds.height, ceil(labelFit.height))
+        let labelY = floor((bounds.height - labelH) * 0.5)
+
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        titleLabel.textAlignment = isRTL ? .right : .left
+        if isRTL {
+            let dotX = max(0, bounds.width - Self.dotDiameter)
+            dotView.frame = CGRect(x: dotX, y: dotY, width: Self.dotDiameter, height: Self.dotDiameter)
+            let labelX = max(0, dotX - Self.spacing - labelW)
+            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+        } else {
+            dotView.frame = CGRect(x: 0, y: dotY, width: Self.dotDiameter, height: Self.dotDiameter)
+            let labelX = Self.dotDiameter + Self.spacing
+            titleLabel.frame = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
+        }
+    }
+}
+
 /// Native `UITextView` cell for Markdown prose blocks (instant measurement, native
 /// text selection, VoiceOver, and Rufi link safety).
 @MainActor
@@ -2396,28 +2611,36 @@ private final class LiveVisualCollectionCell: UICollectionViewCell {
 }
 
 /// Pure UIKit placeholder cell shown while a `rufi-visual` fenced block is still
-/// streaming: fixed height, zero SwiftUI hosting, zero `WKWebView`.
+/// streaming: fixed height, soft shimmer "Loading…", zero SwiftUI hosting, zero `WKWebView`.
 @MainActor
 private final class StreamingVisualPlaceholderCell: UICollectionViewCell {
     static let reuseIdentifier = "streaming-visual-placeholder"
     static let bottomPadding: CGFloat = 8
     static let totalHeight: CGFloat = CGFloat(VisualCard.waiting) + bottomPadding
 
-    private let cardView = UIView()
+    private let cardView = VisualLoadingCardView(cornerRadius: 16)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        cardView.backgroundColor = .quaternarySystemFill
-        cardView.layer.cornerRadius = 12
-        cardView.layer.cornerCurve = .continuous
+        cardView.setAnimating(true)
         contentView.addSubview(cardView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(theme: Theme, dark: Bool) {
+        cardView.applyTheme(theme, dark: dark)
+        cardView.setAnimating(true)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cardView.setAnimating(false)
     }
 
     override func layoutSubviews() {
@@ -2567,7 +2790,7 @@ private struct HostedRowRootView: View {
             .equatable()
         case let .starting(since):
             ThinkingLine(since: since)
-        case .dayDivider, .plainMessageBubble, .collapsedActivity, .nativeMarkdown, .codeBlock, .markdownTable, .visual, .streamingVisualPlaceholder:
+        case .dayDivider, .plainMessageBubble, .collapsedActivity, .nativeMarkdown, .codeBlock, .markdownTable, .visual, .streamingVisualPlaceholder, .streamingTail:
             EmptyView()
         }
     }

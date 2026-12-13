@@ -390,8 +390,7 @@ struct MarkdownBlockView: View, Equatable {
                     false
                 }
                 if incomplete, !isWhole {
-                    RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-                        .frame(height: VisualCard.waiting)
+                    VisualLoadingCard()
                         .padding(.bottom, 8)
                 } else {
                     VisualCard(html: html, key: "\(id):\(visualOffset + occurrence)", chat: chat)

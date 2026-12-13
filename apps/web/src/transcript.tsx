@@ -73,7 +73,11 @@ import { boxFor } from "./boxes.ts";
 import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
 import { rehypeVisuals, visualHtml } from "./visual-blocks.ts";
-import { finishedBlocks, useWordByWord } from "./reply-flow.ts";
+import {
+  finishedBlocks,
+  hasTrailingVisualBlock,
+  useWordByWord,
+} from "./reply-flow.ts";
 import { KeepPlace, Visual, VisualWaiting } from "./visual.tsx";
 import { ApricotDog } from "./dog.tsx";
 import { cardOf, openQuestion } from "./question-card.ts";
@@ -98,6 +102,7 @@ import {
   foldedReplies,
   goingNow,
   lines,
+  streamingTailLabel,
   workingOf,
 } from "./transcript-state.ts";
 import { Dog, LiveDog } from "./dog.tsx";
@@ -327,13 +332,18 @@ function Reply({
       : flow === "paragraphs"
         ? finishedBlocks(text)
         : "";
-  if (shown === "") return null;
+  const trailingVisual =
+    streaming && flow === "paragraphs" && hasTrailingVisualBlock(text);
+  if (shown === "" && !trailingVisual) return null;
   return (
     // data-reply: Rufi's own container around the reply, shaped as Settings
     // chose (styles.css).
     <div className="reply" data-entry={id} data-reply="">
       {/* A reply as one Markdown document, its visuals in place (visual-blocks.ts). */}
-      <Marked text={shown} reply streaming={streaming && flow === "words"} />
+      {shown !== "" && (
+        <Marked text={shown} reply streaming={streaming && flow === "words"} />
+      )}
+      {trailingVisual && <VisualWaiting />}
     </div>
   );
 }
@@ -565,6 +575,7 @@ export function TranscriptView({
                 </Today>
               </Whose>
             </KeepPlace>
+            {status === "open" && <StreamingTailView live={live} />}
             {/* Being given to the AI: sent, before the chat has it. */}
             <Whose value={personId}>
               {going.map((item) => (
@@ -648,6 +659,30 @@ function useWorkingClock(live: StoreApi<Live>, personId: string) {
     };
   }, [live, personId]);
   return clock;
+}
+
+/**
+ * Calm single-line live status at the bottom of a running reply once at least
+ * one visible block has rendered, so long replies never look stuck after the
+ * top Activity line scrolls out of view. Uses a CSS opacity pulse with zero
+ * timers and pauses automatically under reduced motion.
+ */
+function StreamingTailView({ live }: { live: StoreApi<Live> }) {
+  const flow = useSettings().data?.replyFlow ?? "paragraphs";
+  const label = useStore(live, (state) => streamingTailLabel(state, flow));
+  if (label === null) return null;
+  return (
+    <p
+      data-streaming-tail=""
+      className="flex min-h-6 min-w-0 items-center gap-2 text-muted"
+    >
+      <span
+        aria-hidden
+        className="streaming-tail-dot h-[7px] w-[7px] shrink-0 rounded-full bg-accent"
+      />
+      <span className="min-w-0 truncate">{label}</span>
+    </p>
+  );
 }
 
 /**

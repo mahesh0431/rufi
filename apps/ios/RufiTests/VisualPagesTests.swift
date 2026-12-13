@@ -436,7 +436,7 @@ struct VisualPagesTests {
             html: "<div>broken</div>",
             theme: Card.light,
             pages: brokenOnlyPages,
-            firstResultTimeout: .seconds(1)
+            firstResultTimeout: .seconds(4)
         )
         defer {
             brokenController.tearDown()

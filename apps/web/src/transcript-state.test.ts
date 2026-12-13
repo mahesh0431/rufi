@@ -7,6 +7,7 @@ import {
   emptyTranscript,
   foldedReplies,
   lines,
+  streamingTailLabel,
 } from "./transcript-state.ts";
 
 const chat = { model: "gpt-6-astra", effort: "medium" as const, context: null };
@@ -496,5 +497,217 @@ describe("transcript-state lines Activity placement", () => {
     });
     expect([...foldedReplies(trailingHidden)]).toEqual([]);
     expect(lines(trailingHidden)).toEqual(["d:e-msg", "e:e-msg", "e:e-reply"]);
+  });
+});
+
+describe("transcript-state streamingTailLabel", () => {
+  it("returns null before any visible reply renders, in whole mode while streaming, and once finished", () => {
+    const onlyActivity = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Check my labs", { kind: "message", status: "done" }),
+        entry("e-step", 2, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "running",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(onlyActivity, "paragraphs")).toBeNull();
+
+    // First unfinished paragraph is not yet visible in paragraph mode.
+    const firstParagraphOnly = apply(onlyActivity, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry("e-step", 2, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "done",
+        }),
+        entry("e-reply", 3, "Your TSH is 4.6 mIU/L.", {
+          kind: "reply",
+          status: "running",
+        }),
+      ],
+      turns: [],
+    });
+    expect(streamingTailLabel(firstParagraphOnly, "paragraphs")).toBeNull();
+    // In word-by-word mode, whole words already render visibly.
+    expect(streamingTailLabel(firstParagraphOnly, "words")).toBe("Writing…");
+    // In whole mode, nothing shows while streaming.
+    expect(streamingTailLabel(firstParagraphOnly, "whole")).toBeNull();
+
+    // Once paragraph 1 finishes (second block starts), paragraph mode shows "Writing…".
+    const streamingTwoBlocks = apply(firstParagraphOnly, {
+      type: "delta",
+      revision: 3,
+      entryId: "e-reply",
+      text: "\n\nNext paragraph still buffering",
+      updatedAt: "2026-10-01T09:00:02Z",
+      status: "running",
+    });
+    expect(streamingTailLabel(streamingTwoBlocks, "paragraphs")).toBe(
+      "Writing…",
+    );
+    expect(streamingTailLabel(streamingTwoBlocks, "whole")).toBeNull();
+
+    // Vanishes immediately on turn completion.
+    const completed = apply(streamingTwoBlocks, {
+      type: "update",
+      revision: 4,
+      entries: [
+        entry(
+          "e-reply",
+          3,
+          "Your TSH is 4.6 mIU/L.\n\nNext paragraph still buffering",
+          { kind: "reply", status: "done" },
+        ),
+      ],
+      turns: [
+        turn("t-1", {
+          status: "completed",
+          endedAt: "2026-10-01T09:00:05Z",
+        }),
+      ],
+    });
+    expect(streamingTailLabel(completed, "paragraphs")).toBeNull();
+  });
+
+  it("switches to Working · <step> when a running or post-reply step is active alongside a visible reply", () => {
+    // Promoted reply before a question stays visible while a follow-up tool runs.
+    const runningStepAfterVisibleReply = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Review meds", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-intro", 2, "I found two recent prescriptions.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-q", 3, "Include older refills?", {
+          kind: "question",
+          status: "done",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+        entry("e-tool", 4, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "running",
+          createdAt: "2026-10-01T09:00:03Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(runningStepAfterVisibleReply, "paragraphs")).toBe(
+      "Working · Checking health record",
+    );
+
+    // A reasoning step running alongside a visible streaming reply uses its heading.
+    const runningReasoning = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Summarize labs", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reason", 2, "**Comparing thyroid trends**\nLooking at 2025.", {
+          kind: "reasoning",
+          status: "running",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-reply", 3, "First paragraph.\n\nSecond paragraph", {
+          kind: "reply",
+          status: "running",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(runningReasoning, "paragraphs")).toBe(
+      "Working · Comparing thyroid trends",
+    );
+
+    // Once that reasoning step finishes and is before the reply, tail returns to "Writing…".
+    const reasoningDone = apply(runningReasoning, {
+      type: "update",
+      revision: 2,
+      entries: [
+        entry("e-reason", 2, "**Comparing thyroid trends**\nLooking at 2025.", {
+          kind: "reasoning",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+      ],
+      turns: [],
+    });
+    expect(streamingTailLabel(reasoningDone, "paragraphs")).toBe("Writing…");
+
+    // A reply folded into Activity (followed directly by a step with no question) leaves no visible reply -> null.
+    const foldedMidTurn = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Check labs", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reply", 2, "Let me check.\n\nHold on.", {
+          kind: "reply",
+          status: "done",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+        entry("e-step", 3, "rufi.get_records", {
+          kind: "activity",
+          activity: "tool",
+          status: "running",
+          createdAt: "2026-10-01T09:00:02Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(foldedMidTurn, "paragraphs")).toBeNull();
+
+    // A reply starting with an open rufi-visual fence renders a loading card in paragraphs mode,
+    // so it counts as visible for the tail while staying hidden in whole mode.
+    const visualFirst = apply(emptyTranscript, {
+      type: "snapshot",
+      revision: 1,
+      chat,
+      entries: [
+        entry("e-msg", 1, "Chart my sleep", {
+          kind: "message",
+          status: "done",
+          createdAt: "2026-10-01T09:00:00Z",
+        }),
+        entry("e-reply", 2, "```rufi-visual\n<div>building", {
+          kind: "reply",
+          status: "running",
+          createdAt: "2026-10-01T09:00:01Z",
+        }),
+      ],
+      turns: [turn("t-1", { status: "running" })],
+      before: null,
+    });
+    expect(streamingTailLabel(visualFirst, "paragraphs")).toBe("Writing…");
+    expect(streamingTailLabel(visualFirst, "whole")).toBeNull();
   });
 });

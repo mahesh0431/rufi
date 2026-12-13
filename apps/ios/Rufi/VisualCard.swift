@@ -969,6 +969,209 @@ final class LiveVisualController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
+/// Soft shimmer loading card shared by generating (`StreamingVisualPlaceholderCell`)
+/// and loading (`LiveVisualCellView`) HTML visuals. Runs purely on CoreAnimation's
+/// GPU render server and disables motion automatically when Reduce Motion is enabled.
+@MainActor
+final class VisualLoadingCardView: UIView {
+    private static let shimmerAnimationKey = "rufi.visual.shimmer"
+
+    private let shimmerLayer = CAGradientLayer()
+    let label = UILabel()
+    private var wantsAnimating = false
+    private var activeTheme: Theme?
+    private var activeDark: Bool?
+    private var activeShimmerTravel: CGFloat?
+    private nonisolated(unsafe) var reduceMotionObserver: NSObjectProtocol?
+
+    var isShimmerAnimating: Bool {
+        shimmerLayer.animation(forKey: Self.shimmerAnimationKey) != nil
+    }
+
+    var currentShimmerAnimation: CAAnimation? {
+        shimmerLayer.animation(forKey: Self.shimmerAnimationKey)
+    }
+
+    init(cornerRadius: CGFloat = 16) {
+        super.init(frame: .zero)
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        clipsToBounds = true
+        isAccessibilityElement = true
+        accessibilityLabel = "Loading"
+
+        shimmerLayer.startPoint = CGPoint(x: 0, y: 0.45)
+        shimmerLayer.endPoint = CGPoint(x: 1, y: 0.55)
+        shimmerLayer.locations = [0.0, 0.5, 1.0]
+        layer.addSublayer(shimmerLayer)
+
+        label.text = "Loading…"
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textAlignment = .center
+        label.isAccessibilityElement = false
+        addSubview(label)
+
+        applyAppearance()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
+            self.applyAppearance()
+        }
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateShimmer()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            updateShimmer()
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateShimmer()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let bandWidth = max(140, bounds.width * 0.75)
+        shimmerLayer.frame = CGRect(x: -bandWidth, y: 0, width: bandWidth, height: bounds.height)
+        CATransaction.commit()
+
+        let fit = label.sizeThatFits(CGSize(width: max(0, bounds.width - 24), height: bounds.height))
+        let w = min(max(0, bounds.width - 24), ceil(fit.width))
+        let h = min(bounds.height, ceil(fit.height))
+        label.frame = CGRect(
+            x: floor((bounds.width - w) * 0.5),
+            y: floor((bounds.height - h) * 0.5),
+            width: w,
+            height: h
+        )
+        updateShimmer()
+    }
+
+    func applyTheme(_ theme: Theme?, dark: Bool? = nil) {
+        activeTheme = theme
+        activeDark = dark
+        applyAppearance()
+    }
+
+    func setAnimating(_ animating: Bool) {
+        wantsAnimating = animating
+        updateShimmer()
+    }
+
+    private func applyAppearance() {
+        let styleTraits: UITraitCollection = if let activeDark {
+            UITraitCollection(userInterfaceStyle: activeDark ? .dark : .light)
+        } else {
+            traitCollection
+        }
+        let isDark = styleTraits.userInterfaceStyle == .dark
+        if let theme = activeTheme {
+            backgroundColor = theme.uiCard.resolvedColor(with: styleTraits)
+            layer.borderColor = theme.uiHairline.resolvedColor(with: styleTraits).cgColor
+            label.textColor = theme.uiMuted.resolvedColor(with: styleTraits)
+        } else {
+            backgroundColor = UIColor.quaternarySystemFill.resolvedColor(with: styleTraits)
+            layer.borderColor = UIColor.separator.withAlphaComponent(0.35).resolvedColor(with: styleTraits).cgColor
+            label.textColor = UIColor.secondaryLabel.resolvedColor(with: styleTraits)
+        }
+        let peak = isDark
+            ? UIColor.white.withAlphaComponent(0.08).cgColor
+            : UIColor.white.withAlphaComponent(0.55).cgColor
+        let clear = UIColor.white.withAlphaComponent(0.0).cgColor
+        shimmerLayer.colors = [clear, peak, clear]
+    }
+
+    private func updateShimmer() {
+        let shouldAnimate = wantsAnimating
+            && !isHidden
+            && window != nil
+            && bounds.width > 0
+            && !UIAccessibility.isReduceMotionEnabled
+        if shouldAnimate {
+            let bandWidth = max(140, bounds.width * 0.75)
+            let travel = bounds.width + bandWidth
+            shimmerLayer.isHidden = false
+            if shimmerLayer.animation(forKey: Self.shimmerAnimationKey) != nil,
+               let currentTravel = activeShimmerTravel,
+               abs(currentTravel - travel) <= 0.5 {
+                return
+            }
+            activeShimmerTravel = travel
+            let anim = CABasicAnimation(keyPath: "transform.translation.x")
+            anim.fromValue = 0
+            anim.toValue = travel
+            anim.duration = 1.6
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            shimmerLayer.add(anim, forKey: Self.shimmerAnimationKey)
+        } else {
+            activeShimmerTravel = nil
+            shimmerLayer.removeAnimation(forKey: Self.shimmerAnimationKey)
+            shimmerLayer.isHidden = true
+        }
+    }
+}
+
+/// SwiftUI bridge around `VisualLoadingCardView` for hosted streaming replies (e.g. Word by word).
+struct VisualLoadingCard: View {
+    @Environment(Theme.self) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isMeasuringRow) private var isMeasuringRow
+
+    var body: some View {
+        if isMeasuringRow {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: VisualCard.waiting)
+        } else {
+            Representable(theme: theme, dark: scheme == .dark)
+                .frame(maxWidth: .infinity)
+                .frame(height: VisualCard.waiting)
+        }
+    }
+
+    private struct Representable: UIViewRepresentable {
+        let theme: Theme
+        let dark: Bool
+
+        func makeUIView(context: Context) -> VisualLoadingCardView {
+            let view = VisualLoadingCardView(cornerRadius: 16)
+            view.applyTheme(theme, dark: dark)
+            view.setAnimating(true)
+            return view
+        }
+
+        func updateUIView(_ uiView: VisualLoadingCardView, context: Context) {
+            uiView.applyTheme(theme, dark: dark)
+            uiView.setAnimating(true)
+        }
+    }
+}
+
 /// Reusable UIKit visual container for `UICollectionView` cells and SwiftUI streaming rows.
 /// Always reserves its compact 24pt top expand strip so showing/hiding `⤢` never shifts height.
 @MainActor
@@ -991,8 +1194,7 @@ final class LiveVisualCellView: UIView {
 
     private let expandButton = UIButton(type: .system)
     private let webContainer = UIView()
-    private let placeholderView = UIView()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let placeholderView = VisualLoadingCardView(cornerRadius: 16)
 
     private let failedView = UIView()
     private let failedStack = UIStackView()
@@ -1013,6 +1215,7 @@ final class LiveVisualCellView: UIView {
     private var onExpand: (() -> Void)?
     private var onHeightChange: ((CGFloat) -> Void)?
     private var currentTheme: Theme?
+    private var currentDark: Bool?
     private var zeroSettleTask: Task<Void, Never>?
     var zeroSettleDelay: Duration = .milliseconds(400)
 
@@ -1054,13 +1257,6 @@ final class LiveVisualCellView: UIView {
         webContainer.clipsToBounds = true
         addSubview(webContainer)
 
-        placeholderView.layer.cornerRadius = 16
-        placeholderView.layer.cornerCurve = .continuous
-        placeholderView.clipsToBounds = true
-        placeholderView.isAccessibilityElement = true
-        placeholderView.accessibilityLabel = "Loading visual"
-        spinner.hidesWhenStopped = true
-        placeholderView.addSubview(spinner)
         webContainer.addSubview(placeholderView)
 
         failedView.layer.cornerRadius = 16
@@ -1124,6 +1320,7 @@ final class LiveVisualCellView: UIView {
         self.onExpand = onExpand
         self.onHeightChange = onHeightChange
         self.currentTheme = theme
+        self.currentDark = dark
         applyTheme(theme)
 
         let nextPoolKey = LiveVisualPool.key(pairing: chat.pairing, visualKey: visualKey, html: html)
@@ -1202,6 +1399,7 @@ final class LiveVisualCellView: UIView {
         isEmptyVisual = false
         onExpand = nil
         onHeightChange = nil
+        placeholderView.setAnimating(false)
     }
 
     private func attachWebView(of controller: LiveVisualController) {
@@ -1324,11 +1522,7 @@ final class LiveVisualCellView: UIView {
 
         let showPlaceholder = !failed && !isEmptyVisual && !hasPainted
         placeholderView.isHidden = !showPlaceholder
-        if showPlaceholder {
-            spinner.startAnimating()
-        } else {
-            spinner.stopAnimating()
-        }
+        placeholderView.setAnimating(showPlaceholder)
 
         let showFooter = !failed && (broken || isEmptyVisual)
         footerStack.isHidden = !showFooter
@@ -1339,8 +1533,7 @@ final class LiveVisualCellView: UIView {
         expandButton.tintColor = theme.uiMuted
         expandButton.backgroundColor = theme.uiCard
         expandButton.layer.borderColor = theme.uiHairline.resolvedColor(with: traitCollection).cgColor
-        placeholderView.backgroundColor = theme.uiCard
-        spinner.color = theme.uiMuted
+        placeholderView.applyTheme(theme, dark: currentDark)
         failedView.backgroundColor = theme.uiCard
         failedView.layer.borderColor = theme.uiHairline.resolvedColor(with: traitCollection).cgColor
         failedReloadButton.tintColor = theme.uiAccentInk
@@ -1379,7 +1572,6 @@ final class LiveVisualCellView: UIView {
 
         webContainer.frame = CGRect(x: 0, y: webTop, width: width, height: availableWebHeight)
         placeholderView.frame = webContainer.bounds
-        spinner.center = CGPoint(x: placeholderView.bounds.midX, y: placeholderView.bounds.midY)
         if let webView = controller?.webView, webView.superview === webContainer {
             if webView.frame != webContainer.bounds {
                 webView.frame = webContainer.bounds
