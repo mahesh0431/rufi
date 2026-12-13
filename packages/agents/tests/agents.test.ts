@@ -12,7 +12,13 @@ import {
   type NewAgent,
   type Sent,
 } from "../src/agents.ts";
-import type { Conversation, ProviderAdapter } from "../src/provider.ts";
+import {
+  NotOpened,
+  type Conversation,
+  type OpenOptions,
+  type ProviderAdapter,
+  type ProviderEvent,
+} from "../src/provider.ts";
 import { openAgentStore, type AgentStore } from "../src/store.ts";
 import { ANSWER } from "./contract.ts";
 import { fakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -446,5 +452,168 @@ describe("children and forget", () => {
     );
     await agents.forget([ASHA.id]);
     expect(store.eventsAfter(0)).toHaveLength(1);
+  });
+});
+
+describe("rulesVersion persistence and restart gate", () => {
+  it("skips duplicate injection on unchanged restart, injects on A->B->A, does not confirm failed opens, and clears on compaction", async () => {
+    let version = "vA:sandboxed";
+    let failNextOpen = false;
+    let emitEvent: ((event: ProviderEvent) => void) | undefined;
+    const opens: {
+      resume: string | undefined;
+      injectInstructions: boolean | undefined;
+    }[] = [];
+
+    const trackingAdapter = (): ProviderAdapter => ({
+      ...fake.adapter,
+      open: async (options: OpenOptions) => {
+        opens.push({
+          resume: options.resume,
+          injectInstructions: options.injectInstructions,
+        });
+        if (failNextOpen) {
+          failNextOpen = false;
+          throw new NotOpened("Temporary restart failure.");
+        }
+        emitEvent = options.onEvent;
+        return fake.adapter.open(options);
+      },
+    });
+
+    const versionedHost = (): Host => ({
+      ...host(),
+      opening: (_agent, kind) => {
+        openings.push(kind);
+        return Promise.resolve({
+          instructions: `Rules ${version}`,
+          rulesVersion: version,
+          tools: { url: "http://127.0.0.1:9/mcp", key: "fictional-key" },
+          ...(kind === "new" && { seed: "Seed." }),
+        });
+      },
+    });
+
+    // 1. Fresh conversation starts with vA and persists rules_version = vA.
+    await agents.close();
+    agents = await run(trackingAdapter(), versionedHost());
+    asha();
+    agents.send(ASHA.id, note("m-1"));
+    await until(() => {
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens).toEqual([
+      { resume: undefined, injectInstructions: undefined },
+    ]);
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: "vA:sandboxed" }]);
+
+    // 2. Unchanged restart: resumes with injectInstructions: false.
+    await agents.close();
+    agents = await run(trackingAdapter(), versionedHost());
+    agents.send(ASHA.id, note("m-2"));
+    await until(() => {
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(2);
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: false,
+    });
+
+    // 3. Restart with rule change (A -> B), first open fails: rules_version stays vA, retry injects vB.
+    await agents.close();
+    version = "vB:full";
+    failNextOpen = true;
+    agents = await run(trackingAdapter(), versionedHost());
+    agents.send(ASHA.id, note("m-3"));
+    await until(() => {
+      expect(agents.input("m-3")?.held).toBe("open_failed");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: true,
+    });
+    // Failed open must NOT have updated rules_version to vB.
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: "vA:sandboxed" }]);
+
+    // Releasing the held message retries open and still injects vB.
+    agents.release(["m-3"]);
+    await until(() => {
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(3);
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: true,
+    });
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: "vB:full" }]);
+
+    // 4. Restart reverting back to A (A -> B -> A): confirmed is vB !== vA, so injects vA.
+    await agents.close();
+    version = "vA:sandboxed";
+    agents = await run(trackingAdapter(), versionedHost());
+    agents.send(ASHA.id, note("m-4"));
+    await until(() => {
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(4);
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: true,
+    });
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: "vA:sandboxed" }]);
+
+    // 5. Completed compaction step clears rules_version = NULL so next resume re-injects even when unchanged.
+    fake.script.turn = "runs";
+    agents.send(ASHA.id, note("m-5"));
+    await until(() => {
+      expect(agents.current(ASHA.id)?.status).toBe("running");
+    });
+    const runningTurn = agents.current(ASHA.id);
+    const turnRef =
+      runningTurn?.status === "running" ? runningTurn.ref : "turn-missing";
+    emitEvent?.({
+      type: "step",
+      turn: turnRef,
+      item: "compact-1",
+      kind: "compaction",
+      title: "Compacting",
+      status: "done",
+    });
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: null }]);
+    const ref = rows(
+      "SELECT provider_ref FROM agents WHERE id = 'agent-asha'",
+    )[0]?.provider_ref as string;
+    fake.end(ref);
+    await until(() => {
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+
+    // Next restart with unchanged vA sees NULL and re-injects.
+    fake.script.turn = "answers";
+    await agents.close();
+    agents = await run(trackingAdapter(), versionedHost());
+    agents.send(ASHA.id, note("m-6"));
+    await until(() => {
+      expect(agents.history(ASHA.id, { limit: 10 }).turns).toHaveLength(6);
+      expect(agents.get(ASHA.id)?.status).toBe("done");
+    });
+    expect(opens.at(-1)).toEqual({
+      resume: expect.any(String) as string,
+      injectInstructions: true,
+    });
+    expect(
+      rows("SELECT rules_version FROM agents WHERE id = 'agent-asha'"),
+    ).toEqual([{ rules_version: "vA:sandboxed" }]);
   });
 });

@@ -419,8 +419,9 @@ export async function startRufiAi(
     const row = (await ownChat(agent.id))?.row;
     if (!row || !chat) throw new Error("Rufi AI's chat isn't open.");
     const now = await chat.opening(row, openingAgent(agent));
+    const access = await agentAccessOf(transcripts.setting);
     given.set(agent.id, now.version);
-    givenAccess.set(agent.id, await agentAccessOf(transcripts.setting));
+    givenAccess.set(agent.id, access);
     // A new conversation hears what came before: Rufi AI the chat, a
     // sub-agent its own turns, never the chat.
     const seed =
@@ -431,6 +432,7 @@ export async function startRufiAi(
         : undefined;
     return {
       instructions: now.instructions,
+      rulesVersion: `${now.version}:${access}`,
       tools: now.tools,
       ...(seed !== undefined && { seed }),
     };

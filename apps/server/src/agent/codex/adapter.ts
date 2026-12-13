@@ -223,7 +223,9 @@ export function codexAdapter(
         await runtime.reloadThread(
           options.resume,
           settings,
-          instructionsNote(options.instructions),
+          options.injectInstructions === false
+            ? undefined
+            : instructionsNote(options.instructions),
           options.signal,
         );
         ref = options.resume;

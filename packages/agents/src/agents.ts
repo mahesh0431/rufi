@@ -102,6 +102,12 @@ export interface NewAgent {
 /** What the host gives a conversation each time it opens. */
 export interface Opening {
   instructions: string;
+  /**
+   * Hash/version of `instructions` (including skills & access mode). Persisted
+   * after a conversation open succeeds so an unchanged resume can skip
+   * re-injecting the instructions note.
+   */
+  rulesVersion?: string;
   tools: McpRegistration;
   /** Earlier history as text, for a new conversation (the seed). */
   seed?: string;
@@ -578,6 +584,7 @@ interface AgentRow {
   tools: string;
   cwd: string;
   provider_ref: string | null;
+  rules_version: string | null;
   conversation: number;
   admitted: number;
   status: AgentStatus;
@@ -839,9 +846,17 @@ export function createAgents(options: {
         agent,
         resume === undefined ? "new" : "resume",
       );
-      return adapter.open({
-        ...opening,
-        ...(resume !== undefined && { resume }),
+      const { rulesVersion, ...openOptions } = opening;
+      const confirmed = row(agent.id)?.rules_version ?? null;
+      const injectInstructions =
+        resume === undefined
+          ? undefined
+          : confirmed === null ||
+            rulesVersion === undefined ||
+            confirmed !== rulesVersion;
+      const conversation = await adapter.open({
+        ...openOptions,
+        ...(resume !== undefined && { resume, injectInstructions }),
         cwd: agent.cwd,
         model: agent.model,
         effort: agent.effort,
@@ -849,6 +864,7 @@ export function createAgents(options: {
           ingest(live, number, event);
         },
       });
+      return { conversation, rulesVersion };
     };
     /** Keeps what opened only while the agent is still run here. */
     const keep = async (conversation: Conversation) => {
@@ -861,8 +877,21 @@ export function createAgents(options: {
     const ref = row(agent.id)?.provider_ref;
     if (ref != null) {
       try {
-        live.conversation = await keep(await open(agent.conversation, ref));
+        const opened = await open(agent.conversation, ref);
+        live.conversation = await keep(opened.conversation);
         live.provider = agent.provider;
+        const confirmedVersion = opened.rulesVersion ?? null;
+        if (row(agent.id)?.rules_version !== confirmedVersion) {
+          store.change(({ event }) => {
+            db.prepare(
+              "UPDATE agents SET rules_version = ?, updated_at = ? WHERE id = ?",
+            ).run(confirmedVersion, now(), agent.id);
+            event("conversation.rules", agent.id, {
+              conversation: agent.conversation,
+              rulesVersion: confirmedVersion,
+            });
+          });
+        }
         return live.conversation;
       } catch (error) {
         if (!(error instanceof Missing)) throw error;
@@ -872,14 +901,15 @@ export function createAgents(options: {
     // to two, even when an open is cut off.
     const number = store.change(({ event }) => {
       db.prepare(
-        "UPDATE agents SET conversation = conversation + 1, provider_ref = NULL, updated_at = ? WHERE id = ?",
+        "UPDATE agents SET conversation = conversation + 1, provider_ref = NULL, rules_version = NULL, updated_at = ? WHERE id = ?",
       ).run(now(), agent.id);
       const next = row(agent.id)?.conversation ?? 0;
       event("conversation.opening", agent.id, { conversation: next });
       return next;
     });
     live.number = number;
-    const conversation = await keep(await open(number));
+    const opened = await open(number);
+    const conversation = await keep(opened.conversation);
     try {
       await host.ledger({
         agent: agent.id,
@@ -894,8 +924,8 @@ export function createAgents(options: {
     await keep(conversation);
     store.change(({ event }) => {
       db.prepare(
-        "UPDATE agents SET provider_ref = ?, updated_at = ? WHERE id = ?",
-      ).run(conversation.ref, now(), agent.id);
+        "UPDATE agents SET provider_ref = ?, rules_version = ?, updated_at = ? WHERE id = ?",
+      ).run(conversation.ref, opened.rulesVersion ?? null, now(), agent.id);
       event("conversation.opened", agent.id, {
         conversation: number,
         ref: conversation.ref,
@@ -1138,6 +1168,15 @@ export function createAgents(options: {
         at,
         at,
       );
+      if (
+        fields.type === "step" &&
+        fields.kind === "compaction" &&
+        fields.status === "done"
+      ) {
+        db.prepare(
+          "UPDATE agents SET rules_version = NULL, updated_at = ? WHERE id = ?",
+        ).run(at, live.id);
+      }
       event("item.saved", live.id, { turn: turn.id, item, type: fields.type });
     });
   }
@@ -1404,7 +1443,7 @@ export function createAgents(options: {
     closing.add(conversation);
     store.change(({ event }) => {
       db.prepare(
-        "UPDATE agents SET provider_ref = NULL, updated_at = ? WHERE id = ? AND provider_ref = ?",
+        "UPDATE agents SET provider_ref = NULL, rules_version = NULL, updated_at = ? WHERE id = ? AND provider_ref = ?",
       ).run(now(), live.id, conversation.ref);
       event("conversation.lost", live.id, { conversation: live.number });
     });
@@ -2265,7 +2304,7 @@ export function createAgents(options: {
       if (fresh && row(id)?.provider_ref != null) {
         store.change(({ event }) => {
           db.prepare(
-            "UPDATE agents SET provider_ref = NULL, updated_at = ? WHERE id = ?",
+            "UPDATE agents SET provider_ref = NULL, rules_version = NULL, updated_at = ? WHERE id = ?",
           ).run(now(), id);
           event("conversation.left", id, {});
         });
@@ -2303,7 +2342,8 @@ export function createAgents(options: {
       store.change(({ event }) => {
         db.prepare(
           `UPDATE agents SET provider = ?, model = ?, effort = ?, tools = ?, updated_at = ?,
-             provider_ref = CASE WHEN ? THEN NULL ELSE provider_ref END
+             provider_ref = CASE WHEN ? THEN NULL ELSE provider_ref END,
+             rules_version = CASE WHEN ? THEN NULL ELSE rules_version END
            WHERE id = ?`,
         ).run(
           moved ? provider : agent.provider,
@@ -2311,6 +2351,7 @@ export function createAgents(options: {
           effort,
           JSON.stringify(retooled ? tools : agent.tools),
           now(),
+          moved ? 1 : 0,
           moved ? 1 : 0,
           id,
         );
