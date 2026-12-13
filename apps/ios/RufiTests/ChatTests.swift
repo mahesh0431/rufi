@@ -5160,6 +5160,191 @@ struct ChatTests {
         #expect(layout.frame(for: activityID)?.height == liveHeight)
     }
 
+    @Test func structuredReceiptDecodesBackwardCompatiblyFiltersPathsAndFoldsPastFourRows() throws {
+        // 1) Structured receipt decodes cleanly from wire JSON.
+        let structuredJSON = """
+        {
+          "id": "rcpt-1",
+          "seq": 10,
+          "turnId": "t-1",
+          "kind": "receipt",
+          "text": "**Saved**\\n\\n- Added medicine use **Vitamin D 10,000 IU**",
+          "activity": null,
+          "detail": null,
+          "status": null,
+          "createdAt": "2026-10-10T09:00:00Z",
+          "updatedAt": "2026-10-10T09:00:00Z",
+          "receipt": {
+            "title": "Saved from annual-labs.pdf",
+            "by": "Lab helper",
+            "items": [
+              {
+                "action": "add",
+                "category": "Lab result",
+                "label": "HbA1c 6.4 %",
+                "detail": "measured 10 Oct 2026",
+                "source": "p. 1",
+                "path": "/tests/tst-hba1c?open=res-1"
+              },
+              {
+                "action": "change",
+                "category": "Medicine",
+                "label": "Magnesium",
+                "detail": "status current → paused",
+                "path": "/record/medicine_use?open=med-1"
+              },
+              {
+                "action": "remove",
+                "category": "Allergy",
+                "label": "Penicillin"
+              }
+            ]
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(Entry.self, from: Data(structuredJSON.utf8))
+        let receipt = try #require(decoded.receipt)
+        #expect(receipt.title == "Saved from annual-labs.pdf")
+        #expect(receipt.by == "Lab helper")
+        #expect(receipt.items.count == 3)
+        #expect(receipt.items[0].actionLabel == "Added")
+        #expect(receipt.items[0].metaLine == "measured 10 Oct 2026 · p. 1")
+        #expect(receipt.items[1].actionLabel == "Changed")
+        #expect(receipt.items[2].actionLabel == "Removed")
+        #expect(receipt.items[2].metaLine == nil)
+
+        // 2) Legacy receipt JSON without `receipt` decodes cleanly with nil receipt.
+        let legacyJSON = """
+        {
+          "id": "rcpt-legacy",
+          "seq": 11,
+          "turnId": null,
+          "kind": "receipt",
+          "text": "**Saved**\\n\\n- Added condition **Migraine**",
+          "activity": null,
+          "detail": null,
+          "status": null,
+          "createdAt": "2026-10-10T09:01:00Z",
+          "updatedAt": "2026-10-10T09:01:00Z"
+        }
+        """
+        let legacy = try JSONDecoder().decode(Entry.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.receipt == nil)
+        #expect(legacy.text.contains("Migraine"))
+
+        // 2b) Malformed receipt payload falls back to nil receipt without failing ChatPage or StreamLine.update decoding.
+        let malformedPageJSON = """
+        {
+          "revision": 2,
+          "chat": {"model": "gpt-6-astra", "effort": "medium"},
+          "entries": [
+            {
+              "id": "msg-ok",
+              "seq": 1,
+              "turnId": null,
+              "kind": "message",
+              "text": "Save this",
+              "createdAt": "2026-10-10T09:00:00Z",
+              "updatedAt": "2026-10-10T09:00:00Z"
+            },
+            {
+              "id": "rcpt-bad",
+              "seq": 2,
+              "turnId": null,
+              "kind": "receipt",
+              "text": "**Saved**\\n\\n- Added medicine **Vitamin D3**",
+              "createdAt": "2026-10-10T09:01:00Z",
+              "updatedAt": "2026-10-10T09:01:00Z",
+              "receipt": {"title": "Saved", "items": [{"action": "add", "category": "Medicine", "path": 123}]}
+            }
+          ],
+          "turns": [],
+          "before": null
+        }
+        """
+        let decodedPage = try JSONDecoder().decode(ChatPage.self, from: Data(malformedPageJSON.utf8))
+        #expect(decodedPage.entries.count == 2)
+        #expect(decodedPage.entries[1].receipt == nil)
+        #expect(decodedPage.entries[1].text.contains("Vitamin D3"))
+
+        let malformedUpdateJSON = """
+        {
+          "type": "update",
+          "revision": 3,
+          "entries": [
+            {
+              "id": "rcpt-bad-2",
+              "seq": 3,
+              "turnId": null,
+              "kind": "receipt",
+              "text": "**Saved**\\n\\n- Added condition **Asthma**",
+              "createdAt": "2026-10-10T09:02:00Z",
+              "updatedAt": "2026-10-10T09:02:00Z",
+              "receipt": {"title": "Saved", "items": [{"action": "add", "category": "Condition"}]}
+            }
+          ],
+          "turns": []
+        }
+        """
+        let decodedLine = try JSONDecoder().decode(StreamLine.self, from: Data(malformedUpdateJSON.utf8))
+        if case let .update(_, entries, _, _) = decodedLine {
+            #expect(entries.count == 1)
+            #expect(entries[0].receipt == nil)
+            #expect(entries[0].text.contains("Asthma"))
+        } else {
+            Issue.record("Expected StreamLine.update")
+        }
+
+        // 3) Path resolution only allows in-app `.page` routes scoped to the active person (never `.web` or Mac-only Settings).
+        #expect(ReceiptItem.pagePath(for: "/tests/tst-hba1c?open=res-1", person: "asha")
+            == "/people/asha/tests/tst-hba1c?open=res-1")
+        #expect(ReceiptItem.pagePath(for: "/record/medicine_use?open=med-1", person: "asha")
+            == "/people/asha/record/medicine_use?open=med-1")
+        #expect(ReceiptItem.pagePath(for: "/record/measurement?open=res-2", person: "asha")
+            == "/people/asha/record/measurement?open=res-2")
+        #expect(ReceiptItem.pagePath(for: "/visits/vis-1", person: "asha")
+            == "/people/asha/visits/vis-1")
+        #expect(ReceiptItem.pagePath(for: "/follow-ups?open=fu-1", person: "asha")
+            == "/people/asha/follow-ups?open=fu-1")
+        #expect(ReceiptItem.pagePath(for: "/record/allergy", person: "asha")
+            == "/people/asha/record/allergy")
+        #expect(ReceiptItem.pagePath(for: "/tests/tst-hba1c", person: "asha")
+            == "/people/asha/tests/tst-hba1c")
+
+        let blockedPaths: [String?] = [
+            nil,
+            "",
+            "/settings/profile",
+            "https://evil.example/tests/1",
+            "http://127.0.0.1/api/people",
+            "//evil.example/tests/1",
+            "/../ravi/record/allergy",
+            "/%2e%2e/ravi/record/allergy",
+            "/record\\allergy",
+            "/unknown/route",
+        ]
+        for raw in blockedPaths {
+            #expect(ReceiptItem.pagePath(for: raw, person: "asha") == nil)
+        }
+
+        // 4) Collapse/expand folds past 4 rows and reveals all rows when expanded.
+        let sixItems = (1...6).map { i in
+            ReceiptItem(action: "add", category: "Lab result", label: "Marker \(i)", path: "/tests/tst-\(i)?open=res-\(i)")
+        }
+        let largeReceipt = ReceiptData(title: "Saved from panel.pdf", items: sixItems)
+        #expect(ReceiptView.visibleItems(for: largeReceipt, expanded: false).count == 4)
+        #expect(ReceiptView.visibleItems(for: largeReceipt, expanded: false).map(\.label)
+            == ["Marker 1", "Marker 2", "Marker 3", "Marker 4"])
+        #expect(ReceiptView.visibleItems(for: largeReceipt, expanded: true).count == 6)
+
+        // 5) Collection row signature reflects structured receipt changes.
+        let baseRow = ChatView.rows(forEntry: legacy, isStreaming: false, live: true, replyFlow: .paragraphs).first
+        var withReceipt = legacy
+        withReceipt.receipt = largeReceipt
+        let structuredRow = ChatView.rows(forEntry: withReceipt, isStreaming: false, live: true, replyFlow: .paragraphs).first
+        #expect(baseRow?.signature != structuredRow?.signature)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

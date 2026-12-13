@@ -17,6 +17,8 @@ import {
   type Page,
   type Pointer,
   type QuestionCard,
+  type ReceiptData,
+  type ReceiptItem,
   type Ref,
   type Turn,
 } from "@rufi/contracts";
@@ -39,6 +41,8 @@ interface Receipted {
   /** The receipt's id. */
   id: string;
   receipt: string;
+  /** Structured receipt payload for crisp card rendering; omitted for legacy or non-structured receipts. */
+  receiptData?: ReceiptData;
   /** False: nothing new, so no receipt. */
   fresh: boolean;
 }
@@ -307,6 +311,7 @@ const toEntry = (
   ...(row.kind === "event" && linkOf(row.details)),
   ...(row.activity === "reading" && linkOf(row.details, true)),
   ...(row.kind === "agent" && senderOf(row.details)),
+  ...(row.kind === "receipt" && receiptOf(row.details)),
   ...(row.card !== null && { card: JSON.parse(row.card) as unknown }),
   ...(row.answer !== null && {
     answer: JSON.parse(row.answer) as CardAnswer,
@@ -371,6 +376,69 @@ function linkOf(details: string | null, reading = false): Pick<Entry, "link"> {
     (facts.action === "open" || facts.action === "retry")
     ? { link: { document: facts.document, action: facts.action } }
     : {};
+}
+
+const RECEIPT_ACTIONS = new Set<string>([
+  "add",
+  "change",
+  "remove",
+  "restore",
+  "link",
+  "unlink",
+]);
+
+/** Structured receipt payload from a receipt entry's stored details JSON; empty for legacy rows. */
+function receiptOf(details: string | null): Pick<Entry, "receipt"> {
+  if (details === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(details);
+    if (parsed === null || typeof parsed !== "object") return {};
+    const record = parsed as Record<string, unknown>;
+    if (
+      typeof record["title"] !== "string" ||
+      !Array.isArray(record["items"])
+    ) {
+      return {};
+    }
+    const items: ReceiptItem[] = [];
+    for (const raw of record["items"] as unknown[]) {
+      if (raw === null || typeof raw !== "object") return {};
+      const entry = raw as Record<string, unknown>;
+      const action = entry["action"];
+      const category = entry["category"];
+      const label = entry["label"];
+      if (
+        typeof action !== "string" ||
+        !RECEIPT_ACTIONS.has(action) ||
+        typeof category !== "string" ||
+        typeof label !== "string"
+      ) {
+        return {};
+      }
+      const detail = entry["detail"];
+      const source = entry["source"];
+      const path = entry["path"];
+      items.push({
+        action: action as ReceiptItem["action"],
+        category,
+        label,
+        ...(typeof detail === "string" && detail !== "" && { detail }),
+        ...(typeof source === "string" && source !== "" && { source }),
+        ...(typeof path === "string" && path !== "" && { path }),
+      });
+    }
+    if (items.length === 0) return {};
+    const by = record["by"];
+    return {
+      receipt: {
+        title: record["title"],
+        ...(typeof by === "string" && by !== "" && { by }),
+        items,
+      },
+    };
+  } catch {
+    return {};
+  }
 }
 
 /** A chat as the screens get it, without its thread. */
@@ -2258,11 +2326,18 @@ export function transcripts(
         );
         await keepCall(trx, chat, turn, call, answer(saved));
         if (!saved.fresh) return undefined;
+        const receipt =
+          saved.receiptData === undefined
+            ? undefined
+            : call.label === undefined
+              ? saved.receiptData
+              : { ...saved.receiptData, by: call.label };
         const id = await insertEntry(trx, chat, revision, {
           id: saved.id,
           turnId: turn?.id ?? null,
           kind: "receipt",
           text: labelled(saved.receipt, call.label),
+          ...(receipt !== undefined && { details: JSON.stringify(receipt) }),
         });
         return { entries: [id], turns: [] };
       });

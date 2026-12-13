@@ -538,7 +538,7 @@ CREATE TABLE transcript_entries (
   text TEXT NOT NULL,          -- the message or the reply as it came; an activity's text as the agent reported it (the command, the tool, a note's words); the reasoning's summary; a receipt's, an event's or a brief's line; an agent's message in its own words, as it sent it (empty when it stopped)
   activity TEXT CHECK (activity IN ('tool', 'command', 'web_search', 'file_change', 'sub_agent', 'compaction', 'picture', 'note', 'reading', 'other')), -- reading: Rufi's reader copying one document, in Rufi's part of a reply
   detail TEXT,                 -- an activity's second reported part: a tool's arguments, a command's exit code; a picture's path, whole; a reading's progress
-  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's job and document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); null: none
+  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's job and document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); a receipt's structured payload (JSON); null: none
   refs TEXT,                   -- a message's references, its chips (JSON); null: none
   status TEXT CHECK (status IN ('running', 'done', 'failed', 'stopped')),
   agent_item_id TEXT,          -- the agent's id for a reply or an activity, to update it
@@ -559,7 +559,7 @@ CREATE TABLE transcript_entries (
   CHECK ((kind = 'activity') = (activity IS NOT NULL)),
   CHECK (kind != 'activity' OR status IS NOT NULL),
   CHECK (status IS NULL OR kind IN ('activity', 'reply')),
-  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent')),
+  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent', 'receipt')),
   CHECK (kind != 'agent' OR details IS NOT NULL),
   CHECK (refs IS NULL OR kind IN ('message', 'steer')),
   CHECK ((kind = 'question') = (card IS NOT NULL)),
@@ -928,4 +928,4 @@ CREATE TABLE agent_cursor (
 ) STRICT;
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 40;
+PRAGMA user_version = 41;
