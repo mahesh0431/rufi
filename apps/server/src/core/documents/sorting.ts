@@ -29,14 +29,16 @@ import { ranges } from "./naming.ts";
 type Trx = Transaction<Tables>;
 type Db = Kysely<Tables> | Trx;
 
-const Text = (max: number, description: string) =>
-  Schema.String.annotate({ description }).check(
+const Text = (max: number, description?: string) => {
+  const base = Schema.String;
+  return (description ? base.annotate({ description }) : base).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(max),
   );
+};
 
-const Printed = (description: string) =>
-  Schema.optionalKey(Text(200, `${description}, exactly as printed.`));
+const Printed = (description?: string) =>
+  Schema.optionalKey(Text(200, description));
 
 const Id = Schema.String.check(
   Schema.isTrimmed(),
@@ -53,111 +55,50 @@ const PrecisionDate = Schema.String.check(
 
 /** A date as printed on the page, with its label. */
 const PrintedDate = Schema.Struct({
-  label: Text(100, "The words printed with the date: 'Collected', 'Date'."),
-  date: Text(100, "The date exactly as printed: '14/08/2026 09:20'."),
-  iso: Schema.optionalKey(
-    PrecisionDate.annotate({
-      description:
-        "The same date as YYYY-MM-DD (or YYYY-MM, YYYY), when the order of day and month is certain; leave it out when it isn't.",
-    }),
-  ),
+  label: Text(100),
+  date: Text(100),
+  iso: Schema.optionalKey(PrecisionDate),
 });
 
 /** One document of the add, as Rufi AI sorts it. */
 const SortedDocument = Schema.Struct({
-  id: Schema.optionalKey(
-    Id.annotate({
-      description:
-        "Which of the add's documents this is (its id from get_documents; the add's own id for its first document), each named once. Leave it out to make a new document, such as a page read again that is a paper of its own.",
-    }),
+  id: Schema.optionalKey(Id),
+  pages: Schema.Array(Page).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(1_000),
   ),
-  pages: Schema.Array(Page)
-    .check(Schema.isMinLength(1), Schema.isMaxLength(1_000))
-    .annotate({
-      description:
-        "The pages it gets, by their number in the add (as get_documents gives them). A named document keeps the pages it has that you don't give elsewhere.",
-    }),
   kind: Schema.optionalKey(
-    Schema.Literals(["lab_report", "prescription", "letter", "other"]).annotate(
-      {
-        description:
-          "Its kind: needed for a new document; for a named one, left out it stays as it is.",
-      },
-    ),
+    Schema.Literals(["lab_report", "prescription", "letter", "other"]),
   ),
-  date: Schema.optionalKey(
-    PrecisionDate.annotate({
-      description:
-        "Its date at the precision known (YYYY-MM-DD, YYYY-MM or YYYY): a report's collection date, a prescription's or letter's own date. Leave it out when none is printed, or to keep a named document's.",
-    }),
-  ),
-  lab: Printed(
-    "A report's lab or clinic (left out, a named document keeps its own)",
-  ),
-  report_number: Printed(
-    "A report's number (left out, a named document keeps its own)",
-  ),
+  date: Schema.optionalKey(PrecisionDate),
+  lab: Printed(),
+  report_number: Printed(),
 });
 
 /** One draft: a current result or a measurement, as printed on its page. */
 const Draft = Schema.Struct({
-  page: Page.annotate({ description: "The page it is printed on." }),
-  reading: Id.annotate({
-    description:
-      "The reading of the page's copy you drafted it from: that copy's reading in get_documents.",
-  }),
-  test_name: Text(200, "The test's or measurement's name, exactly as printed."),
-  value_text: Text(
-    100,
-    "The value as the page's copy prints it, as it would be saved: '<0.5', '1,25'; as characters, not the copy's HTML or Markdown ('<0.5', not '&lt;0.5'). Where the reader marked a digit unclear ('1[0?]4'), your reading ('104'), with worth_a_look saying why.",
-  ),
-  comparator: Schema.optionalKey(
-    Schema.Literals(["<", "<=", ">", ">="]).annotate({
-      description: "The comparator printed before the value, if any.",
-    }),
-  ),
-  value_number: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description:
-        "The value as a plain number, when it is one: '1,25' is 1.25.",
-    }),
-  ),
-  unit: Printed("The unit"),
-  reference_range: Printed("The reference range"),
-  flag_text: Printed("The flag ('H', 'Low')"),
-  context_text: Printed("The method or context ('Fasting', 'Calculated')"),
-  date: Schema.optionalKey(
-    PrintedDate.annotate({
-      description:
-        "When the sample was taken or the measurement made, as printed: its report's collection date, or the visit's date.",
-    }),
-  ),
-  quote: Text(
-    300,
-    'The words it comes from, for the person to see beside it: its row\'s words as printed, cells separated by " | ", without the copy\'s HTML or Markdown ("TSH | ~~5.3 H~~ [handwritten: 5.8] | mIU/L", not "<td>TSH</td><td><s>5.3 H</s>…"), with the reader\'s marks kept.',
-  ),
-  worth_a_look: Schema.optionalKey(
-    Text(
-      300,
-      "Why the person should look at it, in a few plain words: a digit is unclear, written by hand, crossed out, far from earlier results. Leave it out when it is plain.",
-    ),
-  ),
+  page: Page,
+  reading: Id,
+  test_name: Text(200),
+  value_text: Text(100),
+  comparator: Schema.optionalKey(Schema.Literals(["<", "<=", ">", ">="])),
+  value_number: Schema.optionalKey(Schema.Finite),
+  unit: Printed(),
+  reference_range: Printed(),
+  flag_text: Printed(),
+  context_text: Printed(),
+  date: Schema.optionalKey(PrintedDate),
+  quote: Text(300),
+  worth_a_look: Schema.optionalKey(Text(300)),
 });
 
 export const SortInput = Schema.Struct({
-  document: Id.annotate({
-    description: "A document of the add, from get_documents.",
-  }),
-  documents: Schema.Array(SortedDocument)
-    .check(Schema.isMinLength(1), Schema.isMaxLength(500))
-    .annotate({
-      description:
-        "The documents of the pages you sort now, each with its pages. Pages you leave out that aren't sorted yet wait for a later call.",
-    }),
-  drafts: Schema.Array(Draft).check(Schema.isMaxLength(5_000)).annotate({
-    description:
-      "The drafts of the pages in documents, in page order and in the order printed. They replace those pages' drafts the person hasn't touched.",
-  }),
+  document: Id.annotate({ description: "Any document id of the add." }),
+  documents: Schema.Array(SortedDocument).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(500),
+  ),
+  drafts: Schema.Array(Draft).check(Schema.isMaxLength(5_000)),
 });
 export type SortInput = typeof SortInput.Type;
 

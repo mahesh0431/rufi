@@ -29,23 +29,15 @@ export const SaveReadingInput = Schema.Struct({
     Schema.isTrimmed(),
     Schema.isMinLength(1),
     Schema.isMaxLength(100),
-  ).annotate({ description: "The document you read, by its id." }),
+  ).annotate({ description: "Document id." }),
   pages: Schema.Array(
     Schema.Struct({
-      page: Page.annotate({
-        description:
-          "The page's number, as get_documents gives it for this document.",
-      }),
+      page: Page,
       outcome: PageCopy.outcome,
       copy: PageCopy.copy,
       why: PageCopy.why,
     }),
-  )
-    .check(Schema.isMinLength(1), Schema.isMaxLength(1_000))
-    .annotate({
-      description:
-        "Your copy of each page you read, each page once: the part of your notes for that page.",
-    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(1_000)),
 });
 export type SaveReadingInput = typeof SaveReadingInput.Type;
 

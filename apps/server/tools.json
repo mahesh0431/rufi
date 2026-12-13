@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "rufi.get_overview",
-      "description": "The active person's health record in Rufi at a glance: their name, their profile (its id; name, never empty; birth date at the precision given, with its words, and age_today from it: one number, or two when the date leaves it open; sex_for_ranges, only for choosing lab ranges; blood group; height; not_set lists the fields with no value; save_changes changes it as kind profile), how many documents and reports they have, and how many tests: every test of theirs, those with no current result too, as get_records with kind test lists them, their current results exactly as printed (id, test, value, category: lab or measurement, in_test: the id and name of the user's test it is in, unit, reference range, flag, method or context, measured date at the precision known), their other records by kind (medicine uses, visits, symptoms, conditions, allergies, care events: procedures and immunisations, \"none known\" statements, follow-ups; each with its id and fields as save_changes takes them; a visit without its as_written words, which get_records gives), their latest saves with what each changed (made_in: chat, or welcome, profile (its page) or settings, where the person entered it themselves; and from: the document pages and visits it added to a record, or took off one), and record_version: a number every save raises, which create_brief takes. At most 20 results, newest measured first, undated last; at most 50 records of a kind, newest first; the latest 5 saves, newest first. An amended result replaces the one it corrects and says \"amended\": true. Removed records aren't shown. Takes no input: Rufi chooses the person, not you.",
+      "description": "Active person's health record at a glance (no args; Rufi chooses the person): profile (id, name, birth_date/age_today, sex_for_ranges, blood_group, height, not_set), counts (documents, reports, tests, results), latest 20 current results as printed (with `in_test` and `amended:true`), current records by kind (up to 50/kind; visits omit `as_written` — read via get_records), latest 5 saves, and `record_version` for create_brief. Excludes removed records.",
       "callers": "both",
       "readOnly": true,
       "destructive": false,
@@ -17,7 +17,7 @@
     },
     {
       "name": "rufi.get_records",
-      "description": "The active person's records of one kind (medicine_use, symptom, condition, allergy, result, visit, care_event, none_known, profile, test, follow_up), as stored: each with its id, its version (the save that last changed it; null when none did), its fields as save_changes takes them and its sources (the user's message, a document's page, a visit: its id, setting, date and doctor, or entered_in: where the user entered it themselves, welcome, profile (its page) or settings, with at: when), also the records removed from the record (\"removed\": true) and results replaced by an amended one (\"replaced_by\": the amended result's id). Newest first, undated last. For results, category reads only lab results or only measurements; without it, both. With from or to, only records dated in that period: medicine_use by started, symptom by onset, condition by recognised, allergy by reacted, result by measured, visit by date, care_event by date, none_known by asserted, profile by birth_date, follow_up by due. A record dated at a lower precision is read when its year or month overlaps the period (\"2026\" is in from 2026-03); a record with no date is read only without from and to. With ids, exactly those records. With report (kind result), only the results of that report: the id of a report the user added to their message. With test (kind result), only the results in that test. A test (kind test) is one of the person's tests, which every result is in, with no date: each also gives, from its current results, how many there are (results), the newest date (latest), the names the labs printed (printed_names) and the units they printed (units). At most 200 records and 32 KB of records (as UTF-8 JSON) come back at once (a single larger record comes back on its own); when there are more, the answer says \"complete\": false and gives \"next\": pass it as after, with the same kind, category, from, to, report and test, to read on until \"complete\" is true. Read only: nothing changes. Count, compare and find trends in the records yourself. Rufi chooses the person, not you.",
+      "description": "Reads the active person's records of one kind as stored, newest first (undated last), including `removed:true` and `replaced_by` items, each with id, version, fields, and sources (message, document page, visit, or entered_in). Date filters (medicine_use by started, symptom by onset, condition by recognised, allergy by reacted, result by measured, visit by date, care_event by date, none_known by asserted, profile by birth_date, follow_up by due) match overlapping partial dates (\"2026\" matches from 2026-03) and exclude undated rows. For `result`: filter by `category`, `report`, or `test`. For `test` (undated): includes `results` count, `latest`, `printed_names`, and `units`. Caps: 200 records / 32 KB; when `complete:false`, pass `next` as `after` with identical filters. Read only; Rufi chooses the person.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -38,24 +38,22 @@
               "profile",
               "test",
               "follow_up"
-            ],
-            "description": "The kind of record, as save_changes names it."
+            ]
           },
           "from": {
             "type": "string",
-            "description": "The earliest date to read, YYYY, YYYY-MM or YYYY-MM-DD; leave it out for no start."
+            "description": "Earliest date (YYYY, YYYY-MM, or YYYY-MM-DD)."
           },
           "to": {
             "type": "string",
-            "description": "The latest date to read, YYYY, YYYY-MM or YYYY-MM-DD; leave it out for no end."
+            "description": "Latest date (YYYY, YYYY-MM, or YYYY-MM-DD)."
           },
           "category": {
             "type": "string",
             "enum": [
               "lab",
               "measurement"
-            ],
-            "description": "Results only: just lab results or just measurements; leave it out for both."
+            ]
           },
           "ids": {
             "type": "array",
@@ -66,23 +64,23 @@
             },
             "minItems": 1,
             "maxItems": 200,
-            "description": "Exactly these records, by id (at most 200); not with from, to or after."
+            "description": "Exact ids (max 200); omit other filters."
           },
           "report": {
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Only the results of this report, by its id (kind result only); not with ids."
+            "description": "Report id (kind result only)."
           },
           "test": {
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Only the results in this test, by its id from get_records with kind test (kind result only); not with ids."
+            "description": "Test id (kind result only)."
           },
           "after": {
             "type": "string",
-            "description": "The `next` of the previous answer, to read on with the same kind, category, from, to, report and test."
+            "description": "`next` cursor with identical filters."
           }
         },
         "required": [
@@ -126,7 +124,7 @@
     },
     {
       "name": "rufi.get_documents",
-      "description": "The active person's documents (lab reports, prescriptions, letters they added), read only. Without document: the list, newest first, each with its id, when it was added, its kind and date (as sorted), its files and pages, its status: \"not_read\" (no reading saved yet), \"reading\" (an agent you gave it to with start_agent or send_agent, or one that agent started, is at work and its pages aren't all saved; with that agent), or \"done\"; ended with why when its latest reading ended with pages not saved (not_started: its agent never started, no_save: it stopped working without saving them, stopped, failed, agent_lost: Rufi lost its agents, deleted), and \"not sorted yet\" when its pages wait for you to sort them. One add (what the user added at once: a PDF, or photos together) can be several documents once sorted: such a document names its pages in the add (\"pages 3–4 of 5\"). With document: its version (it rises when a sort, a reading or a fix changes its draft items or pages), kind, date, lab and report number, its agent and status as in the list, its add (every document of it, with their pages, and the pages not sorted yet), its pages (each with its number in the add, its state and whether it is sorted; an older reading's facts and issues) and its draft items: what you or an older reader drafted, each with its id, version, page, status (not saved, saved with how and into which record, or dismissed), fields exactly as printed or as the user fixed them on the document's page (a fixed item has fixed_by_user, and drafted: what was drafted in each field the user changed, null where none), the words it came from (quote), why it is worth a look, and out_of_date when its page was read again after the reading it was drafted from. Draft items are not saved: they are not the record and count in no answer until the user saves them. With document and page: that page's image first, then the reader's copy, and the page's own text when the PDF has some. Read the page from its image; the PDF's text can help confirm a character you see, never in place of the image, and where they differ the image is right. A photo or a scan is the image and the copy. A page comes at the usual size, which reads most print; with full_size too, it comes again at full size, for print too small to read, at several times the cost. With document and copies: the reader's copy of every page of its add, as Markdown, exactly as printed, with the reader's marks where something is unclear (2[3?]6, [unclear: ...], ~~crossed out~~, [handwritten: ...]). Each copy names its reading: a draft made from it names the same. At most 50 documents, 100 pages, 100 draft items or 20 copies come back; when there are more, the answer has \"next\": pass it as after to read on. Rufi chooses the person, not you.",
+      "description": "Reads the active person's documents (read only; Rufi chooses the person).\n- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost|deleted), sorting state, files/pages.\n- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).\n- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.\n- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading ids.\nCaps: 50 docs, 100 pages, 100 items, 20 copies; pass `next` as `after`.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -135,25 +133,25 @@
         "properties": {
           "document": {
             "type": "string",
-            "description": "A document's id, from the list. Leave it out for the list."
+            "description": "Document id; omit for list."
           },
           "page": {
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0,
-            "description": "A page of that document, by its number: you get the page's image first, to read it from, then the reader's copy and the PDF's own text when it has some."
+            "description": "Page number (returns image, copy, and PDF text)."
           },
           "full_size": {
             "type": "boolean",
-            "description": "true with document and page: that page again at full size, for print too small to read at the usual size. It costs several times the usual page: ask only for a page you couldn't read, never for every page."
+            "description": "true with document+page for full-resolution image (high cost; only if unreadable at normal size)."
           },
           "copies": {
             "type": "boolean",
-            "description": "true with document: the reader's copy of every page of what the user added with it (its add), for sorting it."
+            "description": "true with document for reader copies of its add's pages."
           },
           "after": {
             "type": "string",
-            "description": "The `next` of the previous answer, to read on."
+            "description": "`next` cursor to continue."
           }
         },
         "additionalProperties": false
@@ -180,7 +178,7 @@
     },
     {
       "name": "rufi.read_chat",
-      "description": "Earlier parts of this chat, newest first. Each entry's kind is \"message\" (the user's), \"steer\" (the user's, sent while you were replying), \"reply\" (yours), \"activity\" (one thing you did: a title and one short detail, never its output), \"receipt\" (Rufi's line for a save to the record: what was saved), \"event\" (Rufi's own line about something that happened, never the user's words), \"brief\" (Rufi's line for a visit brief made with create_brief), \"agent\" (a message to you from an agent you started, in its own words, with its agent's id, its name then and why it came: done, asked, wrote, stopped, failed or signed_out (its start waits for a sign-in); never the user's words) or \"question\" (a question card you asked with ask, with its id and the answer a click chose, if one did). A user's message that answers a card starts with its quote, a link rufi:/chat/questions/<id>; pass that id as question to read the card alone. \"at\" is when it was written. At most 50 entries a page; pass the page's next_before to read further back. Rufi chooses the chat, not you.",
+      "description": "Earlier entries of this chat, newest first (max 50/page; paginate via `next_before` → `before`). Kinds: `message`, `steer`, `reply`, `activity`, `receipt`, `event` (Rufi system note, not user words), `brief`, `agent` (sub-agent message, not user words), `question`. Pass `question` id from `rufi:/chat/questions/<id>` to fetch one card. Rufi chooses the chat.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -191,17 +189,17 @@
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0,
-            "description": "Read entries before this position: the `next_before` of the previous page."
+            "description": "`next_before` position to page older entries."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
             "maximum": 50,
-            "description": "How many entries, 1 to 50; 20 when left out."
+            "description": "1–50 (default 20)."
           },
           "question": {
             "type": "string",
-            "description": "A question card's id, from its link rufi:/chat/questions/<id>: that card alone."
+            "description": "Question card id from rufi:/chat/questions/<id>."
           }
         },
         "additionalProperties": false
@@ -219,7 +217,7 @@
     },
     {
       "name": "rufi.save_changes",
-      "description": "Saves to the active person's record, all or nothing, after the user clearly said yes to exactly this in this chat. Two parts, either or both:\n- changes: typed changes from the user's own words or their documents. Each is one record: add one, change the fields given (the rest stay as they are), remove one (it stays in history), restore a removed one, link (add sources to a record whose values stay as they are) or remove_source (take sources off a record, as get_records lists them, to undo a link or \"another source\"); ids come from get_overview or get_records. from names the user's document pages ({document, page}) and visits ({visit: id}) a change rests on; a record saved from a visit cites the visit, and the visit cites its page. ref names a record an add makes (\"v1\"), so a later change in the same save can cite it as {visit: {ref: \"v1\"}}: add the visit first, then the records from it. Give only what the user said: a field they didn't give stays out, and a date comes with the words it came from. What you choose, with the user, for a result: its category (lab or measurement); its test (in_test), one of the user's tests (kind test: read them with get_records) or a test this save adds first, with a ref, whatever the lab printed; and its numbers in that test's unit (test_number, test_second_number), the printed number when the units mean the same, converted when they don't and you know how, left out when you aren't sure. Every added result needs a category and a test, except an amended result, which keeps the ones of the result it replaces unless you give others. When a result moves to another test, or its printed number changes, give its numbers in the test's unit again in the same change, or null to clear them. A test is never removed. A result read from a document changes in place only its category, its test and its numbers in the test's unit, in a change of their own; what it prints and its date change only by amendment. source is the user's message with the facts the change rests on, so the record shows why it is there: when the facts came in an earlier message than the yes, give that message's position as read_chat shows it; when they are in this turn's message, leave source out. A change with from rests only on it unless you give source too: the user's yes alone is never a source.\n- items: draft items of the user's documents (get_documents), each with the version you read and how it goes in: new, another_source (the same result is already saved: its values stay, and the document page becomes another source) or correction (it corrects a saved result: a new result replaces it); record names the saved result, with its version from get_records; for a result printed twice in what this save saves (on two pages, or in two documents), record {item} names the item saved as new in this save, so one save keeps both pages. category and in_test (and test_number, test_second_number), for new; a correction keeps the corrected result's category and test unless you give others; never for another_source. Rufi takes each item's values and date from the stored item, never from you, except the number of a value the user fixed on the document's page: give it in value_number (and comparator) as you read their value, and ask them when it is unclear; fix holds only a value the user corrected in the chat, or the date they gave for an item with none (a rough one is fine, at their precision), with the words it came from; its source is as a change's. An item saved at that version, and still in the record so (its page a source of that result, the result not removed), returns its earlier save and saves nothing; after an undo took its page off or removed its result, it can be saved again. A dismissed item, or one whose version changed, is refused, and nothing is saved.\n- A result already saved: when a result this save adds has the test, day and value (with its unit) of one in the record, and its time when both have one, nothing is saved and Rufi warns, naming the saved one with its time and sources. The same result read again is left out, or a document's item is saved as another_source of it; another reading, or a correction the user agreed to that goes back to a value saved before, is saved with save_anyway: true, which skips this check for that call only.\nNo count limit. Rufi refuses a save with any problem and says each one; nothing is saved then. On success Rufi adds its own receipt to the chat and returns it; the same call again returns the same receipt. Never say something was saved without this tool's answer.\nFields by kind, in changes[].fields (a date is {\"date\": \"2026-09-28\", \"words\": \"last Monday\"}: YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDTHH:MM in local time, at the precision the user gave, with the words it came from):\n- medicine_use: name, strength, amount, directions, times ([\"08:00\", \"21:00\"]: local times of day, 24 h), days (an RFC 5545 rule for the days: \"FREQ=WEEKLY;BYDAY=SU\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; none: every day), route, purpose, status (current|paused|stopped|completed|unknown), started (date), until (date), ended (date), remind (true|false)\n- symptom: name, status (ongoing|resolved|unknown), onset (date), ended (date), severity, location, intermittent (true|false), details\n- condition: name, certainty (suspected|diagnosed|unknown), status (ongoing|resolved|unknown), recognised (date), resolved (date), details\n- allergy: substance, reaction, status (active|inactive|unknown), certainty (confirmed|suspected|unknown), reacted (date)\n- result: test, value, category (lab|measurement), comparator (<|<=|>|>=), number, second_number, unit, range, flag, context, measured (date), replaces, in_test (a test's id, or {\"ref\": \"t1\"} of a test this save adds), test_number, test_second_number\n- visit: setting, date (date), ended (date), doctor, place, reason, as_written\n- care_event: type (procedure|immunisation), name, status (planned|done|not_done|unknown), date (date), provider, details\n- none_known: category (allergies)\n- profile: name, birth_date (date), sex_for_ranges (female|male), blood_group (A+|A-|B+|B-|AB+|AB-|O+|O-), height ({\"value\": 162, \"unit\": \"cm\"|\"in\"})\n- test: name, section, unit\n- follow_up: title, due (date or \"next_visit\"), status (open|done|dropped), outcome, about ({kind: medicine_use|visit|symptom|condition|allergy|result|care_event, id} of another record)\nA draft item's fix.fields: test, value, comparator (<|<=|>|>=), number, unit, range, flag, context, measured (date).",
+      "description": "Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.\n- changes: add, change (given fields only; null clears, status/certainty take \"unknown\"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref (\"v1\") lets later changes in this save cite {visit:{ref:\"v1\"}} or in_test:{ref:\"t1\"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from `from` — a bare yes is not a source). Results need category (lab|measurement), in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit category and in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only category/in_test/test numbers in place; values/date change only by amendment. Tests are never removed.\n- items: draft items ({item,version} from get_documents) as new (needs category, in_test), another_source (record:{id,version} or {item} of a new item in this save; no category/in_test/fix), or correction (record:{id,version}; inherits category/in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.\n- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; pass save_anyway:true only for a distinct reading or user-agreed correction back to a prior value.\nDate format: {\"date\":\"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM\",\"words\":\"...\"} (local time, user precision).\nmedicine_use: name, strength, amount, directions, times ([\"HH:MM\"]), days (an RFC 5545 rule for the days: \"FREQ=WEEKLY;BYDAY=SU\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; none: every day), route, purpose, status, started, until, ended, remind\nsymptom: name, status, onset, ended, severity, location, intermittent, details\ncondition: name, certainty, status, recognised, resolved, details\nallergy: substance, reaction, status, certainty, reacted\nresult: test, value, category, comparator, number, second_number, unit, range, flag, context, measured, replaces, in_test, test_number, test_second_number\nvisit: setting, date, ended, doctor, place, reason, as_written\ncare_event: type, name, status, date, provider, details\nnone_known: category\nprofile: name, birth_date, sex_for_ranges, blood_group, height\ntest: name, section, unit\nfollow_up: title, due, status, outcome, about",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -254,29 +252,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The medicine use's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -402,8 +396,7 @@
                           "type": "boolean"
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -436,29 +429,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The symptom's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -535,8 +524,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -569,29 +557,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The condition's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -646,8 +630,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -680,29 +663,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The allergy's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -747,8 +726,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -781,29 +759,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The result's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -819,8 +793,7 @@
                           "enum": [
                             "lab",
                             "measurement"
-                          ],
-                          "description": "lab: a test of a sample, such as blood or urine, whether from a report or typed in (shown on Lab results). measurement: a reading of the body, such as blood pressure, pulse, weight, height, temperature or SpO2 (shown on Measurements). Choose it with the user; an amended result keeps the category of the one it replaces unless you give one."
+                          ]
                         },
                         "comparator": {
                           "anyOf": [
@@ -924,8 +897,7 @@
                         "test_number": {
                           "anyOf": [
                             {
-                              "type": "number",
-                              "description": "The result's number in its test's unit, as you work it out: the same number when its unit means the test's unit (mg/dl is mg/dL), converted when it doesn't and you know how for that substance, left out when you aren't sure or it has no number. Rufi's chart of the test's results uses it; the printed value stays as it came."
+                              "type": "number"
                             },
                             {
                               "type": "null"
@@ -935,8 +907,7 @@
                         "test_second_number": {
                           "anyOf": [
                             {
-                              "type": "number",
-                              "description": "A two-number result's second number (a blood pressure's 84) in its test's unit, as test_number."
+                              "type": "number"
                             },
                             {
                               "type": "null"
@@ -944,8 +915,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -978,35 +948,31 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The visit's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
                       "properties": {
                         "setting": {
-                          "$ref": "#/$defs/Text_3"
+                          "$ref": "#/$defs/Text"
                         },
                         "date": {
                           "anyOf": [
@@ -1061,12 +1027,10 @@
                         "as_written": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 30000,
-                          "description": "The doctor's words as written, in Markdown with the paper's own headings (findings, diagnosis, medicines, advice, tests, when to come back); for a visit told in the chat, the user's words."
+                          "maxLength": 30000
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1099,29 +1063,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The care event's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -1176,8 +1136,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1210,29 +1169,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The statement's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -1248,8 +1203,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1282,29 +1236,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The profile's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -1329,8 +1279,7 @@
                               "enum": [
                                 "female",
                                 "male"
-                              ],
-                              "description": "Only for choosing lab ranges, as the user gave it; not a question about gender."
+                              ]
                             },
                             {
                               "type": "null"
@@ -1368,8 +1317,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1402,40 +1350,36 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The test's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
                       "properties": {
                         "name": {
-                          "$ref": "#/$defs/Text_4"
+                          "$ref": "#/$defs/Text"
                         },
                         "section": {
                           "anyOf": [
                             {
-                              "$ref": "#/$defs/Text_5"
+                              "$ref": "#/$defs/Text"
                             },
                             {
                               "type": "null"
@@ -1445,7 +1389,7 @@
                         "unit": {
                           "anyOf": [
                             {
-                              "$ref": "#/$defs/Text_6"
+                              "$ref": "#/$defs/Text"
                             },
                             {
                               "type": "null"
@@ -1453,8 +1397,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1487,29 +1430,25 @@
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "The follow-up's id, from get_overview; not when adding."
+                      "maxLength": 100
                     },
                     "ref": {
                       "type": "string",
                       "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                       "minLength": 1,
-                      "maxLength": 100,
-                      "description": "Adding only: a name for the new record within this save (\"v1\"), so a later change can cite it with from: [{visit: {ref: \"v1\"}}]."
+                      "maxLength": 100
                     },
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "from": {
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/From"
                       },
-                      "minItems": 1,
-                      "description": "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message."
+                      "minItems": 1
                     },
                     "fields": {
                       "type": "object",
@@ -1584,8 +1523,7 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes \"unknown\" instead)."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1607,14 +1545,12 @@
                   "type": "string",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
-                  "maxLength": 100,
-                  "description": "The draft item's id, from get_documents."
+                  "maxLength": 100
                 },
                 "version": {
                   "type": "integer",
                   "maximum": 9007199254740991,
-                  "exclusiveMinimum": 0,
-                  "description": "The item's version as you read it with get_documents."
+                  "exclusiveMinimum": 0
                 },
                 "as": {
                   "type": "string",
@@ -1622,8 +1558,7 @@
                     "new",
                     "another_source",
                     "correction"
-                  ],
-                  "description": "new: a result the user doesn't have yet. another_source: the same result is already saved (from the user's message or another document), or saved new from another item of this save: its values stay, and this document's page becomes another source. correction: the item corrects a saved result: a new result replaces it."
+                  ]
                 },
                 "record": {
                   "anyOf": [
@@ -1634,8 +1569,7 @@
                           "type": "string",
                           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                           "minLength": 1,
-                          "maxLength": 100,
-                          "description": "The saved result's id, from get_records."
+                          "maxLength": 100
                         },
                         "version": {
                           "anyOf": [
@@ -1648,8 +1582,7 @@
                             {
                               "type": "null"
                             }
-                          ],
-                          "description": "The saved result's version, as get_records gave it."
+                          ]
                         }
                       },
                       "required": [
@@ -1665,8 +1598,7 @@
                           "type": "string",
                           "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                           "minLength": 1,
-                          "maxLength": 100,
-                          "description": "Another item of this save, saved as new in it: the same result printed twice (on two pages, or in two documents). Only for another_source."
+                          "maxLength": 100
                         }
                       },
                       "required": [
@@ -1674,31 +1606,26 @@
                       ],
                       "additionalProperties": false
                     }
-                  ],
-                  "description": "For another_source and correction: the saved result it is another source for, or corrects. Another source can name instead an item this save adds as new."
+                  ]
                 },
                 "category": {
                   "type": "string",
                   "enum": [
                     "lab",
                     "measurement"
-                  ],
-                  "description": "What the item is, chosen with the user: lab (a test of a sample) or measurement (blood pressure, pulse, weight, height, temperature, SpO2). Needed for new; a correction keeps the corrected result's category unless you give one; never for another_source."
+                  ]
                 },
                 "in_test": {
-                  "$ref": "#/$defs/TestRef_1"
+                  "$ref": "#/$defs/TestRef"
                 },
                 "test_number": {
-                  "type": "number",
-                  "description": "The result's number in its test's unit: the same number when its unit means the test's unit, converted when it doesn't and you know how, left out when you aren't sure or it has no number. For new and correction; never for another_source."
+                  "type": "number"
                 },
                 "test_second_number": {
-                  "type": "number",
-                  "description": "A two-number result's second number (a blood pressure's 84) in its test's unit, as test_number."
+                  "type": "number"
                 },
                 "value_number": {
-                  "type": "number",
-                  "description": "Only for an item whose value the user fixed on the document's page (drafted has value_text): their value as a plain number, as you read it ('4,6' is 4.6). Leave it out when it isn't one ('Negative'). Every other item's number comes from the item as stored. A value fix in fix.fields replaces it: its number comes only with that fix."
+                  "type": "number"
                 },
                 "comparator": {
                   "type": "string",
@@ -1707,8 +1634,7 @@
                     "<=",
                     ">",
                     ">="
-                  ],
-                  "description": "With value_number: the comparator of the user's fixed value ('<5' is <), if any."
+                  ]
                 },
                 "fix": {
                   "type": "object",
@@ -1716,8 +1642,7 @@
                     "source": {
                       "type": "integer",
                       "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0,
-                      "description": "The user's message with the facts this rests on, as its position in read_chat. Leave it out when the facts are in their message in this turn, where they said yes."
+                      "exclusiveMinimum": 0
                     },
                     "fields": {
                       "type": "object",
@@ -1805,15 +1730,13 @@
                           ]
                         }
                       },
-                      "additionalProperties": false,
-                      "description": "Only the fields the user corrected; the rest come from the item as stored. measured comes with the words its date came from."
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "fields"
                   ],
-                  "additionalProperties": false,
-                  "description": "Only when the user said a value of this item is different from what was read (a misread digit, the right date): the fields they gave. Never for another_source."
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1824,11 +1747,11 @@
               "additionalProperties": false
             },
             "minItems": 1,
-            "description": "Draft items of the user's documents to save, as get_documents gave them."
+            "description": "Draft items from get_documents to save."
           },
           "save_anyway": {
             "type": "boolean",
-            "description": "true only after Rufi warned that a result of this save is already saved and you decided it is another reading, or a correction the user agreed to that goes back to a value saved before: saves it anyway. For this call only."
+            "description": "true only to bypass a duplicate-result warning for this call (distinct reading or user-agreed correction)."
           }
         },
         "additionalProperties": false,
@@ -1874,8 +1797,7 @@
                             "type": "string",
                             "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "description": "The ref of a visit an earlier change of this save adds."
+                            "maxLength": 100
                           }
                         },
                         "required": [
@@ -1883,8 +1805,7 @@
                         ],
                         "additionalProperties": false
                       }
-                    ],
-                    "description": "The visit's id from get_overview, or {ref} for one this save adds."
+                    ]
                   }
                 },
                 "required": [
@@ -1906,14 +1827,12 @@
             "type": "object",
             "properties": {
               "date": {
-                "type": "string",
-                "description": "YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDTHH:MM in the user's local time, at the precision they gave: 'since 2019' is 2019. Count relative words from when the user sent the message (read_chat shows it), not from now."
+                "type": "string"
               },
               "words": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 100,
-                "description": "The words the date came from, as the user or the document said them: 'last Monday', 'since 2019', 'December'."
+                "maxLength": 100
               }
             },
             "required": [
@@ -1927,28 +1846,16 @@
             "minLength": 1,
             "maxLength": 1000
           },
-          "Text_1": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The test's id, from get_records with kind test."
-          },
-          "Text_2": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The ref of a test an earlier change of this save adds."
-          },
           "TestRef": {
             "anyOf": [
               {
-                "$ref": "#/$defs/Text_1"
+                "$ref": "#/$defs/Text"
               },
               {
                 "type": "object",
                 "properties": {
                   "ref": {
-                    "$ref": "#/$defs/Text_2"
+                    "$ref": "#/$defs/Text"
                   }
                 },
                 "required": [
@@ -1956,21 +1863,13 @@
                 ],
                 "additionalProperties": false
               }
-            ],
-            "description": "Which of the user's tests this result is in: an existing test's id, or {ref} of a test an earlier change of this save adds. You choose it, with the user, whatever the lab printed."
-          },
-          "Text_3": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The kind of visit, as short free text in the user's words, shown as written. For a stay, date is the admission and ended the discharge."
+            ]
           },
           "Name": {
             "type": "string",
             "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
             "minLength": 1,
-            "maxLength": 200,
-            "description": "The name Rufi calls the user by; never empty."
+            "maxLength": 200
           },
           "Height": {
             "type": "object",
@@ -1992,44 +1891,6 @@
               "unit"
             ],
             "additionalProperties": false
-          },
-          "Text_4": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The test's plain name, as the user would call it: 'Creatinine', 'Urine creatinine', 'Glucose, fasting'."
-          },
-          "Text_5": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "Where it shows on Lab results, in your words, like a report's heading: 'Kidney', 'Blood count', 'Thyroid'. Reuse the record's sections."
-          },
-          "Text_6": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The unit its numbers are in, usually its first value's: every result's test_number is in it. Leave it out for a test with no unit."
-          },
-          "TestRef_1": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Text_1"
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "ref": {
-                    "$ref": "#/$defs/Text_2"
-                  }
-                },
-                "required": [
-                  "ref"
-                ],
-                "additionalProperties": false
-              }
-            ],
-            "description": "Which of the user's tests the result is in: a test's id from get_records (kind test), or {ref} of a test a change of this save adds, whatever the lab printed. Needed for new; a correction keeps the corrected result's test unless you give one; never for another_source."
           }
         }
       },
@@ -2210,7 +2071,7 @@
     },
     {
       "name": "rufi.dismiss_items",
-      "description": "Dismisses draft items of the user's documents that the user doesn't want saved (a test that isn't theirs, a row read by mistake), after you said which items you would set aside and the user clearly said yes to that in this chat ('it isn't mine' alone is not a yes): each is never saved later, and Rufi adds a receipt line to the chat. Give each item's version as you read it with get_documents; one that changed since is refused, and nothing is dismissed. An item already dismissed stays so; a saved item can't be dismissed (remove its record with save_changes instead).",
+      "description": "Permanently dismisses draft items after you named them and the user clearly said yes in this chat ('it isn't mine' alone is not yes). Requires each item's version from get_documents (stale versions refuse all); saved items can't be dismissed (remove via save_changes).",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2227,13 +2088,13 @@
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
                   "maxLength": 100,
-                  "description": "The draft item's id, from get_documents."
+                  "description": "Draft item id."
                 },
                 "version": {
                   "type": "integer",
                   "maximum": 9007199254740991,
                   "exclusiveMinimum": 0,
-                  "description": "The item's version as you read it."
+                  "description": "Item version from get_documents."
                 }
               },
               "required": [
@@ -2263,7 +2124,7 @@
     },
     {
       "name": "rufi.sort_documents",
-      "description": "Sorts what the user added into documents and writes its drafts, from the reader's page copies (get_documents with copies), as the sorting-documents skill says. One call for what you sort of an add now: documents (each one of the add's documents by its id, or a new one with no id; its pages by their number in the add; its kind, its date, and a report's lab and number, which for a named document stay as they are when left out) and drafts (each a current lab result or a measurement as printed, with its page, the reading of the copy it is drafted from, its date, the words it comes from and, when it is worth the user's look, why). Each page you name goes in one document; pages you don't name stay where they are, and those not sorted yet wait for a later call. The add's own id names its first document: the first sort names it for one of the documents. A draft's value_text is the value as its page prints it; where the reader marked a digit unclear (\"1[0?]4\"), give your reading (\"104\") and say why in worth_a_look. The drafts replace the drafts of the named pages that the user hasn't fixed or set aside. A page that a saved result cites stays in its document. Nothing is saved to the record: drafts wait for the user. You can also change how pages were sorted (\"pages 3 and 4 are one letter\"). All or nothing; the same call again gets the same answer.",
+      "description": "Sorts an add's pages into documents and writes draft lab/measurement items from reader copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits (\"1[0?]4\"), give your reading (\"104\") and note why in worth_a_look. All or nothing, idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2275,7 +2136,7 @@
             "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
             "minLength": 1,
             "maxLength": 100,
-            "description": "A document of the add, from get_documents."
+            "description": "Any document id of the add."
           },
           "documents": {
             "type": "array",
@@ -2286,8 +2147,7 @@
                   "type": "string",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
-                  "maxLength": 100,
-                  "description": "Which of the add's documents this is (its id from get_documents; the add's own id for its first document), each named once. Leave it out to make a new document, such as a page read again that is a paper of its own."
+                  "maxLength": 100
                 },
                 "pages": {
                   "type": "array",
@@ -2297,8 +2157,7 @@
                     "exclusiveMinimum": 0
                   },
                   "minItems": 1,
-                  "maxItems": 1000,
-                  "description": "The pages it gets, by their number in the add (as get_documents gives them). A named document keeps the pages it has that you don't give elsewhere."
+                  "maxItems": 1000
                 },
                 "kind": {
                   "type": "string",
@@ -2307,22 +2166,18 @@
                     "prescription",
                     "letter",
                     "other"
-                  ],
-                  "description": "Its kind: needed for a new document; for a named one, left out it stays as it is."
+                  ]
                 },
                 "date": {
-                  "type": "string",
-                  "description": "Its date at the precision known (YYYY-MM-DD, YYYY-MM or YYYY): a report's collection date, a prescription's or letter's own date. Leave it out when none is printed, or to keep a named document's."
+                  "type": "string"
                 },
                 "lab": {
                   "type": "string",
-                  "description": "A report's lab or clinic (left out, a named document keeps its own), exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
                 "report_number": {
                   "type": "string",
-                  "description": "A report's number (left out, a named document keeps its own), exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 }
@@ -2333,8 +2188,7 @@
               "additionalProperties": false
             },
             "minItems": 1,
-            "maxItems": 500,
-            "description": "The documents of the pages you sort now, each with its pages. Pages you leave out that aren't sorted yet wait for a later call."
+            "maxItems": 500
           },
           "drafts": {
             "type": "array",
@@ -2344,25 +2198,21 @@
                 "page": {
                   "type": "integer",
                   "maximum": 9007199254740991,
-                  "exclusiveMinimum": 0,
-                  "description": "The page it is printed on."
+                  "exclusiveMinimum": 0
                 },
                 "reading": {
                   "type": "string",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
-                  "maxLength": 100,
-                  "description": "The reading of the page's copy you drafted it from: that copy's reading in get_documents."
+                  "maxLength": 100
                 },
                 "test_name": {
                   "type": "string",
-                  "description": "The test's or measurement's name, exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
                 "value_text": {
                   "type": "string",
-                  "description": "The value as the page's copy prints it, as it would be saved: '<0.5', '1,25'; as characters, not the copy's HTML or Markdown ('<0.5', not '&lt;0.5'). Where the reader marked a digit unclear ('1[0?]4'), your reading ('104'), with worth_a_look saying why.",
                   "minLength": 1,
                   "maxLength": 100
                 },
@@ -2373,34 +2223,28 @@
                     "<=",
                     ">",
                     ">="
-                  ],
-                  "description": "The comparator printed before the value, if any."
+                  ]
                 },
                 "value_number": {
-                  "type": "number",
-                  "description": "The value as a plain number, when it is one: '1,25' is 1.25."
+                  "type": "number"
                 },
                 "unit": {
                   "type": "string",
-                  "description": "The unit, exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
                 "reference_range": {
                   "type": "string",
-                  "description": "The reference range, exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
                 "flag_text": {
                   "type": "string",
-                  "description": "The flag ('H', 'Low'), exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
                 "context_text": {
                   "type": "string",
-                  "description": "The method or context ('Fasting', 'Calculated'), exactly as printed.",
                   "minLength": 1,
                   "maxLength": 200
                 },
@@ -2409,37 +2253,31 @@
                   "properties": {
                     "label": {
                       "type": "string",
-                      "description": "The words printed with the date: 'Collected', 'Date'.",
                       "minLength": 1,
                       "maxLength": 100
                     },
                     "date": {
                       "type": "string",
-                      "description": "The date exactly as printed: '14/08/2026 09:20'.",
                       "minLength": 1,
                       "maxLength": 100
                     },
                     "iso": {
-                      "type": "string",
-                      "description": "The same date as YYYY-MM-DD (or YYYY-MM, YYYY), when the order of day and month is certain; leave it out when it isn't."
+                      "type": "string"
                     }
                   },
                   "required": [
                     "label",
                     "date"
                   ],
-                  "additionalProperties": false,
-                  "description": "When the sample was taken or the measurement made, as printed: its report's collection date, or the visit's date."
+                  "additionalProperties": false
                 },
                 "quote": {
                   "type": "string",
-                  "description": "The words it comes from, for the person to see beside it: its row's words as printed, cells separated by \" | \", without the copy's HTML or Markdown (\"TSH | ~~5.3 H~~ [handwritten: 5.8] | mIU/L\", not \"<td>TSH</td><td><s>5.3 H</s>…\"), with the reader's marks kept.",
                   "minLength": 1,
                   "maxLength": 300
                 },
                 "worth_a_look": {
                   "type": "string",
-                  "description": "Why the person should look at it, in a few plain words: a digit is unclear, written by hand, crossed out, far from earlier results. Leave it out when it is plain.",
                   "minLength": 1,
                   "maxLength": 300
                 }
@@ -2453,8 +2291,7 @@
               ],
               "additionalProperties": false
             },
-            "maxItems": 5000,
-            "description": "The drafts of the pages in documents, in page order and in the order printed. They replace those pages' drafts the person hasn't touched."
+            "maxItems": 5000
           }
         },
         "required": [
@@ -2524,7 +2361,7 @@
     },
     {
       "name": "rufi.save_reading",
-      "description": "Saves your reading of a document once you have copied the pages you read (the reading-documents skill): your copy of each page, as Markdown exactly as printed with your marks where something is unclear, the part of your notes for that page. Each page is its number as get_documents gives it, once; outcome read, nothing_here (a blank page) or unreadable (with why, and what you could copy). Rufi keeps the copies for the reading you were given (shared with the agent that started you, when it was given the document): once every page that reading asked for is saved, by you or an agent you started, its pages wait for Rufi AI to sort them. Nothing is saved to the record. A document the user deleted refuses it. All or nothing; the same call again gets the same answer.",
+      "description": "Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Counts toward the reading job shared with parent/helpers; writes nothing to the health record. All or nothing, idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2536,7 +2373,7 @@
             "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
             "minLength": 1,
             "maxLength": 100,
-            "description": "The document you read, by its id."
+            "description": "Document id."
           },
           "pages": {
             "type": "array",
@@ -2546,8 +2383,7 @@
                 "page": {
                   "type": "integer",
                   "maximum": 9007199254740991,
-                  "exclusiveMinimum": 0,
-                  "description": "The page's number, as get_documents gives it for this document."
+                  "exclusiveMinimum": 0
                 },
                 "outcome": {
                   "type": "string",
@@ -2555,19 +2391,18 @@
                     "read",
                     "nothing_here",
                     "unreadable"
-                  ],
-                  "description": "read: you copied the page; nothing_here: a blank page; unreadable: you couldn't read it (say why, and copy what you could)."
+                  ]
                 },
                 "copy": {
                   "type": "string",
                   "maxLength": 100000,
-                  "description": "The page as Markdown, exactly as printed, with your marks where something is unclear. HTML tables are allowed where cells are merged."
+                  "description": "Markdown copy as printed (HTML tables allowed for merged cells) with unclear marks."
                 },
                 "why": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 300,
-                  "description": "Why the page is unreadable."
+                  "description": "Reason when unreadable."
                 }
               },
               "required": [
@@ -2578,8 +2413,7 @@
               "additionalProperties": false
             },
             "minItems": 1,
-            "maxItems": 1000,
-            "description": "Your copy of each page you read, each page once: the part of your notes for that page."
+            "maxItems": 1000
           }
         },
         "required": [
@@ -2609,7 +2443,7 @@
     },
     {
       "name": "rufi.create_brief",
-      "description": "Saves a visit brief for the active person: a dated page Rufi shows with a Copy button, and a line in this chat that opens it. Before you read the record for the brief, take record_version from get_overview, and give it here unchanged. Write the brief from saved records only, and give in cited every record its facts come from (kind and id, at least one); Rufi lists them under the brief as its Sources. Name the facts in plain words in the brief: no ids, footnotes or citation marks. Rufi refuses a record that wasn't saved in this person's record at record_version, or was removed then; nothing is made then. The same call again returns the same brief. The brief never changes once made; for a changed record, make a new one.",
+      "description": "Saves an immutable visit brief page from saved records only (pass `record_version` from get_overview before reading). Cite every source record in `cited` (at least one; refused if unsaved or removed at that version). Write plain words in `markdown` (no ids, footnotes, links, or images). Idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2618,14 +2452,14 @@
         "properties": {
           "markdown": {
             "type": "string",
-            "description": "The brief in Markdown: short sections, every fact from a record you cite, questions labelled as questions. No links or images.",
+            "description": "Markdown brief (no links/images; label questions).",
             "minLength": 1
           },
           "record_version": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "The record_version get_overview gave you before you read the record for this brief."
+            "description": "`record_version` from get_overview."
           },
           "cited": {
             "type": "array",
@@ -2646,12 +2480,10 @@
                     "profile",
                     "test",
                     "follow_up"
-                  ],
-                  "description": "The record's kind, as get_records names it."
+                  ]
                 },
                 "id": {
                   "type": "string",
-                  "description": "The record's id, from get_overview or get_records.",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
                   "maxLength": 100
@@ -2663,7 +2495,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "Every saved record the brief's facts come from, at least one.",
+            "description": "Saved records cited (at least one).",
             "minItems": 1
           }
         },
@@ -2693,7 +2525,7 @@
     },
     {
       "name": "rufi.ask",
-      "description": "Asks the user a question, as a card in this chat: whenever you ask them to decide or answer something (a yes to changes you proposed, a choice between options, anything you need from them), ask with this; a question in passing inside an explanation stays in your text. The card has a key, details naming exactly what they decide on, the question and its answers, in plain words. Rufi shows it in a panel in place of the chat box, where the user types, until they answer: they tap an answer or write their own, which covers any answer you didn't offer, such as a date. They see it there, so your reply doesn't say where it is. It returns at once with the card's id and link; the user's answer comes later as their message, quoting the card by that link. A card is not the user's yes: judge their answer as any message. Put your analysis (text, visuals) in your reply before asking, keep the card small and text only, and ask last: don't repeat the question or ask again after it. Only you, in Rufi's own chat, ask the user; a sub-agent sends its question to its parent with send_agent. The same call again returns the same card.",
+      "description": "Shows a question card in the chat panel whenever you need a user decision, choice, or yes to proposed changes (passing questions stay in text). Put analysis/visuals in your reply first, keep the card concise and text-only, and ask last without repeating the question. Returns id and link immediately; the user's later reply quotes the link (judge their answer as any message — a card is not yes). Rufi AI only (sub-agents use send_agent). Idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2703,16 +2535,16 @@
           "key": {
             "type": "string",
             "minLength": 1,
-            "description": "The card's title: a few words naming what it is about."
+            "description": "Short card title."
           },
           "details": {
             "type": "string",
-            "description": "What the user decides on, as a short line or list in Markdown: the values themselves when they are few, each as printed in its source, or a short summary of a long list (what, how many, from where, when). Leave it out for a question that needs none."
+            "description": "Short Markdown list of exact values or summary the user decides on."
           },
           "question": {
             "type": "string",
             "minLength": 1,
-            "description": "The question, in plain text."
+            "description": "Plain-text question."
           },
           "answers": {
             "type": "array",
@@ -2722,15 +2554,13 @@
                 "label": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The answer, in a few words: what the user taps."
+                  "description": "Short button label."
                 },
                 "description": {
-                  "type": "string",
-                  "description": "A short line under the label, only when the label alone doesn't say what choosing it means."
+                  "type": "string"
                 },
                 "recommended": {
-                  "type": "boolean",
-                  "description": "true only when you truly recommend this answer; leave it out otherwise."
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -2739,7 +2569,7 @@
               "additionalProperties": false
             },
             "minItems": 1,
-            "description": "Each answer the user can choose: the answers they would reasonably give, including a way to decline or wait. Their own answer covers anything else."
+            "description": "Options including a way to decline or wait."
           }
         },
         "required": [
@@ -2767,7 +2597,7 @@
     },
     {
       "name": "rufi.read_doses",
-      "description": "The active person's dose log: what they logged for each dose of their medicines on the local days from to to (at most 62 days), of one medicine or all, as the rows came, by dose, then in the order logged. A row's state is taken, skipped, or cleared (an earlier log taken back with Undo); a dose's state is its last row. Each row has its dose (dose_at), when the user said they took it (taken_at, only when said), when it was logged (logged_at) and when Rufi got it (arrived_at: later when it waited on their iPhone), all local, and where: mac (Today on the Mac), iphone, or rufi_ai (you, with log_dose). Also medicines: each one's fields as save_changes takes them, as they are now (its times, days, started, until, status, remind): with medicine, that one; else the current medicines with times and every medicine in the rows. Times may have changed since a past day, and Rufi works out no doses for past days: a dose with no row is not logged. Read only. Rufi chooses the person, not you.",
+      "description": "Active person's dose log between local days `from` and `to` (max 62 days), plus current medicine schedules. States: `taken`, `skipped`, `cleared` (undo); last row per dose wins; unlogged doses have no row. Local timestamps and `by` (mac|iphone|rufi_ai). Read only; Rufi chooses the person.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -2776,15 +2606,15 @@
         "properties": {
           "from": {
             "type": "string",
-            "description": "A local day, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "to": {
             "type": "string",
-            "description": "A local day, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "medicine": {
             "type": "string",
-            "description": "Only this medicine use's logs: its id, from get_overview or get_records."
+            "description": "Optional medicine use id."
           }
         },
         "required": [
@@ -2807,7 +2637,7 @@
     },
     {
       "name": "rufi.log_dose",
-      "description": "Logs what the user told you happened to one dose of one of their medicines: taken, skipped, or cleared (takes back the dose's earlier log, as Undo on Today does). Only on the user's own word in this chat; when it's unclear which medicine or which dose, ask first. dose_at is the dose as the medicine's times had it that day; taken_at only with taken, when they said when. The log is kept as given, outside the health record: no receipt, and no log is ever changed or removed; to correct one, log the dose again (its last log decides) or clear it. Answers with the log; the same call again logs nothing more. Rufi chooses the person, not you.",
+      "description": "Logs one medicine dose (taken, skipped, or cleared to undo) solely on the user's own word in this chat (ask if medicine or dose is unclear). `taken_at` only with `taken`. Append-only outside the health record (no receipt); idempotent by call. Rufi chooses the person.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2816,11 +2646,11 @@
         "properties": {
           "medicine": {
             "type": "string",
-            "description": "The medicine use's id, from get_overview or get_records."
+            "description": "Medicine use id."
           },
           "dose_at": {
             "type": "string",
-            "description": "The dose: its local date and one of the medicine's times, 'YYYY-MM-DDTHH:MM'."
+            "description": "Local 'YYYY-MM-DDTHH:MM'."
           },
           "state": {
             "type": "string",
@@ -2828,12 +2658,11 @@
               "taken",
               "skipped",
               "cleared"
-            ],
-            "description": "taken, skipped, or cleared: takes back the dose's earlier log, as Undo does."
+            ]
           },
           "taken_at": {
             "type": "string",
-            "description": "Only with taken: when the user said they took it, local 'YYYY-MM-DDTHH:MM'."
+            "description": "Local 'YYYY-MM-DDTHH:MM'."
           }
         },
         "required": [
@@ -2859,7 +2688,7 @@
     },
     {
       "name": "rufi.get_device_trends",
-      "description": "The active person's device data overview or trends. Call with `{}` (no arguments) for a compact overview of synced device sources, date ranges, latest values, and coverage. Or pass 1 to 10 `metrics` (heart_rate, steps, active_energy, resting_heart_rate, walking_heart_rate_average, hrv_sdnn, spo2, respiratory_rate, vo2_max, wrist_temperature, distance_walking_running, exercise_minutes, flights_climbed, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden) with local days `from` and `to`, grouped by `day` (default), `week`, or `month` (at most 400 periods per query). Responses stay within 28672 UTF-8 bytes total (including wrapper and cursor); when more periods remain, `complete` is false and `next` gives an opaque cursor bound to the same query to pass as `after`. Missing days are omitted and never filled with zero: check `coverage` for `days_observed`, `days_missing`, `last_synced_at`, `allowed_from`, `history_from`, and `status` (`ok`, `empty_guarded`, or `no_data`). Sleep nights are grouped by wake date in `reporting_zone` (longest episode = main sleep, rest = naps; unstaged nights have null core/deep/rem), with weekly/monthly stage averages computed across staged nights only and bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.",
+      "description": "Active person's Apple Health / device overview or trends (read only; Rufi chooses the person). Call with `{}` for synced sources, ranges, latest values, and coverage. Or pass 1–10 `metrics` with `from`/`to` grouped by `day`|`week`|`month` (max 400 periods; 28672 B cap, paginate via `next`/`after`). Missing days are omitted (never zero-filled) — check `coverage`. Sleep groups by wake date in `reporting_zone` (longest = main sleep, rest = naps; unstaged = null stages; bedtimes averaged circularly from 18:00).",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -2895,15 +2724,15 @@
             },
             "minItems": 1,
             "maxItems": 10,
-            "description": "1 to 10 device metrics to read (daily summaries, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden). Omit along with `from` and `to` for a compact overview of all synced data."
+            "description": "1–10 metrics; omit with from/to for synced overview."
           },
           "from": {
             "type": "string",
-            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "to": {
             "type": "string",
-            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "by": {
             "type": "string",
@@ -2911,12 +2740,11 @@
               "day",
               "week",
               "month"
-            ],
-            "description": "Period grouping: day (default), week (ISO Monday-start), or month."
+            ]
           },
           "after": {
             "type": "string",
-            "description": "The `next` cursor from the previous answer, to continue reading with the exact same `metrics`, `from`, `to`, and `by`."
+            "description": "`next` cursor with identical query."
           }
         },
         "additionalProperties": false
@@ -2947,7 +2775,7 @@
     },
     {
       "name": "rufi.get_device_window",
-      "description": "High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass `from` and `to` as local 'YYYY-MM-DDTHH:MM' (in `reporting_zone`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in `reporting_zone` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Responses stay within 28672 UTF-8 bytes total (including wrapper and cursor); when a dense window or long sleep hypnogram exceeds that, `complete` is false and `next` gives an opaque cursor to pass as `after` (if a single reading or workout exceeds the cap on its own, its optional `details` field is omitted with `details_omitted: true`). Read only. Rufi chooses the person, not you.",
+      "description": "High-resolution device view across ≤72 hours (read only; Rufi chooses the person): 15-min intraday buckets (heart_rate, steps, active_energy), sleep episodes with stage hypnograms, clinical/alert readings (BP, weight, glucose, rhythm/HR/hypertension alerts, ECG), and workouts. Local times use `reporting_zone` (ambiguous/nonexistent DST times need explicit offset). Cap 28672 B; paginate via `next`/`after`.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -2958,17 +2786,17 @@
             "type": "string",
             "minLength": 8,
             "maxLength": 40,
-            "description": "A local time 'YYYY-MM-DDTHH:MM' (in reporting_zone; nonexistent or repeated DST times require an explicit offset) or ISO 8601 instant with offset/Z."
+            "description": "Local 'YYYY-MM-DDTHH:MM' or ISO 8601 with offset/Z."
           },
           "to": {
             "type": "string",
             "minLength": 8,
             "maxLength": 40,
-            "description": "A local time 'YYYY-MM-DDTHH:MM' (in reporting_zone; nonexistent or repeated DST times require an explicit offset) or ISO 8601 instant with offset/Z."
+            "description": "Local 'YYYY-MM-DDTHH:MM' or ISO 8601 with offset/Z."
           },
           "after": {
             "type": "string",
-            "description": "The `next` cursor from the previous answer, to continue reading with the exact same `from` and `to`."
+            "description": "`next` cursor with same from/to."
           }
         },
         "required": [
@@ -2990,7 +2818,7 @@
     },
     {
       "name": "rufi.get_device_readings",
-      "description": "Bounded reverse-chronological list of the active person's discrete device events: clinical/alert `readings` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), `workouts`, or summarized `sleep_nights` (main sleep and naps). Returns at most 300 items (default 100) and 28672 UTF-8 bytes of JSON total per call (including wrapper, envelope, and cursor); when more exist, `complete` is false and `next` gives an opaque cursor bound to the same filters to pass as `after` (if a single item exceeds the cap on its own, its optional `details` field is omitted with `details_omitted: true`). Read only. Rufi chooses the person, not you.",
+      "description": "Reverse-chronological list of discrete device events (read only; Rufi chooses the person): clinical/alert `readings`, `workouts`, or summarized `sleep_nights`. Max 300 items (default 100) and 28672 B; paginate via `next`/`after`.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -3003,8 +2831,7 @@
               "readings",
               "workouts",
               "sleep_nights"
-            ],
-            "description": "What to list: clinical/alert readings, workouts, or summarized sleep nights."
+            ]
           },
           "metric": {
             "type": "string",
@@ -3021,7 +2848,7 @@
               "hypertension_alert",
               "ecg"
             ],
-            "description": "Only with kind 'readings': filter to one reading metric (e.g. blood_pressure, weight, blood_glucose, ecg). Leave out for all non-sleep readings."
+            "description": "Only with kind 'readings'."
           },
           "activity": {
             "type": "string",
@@ -3050,25 +2877,25 @@
               "stair_climbing",
               "other"
             ],
-            "description": "Only with kind 'workouts': filter to one canonical activity (e.g. running, walking)."
+            "description": "Only with kind 'workouts'."
           },
           "from": {
             "type": "string",
-            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "to": {
             "type": "string",
-            "description": "A local day in the reporting zone, 'YYYY-MM-DD'."
+            "description": "Local day 'YYYY-MM-DD'."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
             "maximum": 300,
-            "description": "Maximum rows to return (1..300, default 100)."
+            "description": "Max rows (1..300, default 100)."
           },
           "after": {
             "type": "string",
-            "description": "The `next` cursor from the previous answer, to continue reading with the exact same filters."
+            "description": "`next` cursor with same filters."
           }
         },
         "required": [
@@ -3096,7 +2923,7 @@
     },
     {
       "name": "rufi.show_face",
-      "description": "Shows a face on Rufi, the dog at the top of the app's sidebar, from this call until your next reply starts: question (you ask the user to decide something), found (you found something worth a look), tip (you give a hint), playful (a light moment), alert (you bring up something new). Optional and playful, about the conversation: most replies need none, and the last call in a reply wins. Never use it to react to a health value or result. It changes nothing and answers ok.",
+      "description": "Optionally shows an expression on Rufi in the sidebar until your next reply: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -3111,8 +2938,7 @@
               "tip",
               "playful",
               "alert"
-            ],
-            "description": "The face to show."
+            ]
           }
         },
         "required": [
@@ -3128,7 +2954,7 @@
     },
     {
       "name": "rufi.start_agent",
-      "description": "Starts an agent of your own for a task that can run on its own: it runs at once, on your model and effort unless you give others (a model whose provider isn't signed in is refused, yours too), and goes on after your turn ends. Give it a title and its whole task, its first message; when the task is reading documents, give them in documents too, with the pages to read. It has all of your tools. Its saves and briefs show in the chat with Rufi's receipt. Answers its id; agent_status says how it is, and read_agent reads its conversation.",
+      "description": "Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -3137,12 +2963,12 @@
         "properties": {
           "title": {
             "type": "string",
-            "description": "What the agent is for, in a few words, as the user would see it: \"Reading report.pdf\".",
+            "description": "Short label (e.g. \"Reading report.pdf\").",
             "minLength": 1
           },
           "task": {
             "type": "string",
-            "description": "Its whole task, its first message: it sees nothing of your conversation but this.",
+            "description": "Complete first message.",
             "minLength": 1
           },
           "model": {
@@ -3154,8 +2980,7 @@
               "claude-opus-5-5",
               "gemini-4-carbon",
               "gemini-4-neon"
-            ],
-            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5), gemini-4-carbon (Gemini 4 Carbon), gemini-4-neon (Gemini 4 Neon). Leave it out for yours."
+            ]
           },
           "effort": {
             "type": "string",
@@ -3164,8 +2989,7 @@
               "medium",
               "high",
               "xhigh"
-            ],
-            "description": "How hard it thinks: low is fastest, xhigh thinks longest. Leave it out for yours."
+            ]
           },
           "documents": {
             "type": "array",
@@ -3176,8 +3000,7 @@
                   "type": "string",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
-                  "maxLength": 200,
-                  "description": "A document, by its id from get_documents."
+                  "maxLength": 200
                 },
                 "pages": {
                   "type": "array",
@@ -3186,8 +3009,7 @@
                     "maximum": 9007199254740991,
                     "exclusiveMinimum": 0
                   },
-                  "minItems": 1,
-                  "description": "The pages it reads, as get_documents numbers them. Leave it out for every page."
+                  "minItems": 1
                 }
               },
               "required": [
@@ -3197,7 +3019,7 @@
             },
             "minItems": 1,
             "maxItems": 100,
-            "description": "The documents it reads, when its task is reading: each shows as Reading while it, or an agent it starts, reads it, until their pages are saved or they stop."
+            "description": "Documents (and optional page numbers; omit pages for all) handed off for reading."
           }
         },
         "required": [
@@ -3230,7 +3052,7 @@
     },
     {
       "name": "rufi.agent_status",
-      "description": "How the agents below you are: the ones you started and theirs, each with its title, the agent that started it (self: you), its model and effort, its status (idle before its first turn, running, waiting, done once finished, stopped or failed) and its latest result. A waiting agent says what for: asked (the answer to the question it asked the agent that started it, which it gets as that agent writes to it) or signed_out (its start, held until its provider is signed in again). An id that isn't below you is not found. It doesn't wait.",
+      "description": "Returns current status (idle|running|waiting|done|stopped|failed), waiting reason (asked|signed_out), model/effort, and latest result for sub-agents below you. Non-blocking.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -3242,7 +3064,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The agents, by id. Leave it out for every agent below you."
+            "description": "Agent ids; omit for all below you."
           }
         },
         "additionalProperties": false
@@ -3253,7 +3075,7 @@
     },
     {
       "name": "rufi.send_agent",
-      "description": "Writes to an agent below you, or to the agent that started you (\"parent\"): a question, feedback, more to do, anything. It gets your words with your title, and an idle one starts a turn for it. When you give an agent below you documents to read, give them in documents too, with the pages. Answers steered, queued or will start the next turn; it is never refused for being busy. An agent you started sends you its answer by itself when its turn ends; one further below sends its answer to the agent that started it. To answer an agent you started, write to it by its id: your own answer at the end of your turn doesn't go to it.",
+      "description": "Sends a message to a child agent or \"parent\" (starts an idle agent; never refused for being busy). Pass `documents` when handing off pages. Children auto-report their final reply to their parent; to reply to a child, message its id explicitly.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -3262,12 +3084,12 @@
         "properties": {
           "to": {
             "type": "string",
-            "description": "An agent below you, by id, or \"parent\": the agent that started you.",
+            "description": "Child agent id, or \"parent\".",
             "minLength": 1
           },
           "text": {
             "type": "string",
-            "description": "What you tell or ask it, whole: it sees only this.",
+            "description": "Complete message text.",
             "minLength": 1
           },
           "kind": {
@@ -3276,7 +3098,7 @@
               "steer",
               "queue"
             ],
-            "description": "steer (the default): into its turn as soon as it can take it, or it starts one; queue: after its turn ends."
+            "description": "steer (default, ASAP) or queue (after current turn)."
           },
           "documents": {
             "type": "array",
@@ -3287,8 +3109,7 @@
                   "type": "string",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
-                  "maxLength": 200,
-                  "description": "A document, by its id from get_documents."
+                  "maxLength": 200
                 },
                 "pages": {
                   "type": "array",
@@ -3297,8 +3118,7 @@
                     "maximum": 9007199254740991,
                     "exclusiveMinimum": 0
                   },
-                  "minItems": 1,
-                  "description": "The pages it reads, as get_documents numbers them. Leave it out for every page."
+                  "minItems": 1
                 }
               },
               "required": [
@@ -3308,11 +3128,11 @@
             },
             "minItems": 1,
             "maxItems": 100,
-            "description": "The documents it reads, when its task is reading: each shows as Reading while it, or an agent it starts, reads it, until their pages are saved or they stop."
+            "description": "Documents (and optional page numbers; omit pages for all) handed off for reading."
           },
           "asks": {
             "type": "boolean",
-            "description": "true when you ask \"parent\" something and wait for its answer: if your turn ends before it answers, you show as waiting for it."
+            "description": "true when asking \"parent\" and waiting for its reply."
           }
         },
         "required": [
@@ -3331,7 +3151,7 @@
     },
     {
       "name": "rufi.read_agent",
-      "description": "Reads the conversation of an agent in your chat, yours (\"self\") or another's: its turns, the latest page first, each with what it was sent and by whom, its steps, the questions it asked (with their options), its result and what it used, once it ended (the tokens it read, how many of those from the cache, and the tokens it wrote, as its provider counted them). Give before: the page's earlier for the page before it; earlier is null on the first page. An agent outside your chat is not found.",
+      "description": "Reads turns of an agent in this chat (or \"self\"), newest page first, with inputs, steps, questions, result, and token usage. Pass `earlier` as `before` to page back.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -3340,12 +3160,12 @@
         "properties": {
           "agent": {
             "type": "string",
-            "description": "An agent in your chat, by id, or \"self\".",
+            "description": "Agent id in this chat, or \"self\".",
             "minLength": 1
           },
           "before": {
             "type": "string",
-            "description": "The `earlier` of the page you read, for the turns before it."
+            "description": "`earlier` cursor."
           }
         },
         "required": [
@@ -3361,7 +3181,7 @@
     },
     {
       "name": "rufi.stop_agent",
-      "description": "Stops an agent below you, or yourself (\"self\"): its turn ends now, and what it was given to do next goes on after. With with_children, every agent below it stops too, what waits for any of them is dropped (the user's messages show \"Not sent\" with Send), and none of their results wakes another; the stopped agent's own result goes to the agent that started it. Answers the agents that stop; agent_status says when they have.",
+      "description": "Stops a child agent or \"self\" immediately (queued work continues unless `with_children:true`, which stops descendants and drops their waiting messages). Check `agent_status` for completion.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -3370,12 +3190,12 @@
         "properties": {
           "agent": {
             "type": "string",
-            "description": "An agent below you, by id, or \"self\".",
+            "description": "Child agent id, or \"self\".",
             "minLength": 1
           },
           "with_children": {
             "type": "boolean",
-            "description": "true: every agent below it stops too, and what waits for any of them is dropped. Leave it out to stop just this agent."
+            "description": "true to stop descendants too and drop their waiting queue."
           }
         },
         "required": [
@@ -3392,7 +3212,7 @@
     },
     {
       "name": "rufi.waiting_messages",
-      "description": "Manages the messages waiting for you and for the agents below you: the user's, Rufi's notes and agents' messages. list gives each with its id, whose queue it is in (self: yours), who sent it, steer or queue, its text, and why it is held, if it is (one held goes only when it is steered). edit gives one new text; remove means it never goes; reorder puts the messages given, of one queue, in that order, in the places they had; steer sends one now, into its agent's running turn or first in line, and lifts its hold. Every action answers the list as it is then. The user's messages change as if the user changed them: one already on its way can't be changed.",
+      "description": "Manages queued/held messages for you and descendants: `list`, `edit` (id+text), `remove` (id), `reorder` (ids of one queue), or `steer` (id; sends ASAP and lifts holds). Always returns the updated list.",
       "callers": "model",
       "readOnly": false,
       "destructive": true,
@@ -3407,16 +3227,15 @@
               "remove",
               "reorder",
               "steer"
-            ],
-            "description": "list: what waits for you and for the agents below you, in the order it goes. edit: new text for one (id, text). remove: one never goes (id). reorder: one agent's messages in this order (ids). steer: one goes now, into its agent's running turn or first in line, also one held (id)."
+            ]
           },
           "id": {
             "type": "string",
-            "description": "The message, as list gives it: for edit, remove and steer."
+            "description": "Message id (for edit, remove, steer)."
           },
           "text": {
             "type": "string",
-            "description": "Its new text, whole: for edit.",
+            "description": "New text (for edit).",
             "minLength": 1
           },
           "ids": {
@@ -3424,7 +3243,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Messages of one agent, in the order they go: for reorder. The others keep their places."
+            "description": "Ordered message ids of one queue (for reorder)."
           }
         },
         "required": [
@@ -3444,7 +3263,7 @@
     },
     {
       "name": "rufi.set_agent_model",
-      "description": "Changes the model of an agent below you, and its effort if you give one, from its next turn on: never your own. Only while the agent isn't running: wait for its turn to end. On another provider's model, its next turn starts a new conversation there, which hears its last 10 turns. Answers the agent with its model and effort.",
+      "description": "Changes an idle child agent's model (and optional effort) from its next turn; never your own. Switching providers starts a new conversation seeded with its last 10 turns.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -3453,7 +3272,7 @@
         "properties": {
           "agent": {
             "type": "string",
-            "description": "An agent below you, by id.",
+            "description": "Child agent id.",
             "minLength": 1
           },
           "model": {
@@ -3465,8 +3284,7 @@
               "claude-opus-5-5",
               "gemini-4-carbon",
               "gemini-4-neon"
-            ],
-            "description": "One of Rufi's models: gpt-6-astra (GPT-6-Astra), gpt-6.1-sol (GPT-6.1-Sol), claude-fable-5-1 (Claude Fable 5.1), claude-opus-5-5 (Claude Opus 5.5), gemini-4-carbon (Gemini 4 Carbon), gemini-4-neon (Gemini 4 Neon)."
+            ]
           },
           "effort": {
             "type": "string",
@@ -3475,8 +3293,7 @@
               "medium",
               "high",
               "xhigh"
-            ],
-            "description": "How hard it thinks: low is fastest, xhigh thinks longest. Leave it out to keep the agent's."
+            ]
           }
         },
         "required": [
@@ -3494,7 +3311,7 @@
     },
     {
       "name": "rufi.usage",
-      "description": "How much of the user's plan is used now, for each provider (yours names the one your model runs on), as the provider last reported it: each usage window with its length in minutes, the percent used and when it resets. A provider reports it as its replies run, so a provider with no reply yet since Rufi started has no windows.",
+      "description": "Returns last-reported plan usage windows (minutes, percent used, reset time) per provider; providers with no reply yet have no windows.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,

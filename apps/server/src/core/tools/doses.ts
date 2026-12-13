@@ -24,30 +24,17 @@ const DAY_MS = 86_400_000;
 
 const Day = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
-).annotate({ description: "A local day, 'YYYY-MM-DD'." });
+).annotate({ description: "Local day 'YYYY-MM-DD'." });
 const LocalTime = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
-).annotate({ description: "A local date and time, 'YYYY-MM-DDTHH:MM'." });
+).annotate({ description: "Local 'YYYY-MM-DDTHH:MM'." });
 
 /** What log_dose takes: the call's id and when are Rufi's. */
 export const LogDoseInput = Schema.Struct({
-  medicine: Schema.String.annotate({
-    description: "The medicine use's id, from get_overview or get_records.",
-  }),
-  dose_at: LocalTime.annotate({
-    description:
-      "The dose: its local date and one of the medicine's times, 'YYYY-MM-DDTHH:MM'.",
-  }),
-  state: DoseState.annotate({
-    description:
-      "taken, skipped, or cleared: takes back the dose's earlier log, as Undo does.",
-  }),
-  taken_at: Schema.optionalKey(
-    LocalTime.annotate({
-      description:
-        "Only with taken: when the user said they took it, local 'YYYY-MM-DDTHH:MM'.",
-    }),
-  ),
+  medicine: Schema.String.annotate({ description: "Medicine use id." }),
+  dose_at: LocalTime,
+  state: DoseState,
+  taken_at: Schema.optionalKey(LocalTime),
 });
 export type LogDoseInput = typeof LogDoseInput.Type;
 
@@ -89,15 +76,12 @@ const timingOf = (row: Row) => ({
 
 export const readDoses = defineTool({
   name: "read_doses",
-  description: `The active person's dose log: what they logged for each dose of their medicines on the local days from to to (at most ${String(DAYS_MAX)} days), of one medicine or all, as the rows came, by dose, then in the order logged. A row's state is taken, skipped, or cleared (an earlier log taken back with Undo); a dose's state is its last row. Each row has its dose (dose_at), when the user said they took it (taken_at, only when said), when it was logged (logged_at) and when Rufi got it (arrived_at: later when it waited on their iPhone), all local, and where: mac (Today on the Mac), iphone, or rufi_ai (you, with log_dose). Also medicines: each one's fields as save_changes takes them, as they are now (its times, days, started, until, status, remind): with medicine, that one; else the current medicines with times and every medicine in the rows. Times may have changed since a past day, and Rufi works out no doses for past days: a dose with no row is not logged. Read only. Rufi chooses the person, not you.`,
+  description: `Active person's dose log between local days \`from\` and \`to\` (max ${String(DAYS_MAX)} days), plus current medicine schedules. States: \`taken\`, \`skipped\`, \`cleared\` (undo); last row per dose wins; unlogged doses have no row. Local timestamps and \`by\` (mac|iphone|rufi_ai). Read only; Rufi chooses the person.`,
   input: Schema.Struct({
     from: Day,
     to: Day,
     medicine: Schema.optionalKey(
-      Schema.String.annotate({
-        description:
-          "Only this medicine use's logs: its id, from get_overview or get_records.",
-      }),
+      Schema.String.annotate({ description: "Optional medicine use id." }),
     ),
   }),
   callers: "model",
@@ -176,7 +160,7 @@ export const readDoses = defineTool({
 export const logDose = defineTool({
   name: "log_dose",
   description:
-    "Logs what the user told you happened to one dose of one of their medicines: taken, skipped, or cleared (takes back the dose's earlier log, as Undo on Today does). Only on the user's own word in this chat; when it's unclear which medicine or which dose, ask first. dose_at is the dose as the medicine's times had it that day; taken_at only with taken, when they said when. The log is kept as given, outside the health record: no receipt, and no log is ever changed or removed; to correct one, log the dose again (its last log decides) or clear it. Answers with the log; the same call again logs nothing more. Rufi chooses the person, not you.",
+    "Logs one medicine dose (taken, skipped, or cleared to undo) solely on the user's own word in this chat (ask if medicine or dose is unclear). `taken_at` only with `taken`. Append-only outside the health record (no receipt); idempotent by call. Rufi chooses the person.",
   input: LogDoseInput,
   callers: "model",
   readOnly: false,

@@ -12,7 +12,7 @@ export const briefResult = (made: Made) => ({
 export const createBrief = defineTool({
   name: "create_brief",
   description:
-    "Saves a visit brief for the active person: a dated page Rufi shows with a Copy button, and a line in this chat that opens it. Before you read the record for the brief, take record_version from get_overview, and give it here unchanged. Write the brief from saved records only, and give in cited every record its facts come from (kind and id, at least one); Rufi lists them under the brief as its Sources. Name the facts in plain words in the brief: no ids, footnotes or citation marks. Rufi refuses a record that wasn't saved in this person's record at record_version, or was removed then; nothing is made then. The same call again returns the same brief. The brief never changes once made; for a changed record, make a new one.",
+    "Saves an immutable visit brief page from saved records only (pass `record_version` from get_overview before reading). Cite every source record in `cited` (at least one; refused if unsaved or removed at that version). Write plain words in `markdown` (no ids, footnotes, links, or images). Idempotent.",
   input: BriefInput,
   callers: "model",
   readOnly: false,

@@ -8,10 +8,8 @@ import { defineTool } from "./registry.ts";
 export const showFace = defineTool({
   name: "show_face",
   description:
-    "Shows a face on Rufi, the dog at the top of the app's sidebar, from this call until your next reply starts: question (you ask the user to decide something), found (you found something worth a look), tip (you give a hint), playful (a light moment), alert (you bring up something new). Optional and playful, about the conversation: most replies need none, and the last call in a reply wins. Never use it to react to a health value or result. It changes nothing and answers ok.",
-  input: Schema.Struct({
-    face: Face.annotate({ description: "The face to show." }),
-  }),
+    "Optionally shows an expression on Rufi in the sidebar until your next reply: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
+  input: Schema.Struct({ face: Face }),
   callers: "model",
   readOnly: true,
   destructive: false,

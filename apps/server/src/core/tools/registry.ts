@@ -313,7 +313,7 @@ export function inputSchema(tool: Tool): Record<string, unknown> {
 }
 
 /** The JSON Schema of an input, with its definitions in `$defs`. */
-export function jsonSchemaOf(input: Input): Record<string, unknown> {
+function jsonSchemaOf(input: Input): Record<string, unknown> {
   const { schema, definitions } = Schema.toJsonSchemaDocument(input, {
     onExcessProperty: "error",
   });

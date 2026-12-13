@@ -73,14 +73,13 @@ const UNIT_BY_KEY = new Map<string, string | null>(
 
 const Day = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
-).annotate({ description: "A local day in the reporting zone, 'YYYY-MM-DD'." });
+).annotate({ description: "Local day 'YYYY-MM-DD'." });
 
 const WindowTime = Schema.String.check(
   Schema.isMinLength(16),
   Schema.isMaxLength(40),
 ).annotate({
-  description:
-    "A local time 'YYYY-MM-DDTHH:MM' (in reporting_zone; nonexistent or repeated DST times require an explicit offset) or ISO 8601 instant with offset/Z.",
+  description: "Local 'YYYY-MM-DDTHH:MM' or ISO 8601 with offset/Z.",
 });
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -942,29 +941,22 @@ const TrendsInput = Schema.Struct({
     Schema.Array(Schema.Literals(TREND_METRICS))
       .check(Schema.isMinLength(1), Schema.isMaxLength(10))
       .annotate({
-        description:
-          "1 to 10 device metrics to read (daily summaries, sleep, workout, weight, body_fat, blood_pressure, blood_glucose, afib_burden). Omit along with `from` and `to` for a compact overview of all synced data.",
+        description: "1–10 metrics; omit with from/to for synced overview.",
       }),
   ),
   from: Schema.optionalKey(Day),
   to: Schema.optionalKey(Day),
-  by: Schema.optionalKey(
-    Schema.Literals(["day", "week", "month"]).annotate({
-      description:
-        "Period grouping: day (default), week (ISO Monday-start), or month.",
-    }),
-  ),
+  by: Schema.optionalKey(Schema.Literals(["day", "week", "month"])),
   after: Schema.optionalKey(
     Schema.String.annotate({
-      description:
-        "The `next` cursor from the previous answer, to continue reading with the exact same `metrics`, `from`, `to`, and `by`.",
+      description: "`next` cursor with identical query.",
     }),
   ),
 });
 
 export const getDeviceTrends = defineTool({
   name: "get_device_trends",
-  description: `The active person's device data overview or trends. Call with \`{}\` (no arguments) for a compact overview of synced device sources, date ranges, latest values, and coverage. Or pass 1 to 10 \`metrics\` (${TREND_METRICS.join(", ")}) with local days \`from\` and \`to\`, grouped by \`day\` (default), \`week\`, or \`month\` (at most ${String(TREND_PERIODS_MAX)} periods per query). Responses stay within ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes total (including wrapper and cursor); when more periods remain, \`complete\` is false and \`next\` gives an opaque cursor bound to the same query to pass as \`after\`. Missing days are omitted and never filled with zero: check \`coverage\` for \`days_observed\`, \`days_missing\`, \`last_synced_at\`, \`allowed_from\`, \`history_from\`, and \`status\` (\`ok\`, \`empty_guarded\`, or \`no_data\`). Sleep nights are grouped by wake date in \`reporting_zone\` (longest episode = main sleep, rest = naps; unstaged nights have null core/deep/rem), with weekly/monthly stage averages computed across staged nights only and bedtimes averaged circularly from 18:00. Read only. Rufi chooses the person, not you.`,
+  description: `Active person's Apple Health / device overview or trends (read only; Rufi chooses the person). Call with \`{}\` for synced sources, ranges, latest values, and coverage. Or pass 1–10 \`metrics\` with \`from\`/\`to\` grouped by \`day\`|\`week\`|\`month\` (max ${String(TREND_PERIODS_MAX)} periods; ${String(MAX_TOOL_RESPONSE_BYTES)} B cap, paginate via \`next\`/\`after\`). Missing days are omitted (never zero-filled) — check \`coverage\`. Sleep groups by wake date in \`reporting_zone\` (longest = main sleep, rest = naps; unstaged = null stages; bedtimes averaged circularly from 18:00).`,
   input: TrendsInput,
   callers: "model",
   readOnly: true,
@@ -1630,15 +1622,14 @@ const WindowInput = Schema.Struct({
   to: WindowTime,
   after: Schema.optionalKey(
     Schema.String.annotate({
-      description:
-        "The `next` cursor from the previous answer, to continue reading with the exact same `from` and `to`.",
+      description: "`next` cursor with same from/to.",
     }),
   ),
 });
 
 export const getDeviceWindow = defineTool({
   name: "get_device_window",
-  description: `High-resolution view of the active person's device data across a short time window (at most 72 hours): 15-minute intraday buckets for heart_rate, steps, and active_energy; overlapping sleep episodes with full stage hypnograms; all clinical/alert readings (paired blood pressure, weight, glucose, rhythm/HR/hypertension alerts, ECG); and workouts. Pass \`from\` and \`to\` as local 'YYYY-MM-DDTHH:MM' (in \`reporting_zone\`; nonexistent spring-forward or repeated fall-back DST times require an explicit offset) or ISO 8601 instants with offset/Z. Timestamps are returned in \`reporting_zone\` with their actual UTC offset (e.g. +05:30), alongside per-metric sync coverage. Responses stay within ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes total (including wrapper and cursor); when a dense window or long sleep hypnogram exceeds that, \`complete\` is false and \`next\` gives an opaque cursor to pass as \`after\` (if a single reading or workout exceeds the cap on its own, its optional \`details\` field is omitted with \`details_omitted: true\`). Read only. Rufi chooses the person, not you.`,
+  description: `High-resolution device view across ≤72 hours (read only; Rufi chooses the person): 15-min intraday buckets (heart_rate, steps, active_energy), sleep episodes with stage hypnograms, clinical/alert readings (BP, weight, glucose, rhythm/HR/hypertension alerts, ECG), and workouts. Local times use \`reporting_zone\` (ambiguous/nonexistent DST times need explicit offset). Cap ${String(MAX_TOOL_RESPONSE_BYTES)} B; paginate via \`next\`/\`after\`.`,
   input: WindowInput,
   callers: "model",
   readOnly: true,
@@ -2234,20 +2225,15 @@ export const getDeviceWindow = defineTool({
 // ---------------------------------------------------------------------------
 
 const ReadingsInput = Schema.Struct({
-  kind: Schema.Literals(["readings", "workouts", "sleep_nights"]).annotate({
-    description:
-      "What to list: clinical/alert readings, workouts, or summarized sleep nights.",
-  }),
+  kind: Schema.Literals(["readings", "workouts", "sleep_nights"]),
   metric: Schema.optionalKey(
     Schema.Literals(READING_METRICS).annotate({
-      description:
-        "Only with kind 'readings': filter to one reading metric (e.g. blood_pressure, weight, blood_glucose, ecg). Leave out for all non-sleep readings.",
+      description: "Only with kind 'readings'.",
     }),
   ),
   activity: Schema.optionalKey(
     Schema.Literals(WORKOUT_ACTIVITIES).annotate({
-      description:
-        "Only with kind 'workouts': filter to one canonical activity (e.g. running, walking).",
+      description: "Only with kind 'workouts'.",
     }),
   ),
   from: Schema.optionalKey(Day),
@@ -2257,13 +2243,12 @@ const ReadingsInput = Schema.Struct({
       Schema.isGreaterThanOrEqualTo(1),
       Schema.isLessThanOrEqualTo(READINGS_LIMIT_MAX),
     ).annotate({
-      description: `Maximum rows to return (1..${String(READINGS_LIMIT_MAX)}, default ${String(READINGS_LIMIT_DEFAULT)}).`,
+      description: `Max rows (1..${String(READINGS_LIMIT_MAX)}, default ${String(READINGS_LIMIT_DEFAULT)}).`,
     }),
   ),
   after: Schema.optionalKey(
     Schema.String.annotate({
-      description:
-        "The `next` cursor from the previous answer, to continue reading with the exact same filters.",
+      description: "`next` cursor with same filters.",
     }),
   ),
 }).check(
@@ -2279,7 +2264,7 @@ const ReadingsInput = Schema.Struct({
 
 export const getDeviceReadings = defineTool({
   name: "get_device_readings",
-  description: `Bounded reverse-chronological list of the active person's discrete device events: clinical/alert \`readings\` (blood pressure pairs, weight, body fat, blood glucose, AFib burden, HR/rhythm/hypertension alerts, ECG), \`workouts\`, or summarized \`sleep_nights\` (main sleep and naps). Returns at most ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(MAX_TOOL_RESPONSE_BYTES)} UTF-8 bytes of JSON total per call (including wrapper, envelope, and cursor); when more exist, \`complete\` is false and \`next\` gives an opaque cursor bound to the same filters to pass as \`after\` (if a single item exceeds the cap on its own, its optional \`details\` field is omitted with \`details_omitted: true\`). Read only. Rufi chooses the person, not you.`,
+  description: `Reverse-chronological list of discrete device events (read only; Rufi chooses the person): clinical/alert \`readings\`, \`workouts\`, or summarized \`sleep_nights\`. Max ${String(READINGS_LIMIT_MAX)} items (default ${String(READINGS_LIMIT_DEFAULT)}) and ${String(MAX_TOOL_RESPONSE_BYTES)} B; paginate via \`next\`/\`after\`.`,
   input: ReadingsInput,
   callers: "model",
   readOnly: true,

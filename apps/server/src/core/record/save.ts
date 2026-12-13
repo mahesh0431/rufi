@@ -76,18 +76,7 @@ const From = Schema.Union([
     page: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
   Schema.Struct({
-    visit: Schema.Union([
-      Id,
-      Schema.Struct({
-        ref: Id.annotate({
-          description:
-            "The ref of a visit an earlier change of this save adds.",
-        }),
-      }),
-    ]).annotate({
-      description:
-        "The visit's id from get_overview, or {ref} for one this save adds.",
-    }),
+    visit: Schema.Union([Id, Schema.Struct({ ref: Id })]),
   }),
 ]).annotate({ identifier: "From" });
 type FromGiven = typeof From.Type;
@@ -107,30 +96,11 @@ function changeOf(kind: Kind) {
   return Schema.Struct({
     kind: Schema.Literal(kind.name),
     action: Schema.Literals(ACTIONS),
-    id: Schema.optionalKey(
-      Id.annotate({
-        description: `The ${kind.noun}'s id, from get_overview; not when adding.`,
-      }),
-    ),
-    ref: Schema.optionalKey(
-      Id.annotate({
-        description:
-          'Adding only: a name for the new record within this save ("v1"), so a later change can cite it with from: [{visit: {ref: "v1"}}].',
-      }),
-    ),
+    id: Schema.optionalKey(Id),
+    ref: Schema.optionalKey(Id),
     source: Schema.optionalKey(Position),
-    from: Schema.optionalKey(
-      Schema.Array(From).check(Schema.isMinLength(1)).annotate({
-        description:
-          "The user's document pages or visits the record rests on: with add or change, what its values came from; with link, sources to add while its values stay; with remove_source, sources to take off, as get_records lists them. A fact only from these needs no source message.",
-      }),
-    ),
-    fields: Schema.optionalKey(
-      Schema.Struct(fields).annotate({
-        description:
-          'Only the fields the user gave. Adding sets them; changing sets them and keeps the rest; null forgets one (a status or certainty takes "unknown" instead).',
-      }),
-    ),
+    from: Schema.optionalKey(Schema.Array(From).check(Schema.isMinLength(1))),
+    fields: Schema.optionalKey(Schema.Struct(fields)),
   }).check(
     Schema.makeFilter(
       (change: {
@@ -243,14 +213,13 @@ export const SaveInput = Schema.Struct({
   ),
   items: Schema.optionalKey(
     Schema.Array(ItemSave).check(Schema.isMinLength(1)).annotate({
-      description:
-        "Draft items of the user's documents to save, as get_documents gave them.",
+      description: "Draft items from get_documents to save.",
     }),
   ),
   save_anyway: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "true only after Rufi warned that a result of this save is already saved and you decided it is another reading, or a correction the user agreed to that goes back to a value saved before: saves it anyway. For this call only.",
+        "true only to bypass a duplicate-result warning for this call (distinct reading or user-agreed correction).",
     }),
   ),
 }).check(
