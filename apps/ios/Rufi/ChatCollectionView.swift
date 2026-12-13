@@ -3688,8 +3688,16 @@ struct HostedRowTopAligner<Content: View>: View {
         if isMeasuringRow {
             content
         } else {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // Color.clear takes the exact cell bounds without overflowing its
+            // intrinsic size, so UIHostingConfiguration never vertically centers
+            // a momentarily taller child into negative Y. The topLeading overlay
+            // pins the child's minY to 0 while preserving its full intrinsic
+            // height for onGeometryChange measurement.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    content
+                }
         }
     }
 }
