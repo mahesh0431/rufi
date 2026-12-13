@@ -2464,6 +2464,7 @@ export function transcripts(
         )
         .select([
           "e.id",
+          "e.seq",
           "e.kind",
           "e.text",
           "e.activity",
@@ -2472,6 +2473,7 @@ export function transcripts(
           "e.refs",
           "e.card",
           "e.answer",
+          "e.created_at",
           "e.status as entryStatus",
           "t.status",
         ])
@@ -2555,9 +2557,11 @@ export function transcripts(
           return { from: "rufi" as const, text: row.text };
         }
         if (row.kind !== "reply") {
-          // The user's: with the quote of each card it answers.
+          // The user's: with the quote of each card it answers, plus its seq and time.
           return {
             from: "user" as const,
+            seq: row.seq,
+            at: row.created_at,
             text: quoted(
               row.text,
               row.refs === null ? undefined : (JSON.parse(row.refs) as Chip[]),
@@ -2570,6 +2574,44 @@ export function transcripts(
           ...(!finished && { unfinished: true }),
         };
       });
+    },
+
+    /**
+     * Committed transcript seq/time for a user message (if already written),
+     * plus the immediately preceding user message's committed seq/time so
+     * multi-turn saves can cite it without an extra read_chat call.
+     */
+    messageMeta: async (
+      chat: ChatRow,
+      messageId: string,
+    ): Promise<{
+      seq?: number;
+      at?: string;
+      previous?: { seq: number; at: string };
+    }> => {
+      const own = await db
+        .selectFrom("transcript_entries")
+        .select(["seq", "created_at"])
+        .where("person_id", "=", chat.personId)
+        .where("chat_id", "=", chat.id)
+        .where("id", "=", messageId)
+        .executeTakeFirst();
+      const prev = await db
+        .selectFrom("transcript_entries")
+        .select(["seq", "created_at"])
+        .where("person_id", "=", chat.personId)
+        .where("chat_id", "=", chat.id)
+        .where("kind", "in", ["message", "steer"])
+        .where("id", "!=", messageId)
+        .orderBy("seq", "desc")
+        .limit(1)
+        .executeTakeFirst();
+      return {
+        ...(own !== undefined && { seq: own.seq, at: own.created_at }),
+        ...(prev !== undefined && {
+          previous: { seq: prev.seq, at: prev.created_at },
+        }),
+      };
     },
 
     /**

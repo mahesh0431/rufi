@@ -33,6 +33,7 @@ import { quoted } from "../core/chat/questions.ts";
 import { refsForAi } from "../core/chat/refs.ts";
 import type { ChatRow, Step, Transcripts } from "../core/chat/transcript.ts";
 import type { Readings } from "../core/documents/reading.ts";
+import { localTime } from "../core/record/dates.ts";
 import type { ToolAnswer, ToolSpec } from "../core/tools/registry.ts";
 import type { CallScope, TurnScope } from "../core/tools/tools.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
@@ -257,12 +258,25 @@ export function chat(deps: ChatDeps) {
       }
       const { handOver } = claimed;
       const files = await deps.readings?.toRead(chat.personId, handOver.refs);
+      let meta: MessageMeta | undefined;
+      if (handOver.text !== undefined) {
+        await saving;
+        const found = await transcripts.messageMeta(chat, handOver.id);
+        meta = {
+          ...(found.seq !== undefined && { seq: found.seq }),
+          at: found.at ?? handOver.createdAt,
+          ...(found.previous !== undefined && { previous: found.previous }),
+        };
+      }
       return {
         status: "claimed",
-        parts: inputOf({
-          ...handOver,
-          notes: [...handOver.notes, ...(files === undefined ? [] : [files])],
-        }),
+        parts: inputOf(
+          {
+            ...handOver,
+            notes: [...handOver.notes, ...(files === undefined ? [] : [files])],
+          },
+          meta,
+        ),
       };
     },
     changed: (chat) => {
@@ -1028,35 +1042,71 @@ export function chat(deps: ChatDeps) {
 const textOf = (error: unknown) =>
   error instanceof Error ? error.message : "The AI couldn't take it.";
 
+interface MessageMeta {
+  seq?: number | undefined;
+  at?: string | undefined;
+  previous?: { seq: number; at: string } | undefined;
+}
+
+/** Local wall-clock 'YYYY-MM-DD HH:MM' for an ISO timestamp; undefined if invalid. */
+function localStamp(iso: string | undefined): string | undefined {
+  if (iso === undefined) return undefined;
+  if (Number.isNaN(new Date(iso).getTime())) return undefined;
+  return localTime(iso).replace("T", " ");
+}
+
+/** Compact metadata tag for a user message: `[msg #<seq> · <local YYYY-MM-DD HH:MM>]`. */
+function messageStamp(meta?: {
+  seq?: number | undefined;
+  at?: string | undefined;
+}): string | undefined {
+  const seq =
+    meta?.seq !== undefined && Number.isInteger(meta.seq) && meta.seq > 0
+      ? `msg #${String(meta.seq)}`
+      : undefined;
+  const at = localStamp(meta?.at);
+  const parts = [seq, at].filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? `[${parts.join(" · ")}]` : undefined;
+}
+
 /** A turn's input: Rufi's notes, then the message. */
-function inputOf(handOver: HandOver): string[] {
+function inputOf(handOver: HandOver, meta?: MessageMeta): string[] {
   const { notes } = handOver;
   return [
     ...(notes.length === 0 ? [] : [`${NOTES_HEAD}\n\n${notes.join("\n\n")}`]),
     ...(handOver.text === undefined
       ? []
-      : [withRefs(handOver.text, handOver.refs, handOver.device)]),
+      : [withRefs(handOver.text, handOver.refs, handOver.device, meta)]),
   ];
 }
 
 /**
  * A message as the AI gets it: the quote of each question card it answers,
- * the person's words, then their references and sender device note.
+ * the person's words, then their references, message stamp, and sender device note.
  */
-function withRefs(
+export function withRefs(
   text: string,
   chips: readonly Chip[],
   device?: DeviceKind,
+  meta?: MessageMeta,
 ): string {
   const said = quoted(text, chips);
   const list = refsForAi(chips);
+  const stamp = messageStamp(meta);
+  const prevAt = localStamp(meta?.previous?.at);
+  const previous =
+    meta?.previous !== undefined &&
+    Number.isInteger(meta.previous.seq) &&
+    meta.previous.seq > 0
+      ? `[Previous user msg #${String(meta.previous.seq)}${prevAt ? ` · ${prevAt}` : ""}]`
+      : undefined;
   const tag =
     device === "mobile"
       ? "[Device: iPhone]"
       : device === "desktop"
         ? "[Device: Mac]"
         : undefined;
-  return [said, list, tag]
+  return [said, list, stamp, previous, tag]
     .filter((part): part is string => part !== undefined && part !== "")
     .join("\n\n");
 }
@@ -1069,22 +1119,24 @@ const WHO = {
 } as const;
 
 /** What a new conversation is told first: the note, then the last messages. */
-function newThreadContext(
+export function newThreadContext(
   earlier: readonly {
     /** An agent's message: Rufi's line in it names the agent. */
     from: keyof typeof WHO | "agent";
     text: string;
     unfinished?: boolean;
+    seq?: number;
+    at?: string;
   }[],
 ): string {
   const note =
     "A new thread started. Older history is available through read_chat.";
   const messages = earlier
-    .map(({ from, text, unfinished }) =>
-      from === "agent"
-        ? text
-        : `${WHO[from]}${unfinished ? " (this reply didn't finish)" : ""}: ${text}`,
-    )
+    .map(({ from, text, unfinished, seq, at }) => {
+      if (from === "agent") return text;
+      const stamp = from === "user" ? messageStamp({ seq, at }) : undefined;
+      return `${WHO[from]}${unfinished ? " (this reply didn't finish)" : ""}${stamp ? ` ${stamp}` : ""}: ${text}`;
+    })
     .join("\n\n");
   return `${note}\n\nThe last messages of this chat, oldest first:\n\n${messages}`;
 }
