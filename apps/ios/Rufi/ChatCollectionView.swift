@@ -862,7 +862,7 @@ struct ChatCollectionView: UIViewRepresentable {
             if hasInitialScrolled, isPinned, !isUserDragging, !isTouchDown,
                contentHeightChanged || bottomAdvanced || rowsChanged || topChanged || gelSpring.isActive {
                 reconcilePinnedBottom(allowGelChase: allowGelChase)
-            } else if !gelSpring.isActive {
+            } else if !gelSpring.isActive, !isTouchDown {
                 hideFloatingTailOverlay()
             }
         }
@@ -1225,14 +1225,20 @@ struct ChatCollectionView: UIViewRepresentable {
                     let minOffsetY = -lastTopInset
                     let maxOffsetY = max(minOffsetY, layout.contentSize.height - collectionView.bounds.height + lastBottomInset)
                     collectionView.contentOffset = CGPoint(x: 0, y: maxOffsetY)
-                } else if hasInitialScrolled, !isPinned, let anchor, let newFrame = layout.frame(for: anchor.id) {
+                } else if hasInitialScrolled, (!isPinned || isPrepend), let anchor, let newFrame = layout.frame(for: anchor.id) {
                     let delta = newFrame.minY - anchor.minY
                     if abs(delta) > 0.01 {
                         collectionView.contentOffset = CGPoint(x: 0, y: currentOffsetY + delta)
                     }
                 }
                 collectionView.layoutIfNeeded()
-                preserveUnpinnedAnchor(anchor, offsetBefore: currentOffsetY, in: collectionView, layout: layout)
+                preserveUnpinnedAnchor(
+                    anchor,
+                    offsetBefore: currentOffsetY,
+                    in: collectionView,
+                    layout: layout,
+                    force: isPrepend
+                )
             }
             return RowUpdateOutcome(isLiveContinuation: generalLiveContinuation, isPrepend: isPrepend)
         }
@@ -1241,10 +1247,11 @@ struct ChatCollectionView: UIViewRepresentable {
             _ anchor: (id: ChatCollectionRow.ID, minY: CGFloat)?,
             offsetBefore: CGFloat,
             in collectionView: ChatUICollectionView,
-            layout: ChatTranscriptLayout
+            layout: ChatTranscriptLayout,
+            force: Bool = false
         ) {
             guard hasInitialScrolled,
-                  !isPinned,
+                  !isPinned || force,
                   let anchor,
                   let newFrame = layout.frame(for: anchor.id) else { return }
             let targetOffsetY = offsetBefore + (newFrame.minY - anchor.minY)
@@ -1737,7 +1744,9 @@ struct ChatCollectionView: UIViewRepresentable {
         func handleTouchDown() {
             isTouchDown = true
             didDragSinceTouchDown = false
-            stopGelChase(hideOverlay: true)
+            // Freeze offset and any visible floating tail copy through a stationary hold.
+            stopGelChase(hideOverlay: false)
+            floatingTailView?.setYieldOffset(0)
         }
 
         func handleTouchUp() {
@@ -1750,12 +1759,15 @@ struct ChatCollectionView: UIViewRepresentable {
                   !collectionView.isDecelerating,
                   hasInitialScrolled,
                   isPinned else {
+                hideFloatingTailOverlay()
                 return
             }
             let targetY = bottomOffsetY(in: collectionView, layout: layout)
             if Double(targetY) > Double(collectionView.contentOffset.y) + GelScrollSpring.settleDistance {
                 let canChase = (lastLiveTurnID != nil || recentLiveTurnID != nil)
                 reconcilePinnedBottom(allowGelChase: canChase)
+            } else {
+                hideFloatingTailOverlay()
             }
         }
 
@@ -1763,6 +1775,13 @@ struct ChatCollectionView: UIViewRepresentable {
             guard reduceMotionEnabledProvider() else { return }
             let wasChasing = gelSpring.isActive
             stopGelChase(hideOverlay: true)
+            if let collectionView {
+                for cell in collectionView.visibleCells {
+                    if let markdownCell = cell as? NativeMarkdownCell {
+                        markdownCell.clearGelEmergence()
+                    }
+                }
+            }
             if wasChasing,
                hasInitialScrolled,
                isPinned,

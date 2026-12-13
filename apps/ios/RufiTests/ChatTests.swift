@@ -4417,18 +4417,42 @@ struct ChatTests {
         #expect(midOffset > maxAfterColdOpen)
         #expect(midOffset < maxAfterGrow)
 
-        // 4. Touch-down immediately cancels the active chase and preserves exact offset without unpinning a clean tap.
+        // 4. Stationary touch-down cancels the active chase, freezes offset & floating tail, and keeps clean tap pinned.
         coordinator.handleTouchDown()
         #expect(!coordinator.isGelChaseActive)
         #expect(!coordinator.isDisplayLinkRunning)
-        #expect(!coordinator.isFloatingTailVisible)
+        #expect(coordinator.isFloatingTailVisible)
         #expect(abs(collectionView.contentOffset.y - midOffset) < 0.01)
         #expect(coordinator.isPinned)
+
+        // Duplicate update during stationary hold does NOT snap or hide the frozen floating tail.
+        coordinator.applyUpdate(liveView)
+        #expect(!coordinator.isGelChaseActive)
+        #expect(coordinator.isFloatingTailVisible)
 
         // Stationary tap release resumes smoothly toward bottom while remaining pinned.
         coordinator.handleTouchUp()
         #expect(coordinator.isPinned)
         #expect(coordinator.isGelChaseActive)
+
+        // A real drag immediately releases the floating tail copy.
+        coordinator.scrollViewWillBeginDragging(collectionView)
+        #expect(!coordinator.isFloatingTailVisible)
+        coordinator.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+        // Re-pin & re-trigger a fresh live paragraph for the Reduce Motion check below.
+        let bonusReply = Entry(
+            id: "r-7", seq: 14, turnId: "t-7", kind: "reply",
+            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\nBonus paragraph before reduce motion check.\n\nDraft",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        shell.chat.take(.update(revision: 3, entries: [bonusReply], turns: [], chat: nil), first: false)
+        collectionView.contentOffset = CGPoint(x: 0, y: maxAfterGrow)
+        coordinator.scrollViewDidEndDecelerating(collectionView)
+        let (preRMView, _) = makeView()
+        coordinator.applyUpdate(preRMView)
+        let maxAfterBonus = max(-59, layout.contentSize.height - collectionView.bounds.height + 100)
 
         // 5. Mid-flight Reduce Motion immediately stops chase and snaps following view to bottom.
         reduceMotionEnabled = true
@@ -4436,21 +4460,83 @@ struct ChatTests {
         #expect(!coordinator.isGelChaseActive)
         #expect(!coordinator.isDisplayLinkRunning)
         #expect(!coordinator.isFloatingTailVisible)
-        #expect(abs(collectionView.contentOffset.y - maxAfterGrow) <= 1.0)
+        #expect(abs(collectionView.contentOffset.y - maxAfterBonus) <= 1.0)
 
         // With Reduce Motion enabled, further live growth snaps immediately with zero chase.
         let thirdParagraphReply = Entry(
             id: "r-7", seq: 14, turnId: "t-7", kind: "reply",
-            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\nThird paragraph under reduce motion.\n\nDraft",
+            text: "First live paragraph.\n\nSecond paragraph confirming steady walking pace across the week.\n\nBonus paragraph before reduce motion check.\n\nThird paragraph under reduce motion.\n\nDraft",
             activity: nil, detail: nil, status: "running",
             createdAt: "2026-10-12T09:07:01Z", updatedAt: "2026-10-12T09:07:04Z",
             refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
         )
-        shell.chat.take(.update(revision: 3, entries: [thirdParagraphReply], turns: [], chat: nil), first: false)
+        shell.chat.take(.update(revision: 4, entries: [thirdParagraphReply], turns: [], chat: nil), first: false)
         let (rmView, _) = makeView()
         coordinator.applyUpdate(rmView)
         #expect(!coordinator.isGelChaseActive)
         #expect(!coordinator.isDisplayLinkRunning)
+
+        // 5b. Pinned reader + delayed loadOlder prepend preserves exact surviving anchor (0.00 px drift).
+        reduceMotionEnabled = false
+        let pinnedVisibleTop = collectionView.contentOffset.y + 59
+        let (_, pinnedRowsBefore) = makeView()
+        let pinnedAnchorRow = try #require(pinnedRowsBefore.first { row in
+            guard row.isContentAnchor, let frame = layout.frame(for: row.id) else { return false }
+            return frame.maxY >= pinnedVisibleTop
+        })
+        let pinnedAnchorBefore = try #require(layout.frame(for: pinnedAnchorRow.id))
+        let pinnedScreenYBefore = pinnedAnchorBefore.minY - collectionView.contentOffset.y
+        let pinnedOlderEntry = Entry(
+            id: "r-pinned-old", seq: -1, turnId: "t-pinned-old", kind: "reply", text: filler,
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-11T08:00:00Z", updatedAt: "2026-10-11T08:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let pinnedOlderPage = Self.page(
+            entries: [pinnedOlderEntry],
+            turns: [Self.turn(id: "t-pinned-old", status: "completed")],
+            before: nil
+        )
+        var pinnedTranscript = shell.chat.transcript
+        pinnedTranscript.addOlder(pinnedOlderPage, window: pinnedTranscript.window)
+        let pinnedPrependedRows = ChatView.collectionRows(
+            transcript: pinnedTranscript,
+            lines: pinnedTranscript.lines(),
+            stepsByTurn: pinnedTranscript.stepsByTurn(),
+            outgoing: [],
+            canLoadOlder: false,
+            olderStatus: .idle,
+            startingSince: nil,
+            away: false,
+            live: true,
+            activitySetting: "working",
+            clockKey: nil,
+            clockSince: nil,
+            replyFlow: .paragraphs
+        )
+        let pinnedPrependedView = ChatCollectionView(
+            shell: shell,
+            chat: shell.chat,
+            sheet: false,
+            rows: pinnedPrependedRows,
+            bottomKey: rmView.bottomKey,
+            canLoadOlder: false,
+            topInset: 59,
+            bottomInset: 100,
+            dark: false,
+            fontSize: 17,
+            contentSizeCategory: .large,
+            onOpenStep: { _ in },
+            onOpenQuestion: { _ in },
+            onExpandVisual: { _ in }
+        )
+        coordinator.applyUpdate(pinnedPrependedView)
+        let pinnedAnchorAfter = try #require(layout.frame(for: pinnedAnchorRow.id))
+        let pinnedScreenYAfter = pinnedAnchorAfter.minY - collectionView.contentOffset.y
+        #expect(!coordinator.isGelChaseActive)
+        #expect(abs(pinnedScreenYAfter - pinnedScreenYBefore) * 3.0 < 0.01)
+        // Restore baseline rows before step 6 unpinned prepend test.
+        coordinator.applyUpdate(rmView)
 
         // 6. Unpinned reader + loadOlder prepend: zero chase, 0.00 px anchor drift, and Reduce Motion never repositions an unpinned reader.
         reduceMotionEnabled = false

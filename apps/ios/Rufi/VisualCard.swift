@@ -1219,6 +1219,7 @@ final class LiveVisualCellView: UIView {
     private var zeroSettleTask: Task<Void, Never>?
     private var placeholderFadeToken = 0
     private var isFadingPlaceholder = false
+    private nonisolated(unsafe) var reduceMotionObserver: NSObjectProtocol?
     var zeroSettleDelay: Duration = .milliseconds(400)
 
     var isAttached: Bool { controller != nil }
@@ -1235,6 +1236,24 @@ final class LiveVisualCellView: UIView {
             if let theme = self.currentTheme {
                 self.applyTheme(theme)
             }
+        }
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, UIAccessibility.isReduceMotionEnabled, self.isFadingPlaceholder else { return }
+                self.cancelPlaceholderFade(resetAlpha: true)
+                self.placeholderView.isHidden = true
+                self.placeholderView.setAnimating(false)
+            }
+        }
+    }
+
+    deinit {
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -1554,6 +1573,8 @@ final class LiveVisualCellView: UIView {
             cancelPlaceholderFade(resetAlpha: true)
             placeholderView.isHidden = false
             placeholderView.setAnimating(true)
+        } else if isFadingPlaceholder, hasPainted, !failed, !isEmptyVisual, !UIAccessibility.isReduceMotionEnabled {
+            // Preserve an ongoing crossfade for the same painted visual across duplicate height callbacks.
         } else if allowPlaceholderCrossfade,
                   hasPainted,
                   !failed,

@@ -90,17 +90,20 @@ export function Visual({ html }: { html: string }) {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const showOverlay = loading || (!overlayDone && !broken && !reducedMotion);
+  const showOverlay =
+    loading || (!overlayDone && !broken && height !== 0 && !reducedMotion);
 
   useEffect(() => {
-    if (loading || overlayDone || broken || reducedMotion) return;
+    if (loading || overlayDone || broken || height === 0 || reducedMotion) {
+      return;
+    }
     const timer = setTimeout(() => {
       setOverlayDone(true);
     }, 240);
     return () => {
       clearTimeout(timer);
     };
-  }, [loading, overlayDone, broken, reducedMotion]);
+  }, [loading, overlayDone, broken, height, reducedMotion]);
 
   useEffect(() => {
     const heard = (event: MessageEvent) => {

@@ -358,13 +358,36 @@ function Reply({
   const containerRef = useRef<HTMLDivElement>(null);
   const seededRef = useRef(false);
   const prevNodesRef = useRef<Element[]>([]);
+  const prevShownRef = useRef(shown);
   const wasStreamingRef = useRef(streaming);
+
+  // Clear any in-flight .gel-enter classes immediately when Reduce Motion turns on.
+  useEffect(() => {
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    if (!mediaQuery) return;
+    const onChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) return;
+      const container = containerRef.current;
+      if (!container) return;
+      for (const child of Array.from(container.children)) {
+        child.classList.remove("gel-enter");
+      }
+    };
+    mediaQuery.addEventListener("change", onChange);
+    return () => {
+      mediaQuery.removeEventListener("change", onChange);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (shown === "" && !trailingVisual) {
       if (streaming) {
         seededRef.current = true;
         prevNodesRef.current = [];
+        prevShownRef.current = "";
         wasStreamingRef.current = true;
       }
       return;
@@ -376,14 +399,28 @@ function Reply({
       // Seed existing nodes without motion on mount or reload so history never animates.
       seededRef.current = true;
       prevNodesRef.current = children;
+      prevShownRef.current = shown;
       wasStreamingRef.current = streaming;
       return;
     }
     const prev = prevNodesRef.current;
+    const prevShown = prevShownRef.current;
     const allowEmerge = streaming || wasStreamingRef.current;
     prevNodesRef.current = children;
+    prevShownRef.current = shown;
     wasStreamingRef.current = streaming;
-    if (!allowEmerge || children.length <= prev.length) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (
+      reducedMotion ||
+      !allowEmerge ||
+      children.length <= prev.length ||
+      !shown.startsWith(prevShown)
+    ) {
+      return;
+    }
     for (let i = 0; i < prev.length; i += 1) {
       if (children[i] !== prev[i]) return;
     }
@@ -394,7 +431,12 @@ function Reply({
         GEL_PROSE_TAGS.has(node.tagName) &&
         !node.classList.contains("visual")
       ) {
+        const clear = () => {
+          node.classList.remove("gel-enter");
+        };
         node.classList.add("gel-enter");
+        node.addEventListener("animationend", clear, { once: true });
+        node.addEventListener("animationcancel", clear, { once: true });
       }
     }
   }, [shown, trailingVisual, streaming]);
@@ -487,27 +529,50 @@ export function TranscriptView({
   const lastFrameMsRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const lastWrittenTopRef = useRef<number | null>(null);
-  const interactingRef = useRef(false);
+  const activePointerRef = useRef(false);
+  const activeTouchRef = useRef(false);
   const movedDuringTouchRef = useRef(false);
+  const wheelPauseUntilRef = useRef(0);
   const reducedMotionRef = useRef(false);
   const hasOpenedRef = useRef(false);
   const liveActiveRef = useRef(false);
+  const liveTurnHadRunningRef = useRef(false);
+  const lastLiveRevisionRef = useRef<number | null>(null);
+  const liveGrowthWindowUntilRef = useRef(0);
   const stopChaseRef = useRef<() => void>(() => undefined);
 
-  // Track whether a live turn is running (or just completed in this window) so
-  // only committed live reply growth and live visual resizes trigger Gel motion.
+  // Track whether a live turn is running (or just committed its final reply) so
+  // only committed live reply growth and its visual resizes trigger Gel motion,
+  // never unrelated later Activity expansions or prepends.
   useEffect(() => {
     const syncLive = () => {
       const state = live.getState();
       if (state.status !== "open") {
         liveActiveRef.current = false;
+        liveTurnHadRunningRef.current = false;
+        lastLiveRevisionRef.current = null;
         return;
       }
       const hasRunning = Object.values(state.turns).some(
         (turn) => turn.status === "running",
       );
+      const revChanged =
+        lastLiveRevisionRef.current !== null &&
+        state.streamRevision !== lastLiveRevisionRef.current;
+      lastLiveRevisionRef.current = state.streamRevision;
       if (hasRunning) {
         liveActiveRef.current = true;
+        liveTurnHadRunningRef.current = true;
+        if (revChanged) {
+          liveGrowthWindowUntilRef.current = performance.now() + 900;
+        }
+      } else if (liveTurnHadRunningRef.current) {
+        // Allow one brief window for the final turn-completion reply / visual height commit.
+        liveTurnHadRunningRef.current = false;
+        liveGrowthWindowUntilRef.current = performance.now() + 600;
+        liveActiveRef.current = false;
+      } else {
+        liveActiveRef.current = false;
       }
     };
     syncLive();
@@ -517,6 +582,9 @@ export function TranscriptView({
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
+
+    const isInteracting = () =>
+      activePointerRef.current || activeTouchRef.current;
 
     const syncFollowing = (following: boolean) => {
       element.dataset["gelFollowing"] = following ? "true" : "false";
@@ -553,8 +621,9 @@ export function TranscriptView({
       rafIdRef.current = null;
       if (
         !pinned.current ||
-        interactingRef.current ||
-        reducedMotionRef.current
+        isInteracting() ||
+        reducedMotionRef.current ||
+        performance.now() < wheelPauseUntilRef.current
       ) {
         stopChase();
         return;
@@ -614,7 +683,13 @@ export function TranscriptView({
     };
 
     const follow = () => {
-      if (!pinned.current || interactingRef.current) return;
+      if (
+        !pinned.current ||
+        isInteracting() ||
+        performance.now() < wheelPauseUntilRef.current
+      ) {
+        return;
+      }
       const current = viewOf(element);
       // Scrolled up since, before the scroll was even reported: you read.
       if (!springRef.current.active && scrolledUp(seen.current, current)) {
@@ -623,10 +698,13 @@ export function TranscriptView({
         return;
       }
       const viewportChanged = Math.abs(current.view - seen.current.view) > 0.5;
+      const withinLiveWindow =
+        liveActiveRef.current ||
+        performance.now() <= liveGrowthWindowUntilRef.current;
       const canGel =
         hasOpenedRef.current &&
         !reducedMotionRef.current &&
-        liveActiveRef.current &&
+        withinLiveWindow &&
         !viewportChanged;
       if (canGel) {
         scheduleChase();
@@ -647,7 +725,7 @@ export function TranscriptView({
         const wasChasing =
           springRef.current.active || rafIdRef.current !== null;
         stopChase();
-        if (wasChasing && pinned.current && !interactingRef.current) {
+        if (wasChasing && pinned.current && !isInteracting()) {
           snapToBottom();
         }
       }
@@ -655,43 +733,78 @@ export function TranscriptView({
     mediaQuery?.addEventListener("change", onReduceMotionChange);
 
     // Immediate pointer/touch/keyboard interruption before the next rAF frame.
-    const onInteractionStart = () => {
-      interactingRef.current = true;
+    const onPointerDown = () => {
+      activePointerRef.current = true;
       movedDuringTouchRef.current = false;
       stopChase();
     };
-    const onInteractionEnd = () => {
-      if (!interactingRef.current) return;
-      interactingRef.current = false;
+    const onTouchStart = () => {
+      activeTouchRef.current = true;
+      movedDuringTouchRef.current = false;
+      stopChase();
+    };
+    const finishInteraction = (wasCancelled: boolean) => {
+      if (isInteracting()) return;
+      const now = viewOf(element);
+      seen.current = now;
+      const distFromBottom = now.height - now.top - now.view;
+      if (distFromBottom < 40) {
+        pinned.current = true;
+        syncFollowing(true);
+      }
       if (
+        !wasCancelled &&
         !movedDuringTouchRef.current &&
         pinned.current &&
-        hasOpenedRef.current
+        hasOpenedRef.current &&
+        maxScrollTop(element) > now.top + 0.5
       ) {
-        const maxTop = maxScrollTop(element);
-        if (maxTop > element.scrollTop + 0.5) {
-          follow();
-        }
+        follow();
       }
     };
+    const onPointerUp = () => {
+      if (!activePointerRef.current) return;
+      activePointerRef.current = false;
+      finishInteraction(false);
+    };
+    const onPointerCancel = () => {
+      if (!activePointerRef.current) return;
+      activePointerRef.current = false;
+      // Native touch pan emits pointercancel while the finger is still down: never resume here.
+      if (!activeTouchRef.current) {
+        finishInteraction(true);
+      }
+    };
+    const onTouchEnd = () => {
+      if (!activeTouchRef.current) return;
+      activeTouchRef.current = false;
+      finishInteraction(false);
+    };
+    const onTouchCancel = () => {
+      if (!activeTouchRef.current) return;
+      activeTouchRef.current = false;
+      finishInteraction(true);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
+      const target = event.target;
+      const inScroller =
+        target instanceof Node
+          ? element.contains(target) ||
+            target === document.body ||
+            target === document.documentElement
+          : false;
+      if (!inScroller) return;
       if (
         event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
         event.key === "PageUp" ||
+        event.key === "PageDown" ||
         event.key === "Home" ||
+        event.key === "End" ||
         event.key === " "
       ) {
         stopChase();
-        const upward =
-          event.key === "ArrowUp" ||
-          event.key === "PageUp" ||
-          event.key === "Home" ||
-          event.shiftKey;
-        if (upward && element.scrollTop > 0) {
-          pinned.current = false;
-          syncFollowing(false);
-        }
       }
     };
 
@@ -699,18 +812,14 @@ export function TranscriptView({
     snapToBottom();
     hasOpenedRef.current = true;
 
-    element.addEventListener("pointerdown", onInteractionStart, {
+    element.addEventListener("pointerdown", onPointerDown, { passive: true });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerCancel, {
       passive: true,
     });
-    element.addEventListener("touchstart", onInteractionStart, {
-      passive: true,
-    });
-    window.addEventListener("pointerup", onInteractionEnd, { passive: true });
-    window.addEventListener("pointercancel", onInteractionEnd, {
-      passive: true,
-    });
-    window.addEventListener("touchend", onInteractionEnd, { passive: true });
-    window.addEventListener("touchcancel", onInteractionEnd, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchCancel, { passive: true });
     window.addEventListener("keydown", onKeyDown);
 
     // New text, a smaller view (the box grows), and more room at the end.
@@ -727,12 +836,12 @@ export function TranscriptView({
       stopChase();
       stopChaseRef.current = () => undefined;
       mediaQuery?.removeEventListener("change", onReduceMotionChange);
-      element.removeEventListener("pointerdown", onInteractionStart);
-      element.removeEventListener("touchstart", onInteractionStart);
-      window.removeEventListener("pointerup", onInteractionEnd);
-      window.removeEventListener("pointercancel", onInteractionEnd);
-      window.removeEventListener("touchend", onInteractionEnd);
-      window.removeEventListener("touchcancel", onInteractionEnd);
+      element.removeEventListener("pointerdown", onPointerDown);
+      element.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchCancel);
       window.removeEventListener("keydown", onKeyDown);
       changes.disconnect();
       resizes.disconnect();
@@ -809,10 +918,13 @@ export function TranscriptView({
       root.scrollTop = maxScrollTop(root);
       lastWrittenTopRef.current = root.scrollTop;
       seen.current = viewOf(root);
-    } else if (kept?.node.isConnected && !pinned.current) {
+    } else if (kept?.node.isConnected) {
       const delta = topOf(kept.node) - kept.top;
       if (Math.abs(delta) > 0.01) {
+        // Prepend above the surviving first entry always wins over following/chasing,
+        // even when pinned, so the reader's current content never jumps.
         stopChaseRef.current();
+        liveGrowthWindowUntilRef.current = 0;
         root.scrollTop += delta;
         lastWrittenTopRef.current = root.scrollTop;
         seen.current = viewOf(root);
@@ -840,7 +952,7 @@ export function TranscriptView({
           return;
         }
         if (
-          interactingRef.current &&
+          (activePointerRef.current || activeTouchRef.current) &&
           Math.abs(now.top - seen.current.top) > 1
         ) {
           movedDuringTouchRef.current = true;
@@ -850,7 +962,8 @@ export function TranscriptView({
           pinned.current = false;
           element.dataset["gelFollowing"] = "false";
         } else if (
-          !interactingRef.current &&
+          !activePointerRef.current &&
+          !activeTouchRef.current &&
           !springRef.current.active &&
           now.height - now.top - now.view < 40
         ) {
@@ -859,9 +972,11 @@ export function TranscriptView({
         }
         seen.current = now;
       }}
-      // A wheel event interrupts any active Gel chase immediately; wheeling up unpins.
+      // Any wheel event interrupts an active Gel chase immediately; wheeling up unpins,
+      // and wheeling down pauses chase briefly so native wheel momentum stays in control.
       onWheel={(event) => {
         stopChaseRef.current();
+        wheelPauseUntilRef.current = performance.now() + 180;
         if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) {
           pinned.current = false;
           event.currentTarget.dataset["gelFollowing"] = "false";
