@@ -226,7 +226,9 @@ export async function readBrief(
   query: Kysely<Tables>,
   personId: string,
   briefId: string,
+  options: { includeMessageText?: boolean } = {},
 ): Promise<Brief | undefined> {
+  const includeMessageText = options.includeMessageText ?? true;
   const brief = await query
     .selectFrom("briefs")
     .selectAll()
@@ -244,7 +246,14 @@ export async function readBrief(
     sources.push({
       kind: capital(kind.noun),
       what: summary(kind, row),
-      from: await sourceOf(query, personId, kind, row, record.version),
+      from: await sourceOf(
+        query,
+        personId,
+        kind,
+        row,
+        record.version,
+        includeMessageText,
+      ),
       changedSince:
         now.get(`${record.kind}:${record.id}`) !== record.version ||
         (kind.name === "result" &&
@@ -440,6 +449,7 @@ async function sourceOf(
   kind: Kind,
   row: Row,
   version: string | null,
+  includeMessageText = true,
 ): Promise<string> {
   // Saves up to the cited version; none when no save had changed it.
   const upTo =
@@ -483,6 +493,7 @@ async function sourceOf(
       "s.page",
       "p.file_name",
       "d.deleted_at",
+      "e.seq",
       "e.text",
       "e.created_at",
       "v.id as visit_id",
@@ -519,11 +530,17 @@ async function sourceOf(
       return `Entered ${ENTERED[source.origin ?? ""] ?? "in Rufi"}, ${shownDate(localTime(source.saved_at).slice(0, 10))}`;
     }
     if (source.text !== null && source.created_at !== null) {
+      const day = shownDate(localTime(source.created_at).slice(0, 10));
+      if (!includeMessageText) {
+        const ref =
+          source.seq !== null ? ` (chat #${String(source.seq)})` : "";
+        return `Your message, ${day}${ref}`;
+      }
       const said =
         source.text.length > WORDS_MAX
           ? `${source.text.slice(0, WORDS_MAX - 1)}…`
           : source.text;
-      return `Your message, ${shownDate(localTime(source.created_at).slice(0, 10))}: “${said}”`;
+      return `Your message, ${day}: “${said}”`;
     }
     if (source.visit_id !== null) return `Visit · ${visitWords(source)}`;
     const page = `${source.file_name ?? "A document"}, page ${String(source.page)}`;
