@@ -18,6 +18,12 @@ export const StartAgentInput = Schema.Struct({
   task: Schema.String.annotate({
     description: "Complete first message.",
   }).check(Schema.isMinLength(1)),
+  role: Schema.optionalKey(
+    Schema.Literals(["general", "reader", "researcher"]).annotate({
+      description:
+        'Tool scope: "reader" (document reading), "researcher" (read-only lookup), or "general" (default).',
+    }),
+  ),
   model: Schema.optionalKey(ModelId),
   effort: Schema.optionalKey(Effort),
   documents: Schema.optionalKey(HandOffInput),
@@ -111,7 +117,7 @@ const outside = () =>
 export const startAgent = defineTool({
   name: "start_agent",
   description:
-    "Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.",
+    'Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: "reader"` for document readers, `role: "researcher"` for read-only lookups, or omit/`"general"` for full tools. Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.',
   input: StartAgentInput,
   callers: "model",
   readOnly: false,
@@ -119,10 +125,12 @@ export const startAgent = defineTool({
   examples: [
     {
       title: "Checking the thyroid results",
+      role: "researcher",
       task: "Read the user's thyroid results with get_records and say which are outside the lab's range.",
     },
     {
       title: "Reading report.pdf",
+      role: "reader",
       task: "Read pages 1–4 of document 01a12345-0000-7000-8000-000000000000 with the reading-documents skill.",
       documents: [
         { id: "01a12345-0000-7000-8000-000000000000", pages: [1, 2, 3, 4] },

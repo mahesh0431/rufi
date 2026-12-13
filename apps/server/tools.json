@@ -2954,7 +2954,7 @@
     },
     {
       "name": "rufi.start_agent",
-      "description": "Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.",
+      "description": "Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: \"reader\"` for document readers, `role: \"researcher\"` for read-only lookups, or omit/`\"general\"` for full tools. Give `documents` when handing off document reading. Returns its id; track with `agent_status` / `read_agent`.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2970,6 +2970,15 @@
             "type": "string",
             "description": "Complete first message.",
             "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "general",
+              "reader",
+              "researcher"
+            ],
+            "description": "Tool scope: \"reader\" (document reading), \"researcher\" (read-only lookup), or \"general\" (default)."
           },
           "model": {
             "type": "string",
@@ -3031,10 +3040,12 @@
       "examples": [
         {
           "title": "Checking the thyroid results",
+          "role": "researcher",
           "task": "Read the user's thyroid results with get_records and say which are outside the lab's range."
         },
         {
           "title": "Reading report.pdf",
+          "role": "reader",
           "task": "Read pages 1–4 of document 01a12345-0000-7000-8000-000000000000 with the reading-documents skill.",
           "documents": [
             {
