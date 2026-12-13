@@ -49,24 +49,36 @@ const SAFE_ACTION_TAGS = [
 ] as const;
 
 const OPEN_ROUTE =
-  /^rufi:\/(tests|documents|visits|record|follow-ups|settings)(\/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?$/;
+  /^rufi:\/(?:(?:tests|visits|record)\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$/;
 const OPEN_QUERY_ROUTE = /^rufi:\/(record|tests|follow-ups)(?:\/|$)/;
 const OPEN_QUERY = /^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$/;
 const OPEN_SETTINGS =
   /^rufi:\/settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?$/;
+const isForbiddenAskChar = (code: number): boolean =>
+  code <= 0x1f ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code === 0x061c ||
+  code === 0x200e ||
+  code === 0x200f ||
+  (code >= 0x200b && code <= 0x200d) ||
+  (code >= 0x202a && code <= 0x202e) ||
+  code === 0x2060 ||
+  (code >= 0x2066 && code <= 0x2069) ||
+  code === 0xfeff;
+
 const hasControlChar = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (isForbiddenAskChar(code)) return true;
   }
   return false;
 };
 
 const stripControlChars = (value: string): string => {
   let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code > 0x1f && code !== 0x7f) out += value[i] ?? "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (!isForbiddenAskChar(code)) out += ch;
   }
   return out;
 };
@@ -151,10 +163,13 @@ export function sanitizeVisualAskPrompt(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = stripControlChars(raw.replace(/[\r\n\t]+/g, " "))
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, VISUAL_ASK_MAX_CHARS)
     .trim();
-  return cleaned === "" ? null : cleaned;
+  if (cleaned === "") return null;
+  const capped = Array.from(cleaned)
+    .slice(0, VISUAL_ASK_MAX_CHARS)
+    .join("")
+    .trim();
+  return capped === "" ? null : capped;
 }
 
 /**
@@ -162,11 +177,12 @@ export function sanitizeVisualAskPrompt(raw: unknown): string | null {
  * iPhone card wrapper so every hop enforces the exact same allowlist.
  */
 const ACTION_VALIDATORS_JS = `const ACTION_TAGS = new Set(${JSON.stringify(SAFE_ACTION_TAGS)});
-  const OPEN_ROUTE = /^rufi:\\/(tests|documents|visits|record|follow-ups|settings)(\\/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?$/;
+  const OPEN_ROUTE = /^rufi:\\/(?:(?:tests|visits|record)\\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:\\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:\\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$/;
   const OPEN_QUERY_ROUTE = /^rufi:\\/(record|tests|follow-ups)(?:\\/|$)/;
   const OPEN_QUERY = /^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$/;
   const OPEN_SETTINGS = /^rufi:\\/settings(?:\\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?$/;
-  const CTRL = /[\\u0000-\\u001F\\u007F]/;
+  const CTRL = /[\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]/;
+  const CTRL_G = /[\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]/g;
   const validOpen = (raw) => {
     if (typeof raw !== "string") return null;
     const value = raw.trim();
@@ -193,8 +209,10 @@ const ACTION_VALIDATORS_JS = `const ACTION_TAGS = new Set(${JSON.stringify(SAFE_
   };
   const validAsk = (raw) => {
     if (typeof raw !== "string") return null;
-    const cleaned = raw.replace(/[\\r\\n\\t]+/g, " ").replace(/[\\u0000-\\u001F\\u007F]/g, "").replace(/\\s+/g, " ").trim().slice(0, ${String(VISUAL_ASK_MAX_CHARS)}).trim();
-    return cleaned || null;
+    const cleaned = raw.replace(/[\\r\\n\\t]+/g, " ").replace(CTRL_G, "").replace(/\\s+/g, " ").trim();
+    if (!cleaned) return null;
+    const capped = Array.from(cleaned).slice(0, ${String(VISUAL_ASK_MAX_CHARS)}).join("").trim();
+    return capped || null;
   };`;
 
 /**
@@ -289,6 +307,17 @@ const CARD = `(() => {
   };
   document.addEventListener("securitypolicyviolation", broke);
   addEventListener("error", broke, true);
+  const INNER_CONTROL = "canvas, button, input, select, textarea, summary, label, [role='button'], [tabindex]";
+  const actionTarget = (start) => {
+    if (!(start instanceof Element)) return null;
+    const target = start.closest("[data-rufi-open], [data-rufi-ask]");
+    if (!target) return null;
+    if (target.closest("summary") && target.tagName.toUpperCase() !== "BUTTON") return null;
+    for (let node = start; node && node !== target; node = node.parentElement) {
+      if (node.matches(INNER_CONTROL)) return null;
+    }
+    return target;
+  };
   const activate = (target, event) => {
     if (!target || target.namespaceURI !== "http://www.w3.org/1999/xhtml" || !ACTION_TAGS.has(target.tagName.toUpperCase())) return;
     const openUrl = validOpen(target.getAttribute("data-rufi-open"));
@@ -304,9 +333,7 @@ const CARD = `(() => {
     }
   };
   document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest("summary")) return;
-    const target = event.target.closest("[data-rufi-open], [data-rufi-ask]");
+    const target = actionTarget(event.target);
     if (target) activate(target, event);
   });
   addEventListener("keydown", (event) => {
@@ -314,11 +341,11 @@ const CARD = `(() => {
       parent.postMessage({ type: "rufi-visual-escape" }, "*");
       return;
     }
+    if (event.repeat) return;
     if (event.key !== "Enter" && event.key !== " ") return;
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest("summary") || event.target.closest("button")) return;
-    const target = event.target.closest("[data-rufi-open], [data-rufi-ask]");
-    if (target) activate(target, event);
+    const target = actionTarget(event.target);
+    if (!target || target.tagName.toUpperCase() === "BUTTON") return;
+    activate(target, event);
   });
   if (document.body) attach();
   document.addEventListener("DOMContentLoaded", attach);
@@ -381,7 +408,8 @@ const hostOf = (kit: string) => `(() => {
     for (const link of inert.content.querySelectorAll("a")) link.replaceWith(...link.childNodes);
     for (const element of inert.content.querySelectorAll("[data-rufi-open], [data-rufi-ask]")) {
       const tag = element.tagName.toUpperCase();
-      const allowed = element.namespaceURI === "http://www.w3.org/1999/xhtml" && ACTION_TAGS.has(tag);
+      const nestedInButton = Boolean(element.parentElement && element.parentElement.closest("button"));
+      const allowed = element.namespaceURI === "http://www.w3.org/1999/xhtml" && ACTION_TAGS.has(tag) && !nestedInButton;
       const openUrl = allowed ? validOpen(element.getAttribute("data-rufi-open")) : null;
       const askPrompt = allowed && !openUrl ? validAsk(element.getAttribute("data-rufi-ask")) : null;
       if (openUrl) {
@@ -398,7 +426,7 @@ const hostOf = (kit: string) => `(() => {
       if (openUrl || askPrompt) {
         if (tag === "BUTTON") {
           if (!element.hasAttribute("type")) element.setAttribute("type", "button");
-        } else {
+        } else if (!element.closest("summary")) {
           if (!element.hasAttribute("role")) element.setAttribute("role", "button");
           if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "0");
         }

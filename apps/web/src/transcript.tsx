@@ -86,7 +86,7 @@ import {
 } from "./visual-actions.ts";
 import { askRufi } from "./panel.ts";
 import { ApricotDog } from "./dog.tsx";
-import { cardOf, openQuestion } from "./question-card.ts";
+import { cardOf, openCardOf, openQuestion } from "./question-card.ts";
 import { dayLine, dayOf, printedTime } from "./dates.ts";
 import {
   openAgent,
@@ -177,6 +177,7 @@ function useOpenPage() {
  */
 function ReplyVisual({ html }: { html: string }) {
   const personId = use(Whose);
+  const live = use(TranscriptLive);
   const navigate = useNavigate();
   return (
     <Visual
@@ -196,6 +197,8 @@ function ReplyVisual({ html }: { html: string }) {
       onAsk={(rawPrompt) => {
         const prompt = sanitizeVisualAskPrompt(rawPrompt);
         if (prompt === null || personId === "") return;
+        // Never silently append to the hidden regular draft while a question card owns the input.
+        if (live !== null && openCardOf(live.getState()) !== undefined) return;
         askRufi(personId, [], prompt);
       }}
     />
@@ -1049,15 +1052,17 @@ export function TranscriptView({
               </div>
             )}
             <KeepPlace value={keepPlace}>
-              <Whose value={personId}>
-                <Today value={now}>
-                  <WorkingClock value={clock}>
-                    {shown.map((line) => (
-                      <Line key={line} live={live} line={line} />
-                    ))}
-                  </WorkingClock>
-                </Today>
-              </Whose>
+              <TranscriptLive value={live}>
+                <Whose value={personId}>
+                  <Today value={now}>
+                    <WorkingClock value={clock}>
+                      {shown.map((line) => (
+                        <Line key={line} live={live} line={line} />
+                      ))}
+                    </WorkingClock>
+                  </Today>
+                </Whose>
+              </TranscriptLive>
             </KeepPlace>
             {status === "open" && (
               <StreamingTailView
@@ -1113,6 +1118,9 @@ function Line({ live, line }: { live: StoreApi<Live>; line: string }) {
 
 /** Whose chat it is, for the lines that open a page of theirs. */
 const Whose = createContext("");
+
+/** The live transcript store, so inline visuals know if a question card owns the input. */
+const TranscriptLive = createContext<StoreApi<Live> | null>(null);
 
 /** The working status's clock, for the running reply's line. */
 const WorkingClock = createContext<Clock | null>(null);

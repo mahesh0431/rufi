@@ -1067,14 +1067,22 @@ struct VisualPagesTests {
             "rufi:/tests/tst-hba1c#top",
             "rufi:/documents/doc-1?open=1",
             "rufi:/tests/tst-hba1c\nfoo",
+            "rufi:/tests",
+            "rufi:/tests/a/b",
+            "rufi:/visits",
+            "rufi:/record",
+            "rufi:/follow-ups/extra",
         ]
         for raw in rejected {
             #expect(VisualAction.openPath(for: raw, person: "asha") == nil, "Expected rejection for \(raw)")
         }
 
-        // Prompt sanitizer trims, collapses whitespace, strips control chars, caps at 240 chars, and rejects empty.
+        // Prompt sanitizer trims, collapses whitespace, strips control/bidi chars, caps at 240 scalars, and rejects empty.
         #expect(VisualAction.askPrompt(for: "  Compare\nLDL\tand ApoB  ") == "Compare LDL and ApoB")
         #expect(VisualAction.askPrompt(for: "Explain \u{0000}HbA1c\u{0007} trend") == "Explain HbA1c trend")
+        #expect(VisualAction.askPrompt(for: "\u{202E}") == nil)
+        #expect(VisualAction.askPrompt(for: "\u{200B}\u{2066}\u{FEFF}") == nil)
+        #expect(VisualAction.askPrompt(for: "Check \u{202E}L\u{0085}DL") == "Check LDL")
         #expect(VisualAction.askPrompt(for: String(repeating: "a", count: 300)) == String(repeating: "a", count: 240))
         #expect(VisualAction.askPrompt(for: "  \n\t\u{0000} ") == nil)
     }

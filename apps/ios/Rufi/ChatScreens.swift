@@ -235,8 +235,8 @@ struct ChatView: View {
     }
 
     private func askFromVisual(_ rawPrompt: String) {
+        guard chat.askFromVisual(rawPrompt) else { return }
         expandedVisual = nil
-        _ = chat.askFromVisual(rawPrompt)
     }
 
     /// Expands completed replies and paragraph-streamed (or cached) replies into

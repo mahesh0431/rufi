@@ -24,14 +24,28 @@ enum VisualAction: Equatable, Sendable {
         "general", "ai", "iphone", "data", "sign-in", "profile", "appearance", "chat", "advanced",
     ]
     private static let openRouteRegex = try! NSRegularExpression(
-        pattern: #"^rufi:/(tests|documents|visits|record|follow-ups|settings)(/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?$"#
+        pattern: #"^rufi:/(?:(?:tests|visits|record)/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$"#
     )
     private static let openQueryRegex = try! NSRegularExpression(
         pattern: #"^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$"#
     )
 
+    private static func isForbiddenScalar(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        return v <= 0x1F
+            || (v >= 0x7F && v <= 0x9F)
+            || v == 0x061C
+            || v == 0x200E
+            || v == 0x200F
+            || (v >= 0x200B && v <= 0x200D)
+            || (v >= 0x202A && v <= 0x202E)
+            || v == 0x2060
+            || (v >= 0x2066 && v <= 0x2069)
+            || v == 0xFEFF
+    }
+
     private static func hasControlChar(_ text: String) -> Bool {
-        text.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
+        text.unicodeScalars.contains(where: isForbiddenScalar)
     }
 
     private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
@@ -113,7 +127,7 @@ enum VisualAction: Equatable, Sendable {
         for scalar in raw.unicodeScalars {
             if scalar == "\r" || scalar == "\n" || scalar == "\t" {
                 normalized.append(" ")
-            } else if scalar.value > 0x1F && scalar.value != 0x7F {
+            } else if !isForbiddenScalar(scalar) {
                 normalized.unicodeScalars.append(scalar)
             }
         }
@@ -121,7 +135,8 @@ enum VisualAction: Equatable, Sendable {
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         guard !collapsed.isEmpty else { return nil }
-        let capped = String(collapsed.prefix(maxAskLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let scalars = collapsed.unicodeScalars.prefix(maxAskLength)
+        let capped = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
         return capped.isEmpty ? nil : capped
     }
 }
@@ -1895,11 +1910,9 @@ struct ExpandedVisualSheet: View {
                                 }
                             },
                             onOpen: { url in
-                                dismiss()
                                 onOpen?(url)
                             },
                             onAsk: { prompt in
-                                dismiss()
                                 onAsk?(prompt)
                             }
                         ) { _ in

@@ -233,6 +233,7 @@ export function Box({
             !event.nativeEvent.isComposing
           ) {
             event.preventDefault();
+            if (event.repeat) return;
             if (hasText) {
               submit(
                 working && (event.metaKey || event.ctrlKey) ? other : enter,

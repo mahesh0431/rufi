@@ -58,6 +58,11 @@ describe("visual action validation and routing", () => {
       "rufi:/tests/tst-hba1c#top",
       "rufi:/settings/unknown",
       "rufi:/documents/doc-1?open=1",
+      "rufi:/tests",
+      "rufi:/tests/a/b",
+      "rufi:/visits",
+      "rufi:/record",
+      "rufi:/follow-ups/extra",
     ];
     for (const url of hostile) {
       expect(validateVisualOpenUrl(url), `validate: ${url}`).toBeNull();
@@ -74,5 +79,13 @@ describe("visual action validation and routing", () => {
     );
     expect(sanitizeVisualAskPrompt("a".repeat(300))).toBe("a".repeat(240));
     expect(sanitizeVisualAskPrompt("  \n\t\u0000 ")).toBeNull();
+    // Strips bidi overrides, C1 controls, zero-width chars, and never splits surrogate pairs.
+    expect(sanitizeVisualAskPrompt("\u202E")).toBeNull();
+    expect(sanitizeVisualAskPrompt("\u200B\u2066\uFEFF")).toBeNull();
+    expect(sanitizeVisualAskPrompt("Check \u202EL\u0085DL")).toBe("Check LDL");
+    const emojiEdge = `${"a".repeat(239)}🩺tail`;
+    const capped = sanitizeVisualAskPrompt(emojiEdge);
+    expect(capped).toBe(`${"a".repeat(239)}🩺`);
+    expect(Array.from(capped ?? "")).toHaveLength(240);
   });
 });

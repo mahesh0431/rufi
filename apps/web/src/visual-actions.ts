@@ -7,25 +7,37 @@ const VISUAL_OPEN_MAX_CHARS = 256;
 const VISUAL_ASK_MAX_CHARS = 240;
 
 const OPEN_ROUTE =
-  /^rufi:\/(tests|documents|visits|record|follow-ups|settings)(\/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?$/;
+  /^rufi:\/(?:(?:tests|visits|record)\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+|documents(?:\/[A-Za-z0-9._~:@!$&'()*+,;=%-]+)?|follow-ups|settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?)$/;
 const OPEN_QUERY_ROUTE = /^rufi:\/(record|tests|follow-ups)(?:\/|$)/;
 const OPEN_QUERY = /^open=[A-Za-z0-9._-]+(?:&kind=[a-z_]+)?$/;
 const OPEN_SETTINGS =
   /^rufi:\/settings(?:\/(general|ai|iphone|data|sign-in|profile|appearance|chat|advanced))?$/;
 
+const isForbiddenAskChar = (code: number): boolean =>
+  code <= 0x1f ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code === 0x061c ||
+  code === 0x200e ||
+  code === 0x200f ||
+  (code >= 0x200b && code <= 0x200d) ||
+  (code >= 0x202a && code <= 0x202e) ||
+  code === 0x2060 ||
+  (code >= 0x2066 && code <= 0x2069) ||
+  code === 0xfeff;
+
 const hasControlChar = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (isForbiddenAskChar(code)) return true;
   }
   return false;
 };
 
 const stripControlChars = (value: string): string => {
   let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code > 0x1f && code !== 0x7f) out += value[i] ?? "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (!isForbiddenAskChar(code)) out += ch;
   }
   return out;
 };
@@ -126,10 +138,13 @@ export function sanitizeVisualAskPrompt(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = stripControlChars(raw.replace(/[\r\n\t]+/g, " "))
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, VISUAL_ASK_MAX_CHARS)
     .trim();
-  return cleaned === "" ? null : cleaned;
+  if (cleaned === "") return null;
+  const capped = Array.from(cleaned)
+    .slice(0, VISUAL_ASK_MAX_CHARS)
+    .join("")
+    .trim();
+  return capped === "" ? null : capped;
 }
 
 export type VisualOpenTarget =

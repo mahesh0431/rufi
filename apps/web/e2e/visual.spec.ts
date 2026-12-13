@@ -1050,7 +1050,8 @@ test("interactive visual actions open allowlisted Rufi pages, pre-fill and focus
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
   await expect(box).toHaveValue("");
 
-  // Clicking data-rufi-ask pre-fills and focuses the composer without auto-sending.
+  // Clicking data-rufi-ask pre-fills and focuses the composer without auto-sending,
+  // and a held Enter repeat arriving in the focused composer never auto-submits.
   const entriesBefore = await page
     .getByRole("log", { name: "Messages" })
     .locator("[data-entry]")
@@ -1058,7 +1059,9 @@ test("interactive visual actions open allowlisted Rufi pages, pre-fill and focus
   await inside.locator("#ask-btn").click();
   await expect(box).toHaveValue("Compare LDL and ApoB");
   await expect(box).toBeFocused();
+  await box.dispatchEvent("keydown", { key: "Enter", repeat: true });
   await page.waitForTimeout(200);
+  await expect(box).toHaveValue("Compare LDL and ApoB");
   await expect(
     page.getByRole("log", { name: "Messages" }).locator("[data-entry]"),
   ).toHaveCount(entriesBefore);

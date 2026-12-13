@@ -1206,6 +1206,8 @@ final class ChatModel {
     /// (never auto-sending) and requests focus so the person can edit or send.
     @discardableResult
     func askFromVisual(_ rawPrompt: String) -> Bool {
+        // Leave the hidden regular draft untouched while an open question card owns the input.
+        guard openQuestion == nil else { return false }
         guard let prompt = VisualAction.askPrompt(for: rawPrompt) else { return false }
         guard append(prompt, []) else { return false }
         focusComposer += 1
