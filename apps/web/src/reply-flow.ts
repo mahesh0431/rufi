@@ -44,6 +44,10 @@ function wordsEnd(text: string, upTo: number): number {
   return 0;
 }
 
+/** Whether Word by word shows at least one whole word of `text`. */
+export const hasVisibleWords = (text: string): boolean =>
+  wordsEnd(text, text.length) > 0;
+
 /** At least one character every 5 ms; what waits shows within 250 ms. */
 const MS_PER_CHARACTER = 5;
 const CATCH_UP_MS = 250;

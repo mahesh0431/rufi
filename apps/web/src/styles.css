@@ -308,6 +308,26 @@ body {
   border: 1px solid var(--line);
 }
 
+/* Live streaming tail indicator at the bottom of a running reply (transcript.tsx):
+   pure compositor opacity pulse with zero timers, still under reduced motion. */
+@keyframes streaming-tail-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+.streaming-tail-dot {
+  animation: streaming-tail-pulse 2.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .streaming-tail-dot {
+    animation: none;
+  }
+}
+
 /* Seamless overlay-style scrollbars: transparent track with no boxed gutter
    or border, and a slim pill thumb that stays invisible at rest and gently
    tints on hover. */

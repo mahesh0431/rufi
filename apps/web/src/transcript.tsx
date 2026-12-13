@@ -98,6 +98,7 @@ import {
   foldedReplies,
   goingNow,
   lines,
+  streamingTailLabel,
   workingOf,
 } from "./transcript-state.ts";
 import { Dog, LiveDog } from "./dog.tsx";
@@ -565,6 +566,7 @@ export function TranscriptView({
                 </Today>
               </Whose>
             </KeepPlace>
+            {status === "open" && <StreamingTailView live={live} />}
             {/* Being given to the AI: sent, before the chat has it. */}
             <Whose value={personId}>
               {going.map((item) => (
@@ -648,6 +650,30 @@ function useWorkingClock(live: StoreApi<Live>, personId: string) {
     };
   }, [live, personId]);
   return clock;
+}
+
+/**
+ * Calm single-line live status at the bottom of a running reply once at least
+ * one visible block has rendered, so long replies never look stuck after the
+ * top Activity line scrolls out of view. Uses a CSS opacity pulse with zero
+ * timers and pauses automatically under reduced motion.
+ */
+function StreamingTailView({ live }: { live: StoreApi<Live> }) {
+  const flow = useSettings().data?.replyFlow ?? "paragraphs";
+  const label = useStore(live, (state) => streamingTailLabel(state, flow));
+  if (label === null) return null;
+  return (
+    <p
+      data-streaming-tail=""
+      className="flex min-h-6 min-w-0 items-center gap-2 text-muted"
+    >
+      <span
+        aria-hidden
+        className="streaming-tail-dot h-[7px] w-[7px] shrink-0 rounded-full bg-accent"
+      />
+      <span className="min-w-0 truncate">{label}</span>
+    </p>
+  );
 }
 
 /**

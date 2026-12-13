@@ -1507,6 +1507,10 @@ final class ChatProjectionCache {
             }
             let full = wrapRows(
                 baseRows,
+                transcript: transcript,
+                stepsByTurn: projection.stepsByTurn,
+                live: live,
+                replyFlow: replyFlow,
                 outgoing: outgoing,
                 canLoadOlder: canLoadOlder,
                 olderStatus: olderStatus,
@@ -1534,6 +1538,10 @@ final class ChatProjectionCache {
 
         let full = wrapRows(
             baseRows,
+            transcript: transcript,
+            stepsByTurn: projection.stepsByTurn,
+            live: live,
+            replyFlow: replyFlow,
             outgoing: outgoing,
             canLoadOlder: canLoadOlder,
             olderStatus: olderStatus,
@@ -1753,21 +1761,41 @@ final class ChatProjectionCache {
 
     private func wrapRows(
         _ base: [ChatCollectionRow],
+        transcript: Transcript,
+        stepsByTurn: [String: [Entry]],
+        live: Bool,
+        replyFlow: ReplyFlow,
         outgoing: [ChatModel.Outgoing],
         canLoadOlder: Bool,
         olderStatus: ChatModel.Older,
         startingSince: Date?,
         away: Bool
     ) -> [ChatCollectionRow] {
-        if !canLoadOlder && outgoing.isEmpty && startingSince == nil {
+        let tail = ChatView.streamingTailPlacement(
+            in: base,
+            transcript: transcript,
+            stepsByTurn: stepsByTurn,
+            live: live,
+            replyFlow: replyFlow
+        )
+        if tail == nil && !canLoadOlder && outgoing.isEmpty && startingSince == nil {
             return base
         }
         var result: [ChatCollectionRow] = []
-        result.reserveCapacity(base.count + outgoing.count + 2)
+        result.reserveCapacity(base.count + outgoing.count + 3)
         if canLoadOlder {
             result.append(ChatView.earlierRow(status: olderStatus))
         }
-        result.append(contentsOf: base)
+        if let tail {
+            result.append(contentsOf: base[...tail.insertAfterIndex])
+            result.append(tail.row)
+            let nextIndex = tail.insertAfterIndex + 1
+            if nextIndex < base.count {
+                result.append(contentsOf: base[nextIndex...])
+            }
+        } else {
+            result.append(contentsOf: base)
+        }
         for message in outgoing {
             result.append(ChatView.outgoingRow(message, away: away))
         }

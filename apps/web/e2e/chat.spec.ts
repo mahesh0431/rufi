@@ -189,6 +189,8 @@ test("Activity stays pinned above the reply, defaults to a collapsed 1-line summ
   await expect(
     runningActivity.getByRole("list", { name: "Activity" }),
   ).toHaveCount(0);
+  // Tail line never duplicates the top Activity row before a visible reply block renders.
+  await expect(transcript.locator("[data-streaming-tail]")).toHaveCount(0);
 
   await runningToggle.click();
   await expect(runningToggle).toHaveAttribute("aria-expanded", "true");
@@ -210,6 +212,7 @@ test("Activity stays pinned above the reply, defaults to a collapsed 1-line summ
   await expect(reply).toHaveText("All looks good.", {
     timeout: FIRST_TURN_MS,
   });
+  await expect(transcript.locator("[data-streaming-tail]")).toHaveCount(0);
 
   const completedActivity = transcript.locator("[data-activity]").last();
   const completedToggle = completedActivity.getByRole("button").first();

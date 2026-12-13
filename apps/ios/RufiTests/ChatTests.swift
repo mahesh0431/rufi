@@ -1654,7 +1654,8 @@ struct ChatTests {
         transcript.apply(.delta(revision: 6, entryId: "r-1", text: "\n\n```rufi-visual\n<div class=\"p-3\">", updatedAt: "2026-10-10T09:00:07Z", status: "running"))
         let openVis1 = snapshotState()
         #expect(ChatBottomKey.advanced(from: p2Mid2.bottomKey, to: openVis1.bottomKey))
-        #expect(openVis1.rows.last?.id == .streamingVisualPlaceholder(entryId: "r-1"))
+        #expect(openVis1.rows.dropLast().last?.id == .streamingVisualPlaceholder(entryId: "r-1"))
+        #expect(openVis1.rows.last?.id == .streamingTail(turnId: "t-1"))
 
         for (offset, chunk) in ["<canvas id=\"c\"></canvas>", "<script>const pts=[5.7,5.6];</script>", "<span>5.6%</span>"].enumerated() {
             transcript.apply(.delta(
@@ -2470,7 +2471,8 @@ struct ChatTests {
         let cellBefore = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
         #expect(String(describing: type(of: cellBefore)) == "NativeMarkdownCell")
 
-        // On completion, the short reply merges prose + indented code into a single hosted block at the same ID.
+        // When the reply completes (while turn is still running), the short reply merges prose + indented code
+        // into a single hosted block with identical row IDs (including `.streamingTail`), exercising cellKind switch.
         let completed = Entry(
             id: "r-1", seq: 2, turnId: "t-1", kind: "reply", text: textWithIndentedCode,
             activity: nil, detail: nil, status: "done",
@@ -2480,6 +2482,32 @@ struct ChatTests {
         shell.chat.take(.update(
             revision: 2,
             entries: [completed],
+            turns: [],
+            chat: nil
+        ))
+        let linesMid = shell.chat.transcript.lines()
+        let rowsMid = ChatView.collectionRows(
+            transcript: shell.chat.transcript, lines: linesMid, outgoing: [],
+            canLoadOlder: false, olderStatus: .idle, startingSince: nil,
+            away: false, live: true, activitySetting: "working", clockKey: "t-1", replyFlow: .paragraphs
+        )
+        let keyMid = ChatView.bottomKey(
+            transcript: shell.chat.transcript, lines: linesMid, outgoing: [], starting: false,
+            live: true, replyFlow: .paragraphs
+        )
+        let blockRowMid = try #require(rowsMid.first { $0.id == targetID })
+        #expect(blockRowMid.payload.cellKind == .hosted)
+        #expect(rows1.map(\.id) == rowsMid.map(\.id))
+
+        coordinator.applyUpdate(makeView(rows: rowsMid, bottomKey: keyMid))
+        collectionView.layoutIfNeeded()
+        let cellAfter = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
+        #expect(String(describing: type(of: cellAfter)) == "HostedRowCell")
+
+        // When the turn completes, `.streamingTail` vanishes cleanly and the hosted cell stays intact.
+        shell.chat.take(.update(
+            revision: 3,
+            entries: [],
             turns: [Self.turn(id: "t-1", status: "completed")],
             chat: nil
         ))
@@ -2493,14 +2521,12 @@ struct ChatTests {
             transcript: shell.chat.transcript, lines: lines2, outgoing: [], starting: false,
             live: true, replyFlow: .paragraphs
         )
-        let blockRow2 = try #require(rows2.first { $0.id == targetID })
-        #expect(blockRow2.payload.cellKind == .hosted)
-        #expect(rows1.map(\.id) == rows2.map(\.id))
-
+        #expect(rows1.last?.id == .streamingTail(turnId: "t-1"))
+        #expect(rows1.dropLast().map(\.id) == rows2.map(\.id))
         coordinator.applyUpdate(makeView(rows: rows2, bottomKey: key2))
         collectionView.layoutIfNeeded()
-        let cellAfter = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
-        #expect(String(describing: type(of: cellAfter)) == "HostedRowCell")
+        let cellCompleted = try #require(collectionView.cellForItem(at: IndexPath(item: blockIdx, section: 0)))
+        #expect(String(describing: type(of: cellCompleted)) == "HostedRowCell")
     }
 
     @Test @MainActor func expandedActivityKeepsGrownHeightWithoutOverlappingAdjacentRow() throws {
@@ -3225,7 +3251,8 @@ struct ChatTests {
         let afterGrow = cachedRows()
         let expected = freshRows()
         #expect(afterGrow.map(\.id) == expected.map(\.id))
-        #expect(afterGrow.last?.id == .replyBlock(entryId: "r-1", blockIndex: 0))
+        #expect(afterGrow.dropLast().last?.id == .replyBlock(entryId: "r-1", blockIndex: 0))
+        #expect(afterGrow.last?.id == .streamingTail(turnId: "t-1"))
     }
 
     @Test func negligibleHeightsFastRejectBurstsCoalesceAndDragPausesVisualPrefetch() throws {
@@ -3898,6 +3925,214 @@ struct ChatTests {
         cell.configure(text: sample, theme: theme, dark: true, fontSize: 23, person: "asha", onFollowPath: { _ in })
         let tvFit = cell.textView.sizeThatFits(CGSize(width: narrowWidth, height: .greatestFiniteMagnitude)).height.rounded(.up)
         #expect(darkMeasured >= tvFit)
+    }
+
+    @Test @MainActor func streamingTailRowVisibilityLabelsZeroChurnAndCompletion() throws {
+        let pairing = Self.pairing(folder: "streaming-tail-\(UUID().uuidString)")
+        let chat = ChatModel(
+            door: Door(origin: pairing.origin, key: "a-key"),
+            person: pairing.person.id,
+            pending: Pending(file: PendingTests.file()),
+            cache: nil,
+            pairing: pairing
+        )
+        defer { chat.end() }
+
+        func buildRows(live: Bool = true, replyFlow: ReplyFlow = .paragraphs) -> [ChatCollectionRow] {
+            let proj = chat.projection()
+            let cached = chat.collectionRows(
+                projection: proj,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: !live,
+                live: live,
+                activitySetting: "working",
+                clockKey: "t-1",
+                clockSince: nil,
+                replyFlow: replyFlow
+            )
+            let fresh = ChatView.collectionRows(
+                transcript: chat.transcript,
+                lines: proj.lines,
+                stepsByTurn: proj.stepsByTurn,
+                outgoing: [],
+                canLoadOlder: false,
+                olderStatus: .idle,
+                startingSince: nil,
+                away: !live,
+                live: live,
+                activitySetting: "working",
+                clockKey: "t-1",
+                replyFlow: replyFlow
+            )
+            #expect(cached.map(\.id) == fresh.map(\.id))
+            #expect(cached.map(\.signature) == fresh.map(\.signature))
+            return cached
+        }
+
+        func tailRow(in rows: [ChatCollectionRow]) -> (row: ChatCollectionRow, label: String)? {
+            guard let row = rows.first(where: { $0.id == .streamingTail(turnId: "t-1") }),
+                  case let .streamingTail(label) = row.payload else {
+                return nil
+            }
+            return (row, label)
+        }
+
+        // 1) Running turn with only Activity (no visible reply yet) -> no tail row.
+        let msg = Entry(
+            id: "m-1", seq: 1, turnId: "t-1", kind: "message", text: "Check my labs",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let toolRunning = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.snapshot(Self.page(entries: [msg, toolRunning], turns: [Self.turn(id: "t-1", status: "running")], before: nil)), first: true)
+        #expect(tailRow(in: buildRows()) == nil)
+
+        // 2) First unfinished paragraph in `.paragraphs` mode -> still no tail row.
+        let toolDone = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:02Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let replyStart = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your TSH is 4.6 mIU/L.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 2, entries: [toolDone, replyStart], turns: [], chat: nil), first: false)
+        #expect(tailRow(in: buildRows(replyFlow: .paragraphs)) == nil)
+        #expect(tailRow(in: buildRows(replyFlow: .whole)) == nil)
+        #expect(tailRow(in: buildRows(live: false)) == nil)
+        // Word-by-word mode renders visible words immediately, so tail shows "Writing…".
+        #expect(tailRow(in: buildRows(replyFlow: .words))?.label == "Writing…")
+
+        // 3) Finishing paragraph 1 emits `.streamingTail` with "Writing…"; mid-paragraph deltas keep an identical signature (zero churn).
+        chat.take(.delta(revision: 3, entryId: "r-1", text: "\n\nNext", updatedAt: "2026-10-10T09:00:04Z", status: "running"), first: false)
+        let firstTail = try #require(tailRow(in: buildRows()))
+        #expect(firstTail.label == "Writing…")
+        #expect(firstTail.row.payload.cellKind == .streamingTail)
+        #expect(firstTail.row.isContentAnchor == false)
+        #expect(tailRow(in: buildRows(replyFlow: .whole)) == nil)
+        #expect(tailRow(in: buildRows(live: false)) == nil)
+
+        chat.take(.delta(revision: 4, entryId: "r-1", text: " paragraph tokens", updatedAt: "2026-10-10T09:00:05Z", status: "running"), first: false)
+        let midDeltaTail = try #require(tailRow(in: buildRows()))
+        #expect(midDeltaTail.label == "Writing…")
+        #expect(midDeltaTail.row.signature == firstTail.row.signature)
+
+        // 4) A running reasoning or tool step alongside the visible reply switches the tail to "Working · <step>".
+        let runningReasoning = Entry(
+            id: "s-2", seq: 2.5, turnId: "t-1", kind: "reasoning",
+            text: "**Comparing thyroid trends**\nChecking last year's panel.",
+            activity: nil, detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:06Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 5, entries: [runningReasoning], turns: [], chat: nil), first: false)
+        let reasoningTail = try #require(tailRow(in: buildRows()))
+        #expect(reasoningTail.label == "Working · Comparing thyroid trends")
+        #expect(reasoningTail.row.signature != firstTail.row.signature)
+
+        // Running tool step replaces with friendly tool text.
+        let runningTool = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "rufi.get_records",
+            activity: "tool", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:07Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        let doneReasoning = Entry(
+            id: "s-2", seq: 2.5, turnId: "t-1", kind: "reasoning",
+            text: "**Comparing thyroid trends**\nChecking last year's panel.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:07Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 6, entries: [runningTool, doneReasoning], turns: [], chat: nil), first: false)
+        #expect(tailRow(in: buildRows())?.label == "Working · Checking health record")
+
+        // Empty step summary falls back cleanly to "Working…".
+        let emptyStep = Entry(
+            id: "s-1", seq: 2, turnId: "t-1", kind: "activity", text: "   ",
+            activity: "note", detail: nil, status: "running",
+            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:08Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 7, entries: [emptyStep], turns: [], chat: nil), first: false)
+        #expect(tailRow(in: buildRows())?.label == "Working…")
+
+        // 5) Turn completion removes the tail row immediately.
+        let doneReply = Entry(
+            id: "r-1", seq: 3, turnId: "t-1", kind: "reply", text: "Your TSH is 4.6 mIU/L.\n\nNext paragraph tokens.",
+            activity: nil, detail: nil, status: "done",
+            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:09Z",
+            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
+        )
+        chat.take(.update(revision: 8, entries: [doneReply], turns: [Self.turn(id: "t-1", status: "completed")], chat: nil), first: false)
+        #expect(tailRow(in: buildRows()) == nil)
+    }
+
+    @Test @MainActor func streamingTailCellLayoutRTLAndPulseLifecycle() throws {
+        let theme = Rufi.Theme()
+        let rowHeight = StreamingTailCell.height(contentSizeCategory: .large)
+        #expect(rowHeight == CollapsedActivityCell.height(contentSizeCategory: .large))
+
+        // LTR layout & accessibility before window attachment.
+        let ltrWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 358, height: 120))
+        let cell = StreamingTailCell(frame: CGRect(x: 0, y: 0, width: 358, height: rowHeight))
+        cell.configure(label: "Writing…", theme: theme, dark: false, contentSizeCategory: .large)
+        #expect(cell.isAccessibilityElement == true)
+        #expect(cell.accessibilityLabel == "Writing…")
+        #expect(cell.labelText == "Writing…")
+        // Not attached to a window yet -> no running animation.
+        #expect(cell.isPulseAnimating == false)
+
+        // Attaching to window starts GPU opacity pulse (unless Reduce Motion is on).
+        ltrWindow.addSubview(cell)
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+        #expect(cell.dotFrameInContent.size == CGSize(width: StreamingTailCell.dotDiameter, height: StreamingTailCell.dotDiameter))
+        #expect(cell.dotFrameInContent.maxX < cell.titleFrameInContent.minX)
+        #expect(cell.titleLabel.textAlignment == .left)
+        #expect(cell.isPulseAnimating == !UIAccessibility.isReduceMotionEnabled)
+
+        // prepareForReuse stops the animation cleanly.
+        cell.prepareForReuse()
+        #expect(cell.isPulseAnimating == false)
+
+        // Re-configuring with the same label while still attached resumes the pulse cleanly.
+        cell.configure(label: "Writing…", theme: theme, dark: false, contentSizeCategory: .large)
+        #expect(cell.isPulseAnimating == !UIAccessibility.isReduceMotionEnabled)
+
+        // Removing from window stops the animation cleanly.
+        cell.removeFromSuperview()
+        #expect(cell.isPulseAnimating == false)
+
+        // RTL layout mirrors dot to the right and label to its left.
+        let rtlWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 358, height: 120))
+        rtlWindow.traitOverrides.layoutDirection = .rightToLeft
+        let rtlCell = StreamingTailCell(frame: CGRect(x: 0, y: 0, width: 358, height: rowHeight))
+        rtlWindow.addSubview(rtlCell)
+        rtlCell.updateTraitsIfNeeded()
+        rtlCell.configure(label: "Working · Checking health record", theme: theme, dark: true, contentSizeCategory: .large)
+        rtlCell.setNeedsLayout()
+        rtlCell.layoutIfNeeded()
+        #expect(rtlCell.accessibilityLabel == "Working · Checking health record")
+        #expect(rtlCell.dotFrameInContent.minX > rtlCell.titleFrameInContent.maxX)
+        #expect(rtlCell.titleLabel.textAlignment == .right)
+        #expect(rtlCell.isPulseAnimating == !UIAccessibility.isReduceMotionEnabled)
+
+        rtlCell.removeFromSuperview()
+        #expect(rtlCell.isPulseAnimating == false)
     }
 
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#

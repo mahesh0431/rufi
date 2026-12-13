@@ -296,8 +296,10 @@ struct ChatView: View {
             result.append(earlierRow(status: olderStatus))
         }
 
+        var baseRows: [ChatCollectionRow] = []
+        baseRows.reserveCapacity(lines.count)
         for line in lines {
-            result.append(contentsOf: rows(
+            baseRows.append(contentsOf: rows(
                 forLine: line,
                 transcript: transcript,
                 stepsByTurn: groupedSteps,
@@ -309,6 +311,18 @@ struct ChatView: View {
                 replyFlow: replyFlow
             ))
         }
+
+        if let tail = streamingTailPlacement(
+            in: baseRows,
+            transcript: transcript,
+            stepsByTurn: groupedSteps,
+            live: live,
+            replyFlow: replyFlow
+        ) {
+            baseRows.insert(tail.row, at: tail.insertAfterIndex + 1)
+        }
+
+        result.append(contentsOf: baseRows)
 
         for message in outgoing {
             result.append(outgoingRow(message, away: away))
@@ -351,6 +365,141 @@ struct ChatView: View {
         var hasher = Hasher()
         hasher.combine(since.timeIntervalSinceReferenceDate)
         return ChatCollectionRow(id: .starting, signature: hasher.finalize(), payload: .starting(since))
+    }
+
+    static func streamingTailRow(turnId: String, label: String) -> ChatCollectionRow {
+        var hasher = Hasher()
+        hasher.combine(ChatCollectionRow.ID.streamingTail(turnId: turnId))
+        hasher.combine(label)
+        return ChatCollectionRow(
+            id: .streamingTail(turnId: turnId),
+            signature: hasher.finalize(),
+            payload: .streamingTail(label: label)
+        )
+    }
+
+    static func streamingTailLabel(steps: [Entry], lastVisibleReply: Entry) -> String {
+        let nonReplySteps = steps.filter { $0.kind != "reply" }
+        let activeStep: Entry?
+        if let runningStep = nonReplySteps.last(where: { $0.status == "running" }) {
+            activeStep = runningStep
+        } else if let latestStep = nonReplySteps.last,
+                  isChronologicallyAfter(latestStep, lastVisibleReply) {
+            activeStep = latestStep
+        } else {
+            activeStep = nil
+        }
+        guard let activeStep else {
+            return "Writing…"
+        }
+        let raw = activeStep.kind == "reasoning"
+            ? Words.heading(activeStep.text)
+            : Words.friendlyStep(activeStep)
+        let summary = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return summary.isEmpty ? "Working…" : "Working · \(summary)"
+    }
+
+    private static func isChronologicallyAfter(_ a: Entry, _ b: Entry) -> Bool {
+        if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+        return a.seq > b.seq
+    }
+
+    private static func isVisibleFallbackReply(
+        _ entry: Entry,
+        transcript: Transcript,
+        replyFlow: ReplyFlow
+    ) -> Bool {
+        if transcript.streaming(entry) {
+            switch replyFlow {
+            case .whole:
+                return false
+            case .paragraphs:
+                return !ReplyFlow.finishedBlocks(entry.text).isEmpty
+            case .words:
+                return ReplyFlow.wordsEnd(entry.text, upTo: entry.text.utf16.count) > 0
+            }
+        }
+        return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func streamingTailPlacement(
+        in baseRows: [ChatCollectionRow],
+        transcript: Transcript,
+        stepsByTurn: [String: [Entry]],
+        live: Bool,
+        replyFlow: ReplyFlow
+    ) -> (insertAfterIndex: Int, row: ChatCollectionRow)? {
+        guard live, let runningTurn = transcript.running else { return nil }
+        let turnId = runningTurn.id
+        var lastTurnRowIndex: Int?
+        var lastVisibleReply: Entry?
+
+        for (index, row) in baseRows.enumerated() {
+            let rowTurnId: String?
+            var visibleReplyEntry: Entry?
+
+            switch row.id {
+            case let .replyBlock(entryId, _):
+                if let entry = transcript.entries[entryId] {
+                    rowTurnId = entry.turnId
+                    if entry.turnId == turnId {
+                        visibleReplyEntry = entry
+                    }
+                } else {
+                    rowTurnId = nil
+                }
+            case let .streamingVisualPlaceholder(entryId):
+                if let entry = transcript.entries[entryId] {
+                    rowTurnId = entry.turnId
+                    if entry.turnId == turnId {
+                        visibleReplyEntry = entry
+                    }
+                } else {
+                    rowTurnId = nil
+                }
+            case let .line(line):
+                switch line {
+                case let .entry(entryId):
+                    if let entry = transcript.entries[entryId] {
+                        rowTurnId = entry.turnId
+                        if entry.turnId == turnId, entry.kind == "reply",
+                           isVisibleFallbackReply(entry, transcript: transcript, replyFlow: replyFlow) {
+                            visibleReplyEntry = entry
+                        }
+                    } else {
+                        rowTurnId = nil
+                    }
+                case let .activity(id), let .model(id), let .ending(id):
+                    rowTurnId = id
+                case let .day(entryId), let .compacting(entryId), let .compacted(entryId):
+                    rowTurnId = transcript.entries[entryId]?.turnId
+                }
+            case .earlier, .outgoing, .starting, .streamingTail:
+                rowTurnId = nil
+            }
+
+            if rowTurnId == turnId {
+                lastTurnRowIndex = index
+            }
+            if let entry = visibleReplyEntry {
+                if let current = lastVisibleReply {
+                    if !isChronologicallyAfter(current, entry) {
+                        lastVisibleReply = entry
+                    }
+                } else {
+                    lastVisibleReply = entry
+                }
+            }
+        }
+
+        guard let insertAfterIndex = lastTurnRowIndex, let lastVisibleReply else {
+            return nil
+        }
+        let label = streamingTailLabel(
+            steps: stepsByTurn[turnId] ?? [],
+            lastVisibleReply: lastVisibleReply
+        )
+        return (insertAfterIndex, streamingTailRow(turnId: turnId, label: label))
     }
 
     static func rows(

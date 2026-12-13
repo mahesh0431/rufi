@@ -9,11 +9,14 @@ import type {
   Page,
   Queue,
   QueueItem,
+  ReplyFlow,
   StreamLine,
   Turn,
 } from "@rufi/contracts";
 import { dayOf } from "./dates.ts";
-import { isInternalPlumbing } from "./step-words.ts";
+import { finishedBlocks, hasVisibleWords } from "./reply-flow.ts";
+import { friendlyStep, isInternalPlumbing } from "./step-words.ts";
+import { latestHeading } from "./thinking.ts";
 
 export interface Transcript {
   /** Last revision received on the live stream (never advanced by older pages). */
@@ -450,4 +453,77 @@ export function lines(state: Transcript): string[] {
     shown.push(...(after.get(id) ?? []));
   }
   return shown;
+}
+
+/** Whether a non-folded reply entry renders visible content outside Activity. */
+function isVisibleReply(
+  entry: Entry,
+  runningTurn: boolean,
+  flow: ReplyFlow,
+): boolean {
+  if (
+    entry.kind === "activity" &&
+    entry.activity === "picture" &&
+    entry.status === "done" &&
+    entry.detail !== null
+  ) {
+    return true;
+  }
+  if (entry.kind !== "reply") return false;
+  const streaming = runningTurn && entry.status !== "done";
+  if (!streaming) return entry.text.trim() !== "";
+  if (flow === "whole") return false;
+  if (flow === "words") return hasVisibleWords(entry.text);
+  return finishedBlocks(entry.text) !== "";
+}
+
+/**
+ * Calm single-line live status shown at the bottom of a running reply once at
+ * least one visible reply block is rendered outside Activity. Returns null
+ * before any visible reply renders (never duplicating the top Activity row),
+ * in `"whole"` mode while streaming, or once the turn finishes.
+ */
+export function streamingTailLabel(
+  state: Pick<Transcript, "order" | "entries" | "turns">,
+  flow: ReplyFlow = "paragraphs",
+): string | null {
+  const turn = Object.values(state.turns).find(
+    (one) => one.status === "running",
+  );
+  if (!turn) return null;
+  const folded = foldedReplies(state);
+  let lastVisibleReply: Entry | undefined;
+  const steps: Entry[] = [];
+  for (const id of state.order) {
+    const entry = state.entries[id];
+    if (entry?.turnId !== turn.id) continue;
+    if (inTurnActivity(state, entry, folded)) {
+      if (shows(entry) && entry.kind !== "reply") steps.push(entry);
+    } else if (isVisibleReply(entry, true, flow)) {
+      if (
+        lastVisibleReply === undefined ||
+        compareChrono(entry, lastVisibleReply) >= 0
+      ) {
+        lastVisibleReply = entry;
+      }
+    }
+  }
+  if (!lastVisibleReply) return null;
+  steps.sort(compareChrono);
+  const runningStep = steps.findLast((step) => step.status === "running");
+  const latestStep = steps.at(-1);
+  const activeStep =
+    runningStep ??
+    (latestStep && compareChrono(latestStep, lastVisibleReply) > 0
+      ? latestStep
+      : undefined);
+  if (!activeStep) return "Writing…";
+  const summary = (
+    activeStep.kind === "reasoning"
+      ? latestHeading(activeStep.text)
+      : friendlyStep(activeStep)
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  return summary === "" ? "Working…" : `Working · ${summary}`;
 }
