@@ -33,6 +33,10 @@ import {
   type EndedWhy,
 } from "../core/documents/jobs.ts";
 import { agentLogs, type AgentLogs } from "./agent-logs.ts";
+import {
+  formatActivityLabel,
+  isInternalPlumbingStep,
+} from "./activity-labels.ts";
 import type { Placed } from "./door.ts";
 
 /** What Rufi AI does, as it comes: its thread is its conversation. */
@@ -489,6 +493,17 @@ export async function startRufiAi(
         return;
       }
     }
+    if (
+      event.type === "step" &&
+      isInternalPlumbingStep({
+        kind: event.kind,
+        title: event.title,
+        detail: event.detail ?? null,
+        payload: event.payload,
+      })
+    ) {
+      return;
+    }
     // The messages of its agents it took, with their own words.
     const messages =
       event.type === "turnStarted" ? system.agents.messages(event.inputs) : [];
@@ -740,10 +755,40 @@ export async function startRufiAi(
       const found = new Map<string, Step[]>(
         agents.known(agent, agentTurns).map((turn) => [turn, []]),
       );
+      const current = agents.current(agent);
+      const runningTurn =
+        current?.status === "running" ? current.ref : undefined;
       for (const item of agents.items(agent, agentTurns)) {
+        if (
+          item.type === "step" &&
+          isInternalPlumbingStep({
+            kind: item.kind,
+            title: item.title,
+            detail: item.detail,
+          })
+        ) {
+          continue;
+        }
         const child = shown.started(agent, item);
         const turn = found.get(item.turn) ?? [];
-        turn.push(child === undefined ? item : { ...item, agent: child });
+        const formatted =
+          item.type === "step"
+            ? {
+                ...item,
+                title: formatActivityLabel({
+                  kind: item.kind,
+                  title: item.title,
+                  detail: item.detail,
+                  status:
+                    item.status === "running" && item.turn !== runningTurn
+                      ? "stopped"
+                      : item.status,
+                }),
+              }
+            : item;
+        turn.push(
+          child === undefined ? formatted : { ...formatted, agent: child },
+        );
         found.set(item.turn, turn);
       }
       return found;

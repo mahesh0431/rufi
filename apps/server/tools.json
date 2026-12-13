@@ -8,7 +8,13 @@
       "destructive": false,
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
+          }
+        },
         "additionalProperties": false
       },
       "examples": [
@@ -81,6 +87,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with identical filters."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -152,6 +163,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor to continue."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -200,6 +216,11 @@
           "question": {
             "type": "string",
             "description": "Question card id from rufi:/chat/questions/<id>."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -2615,6 +2636,11 @@
           "medicine": {
             "type": "string",
             "description": "Optional medicine use id."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2745,6 +2771,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with identical query."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false
@@ -2797,6 +2828,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with same from/to."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2896,6 +2932,11 @@
           "after": {
             "type": "string",
             "description": "`next` cursor with same filters."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "required": [
@@ -2945,6 +2986,11 @@
           "include_removed": {
             "type": "boolean",
             "description": "Include soft-removed/superseded records and cleared/superseded dose logs (default false)."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
           }
         },
         "additionalProperties": false

@@ -87,6 +87,7 @@ export const readDoses = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     { from: "2026-10-27", to: "2026-11-02" },
     {

@@ -6,6 +6,10 @@ import type { Agents, Item, KeptTurn } from "@rufi/agents/agents";
 import type { AgentLine, AgentLog, SubAgent } from "@rufi/contracts";
 import { callIdOf, type chatAgents } from "../core/chat/agents.ts";
 import { shownStatus } from "../core/chat/transcript.ts";
+import {
+  formatActivityLabel,
+  isInternalPlumbingStep,
+} from "./activity-labels.ts";
 
 /** Characters of a result a sub-agent's line shows. */
 const RESULT_CHARS = 280;
@@ -77,31 +81,52 @@ export function agentLogs(deps: {
           updatedAt: input.at,
         } satisfies AgentLine,
       })),
-      ...turn.items.map((item) => {
+      ...turn.items.flatMap((item) => {
+        if (
+          item.type === "step" &&
+          isInternalPlumbingStep({
+            kind: item.kind,
+            title: item.title,
+            detail: item.detail,
+          })
+        ) {
+          return [];
+        }
         const child = started(agent, item);
-        return {
-          at: item.createdAt,
-          line: {
-            id: lineId(item.turn, item.id),
-            kind:
-              item.type === "text"
-                ? "reply"
-                : item.type === "reasoning"
-                  ? "reasoning"
-                  : "activity",
-            text: (item.type === "step" ? item.title : item.text) ?? "",
-            activity:
-              item.type === "note"
-                ? "note"
-                : item.type === "step"
-                  ? (item.kind as AgentLine["activity"])
-                  : null,
-            detail: item.type === "step" ? item.detail : null,
-            status: item.type === "text" ? null : shownStatus(item, ended),
-            updatedAt: item.updatedAt,
-            ...(child !== undefined && { agent: child }),
-          } satisfies AgentLine,
-        };
+        const status = item.type === "text" ? null : shownStatus(item, ended);
+        return [
+          {
+            at: item.createdAt,
+            line: {
+              id: lineId(item.turn, item.id),
+              kind:
+                item.type === "text"
+                  ? "reply"
+                  : item.type === "reasoning"
+                    ? "reasoning"
+                    : "activity",
+              text:
+                item.type === "step"
+                  ? formatActivityLabel({
+                      kind: item.kind,
+                      title: item.title,
+                      detail: item.detail,
+                      status,
+                    })
+                  : (item.text ?? ""),
+              activity:
+                item.type === "note"
+                  ? "note"
+                  : item.type === "step"
+                    ? (item.kind as AgentLine["activity"])
+                    : null,
+              detail: item.type === "step" ? item.detail : null,
+              status,
+              updatedAt: item.updatedAt,
+              ...(child !== undefined && { agent: child }),
+            } satisfies AgentLine,
+          },
+        ];
       }),
       // A question shows with the item it came with, after it.
       ...turn.questions.map((question) => ({

@@ -25,11 +25,11 @@ describe("step-words friendlyStep", () => {
       friendlyStep({
         kind: "activity",
         activity: "tool",
-        text: "mcp__rufi__get_health_series",
+        text: "mcp__rufi__query_health_data",
         detail: null,
         status: "done",
       }),
-    ).toBe("Checked health trends");
+    ).toBe("Queried health data");
     expect(
       friendlyStep({
         kind: "activity",
@@ -65,7 +65,25 @@ describe("step-words friendlyStep", () => {
         detail: null,
         status: "done",
       }),
-    ).toBe("Checked Apple Health trends");
+    ).toBe("Checked health device trends");
+    expect(
+      friendlyStep({
+        kind: "activity",
+        activity: "tool",
+        text: "Checking 2025 creatinine trend",
+        detail: '{"kind":"result","summary":"Checking 2025 creatinine trend"}',
+        status: "running",
+      }),
+    ).toBe("Checking 2025 creatinine trend");
+    expect(
+      friendlyStep({
+        kind: "activity",
+        activity: "web_search",
+        text: "Searched: HbA1c reference range",
+        detail: null,
+        status: "done",
+      }),
+    ).toBe("Searched: HbA1c reference range");
   });
 
   it("never matches lookalike tools or commands to Rufi record writes", () => {
@@ -234,7 +252,32 @@ describe("step-words isInternalPlumbing", () => {
       }),
     ).toBe(true);
 
-    // Non-plumbing reads, tools, commands, notes, and replies stay visible.
+    // Non-plumbing reads, including user files named `*-schema.json`, stay visible.
+    expect(
+      isInternalPlumbing({
+        kind: "activity",
+        activity: "other",
+        text: "Read work/glucose-schema.json",
+        detail: null,
+      }),
+    ).toBe(false);
+    expect(
+      isInternalPlumbing({
+        kind: "activity",
+        activity: "other",
+        text: "Read",
+        detail: "/Users/asha/.rufi/work/glucose-schema.json",
+      }),
+    ).toBe(false);
+    expect(
+      friendlyStep({
+        kind: "activity",
+        activity: "other",
+        text: "Read work/glucose-schema.json",
+        detail: null,
+        status: "done",
+      }),
+    ).toBe("Read file");
     expect(
       isInternalPlumbing({
         kind: "activity",

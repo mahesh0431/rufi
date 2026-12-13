@@ -961,6 +961,7 @@ export const getDeviceTrends = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     {
       metrics: ["steps", "resting_heart_rate", "sleep"],
@@ -1634,6 +1635,7 @@ export const getDeviceWindow = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     { from: "2026-10-08T13:00", to: "2026-10-08T16:00" },
     { from: "2026-10-07T21:00", to: "2026-10-08T10:00" },
@@ -2269,6 +2271,7 @@ export const getDeviceReadings = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     { kind: "readings", metric: "blood_pressure", from: "2026-10-01" },
     { kind: "workouts", activity: "running", limit: 50 },

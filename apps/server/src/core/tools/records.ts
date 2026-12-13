@@ -112,6 +112,7 @@ export const getRecords = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     { kind: "result", from: "2024" },
     { kind: "result", category: "measurement", from: "2026-09" },

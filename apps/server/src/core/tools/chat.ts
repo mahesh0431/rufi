@@ -43,6 +43,7 @@ export const readChat = defineTool({
   callers: "model",
   readOnly: true,
   destructive: false,
+  activitySummary: true,
   examples: [
     {},
     { before: 41, limit: 20 },
