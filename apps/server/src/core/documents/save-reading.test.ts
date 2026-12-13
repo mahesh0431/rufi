@@ -64,15 +64,17 @@ beforeEach(async () => {
 
 const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 const pagesStub: Pages = {
-  page: async (_personId, _documentId, position) => ({
-    position,
-    pages: 1,
-    fileName: "thyroid recheck.jpg",
-    ok: true,
-    image: { mediaType: "image/png", bytes: FAKE_PNG },
-    text: undefined,
-  }),
-  count: async () => 1,
+  page: (_personId, _documentId, position) =>
+    Promise.resolve({
+      position,
+      pages: 1,
+      fileName: "thyroid recheck.jpg",
+      ok: true,
+      image: { mediaType: "image/png", bytes: FAKE_PNG },
+      text: undefined,
+    }),
+  count: () => Promise.resolve(1),
+  holder: () => Promise.resolve(undefined),
 };
 
 async function call(tool: string, input: unknown, callId: string) {
@@ -177,7 +179,10 @@ describe("save_reading", () => {
       "call-direct-read",
     );
     expect(read.ok).toBe(true);
-    const readingId = String(read.result?.["reading"] ?? "");
+    const readingId =
+      typeof read.result?.["reading"] === "string"
+        ? read.result["reading"]
+        : "";
     expect(readingId).not.toBe("");
     expect(read.result?.["note"]).toContain("sort_documents");
     const jobs = rows(
@@ -250,14 +255,17 @@ describe("save_reading", () => {
       "call-direct-save",
     );
     expect(saved.ok).toBe(true);
-    const visitId = (
-      saved.result?.["changes"] as { kind: string; id: string }[]
-    )[0]?.id;
+    const changes = saved.result?.["changes"] as
+      | { kind: string; id: string }[]
+      | undefined;
+    const visitId = changes?.[0]?.id ?? "";
     expect(
       rows(
         rufi.store,
-        `SELECT type, document_id, page FROM record_sources WHERE record_id = '${String(visitId)}'`,
+        `SELECT type, document_id, page FROM record_sources WHERE record_id = '${visitId}'`,
       ),
-    ).toEqual([{ type: "document_page", document_id: "doc-asha-sep", page: 1 }]);
+    ).toEqual([
+      { type: "document_page", document_id: "doc-asha-sep", page: 1 },
+    ]);
   });
 });

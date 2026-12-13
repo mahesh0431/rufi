@@ -532,8 +532,7 @@ async function sourceOf(
     if (source.text !== null && source.created_at !== null) {
       const day = shownDate(localTime(source.created_at).slice(0, 10));
       if (!includeMessageText) {
-        const ref =
-          source.seq !== null ? ` (chat #${String(source.seq)})` : "";
+        const ref = source.seq !== null ? ` (chat #${String(source.seq)})` : "";
         return `Your message, ${day}${ref}`;
       }
       const said =

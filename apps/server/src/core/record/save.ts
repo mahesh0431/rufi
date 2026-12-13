@@ -583,8 +583,12 @@ export async function saveChanges(
             : "replaces is only for adding an amended result.";
         if (wrong) problem(path, value, wrong);
       }
-      if (kind.name === "medicine_use" && name === "days" && value !== null) {
-        const wrong = daysProblem(String(value));
+      if (
+        kind.name === "medicine_use" &&
+        name === "days" &&
+        typeof value === "string"
+      ) {
+        const wrong = daysProblem(value);
         if (wrong) problem(path, value, wrong);
       }
       Object.assign(columns, columnsOf(field, value));

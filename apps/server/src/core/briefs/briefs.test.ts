@@ -252,13 +252,15 @@ describe("visit briefs", () => {
       rows("SELECT id FROM medicine_uses WHERE name = 'Vitamin D3'") as {
         id: string;
       }[]
-    )[0]!;
+    )[0];
+    expect(med).toBeDefined();
     const created = await use(
       "create_brief",
       {
-        markdown: "## For the visit\n\n### Current medicines\n- Vitamin D3 2000 IU",
+        markdown:
+          "## For the visit\n\n### Current medicines\n- Vitamin D3 2000 IU",
         record_version: await version(),
-        cited: [{ kind: "medicine_use", id: med.id }],
+        cited: [{ kind: "medicine_use", id: med?.id ?? "" }],
       },
       "brief-privacy",
     );

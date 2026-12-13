@@ -552,7 +552,7 @@ describe("save_changes", () => {
       "call-good-vitd",
     );
     expect(saved.ok).toBe(true);
-    const medId = saved.body.result.changes[0]!.id;
+    const medId = saved.body.result.changes[0]?.id ?? "";
     const row = rows(
       `SELECT * FROM medicine_uses WHERE id = '${medId}'`,
     )[0] as Record<string, unknown>;

@@ -79,14 +79,15 @@ describe("doses", () => {
     }
 
     // WKST is standard RFC 5545 and expands + formats cleanly.
+    const weeklyDays = "FREQ=WEEKLY;BYDAY=SU;WKST=MO";
     const weekly: Timing = {
       times: ["09:00"],
-      days: "FREQ=WEEKLY;BYDAY=SU;WKST=MO",
+      days: weeklyDays,
       started: "2026-11-01",
       until: "2026-11-22",
     };
-    expect(daysProblem(weekly.days!)).toBeUndefined();
-    expect(daysWords(weekly.days!)).toBe("every week on Sunday");
+    expect(daysProblem(weeklyDays)).toBeUndefined();
+    expect(daysWords(weeklyDays)).toBe("every week on Sunday");
     expect(november(weekly)).toEqual([
       "2026-11-01 09:00:00",
       "2026-11-08 09:00:00",

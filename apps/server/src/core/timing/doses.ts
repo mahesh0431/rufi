@@ -163,7 +163,7 @@ export function daysProblem(days: string): string | undefined {
   if (interval != null && (!Number.isInteger(interval) || interval < 1)) {
     return "INTERVAL in days must be a positive whole number (for example, INTERVAL=2).";
   }
-  return 'Unsupported days rule. Use FREQ=DAILY, FREQ=WEEKLY (with BYDAY, optional WKST), or FREQ=MONTHLY (with BYMONTHDAY), optional positive INTERVAL, and optional date-only DTSTART;VALUE=DATE:YYYYMMDD (put start/end in started/until and clock times in times).';
+  return "Unsupported days rule. Use FREQ=DAILY, FREQ=WEEKLY (with BYDAY, optional WKST), or FREQ=MONTHLY (with BYMONTHDAY), optional positive INTERVAL, and optional date-only DTSTART;VALUE=DATE:YYYYMMDD (put start/end in started/until and clock times in times).";
 }
 
 /** A local day as the UTC midnight rrule.js counts in. */
