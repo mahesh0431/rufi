@@ -971,3 +971,120 @@ test("charts respect padded cards, Tailwind fixed heights, and the 340px wide de
     })
     .toBe(true);
 });
+
+test("interactive visual actions open allowlisted Rufi pages, pre-fill and focus the composer without auto-sending, and reject hostile targets", async ({
+  page,
+  rufi,
+}) => {
+  await opened(page, rufi);
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  const html = [
+    '<div class="rufi-card space-y-2">',
+    "  <p>Metabolic summary</p>",
+    '  <button id="ask-btn" data-rufi-ask="  Compare\nLDL\tand ApoB  ">Ask about LDL</button>',
+    '  <div id="open-followups" data-rufi-open="rufi:/follow-ups">Review follow-ups</div>',
+    '  <button id="open-hba1c" data-rufi-open="rufi:/tests/tst-hba1c">Open HbA1c</button>',
+    '  <button id="open-settings" data-rufi-open="rufi:/settings/profile">Open Profile Settings</button>',
+    '  <button id="bad-https" data-rufi-open="https://evil.example/steal">Bad https</button>',
+    '  <button id="bad-js" data-rufi-open="javascript:alert(1)">Bad js</button>',
+    '  <button id="bad-person" data-rufi-open="rufi:/people/ravi/tests/tst-hba1c">Bad person</button>',
+    '  <button id="bad-traversal" data-rufi-open="rufi:/tests/%2e%2e/people/ravi">Bad traversal</button>',
+    '  <button id="bad-query" data-rufi-open="rufi:/tests/tst-hba1c?hba1c=6.4">Bad query</button>',
+    '  <div id="bad-empty-ask" data-rufi-ask="   ">Empty ask</div>',
+    "</div>",
+  ].join("\n");
+
+  const box = page.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(box).toBeVisible();
+  await box.fill(withVisual(html));
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+
+  const card = page
+    .getByRole("log", { name: "Messages" })
+    .locator(".reply iframe[title='Visual']")
+    .last();
+  const inside = card.contentFrame();
+  await expect(
+    inside.getByText("Metabolic summary", { exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+
+  // Sanitizer keeps valid attributes (with keyboard accessibility on non-buttons) and strips hostile ones.
+  await expect(inside.locator("#open-followups")).toHaveAttribute(
+    "role",
+    "button",
+  );
+  await expect(inside.locator("#open-followups")).toHaveAttribute(
+    "tabindex",
+    "0",
+  );
+  for (const id of [
+    "#bad-https",
+    "#bad-js",
+    "#bad-person",
+    "#bad-traversal",
+    "#bad-query",
+  ]) {
+    await expect(inside.locator(id)).not.toHaveAttribute("data-rufi-open");
+    await inside.locator(id).click();
+  }
+  await expect(inside.locator("#bad-empty-ask")).not.toHaveAttribute(
+    "data-rufi-ask",
+  );
+  await inside.locator("#bad-empty-ask").click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+  await expect(box).toHaveValue("");
+
+  // Spoofed postMessage not originating from the visual iframe is ignored.
+  await page.evaluate(() => {
+    window.postMessage({ type: "rufi-open", url: "rufi:/follow-ups" }, "*");
+    window.postMessage({ type: "rufi-ask", prompt: "Spoofed prompt" }, "*");
+  });
+  await page.waitForTimeout(100);
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+  await expect(box).toHaveValue("");
+
+  // Clicking data-rufi-ask pre-fills and focuses the composer without auto-sending.
+  const entriesBefore = await page
+    .getByRole("log", { name: "Messages" })
+    .locator("[data-entry]")
+    .count();
+  await inside.locator("#ask-btn").click();
+  await expect(box).toHaveValue("Compare LDL and ApoB");
+  await expect(box).toBeFocused();
+  await page.waitForTimeout(200);
+  await expect(
+    page.getByRole("log", { name: "Messages" }).locator("[data-entry]"),
+  ).toHaveCount(entriesBefore);
+
+  // Clicking data-rufi-open for Settings opens the Settings dialog over the page.
+  await inside.locator("#open-settings").click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat\?settings=general$/);
+  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(settingsDialog).toBeVisible();
+  await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+
+  // Activating a non-button data-rufi-open element via Enter navigates inside Rufi.
+  await inside.locator("#open-followups").focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/people\/asha\/follow-ups$/);
+
+  // Go back to Chat and click data-rufi-open for a specific test page.
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Chat", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+  await expect(card.contentFrame().locator("#open-hba1c")).toBeVisible({
+    timeout: 15_000,
+  });
+  await card.contentFrame().locator("#open-hba1c").click();
+  await expect(page).toHaveURL(/\/people\/asha\/tests\/tst-hba1c$/);
+});
