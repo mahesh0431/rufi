@@ -836,12 +836,14 @@ export function personRoutes(
           if (item) {
             const { line, ephemeral } = item;
             // Changes already covered by the initial snapshot/catch-up are
-            // left out; ephemeral live steps don't bump the DB revision and
-            // are always forwarded.
+            // left out; ephemeral live updates (steps or streaming replies)
+            // share the latest DB revision and are forwarded when at or after
+            // the initial revision.
             const skip =
-              !ephemeral &&
               (line.type === "update" || line.type === "delta") &&
-              line.revision <= baseRevision;
+              (ephemeral
+                ? line.revision < baseRevision
+                : line.revision <= baseRevision);
             if (!skip) {
               await out.write(`${JSON.stringify(line)}\n`);
             }

@@ -509,22 +509,35 @@ async function turnsOut(trx: Db, rows: TurnRow[]): Promise<Turn[]> {
 
 export type Transcripts = ReturnType<typeof transcripts>;
 
-/** Window for coalescing rapid streaming reply deltas before writing to SQLite. */
-const REPLY_FLUSH_MS = 50;
+/** Window for coalescing rapid streaming reply chunks for live delivery (no SQLite write). */
+const REPLY_EMIT_MS = 50;
+/** Window for batching streaming reply text before committing a durable SQLite checkpoint. */
+const REPLY_CHECKPOINT_MS = 450;
 /** Maximum revision gap served incrementally via `?since=rev` before falling back to snapshot. */
-const SINCE_MAX_REV_GAP = 100;
+const SINCE_MAX_REV_GAP = 2_000;
 
 interface BufferedReply {
   chat: ChatRow;
   agentTurnId: string;
   itemId: string;
   text: string;
+  /** Prefix length of `text` already broadcast via ephemeral live updates. */
+  emittedLen: number;
   done: boolean;
-  timer: ReturnType<typeof setTimeout> | undefined;
+  /** Coalescing timer for live ephemeral delivery without touching SQLite. */
+  emitTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Durability timer for periodic SQLite checkpoints. */
+  checkpointTimer: ReturnType<typeof setTimeout> | undefined;
   /** True while a snapshot of this batch's prefix is actively committing. */
   inFlight: boolean;
   /** Set when a background timer flush failed; retained until committed or dropped. */
   failed?: Error;
+}
+
+/** Last committed DB state of an active plain reply (no questions, not done). */
+interface ActiveReply {
+  entry: Entry;
+  revision: number;
 }
 
 export function transcripts(
@@ -537,8 +550,32 @@ export function transcripts(
   const queues = new Map<string, BufferedReply[]>();
   /** In-flight flush write per chat id, so flushes never overlap. */
   const flushing = new Map<string, Promise<Change | undefined>>();
+  /** Last committed state per active plain reply, keyed by chat/turn/item. */
+  const activeReplies = new Map<string, ActiveReply>();
   /** Where the agent system keeps replies' steps, once it says. */
   let steps: Steps | undefined;
+
+  const replyKey = (chatId: string, agentTurnId: string, itemId: string) =>
+    `${chatId}\0${agentTurnId}\0${itemId}`;
+
+  function clearTimers(item: BufferedReply): void {
+    if (item.emitTimer !== undefined) {
+      clearTimeout(item.emitTimer);
+      item.emitTimer = undefined;
+    }
+    if (item.checkpointTimer !== undefined) {
+      clearTimeout(item.checkpointTimer);
+      item.checkpointTimer = undefined;
+    }
+  }
+
+  function clearActiveReplies(chatId: string, agentTurnId?: string): void {
+    const prefix =
+      agentTurnId === undefined ? `${chatId}\0` : `${chatId}\0${agentTurnId}\0`;
+    for (const key of activeReplies.keys()) {
+      if (key.startsWith(prefix)) activeReplies.delete(key);
+    }
+  }
 
   function emit(chatId: string, changed: Change): void {
     for (const listener of listeners.get(chatId) ?? []) {
@@ -546,17 +583,49 @@ export function transcripts(
     }
   }
 
+  /**
+   * Broadcasts accumulated unpersisted text for the head buffered plain reply
+   * as an ephemeral same-revision update without opening a SQLite transaction.
+   * Both Web (`transcript-state.ts`) and iOS (`Chat.swift`) accept same-revision
+   * `update` frames idempotently (`seen <= revision`), whereas `delta` frames
+   * require a strictly greater revision (`seen < revision`).
+   */
+  function emitEphemeral(chatId: string): void {
+    if (flushing.has(chatId)) return;
+    const queue = queues.get(chatId);
+    if (!queue || queue.length !== 1) return;
+    const item = queue[0];
+    if (!item || item.inFlight || item.failed !== undefined) return;
+    if (item.emittedLen >= item.text.length) return;
+    const active = activeReplies.get(
+      replyKey(chatId, item.agentTurnId, item.itemId),
+    );
+    if (!active) return;
+    const at = now();
+    item.emittedLen = item.text.length;
+    const entry: Entry = {
+      ...active.entry,
+      text: active.entry.text + item.text,
+      updatedAt: at,
+    };
+    emit(chatId, {
+      chatId,
+      revision: active.revision,
+      entries: [entry],
+      turns: [],
+      ephemeral: true,
+    });
+  }
+
   /** Discards any uncommitted buffered reply batches for a failed turn. */
   function dropTurnBuffer(chatId: string, agentTurnId: string): void {
+    clearActiveReplies(chatId, agentTurnId);
     const queue = queues.get(chatId);
     if (!queue) return;
     const kept: BufferedReply[] = [];
     for (const item of queue) {
       if (item.agentTurnId === agentTurnId && !item.inFlight) {
-        if (item.timer !== undefined) {
-          clearTimeout(item.timer);
-          item.timer = undefined;
-        }
+        clearTimers(item);
       } else {
         kept.push(item);
       }
@@ -585,11 +654,13 @@ export function transcripts(
           delta?: TextDelta;
           /** Steps shown as they are, stored elsewhere. */
           shown?: Entry[];
+          /** Hook invoked only after the SQLite transaction commits, before emitting. */
+          afterCommit?: (changed: Change) => void;
         }
       | undefined
     >,
   ): Promise<Change | undefined> {
-    const changed = await db.transaction().execute(async (trx) => {
+    const result = await db.transaction().execute(async (trx) => {
       const { revision } = await trx
         .updateTable("chats")
         .set((eb) => ({ revision: eb("revision", "+", 1) }))
@@ -631,18 +702,23 @@ export function transcripts(
             .executeTakeFirstOrThrow()
         : undefined;
       return {
-        chatId,
-        revision,
-        entries: [...(await entriesOut(trx, entries)), ...(ids.shown ?? [])],
-        turns: await turnsOut(trx, turns),
-        ...(ids.delta && { delta: ids.delta }),
-        ...(chat && {
-          chat: shown(toChat(chat)),
-        }),
+        change: {
+          chatId,
+          revision,
+          entries: [...(await entriesOut(trx, entries)), ...(ids.shown ?? [])],
+          turns: await turnsOut(trx, turns),
+          ...(ids.delta && { delta: ids.delta }),
+          ...(chat && {
+            chat: shown(toChat(chat)),
+          }),
+        },
+        afterCommit: ids.afterCommit,
       };
     });
-    if (changed) emit(chatId, changed);
-    return changed;
+    if (!result) return undefined;
+    result.afterCommit?.(result.change);
+    emit(chatId, result.change);
+    return result.change;
   }
 
   /** Persists one coalesced reply append and emits a full entry or compact delta. */
@@ -652,12 +728,14 @@ export function transcripts(
     itemId: string,
     text: string,
     done: boolean,
+    options?: { unemittedText?: string; fullUpdate?: boolean },
   ) =>
     changeRaw(chat.id, async (trx, revision) => {
       const turn = await turnOf(trx, chat.id, agentTurnId);
       if (turn?.status !== "running" || (text === "" && !done)) {
         return undefined;
       }
+      const key = replyKey(chat.id, agentTurnId, itemId);
       const reply = await itemOf(trx, turn, itemId, "reply");
       if (!reply) {
         if (text === "") return undefined;
@@ -668,7 +746,18 @@ export function transcripts(
           status: done ? "done" : "running",
           agentItemId: itemId,
         });
-        return { entries: [id], turns: [] };
+        return {
+          entries: [id],
+          turns: [],
+          afterCommit: (committed: Change) => {
+            const inserted = committed.entries[0];
+            if (!done && inserted) {
+              activeReplies.set(key, { entry: inserted, revision });
+            } else {
+              activeReplies.delete(key);
+            }
+          },
+        };
       }
       const at = now();
       await trx
@@ -688,18 +777,28 @@ export function transcripts(
         revision,
         updated_at: at,
       };
+      const updatedEntry = toEntry(updatedRow, turn.status);
+      const deltaText = options?.unemittedText ?? text;
       return {
         entries: [],
         turns: [],
-        shown: [toEntry(updatedRow, turn.status)],
-        ...(reply.questions === null && {
-          delta: {
-            entryId: reply.id,
-            text,
-            updatedAt: at,
-            ...(done && { status: "done" as const }),
-          },
-        }),
+        shown: [updatedEntry],
+        ...(reply.questions === null &&
+          options?.fullUpdate !== true && {
+            delta: {
+              entryId: reply.id,
+              text: deltaText,
+              updatedAt: at,
+              ...(done && { status: "done" as const }),
+            },
+          }),
+        afterCommit: () => {
+          if (!done && reply.questions === null) {
+            activeReplies.set(key, { entry: updatedEntry, revision });
+          } else {
+            activeReplies.delete(key);
+          }
+        },
       };
     });
 
@@ -733,12 +832,12 @@ export function transcripts(
         // Leave the failed batch intact for the reply's writer / recovery path.
         break;
       }
-      if (item.timer !== undefined) {
-        clearTimeout(item.timer);
-        item.timer = undefined;
-      }
+      clearTimers(item);
       const attemptText = item.text;
+      const attemptEmittedLen = Math.min(item.emittedLen, attemptText.length);
       const attemptDone = item.done;
+      const hadFailure = item.failed !== undefined;
+      const unemittedText = attemptText.slice(attemptEmittedLen);
       item.inFlight = true;
       const run = writeAppendReply(
         item.chat,
@@ -746,6 +845,7 @@ export function transcripts(
         item.itemId,
         attemptText,
         attemptDone,
+        { unemittedText, fullUpdate: hadFailure },
       );
       flushing.set(chatId, run);
       try {
@@ -754,6 +854,7 @@ export function transcripts(
         item.failed = undefined;
         // Consume only the committed prefix; any text appended while in flight stays queued.
         item.text = item.text.slice(attemptText.length);
+        item.emittedLen = Math.max(0, item.emittedLen - attemptText.length);
         if (item.text === "" && (!item.done || attemptDone)) {
           queue.shift();
           if (queue.length === 0) queues.delete(chatId);
@@ -780,7 +881,9 @@ export function transcripts(
     write: Parameters<typeof changeRaw>[1],
   ): Promise<Change | undefined> {
     await flush(chatId);
-    return changeRaw(chatId, write);
+    const changed = await changeRaw(chatId, write);
+    if (changed) clearActiveReplies(chatId);
+    return changed;
   }
 
   const nextSeq = async (trx: Db, chatId: string) =>
@@ -2125,9 +2228,11 @@ export function transcripts(
     /**
      * More of a reply's text; the reply is created by its first part. It
      * runs until `done`, when the agent gave it whole; one still running
-     * when its turn ends was cut. Rapid streaming chunks coalesce over a
-     * short window and flush immediately on completion, fence close, or
-     * any boundary write/read on the chat.
+     * when its turn ends was cut. The first chunk commits immediately so the
+     * entry exists with its revision; subsequent plain-reply chunks stream
+     * live every ~50 ms without touching SQLite and checkpoint durably every
+     * ~450 ms (or immediately on completion, fence close, item switch, retry,
+     * or any boundary write/read on the chat).
      */
     appendReply: async (
       chat: ChatRow,
@@ -2155,14 +2260,18 @@ export function transcripts(
         if (done) tail.done = true;
         item = tail;
       } else {
-        switchedItem = queue.length > 0;
+        switchedItem =
+          tail !== undefined &&
+          (tail.agentTurnId !== agentTurnId || tail.itemId !== itemId);
         item = {
           chat,
           agentTurnId,
           itemId,
           text,
+          emittedLen: 0,
           done,
-          timer: undefined,
+          emitTimer: undefined,
+          checkpointTimer: undefined,
           inFlight: false,
         };
         queue.push(item);
@@ -2171,14 +2280,25 @@ export function transcripts(
         (text.includes("`") || text.includes("~")) &&
         /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:\n|$)/.test(item.text);
       const hasFailed = queue.some((entry) => entry.failed !== undefined);
-      if (done || closesFence || switchedItem || hasFailed) {
+      const needsCreate = !activeReplies.has(
+        replyKey(chat.id, agentTurnId, itemId),
+      );
+      if (done || closesFence || switchedItem || hasFailed || needsCreate) {
         return flush(chat.id);
       }
-      if (item.timer === undefined) {
-        item.timer = setTimeout(() => {
+      if (item.emitTimer === undefined) {
+        item.emitTimer = setTimeout(() => {
+          item.emitTimer = undefined;
+          emitEphemeral(chat.id);
+        }, REPLY_EMIT_MS);
+        item.emitTimer.unref();
+      }
+      if (item.checkpointTimer === undefined) {
+        item.checkpointTimer = setTimeout(() => {
+          item.checkpointTimer = undefined;
           flush(chat.id).catch(() => undefined);
-        }, REPLY_FLUSH_MS);
-        item.timer.unref();
+        }, REPLY_CHECKPOINT_MS);
+        item.checkpointTimer.unref();
       }
       return undefined;
     },
