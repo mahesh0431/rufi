@@ -11,12 +11,15 @@
 // goes when the person sends it; one whose AI thread didn't open can go in
 // a new thread too. A message with files goes like any other: Rufi's note
 // on them goes with it (server/chat.ts).
-import type {
-  Chip,
-  DeviceKind,
-  Pointer,
-  Queue,
-  QueueItem,
+import {
+  isProvider,
+  MODELS,
+  signedOutMessage,
+  type Chip,
+  type DeviceKind,
+  type Pointer,
+  type Queue,
+  type QueueItem,
 } from "@rufi/contracts";
 import type { Kysely, Transaction } from "kysely";
 import type { Store } from "../store/database.ts";
@@ -229,6 +232,11 @@ export function chatQueue(
     list: async (chat: ChatOf): Promise<Queue> => {
       const found = await db
         .selectFrom("chat_queue as q")
+        .innerJoin("chats as c", (join) =>
+          join
+            .onRef("c.person_id", "=", "q.person_id")
+            .onRef("c.id", "=", "q.chat_id"),
+        )
         .leftJoin("transcript_entries as e", (join) =>
           join
             .onRef("e.person_id", "=", "q.person_id")
@@ -243,6 +251,7 @@ export function chatQueue(
           "q.held_text",
           "q.hold_id",
           "q.refs",
+          "c.model_provider",
           "e.text as line",
         ])
         .where("q.person_id", "=", chat.personId)
@@ -251,17 +260,29 @@ export function chatQueue(
         .orderBy("q.position")
         .execute();
       return {
-        items: found.map((row): QueueItem => ({
-          id: row.id,
-          origin: row.origin as QueueItem["origin"],
-          // An event shows its line, the words written for the person.
-          text: row.line ?? row.text,
-          state: row.state as QueueItem["state"],
-          held: row.held as QueueItem["held"],
-          heldText: row.held_text,
-          holdId: row.hold_id,
-          refs: JSON.parse(row.refs) as Chip[],
-        })),
+        items: found.map((row): QueueItem => {
+          const heldProvider =
+            row.held === "signed_out"
+              ? isProvider(row.model_provider)
+                ? row.model_provider
+                : MODELS[0].provider
+              : undefined;
+          return {
+            id: row.id,
+            origin: row.origin as QueueItem["origin"],
+            // An event shows its line, the words written for the person.
+            text: row.line ?? row.text,
+            state: row.state as QueueItem["state"],
+            held: row.held as QueueItem["held"],
+            heldText:
+              heldProvider !== undefined
+                ? signedOutMessage(heldProvider)
+                : row.held_text,
+            ...(heldProvider !== undefined && { heldProvider }),
+            holdId: row.hold_id,
+            refs: JSON.parse(row.refs) as Chip[],
+          };
+        }),
       };
     },
 

@@ -85,14 +85,17 @@ extension Words {
         return text == codexSignedOut || text == claudeSignedOut || text == antigravitySignedOut
     }
 
-    static func isCodexSignedOut(_ text: String?) -> Bool {
+    static func isCodexSignedOut(_ text: String?, provider: String? = nil) -> Bool {
+        if let provider, !provider.isEmpty { return provider == "codex" }
         guard let text else { return false }
         return text == codexSignedOut
             || (text.localizedCaseInsensitiveContains("chatgpt") && text.localizedCaseInsensitiveContains("signed out"))
     }
 
-    /// Which provider a signed-out message names, if any.
-    static func signedOutProvider(of text: String?) -> String? {
+    /// Which provider a signed-out message names, if any: uses structured `provider`
+    /// first, falling back to text matching only when an older Mac omits it.
+    static func signedOutProvider(of text: String?, provider: String? = nil) -> String? {
+        if let provider, !provider.isEmpty { return provider }
         guard let text else { return nil }
         if isCodexSignedOut(text) { return "codex" }
         if text == claudeSignedOut

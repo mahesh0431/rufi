@@ -14,10 +14,13 @@ nonisolated struct PendingMessage: Codable, Equatable, Identifiable, Sendable {
     /// Rufi refused it, with these words: its words are the box's now, and
     /// it is never sent again by itself, also after a restart.
     var refused: String?
+    /// Which provider was signed out when Rufi refused it; absent for other
+    /// refusals or older Macs.
+    var refusedProvider: String?
 
     /// Back for the box, as Rufi refused it: its words can change now, so a
     /// question card's quote keeps no answer (docs/adr/0036).
-    func back(refused words: String) -> PendingMessage {
+    func back(refused words: String, provider: String? = nil) -> PendingMessage {
         var back = self
         back.refs = refs?.map { chip in
             var ref = chip.ref
@@ -25,6 +28,7 @@ nonisolated struct PendingMessage: Codable, Equatable, Identifiable, Sendable {
             return Chip(ref: ref, label: chip.label, detail: chip.detail, deleted: chip.deleted)
         }
         back.refused = words
+        back.refusedProvider = provider
         return back
     }
 }
@@ -109,14 +113,16 @@ final class Pending {
         var refusals: [(message: PendingMessage, refused: String)] = []
         var skipped = back
         while let message = messages.first(where: { !skipped.contains($0.id) && $0.refused == nil }) {
-            var refused: String?
+            var refused: (words: String, provider: String?)?
             do {
                 try await deliver(message)
             } catch .unpaired {
                 if generation == run { throw .unpaired }
                 return []
+            } catch let .signedOut(words, provider) {
+                refused = (words, provider)
             } catch let .refused(words) {
-                refused = words
+                refused = (words, nil)
             } catch {
                 return refusals
             }
@@ -125,11 +131,11 @@ final class Pending {
             if let refused {
                 // Refused in the file before its words can change: if it
                 // can't be kept so, it stays as it was, and goes again later.
-                let back = message.back(refused: refused)
+                let back = message.back(refused: refused.words, provider: refused.provider)
                 let now = messages.map { $0.id == message.id ? back : $0 }
                 guard (try? write(now)) != nil else { return refusals }
                 messages = now
-                refusals.append((back, refused))
+                refusals.append((back, refused.words))
                 continue
             }
             let now = messages.filter { $0.id != message.id }
@@ -147,7 +153,7 @@ final class Pending {
         let now = messages.map { message in
             message.id == id
                 ? PendingMessage(id: message.id, text: text, refs: message.refs, kind: message.kind,
-                                 refused: message.refused)
+                                 refused: message.refused, refusedProvider: message.refusedProvider)
                 : message
         }
         try write(now)

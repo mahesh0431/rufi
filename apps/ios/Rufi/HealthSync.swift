@@ -1008,7 +1008,7 @@ final class HealthSync {
             if !ended {
                 state = .error("This iPhone was unpaired on your Mac. Pair again to sync.")
             }
-        case let .refused(words):
+        case let .refused(words), let .signedOut(words, _):
             state = .error(words)
         case .codeExpired, .mismatch:
             state = .error("Update Rufi on your iPhone (or on your Mac) so they match.")

@@ -143,16 +143,6 @@ INSERT INTO transcript_entries (id, person_id, chat_id, seq, turn_id, kind, text
   ('ent-a6', 'asha', 'c-asha', 6, NULL, 'message', 'Save', '[{"ref":{"type":"question","id":"ent-a5","answer":0},"label":"HbA1c, 12 Aug 2026","detail":"Rufi AI''s question"}]', 6, '2026-10-05T08:00:20Z', '2026-10-05T08:00:20Z');
 UPDATE chats SET revision = 6 WHERE id = 'c-asha';
 
--- An older Rufi's reading of the September photo that failed partway: its
--- reader's entry for the page (no copy), with an issue it noted, and Rufi's
--- check that it may be incomplete.
-INSERT INTO jobs (id, person_id, kind, document_id, state, ended_why, targets, error, started_at, ended_at, created_at) VALUES
-  ('job-sep', 'asha', 'document_read', 'doc-asha-sep', 'ended', 'failed', '[1]', 'The reader stopped before it finished.', '2026-09-02T18:31:00Z', '2026-09-02T18:33:00Z', '2026-09-02T18:31:00Z');
-UPDATE document_pages SET entry_job_id = 'job-sep', entry_attempt = 1, entry_at = '2026-09-02T18:32:00Z',
-  entry = '{"outcome":"read","facts":{"issuer":"Sunrise Labs","dates":[{"label":"Collected","date":"1 Sep 2026"}]},"rows_seen":2,"items":[{"test_name":"TSH","value_text":"4.6","unit":"mIU/L","reference_range":"0.4–4.0","flag_text":"H","unsure":"The value is faint."}],"issues":["The bottom of the photo is cut off."]}',
-  entry_checks = '{"incomplete":{"rows_seen":2,"items":1},"items":[{"item":1,"why":"Its unit is not on the page."}]}'
-  WHERE person_id = 'asha' AND document_id = 'doc-asha-sep' AND position = 1;
-
 -- Two of Asha's messages that wait in her chat, held: they go only when
 -- she says. A Stop came before the first went; the AI's thread didn't open
 -- for the second, so she chooses Send or New thread.

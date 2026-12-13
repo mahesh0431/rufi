@@ -120,6 +120,8 @@ final class ChatModel {
     var notice: String?
     /// Why a refused message is back in the box: until the box changes.
     private(set) var said: String?
+    /// Which provider was signed out when `said` was refused, when known.
+    private(set) var saidProvider: String?
     /// Goes up when a page puts something in the box: it lights.
     private(set) var asked = 0
     /// The draft as the Mac last kept it.
@@ -684,6 +686,9 @@ final class ChatModel {
             return true
         } catch .unpaired {
             unpaired()
+        } catch let .signedOut(words, provider) {
+            providers.markSignedOut(provider)
+            queueProblem = words
         } catch {
             queueProblem = error.shown ?? "Can't reach Rufi"
         }
@@ -732,16 +737,17 @@ final class ChatModel {
         }
     }
 
-    private func reconcileSignedOut(_ text: String?, fallbackModel: String? = nil) {
-        let provider = Words.signedOutProvider(of: text) ?? fallbackModel.map { Words.provider(of: $0) }
-        if let provider { providers.markSignedOut(provider) }
+    private func reconcileSignedOut(_ text: String?, provider: String? = nil, fallbackModel: String? = nil) {
+        let resolved = Words.signedOutProvider(of: text, provider: provider)
+            ?? fallbackModel.map { Words.provider(of: $0) }
+        if let resolved { providers.markSignedOut(resolved) }
     }
 
     private func reconcileQueueSignIn(items: [QueueItem], hadSignedOut: Bool) {
         let signedOutItems = items.filter { $0.held == "signed_out" }
         if !signedOutItems.isEmpty {
             for item in signedOutItems {
-                reconcileSignedOut(item.heldText, fallbackModel: transcript.chat?.model)
+                reconcileSignedOut(item.heldText, provider: item.heldProvider, fallbackModel: transcript.chat?.model)
             }
         } else if hadSignedOut {
             // Re-read status normally without dropping the local signed-out
@@ -754,7 +760,10 @@ final class ChatModel {
     /// confirmed signed in. Never deletes durable refused answers from `pending`
     /// so closed-question answers still restore safely via `placeRefusedAnswers()`.
     private func clearCodexSignedOutNotices() {
-        if Words.isCodexSignedOut(said) { said = nil }
+        if Words.isCodexSignedOut(said, provider: saidProvider) {
+            said = nil
+            saidProvider = nil
+        }
         for (card, problem) in answerProblem where Words.isCodexSignedOut(problem) {
             answerProblem[card] = nil
         }
@@ -881,6 +890,7 @@ final class ChatModel {
         self.text = text
         notice = nil
         said = nil
+        saidProvider = nil
         pause?.cancel()
         pause = Task {
             try? await Task.sleep(for: .milliseconds(400))
@@ -951,6 +961,7 @@ final class ChatModel {
         text = ""
         chips = []
         said = nil
+        saidProvider = nil
         notice = nil
         sends += 1
         save()
@@ -1025,9 +1036,23 @@ final class ChatModel {
     /// while leaving the durable refused answer intact in `pending`.
     func answerLine(for card: String) -> String? {
         if let problem = answerProblem[card] { return problem }
-        guard let refused = refusedAnswer(to: card)?.refused else { return nil }
-        if Words.isCodexSignedOut(refused), providers.signedIn.contains("codex") { return nil }
+        guard let message = refusedAnswer(to: card), let refused = message.refused else { return nil }
+        if Words.isCodexSignedOut(refused, provider: message.refusedProvider),
+           providers.signedIn.contains("codex") {
+            return nil
+        }
         return refused
+    }
+
+    /// Whether the question panel's current refusal is a Codex signed-out refusal.
+    func canSignInCodexAnswer(for card: String) -> Bool {
+        if let problem = answerProblem[card] { return Words.isCodexSignedOut(problem) }
+        guard let message = refusedAnswer(to: card), let refused = message.refused else { return false }
+        if Words.isCodexSignedOut(refused, provider: message.refusedProvider),
+           providers.signedIn.contains("codex") {
+            return false
+        }
+        return Words.isCodexSignedOut(refused, provider: message.refusedProvider)
     }
 
     /// Refused answers whose question isn't open any more go to the box,
@@ -1111,7 +1136,7 @@ final class ChatModel {
     /// A message the Mac refused: its words and chips back in the box, with
     /// the Mac's line; it stays on the iPhone until the draft holds it.
     private func giveBack(_ message: PendingMessage, refused: String) {
-        if let provider = Words.signedOutProvider(of: refused) {
+        if let provider = Words.signedOutProvider(of: refused, provider: message.refusedProvider) {
             providers.markSignedOut(provider)
         }
         // An answer to a question card stays kept on the iPhone, its words
@@ -1129,6 +1154,7 @@ final class ChatModel {
         text = text.isEmpty ? message.text : text + "\n\n" + message.text
         merge(message.refs ?? [])
         said = refused
+        saidProvider = message.refusedProvider
         save(keepingNotice: true)
     }
 
@@ -1229,7 +1255,11 @@ final class ChatModel {
     var retry: Bool { line == "Not saved" }
 
     /// The line is Codex's signed-out refusal: Sign in opens the device-code sheet.
-    var canSignInCodex: Bool { Words.isCodexSignedOut(line) }
+    var canSignInCodex: Bool {
+        let provider = (notice == nil && text.count <= Self.maxText && chips.count <= Self.maxChips)
+            ? saidProvider : nil
+        return Words.isCodexSignedOut(line, provider: provider)
+    }
 
     // MARK: - Memoized Projection & Row Cache
 

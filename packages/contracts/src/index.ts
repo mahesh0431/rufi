@@ -21,6 +21,15 @@ export const CLAUDE_SIGNED_OUT =
 export const ANTIGRAVITY_SIGNED_OUT =
   "You're signed out of Antigravity. Sign in to Antigravity to chat.";
 
+/** The providers the AI runs on, each signed in by itself. */
+export const PROVIDERS = ["codex", "claude", "antigravity"] as const;
+export const Provider = Schema.Literals(PROVIDERS);
+export type Provider = typeof Provider.Type;
+
+/** Whether `value` is one of Rufi's providers. */
+export const isProvider = (value: unknown): value is Provider =>
+  typeof value === "string" && (PROVIDERS as readonly string[]).includes(value);
+
 const SIGNED_OUT_BY_PROVIDER: Record<Provider, string> = {
   codex: SIGNED_OUT,
   claude: CLAUDE_SIGNED_OUT,
@@ -452,6 +461,8 @@ export const QueueItem = Schema.Struct({
     ]),
   ),
   heldText: Schema.NullOr(Schema.String),
+  /** Which provider a signed_out hold waits on, when known. */
+  heldProvider: Schema.optionalKey(Provider),
   /** Which open_failed hold it is: the person's choice names it. */
   holdId: Schema.NullOr(Schema.String),
   /** A message's references, as its chips. */
@@ -721,11 +732,6 @@ export const AgentLog = Schema.Struct({
   earlier: Schema.Boolean,
 });
 export type AgentLog = typeof AgentLog.Type;
-
-/** The providers the AI runs on, each signed in by itself. */
-export const PROVIDERS = ["codex", "claude", "antigravity"] as const;
-export const Provider = Schema.Literals(PROVIDERS);
-export type Provider = typeof Provider.Type;
 
 /**
  * A provider's sign-in, as the provider reports it: its account when it

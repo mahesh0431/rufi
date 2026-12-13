@@ -524,7 +524,7 @@ final class Shell {
             switch error as? Door.Problem {
             case .unpaired: unpaired()
             case .unreachable: originalProblem = "Can't reach Rufi"
-            case let .refused(words): originalProblem = words
+            case let .refused(words), let .signedOut(words, _): originalProblem = words
             case .codeExpired, .mismatch: originalProblem = "Update Rufi on your iPhone (or on your Mac) so they match."
             case nil: originalProblem = "Rufi couldn't keep a copy to show. Try again."
             }

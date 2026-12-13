@@ -13,8 +13,7 @@ import type { Ref } from "@rufi/contracts";
 import { Schema } from "effect";
 import type { Transaction } from "kysely";
 import { v7 as uuidv7 } from "uuid";
-import type { Entry } from "../documents/notebook.ts";
-import { pagesOf } from "../documents/sorting.ts";
+import { pagesOf, type SortInput } from "../documents/sorting.ts";
 import type { Tables } from "../store/tables.ts";
 import { dateProblem } from "./dates.ts";
 import {
@@ -105,7 +104,10 @@ export interface Earlier {
 }
 
 /** The fields of a draft item: a result as printed. */
-type Fields = Omit<Entry["items"][number], "unsure">;
+type Fields = Omit<
+  SortInput["drafts"][number],
+  "page" | "reading" | "quote" | "worth_a_look"
+>;
 
 /** Whether a saved item's page is still a source of its result, not removed. */
 async function stillSaved(

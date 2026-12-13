@@ -9,6 +9,7 @@
 // calls Rufi's tools through Rufi's MCP server, with a key for its chat;
 // each call is bound to the reply it was made in.
 import {
+  isProvider,
   MODELS,
   modelOf,
   signedOutMessage,
@@ -17,6 +18,7 @@ import {
   type Effort,
   type ModelId,
   type Pointer,
+  type Provider,
   type ProviderStatus,
 } from "@rufi/contracts";
 import { Stopped } from "../agent/runtime.ts";
@@ -97,7 +99,14 @@ export interface ChatDeps {
 }
 
 /** A request the chat can't do now, in words for the person. */
-export class ChatRefusal extends Error {}
+export class ChatRefusal extends Error {
+  /** Which provider is signed out, when that caused the refusal. */
+  readonly heldProvider?: Provider;
+  constructor(message: string, heldProvider?: Provider) {
+    super(message);
+    if (heldProvider !== undefined) this.heldProvider = heldProvider;
+  }
+}
 
 export type Chat = ReturnType<typeof chat>;
 
@@ -992,7 +1001,10 @@ export function chat(deps: ChatDeps) {
     if (provider === undefined) throw new ChatRefusal(UNKNOWN_PROVIDER);
     const { state, text } = resolved?.status ?? (await deps.signIn(provider));
     if (state === "signed_out") {
-      throw new ChatRefusal(signedOutMessage(provider));
+      throw new ChatRefusal(
+        signedOutMessage(provider),
+        isProvider(provider) ? provider : undefined,
+      );
     }
     if (state === "unavailable") {
       throw new ChatRefusal(

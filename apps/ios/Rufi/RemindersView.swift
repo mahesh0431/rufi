@@ -102,7 +102,7 @@ struct RemindersView: View {
         switch problem {
         case .unreachable: "Can't reach Rufi"
         case .unpaired: "This iPhone was unpaired on your Mac."
-        case let .refused(words): words
+        case let .refused(words), let .signedOut(words, _): words
         case .codeExpired, .mismatch: "Update Rufi on your iPhone (or on your Mac) so they match."
         }
     }

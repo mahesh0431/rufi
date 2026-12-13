@@ -17,13 +17,6 @@
       ],
       "documents": [
         {
-          "id": "doc-asha-sep",
-          "name": "thyroid recheck.jpg",
-          "state": "unread_pages",
-          "results": 0,
-          "toCheck": 0
-        },
-        {
           "id": "doc-asha-aug",
           "name": "Sunrise Labs August.pdf",
           "state": "to_save",

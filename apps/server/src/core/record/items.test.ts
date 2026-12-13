@@ -11,8 +11,7 @@ import {
   type ChatRow,
   type Transcripts,
 } from "../chat/transcript.ts";
-import type { Entry } from "../documents/notebook.ts";
-import { sorting } from "../documents/sorting.ts";
+import { sorting, type SortInput } from "../documents/sorting.ts";
 import {
   databasePath,
   openReadOnly,
@@ -68,18 +67,21 @@ beforeEach(async () => {
   };
 });
 
+type PageSeed = {
+  outcome: "read" | "nothing_here" | "unreadable";
+  items: (Omit<
+    SortInput["drafts"][number],
+    "page" | "reading" | "quote" | "worth_a_look"
+  > & {
+    column?: "current" | "earlier";
+  })[];
+};
+
 const COLLECTED = { label: "Collected", date: "12/08/2026", iso: "2026-08-12" };
 
-const PAGES: Record<number, Entry> = {
+const PAGES: Record<number, PageSeed> = {
   1: {
     outcome: "read",
-    facts: {
-      kind: "lab_report",
-      dates: [COLLECTED],
-      issuer: "Sunrise Labs",
-      name: "Asha Fictional",
-      report_number: "SL-1042",
-    },
     items: [
       {
         test_name: "HbA1c",
@@ -119,8 +121,8 @@ const PAGES: Record<number, Entry> = {
   },
 };
 
-function copyOf(entry: Entry): string {
-  const rows = entry.outcome === "read" ? entry.items : [];
+function copyOf(page: PageSeed): string {
+  const rows = page.outcome === "read" ? page.items : [];
   return [
     "| Test | Result | Unit |",
     "| --- | --- | --- |",
@@ -131,7 +133,7 @@ function copyOf(entry: Entry): string {
   ].join("\n");
 }
 
-async function read(pages: Record<number, Entry> = PAGES) {
+async function read(pages: Record<number, PageSeed> = PAGES) {
   const documentId = "doc-asha-aug";
   const jobId = `job-${documentId}`;
   const targets = Object.keys(pages).map(Number);
@@ -140,35 +142,33 @@ async function read(pages: Record<number, Entry> = PAGES) {
       "INSERT INTO jobs (id, person_id, kind, document_id, state, targets, ended_at, created_at) VALUES (?, 'asha', 'document_read', ?, 'done', ?, '2026-10-11T04:01:00Z', '2026-10-11T04:00:00Z')",
     )
     .run(jobId, documentId, JSON.stringify(targets));
-  for (const [position, entry] of Object.entries(pages)) {
+  for (const [position, page] of Object.entries(pages)) {
     store.db
       .prepare(
         `INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at)
          SELECT person_id, file_id, page_in_file, ?, 1, 'read', ?, '2026-10-11T04:00:30Z'
          FROM document_pages WHERE person_id = 'asha' AND document_id = ? AND position = ?`,
       )
-      .run(jobId, copyOf(entry), documentId, Number(position));
+      .run(jobId, copyOf(page), documentId, Number(position));
     store.db
       .prepare(
         "UPDATE document_pages SET entry_job_id = ?, entry_attempt = 1, state = 'read' WHERE document_id = ? AND position = ?",
       )
       .run(jobId, documentId, Number(position));
   }
-  const drafts = Object.entries(pages).flatMap(([position, entry]) =>
-    entry.outcome !== "read"
+  const drafts = Object.entries(pages).flatMap(([position, page]) =>
+    page.outcome !== "read"
       ? []
-      : entry.items.map(
-          ({ unsure: _u, column, from_page: _f, date, ...item }) => {
-            const when = date ?? (column === "earlier" ? undefined : COLLECTED);
-            return {
-              page: Number(position),
-              reading: jobId,
-              ...item,
-              ...(when !== undefined && { date: when }),
-              quote: `${item.test_name} ${item.value_text}`,
-            };
-          },
-        ),
+      : page.items.map(({ column, date, ...item }) => {
+          const when = date ?? (column === "earlier" ? undefined : COLLECTED);
+          return {
+            page: Number(position),
+            reading: jobId,
+            ...item,
+            ...(when !== undefined && { date: when }),
+            quote: `${item.test_name} ${item.value_text}`,
+          };
+        }),
   );
   const sorted = await call("sort_documents", {
     document: documentId,

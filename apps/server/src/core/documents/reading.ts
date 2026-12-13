@@ -5,15 +5,13 @@
 // document's version. Rufi AI then sorts the pages (sorting.ts), which
 // makes the drafts. A reading that ended keeps the copies it saved, and its
 // other pages are read again when its document is sent again. Nothing here
-// writes the record or decides what a page means. Pages an older reader
-// saved as notebook entries keep them, and are shown as they are.
+// writes the record or decides what a page means.
 import type { Chip } from "@rufi/contracts";
 import type { Transaction } from "kysely";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
 import type { ReadingRun } from "./copies.ts";
 import type { EndedWhy } from "./jobs.ts";
-import type { Checks, Entry } from "./notebook.ts";
 import { documentName, ranges } from "./naming.ts";
 import { pagesOf } from "./sorting.ts";
 
@@ -45,19 +43,6 @@ export interface ReadingStatus {
   itemsSetAside: number;
   canRetry: boolean;
   error: string | null;
-}
-
-/** The AI use of an older reader's runs, summed, as the agent reported it. */
-interface Usage {
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  reasoningOutputTokens: number;
-  totalTokens: number;
-  /** An older reader's calls to get_page and save_page. */
-  looks: number;
-  saves: number;
-  compactions: number;
 }
 
 type Trx = Transaction<Tables>;
@@ -495,11 +480,11 @@ export function readings(store: Store) {
       return statuses;
     },
 
-    /** One document's reading as Open shows it: each page's entry, the note, the AI use. */
+    /** One document's reading as Open shows it: each page's copy and state. */
     view: async (personId: string, documentId: string) => {
       const document = await db
         .selectFrom("documents")
-        .select(["id", "reader_note"])
+        .select("id")
         .where("person_id", "=", personId)
         .where("id", "=", documentId)
         .where("deleted_at", "is", null)
@@ -510,27 +495,16 @@ export function readings(store: Store) {
         job &&
         (await db
           .selectFrom("jobs")
-          .select(["usage", "reader", "started_at", "error"])
+          .select(["started_at", "error"])
           .where("id", "=", job.id)
           .executeTakeFirstOrThrow());
       const pages = await db
         .selectFrom("document_pages")
-        .select([
-          "position",
-          "file_name",
-          "entry",
-          "entry_job_id",
-          "entry_checks",
-          "state",
-          "state_why",
-        ])
+        .select(["position", "file_name", "entry_job_id", "state", "state_why"])
         .where("person_id", "=", personId)
         .where("document_id", "=", documentId)
         .orderBy("position")
         .execute();
-      const reader = row?.reader
-        ? (JSON.parse(row.reader) as { model?: string; effort?: string })
-        : undefined;
       const copies = new Map(
         (await pagesOf(db, personId, [documentId])).map((p) => [
           p.position,
@@ -584,20 +558,12 @@ export function readings(store: Store) {
         of: job ? targets.length : pages.length,
         runAt: job?.state === "working" ? (row?.started_at ?? null) : null,
         error: row?.error ?? null,
-        note: document.reader_note,
         pages: pages.map((p) => ({
           position: p.position,
           state: p.state,
           why: p.state_why,
-          entry: p.entry ? (JSON.parse(p.entry) as Entry) : null,
           copy: sofar.get(p.position) ?? copies.get(p.position)?.text ?? null,
-          checks: p.entry_checks
-            ? (JSON.parse(p.entry_checks) as Checks)
-            : null,
         })),
-        usage: row?.usage ? (JSON.parse(row.usage) as Usage) : null,
-        model: reader?.model ?? null,
-        effort: reader?.effort ?? null,
       };
     },
   };

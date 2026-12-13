@@ -186,7 +186,15 @@ export function personRoutes(
   /** The agent's error, as the answer shows it. */
   const answerOf = (error: unknown): HttpError => {
     if (error instanceof HttpError) return error;
-    if (error instanceof ChatRefusal) return new HttpError(409, error.message);
+    if (error instanceof ChatRefusal) {
+      return new HttpError(
+        409,
+        error.message,
+        error.heldProvider !== undefined
+          ? { heldProvider: error.heldProvider }
+          : {},
+      );
+    }
     if (error instanceof Stopped) return new HttpError(409, "Stopped.");
     deps.log("api.failed", { error: errorCode(error) });
     return new HttpError(

@@ -419,8 +419,7 @@ private struct DraftLine: View {
     }
 }
 
-/// View reading: the reader's work on each page, as it read it, its note,
-/// and the AI's use.
+/// View reading: the reader's work on each page, as it read it.
 struct ReadingSheet: View {
     let shell: Shell
     let document: DocumentSummary
@@ -473,42 +472,20 @@ struct ReadingSheet: View {
                 if canRetry { Button("Retry", systemImage: "arrow.clockwise") { again(document) } }
             }
             .listRowBackground(surface)
-            if let note = reading.note {
-                Section("The reader's note") { Text(note) }.listRowBackground(surface)
-            }
             ForEach(reading.pages, id: \.position) { page in
                 Section {
-                    ForEach(Array(Words.rows(page, drafts: items.items).enumerated()), id: \.offset) { _, row in
-                        ReadRowView(row: row)
-                    }
                     if let copy = page.copy, !copy.isEmpty {
                         Text(copy).font(.footnote.monospaced()).textSelection(.enabled)
                     }
-                    if let incomplete = page.checks?.incomplete {
-                        Text("The reader counted \(incomplete.rows_seen) rows and read \(incomplete.items).")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let why = page.why ?? page.entry?.why { Text(why) }
-                    ForEach(page.entry?.issues ?? [], id: \.self) { issue in
-                        Text("The reader noted: \(issue)").font(.footnote).foregroundStyle(.secondary)
-                    }
+                    if let why = page.why { Text(why) }
                 } header: {
                     HStack {
-                        Text("Page \(page.position) · \(Words.summary(page))"
-                             + (page.checks?.incomplete != nil ? " · may be incomplete" : ""))
+                        Text("Page \(page.position) · \(Words.summary(page))")
                         if document.status != "reading", page.state == "unreadable" || page.state == "not_looked_at" {
                             Spacer()
                             Button("Retry", systemImage: "arrow.clockwise") { again(document) }.textCase(nil)
                         }
                     }
-                }
-                .listRowBackground(surface)
-            }
-            if let usage = reading.usage {
-                Section("AI usage") {
-                    LabeledContent("Model", value: (reading.model ?? "—") + (reading.effort.map { " · \($0) effort" } ?? ""))
-                    LabeledContent("Pages looked at", value: String(usage.looks))
-                    LabeledContent("Tokens", value: "\(usage.totalTokens.formatted(.number.locale(Locale(identifier: "en_US")))) (\(usage.cachedInputTokens.formatted(.number.locale(Locale(identifier: "en_US")))) cached)")
                 }
                 .listRowBackground(surface)
             }
@@ -519,28 +496,6 @@ struct ReadingSheet: View {
     private func again(_ document: DocumentSummary) {
         dismiss()
         Task { await retry(shell, document) }
-    }
-}
-
-/// A row the reader read: the test, why it may be wrong, its value, range
-/// and marks.
-private struct ReadRowView: View {
-    let row: Words.ReadRow
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.name)
-                if let why = row.why { Text(why).font(.footnote).foregroundStyle(.secondary) }
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(row.value).monospacedDigit()
-                Text(([row.range].compactMap { $0 } + row.marks).joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.trailing)
-        }
     }
 }
 

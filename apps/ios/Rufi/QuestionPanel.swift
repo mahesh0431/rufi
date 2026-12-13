@@ -107,7 +107,7 @@ struct QuestionPanelView: View {
             if let said = chat.answerLine(for: entry.id) {
                 HStack(spacing: 8) {
                     Text(said)
-                    if !shell.away, Words.isCodexSignedOut(said), let signIn {
+                    if !shell.away, chat.canSignInCodexAnswer(for: entry.id), let signIn {
                         Button("Sign in", systemImage: "key", action: signIn)
                     }
                 }

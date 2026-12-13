@@ -1,5 +1,5 @@
-// A document's page: its draft items (Rufi AI's, from the reader's copies,
-// or an older reader's), beside the page they came from, each with the
+// A document's page: its draft items (Rufi AI's, from the reader's copies),
+// beside the page they came from, each with the
 // words it came from and why it is worth a look. A click on a row shows its
 // page; "Worth a look only" keeps the items with a reason. A fix changes an
 // item's printed fields and keeps the drafted ones; it names the item's
@@ -487,17 +487,13 @@ function Items({
 
 /** A page's state in words, as its heading says it. */
 function pageWords(page: Page, items: number): string {
-  const words =
-    page.state === null
-      ? "not read yet"
-      : page.state === "read"
-        ? `read · ${plural(items, "item")}`
-        : page.state === "unreadable" && page.why
-          ? `couldn't be read: ${page.why}`
-          : PAGE_STATE[page.state];
-  return page.incomplete
-    ? `${words} · may be incomplete: the reader counted ${plural(page.incomplete.rows_seen, "row")} and read ${String(page.incomplete.items)}`
-    : words;
+  return page.state === null
+    ? "not read yet"
+    : page.state === "read"
+      ? `read · ${plural(items, "item")}`
+      : page.state === "unreadable" && page.why
+        ? `couldn't be read: ${page.why}`
+        : PAGE_STATE[page.state];
 }
 
 function Row({

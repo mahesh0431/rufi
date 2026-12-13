@@ -890,8 +890,7 @@ export function transcripts(
   /**
    * The steps of these replies the agent system keeps, as the screens get
    * them, and the replies whose steps it no longer keeps (`gone`: a new
-   * agent database). A reply whose steps Rufi stored itself (one from
-   * before) has none from there.
+   * agent database).
    */
   async function stepsOf(
     trx: Db,
@@ -900,26 +899,10 @@ export function transcripts(
   ): Promise<{ entries: Entry[]; gone: Set<string> }> {
     const gone = new Set<string>();
     if (!steps) return { entries: [], gone };
-    const fresh: (TurnRow & { agent_turn_id: string })[] = [];
-    for (const turn of turns) {
-      if (turn.agent_turn_id === null) continue;
-      const stored = await trx
-        .selectFrom("transcript_entries")
-        .select("id")
-        .where("person_id", "=", turn.person_id)
-        .where("turn_id", "=", turn.id)
-        .where((eb) =>
-          eb.or([
-            eb("kind", "=", "reasoning"),
-            eb.and([
-              eb("kind", "=", "activity"),
-              eb("activity", "!=", "reading"),
-            ]),
-          ]),
-        )
-        .executeTakeFirst();
-      if (!stored) fresh.push({ ...turn, agent_turn_id: turn.agent_turn_id });
-    }
+    const fresh = turns.filter(
+      (turn): turn is TurnRow & { agent_turn_id: string } =>
+        turn.agent_turn_id !== null,
+    );
     const agent = await rootOf(trx, chat);
     if (fresh.length === 0 || agent === undefined) return { entries: [], gone };
     const kept = steps.of(
@@ -2227,50 +2210,6 @@ export function transcripts(
       }),
 
     /**
-     * More of the AI's progress note, a step of its reply's Activity: the
-     * line is made by its first part, running until `done`. Its text is
-     * the note's words as they came.
-     */
-    appendNote: (
-      chat: ChatRow,
-      agentTurnId: string,
-      itemId: string,
-      text: string,
-      done: boolean,
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running") return undefined;
-        const note = await itemOf(trx, turn, itemId, "activity");
-        const status = done ? "done" : "running";
-        if (!note) {
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "activity",
-            text,
-            activity: "note",
-            status,
-            agentItemId: itemId,
-          });
-          return { entries: [id], turns: [] };
-        }
-        if (note.status !== "running" || (text === "" && !done)) {
-          return undefined;
-        }
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: sql<string>`text || ${text}`,
-            status,
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", note.id)
-          .execute();
-        return { entries: [note.id], turns: [] };
-      }),
-
-    /**
      * A save to the record (or a dismissal of draft items), its receipt and
      * the call with the answer the AI gets (`answer`), in one transaction
      * (docs/adr/0005): `save` writes it, given the references of the
@@ -2408,137 +2347,6 @@ export function transcripts(
       });
       return asked as Asked;
     },
-
-    /**
-     * One thing the agent did: added when it starts, updated when it ends.
-     * `details`, everything the agent gave about it, replaces what it gave
-     * before.
-     */
-    setActivity: (
-      chat: ChatRow,
-      agentTurnId: string,
-      itemId: string,
-      activity: {
-        activity: ActivityKind;
-        title: string;
-        detail?: string;
-        status: "running" | "done" | "failed";
-        details?: unknown;
-      },
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running") return undefined;
-        const line = await itemOf(trx, turn, itemId, "activity");
-        const details =
-          activity.details === undefined
-            ? undefined
-            : JSON.stringify(activity.details);
-        if (!line) {
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "activity",
-            text: activity.title,
-            activity: activity.activity,
-            ...(activity.detail !== undefined && { detail: activity.detail }),
-            status: activity.status,
-            agentItemId: itemId,
-            ...(details !== undefined && { details }),
-          });
-          return { entries: [id], turns: [] };
-        }
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: activity.title,
-            activity: activity.activity,
-            detail: activity.detail ?? line.detail,
-            details: details ?? line.details,
-            status: activity.status,
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", line.id)
-          .execute();
-        return { entries: [line.id], turns: [] };
-      }),
-
-    /**
-     * The AI's reasoning for a step as it goes: the line is made when it
-     * starts thinking, and its summary grows as it streams. Its time is from
-     * then until it is whole.
-     */
-    appendReasoning: (
-      chat: ChatRow,
-      agentTurnId: string,
-      itemId: string,
-      text: string,
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running") return undefined;
-        const line = await itemOf(trx, turn, itemId, "reasoning");
-        if (!line) {
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "reasoning",
-            text,
-            agentItemId: itemId,
-          });
-          return { entries: [id], turns: [] };
-        }
-        if (text === "" || line.details !== null) return undefined;
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: sql<string>`text || ${text}`,
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", line.id)
-          .execute();
-        return { entries: [line.id], turns: [] };
-      }),
-
-    /**
-     * The AI's reasoning for a step, once it is whole: its summary, which
-     * replaces what streamed, and everything the agent gave. Once per agent
-     * item.
-     */
-    addReasoning: (
-      chat: ChatRow,
-      agentTurnId: string,
-      itemId: string,
-      reasoning: { summary: string; details: unknown },
-    ) =>
-      change(chat.id, async (trx, revision) => {
-        const turn = await turnOf(trx, chat.id, agentTurnId);
-        if (turn?.status !== "running") return undefined;
-        const line = await itemOf(trx, turn, itemId, "reasoning");
-        const details = JSON.stringify(reasoning.details);
-        if (!line) {
-          const id = await insertEntry(trx, chat, revision, {
-            turnId: turn.id,
-            kind: "reasoning",
-            text: reasoning.summary,
-            agentItemId: itemId,
-            details,
-          });
-          return { entries: [id], turns: [] };
-        }
-        if (line.details !== null) return undefined;
-        await trx
-          .updateTable("transcript_entries")
-          .set({
-            text: reasoning.summary,
-            details,
-            revision,
-            updated_at: now(),
-          })
-          .where("id", "=", line.id)
-          .execute();
-        return { entries: [line.id], turns: [] };
-      }),
 
     /**
      * A call the AI made to one of Rufi's tools, with what it sent and

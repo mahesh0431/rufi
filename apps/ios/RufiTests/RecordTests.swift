@@ -62,7 +62,6 @@ struct RecordTests {
         #expect(legacyDocs.documents.allSatisfy { !$0.statusLabel.isEmpty })
         _ = try read("document-items", as: DocumentItems.self)
         _ = try read("document-reading", as: ReadingView.self)
-        _ = try read("document-reading-older", as: ReadingView.self)
         _ = try read("document-delete", as: DeletePreview.self)
 
         let chat = try read("chat", as: ChatPage.self)

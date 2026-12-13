@@ -108,8 +108,12 @@ struct WaitingRow: View {
     }
 
     /// Whether a `signed_out` hold is waiting on ChatGPT (Codex), not Claude or Antigravity.
+    /// Uses structured `heldProvider` first; falls back to text/model only for older Macs.
     static func isCodexSignedOutHold(_ item: QueueItem, chatModel: String?) -> Bool {
         guard item.held == "signed_out" else { return false }
+        if let provider = item.heldProvider, !provider.isEmpty {
+            return provider == "codex"
+        }
         if let text = item.heldText {
             if text.localizedCaseInsensitiveContains("claude")
                 || text.localizedCaseInsensitiveContains("antigravity") {
