@@ -107,6 +107,90 @@ nonisolated struct CardAnswer: Codable, Equatable, Sendable {
     let index: Int
 }
 
+/// One saved record change in a structured receipt card.
+nonisolated struct ReceiptItem: Codable, Equatable, Hashable, Sendable {
+    /// add, change, remove, restore, link or unlink.
+    let action: String
+    /// Generic short category noun (e.g. "Medicine", "Lab result", "Condition").
+    let category: String
+    /// Primary record label (e.g. "Vitamin D3 10,000 IU", "HbA1c 6.4 %").
+    let label: String
+    /// Optional compact detail string (e.g. "directions daily · start 12 Dec 2026").
+    let detail: String?
+    /// Optional source caption (e.g. "Your message" or "Sunrise Labs, p. 2").
+    let source: String?
+    /// Optional in-app Rufi path (e.g. "/tests/tst-hba1c?open=res-1").
+    let path: String?
+
+    init(
+        action: String,
+        category: String,
+        label: String,
+        detail: String? = nil,
+        source: String? = nil,
+        path: String? = nil
+    ) {
+        self.action = action
+        self.category = category
+        self.label = label
+        self.detail = detail
+        self.source = source
+        self.path = path
+    }
+
+    /// Resolves an optional in-app Rufi path strictly via `ReplyLink.of`,
+    /// accepting only `.page(path)` (never `.web` or `.nothing`).
+    @MainActor
+    static func pagePath(for rawPath: String?, person: String) -> String? {
+        guard let rawPath,
+              rawPath.hasPrefix("/"),
+              !rawPath.hasPrefix("//"),
+              !rawPath.contains("\\"),
+              let url = URL(string: "rufi:\(rawPath)") else {
+            return nil
+        }
+        guard case let .page(path) = ReplyLink.of(url, person: person) else {
+            return nil
+        }
+        return path
+    }
+
+    /// Short verb pill label for this item's action.
+    var actionLabel: String {
+        switch action {
+        case "add": "Added"
+        case "change": "Changed"
+        case "remove": "Removed"
+        case "restore": "Restored"
+        case "link": "Linked"
+        case "unlink": "Unlinked"
+        default: action.capitalized
+        }
+    }
+
+    /// Combined muted detail and source caption, or nil when both are empty.
+    var metaLine: String? {
+        let parts = [detail, source].compactMap { value -> String? in
+            guard let value, !value.isEmpty else { return nil }
+            return value
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// Structured receipt payload for a save entry; absent on older Macs or non-structured receipts.
+nonisolated struct ReceiptData: Codable, Equatable, Hashable, Sendable {
+    let title: String
+    let by: String?
+    let items: [ReceiptItem]
+
+    init(title: String, by: String? = nil, items: [ReceiptItem]) {
+        self.title = title
+        self.by = by
+        self.items = items
+    }
+}
+
 /// One item of the transcript, in order by `seq`.
 nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     struct Link: Codable, Equatable, Sendable {
@@ -140,6 +224,74 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     var card: CardWords?
     /// A question: the answer that reached Rufi AI first.
     var answer: CardAnswer?
+    /// A save receipt's structured payload; nil on older Macs or non-structured receipts.
+    var receipt: ReceiptData? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, seq, turnId, kind, text, activity, detail, status
+        case createdAt, updatedAt, refs, link, agent, from, card, answer, receipt
+    }
+
+    init(
+        id: String,
+        seq: Double,
+        turnId: String?,
+        kind: String,
+        text: String,
+        activity: String?,
+        detail: String?,
+        status: String?,
+        createdAt: String,
+        updatedAt: String,
+        refs: [Chip]?,
+        link: Link?,
+        agent: String?,
+        from: From?,
+        card: CardWords?,
+        answer: CardAnswer?,
+        receipt: ReceiptData? = nil
+    ) {
+        self.id = id
+        self.seq = seq
+        self.turnId = turnId
+        self.kind = kind
+        self.text = text
+        self.activity = activity
+        self.detail = detail
+        self.status = status
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.refs = refs
+        self.link = link
+        self.agent = agent
+        self.from = from
+        self.card = card
+        self.answer = answer
+        self.receipt = receipt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        seq = try c.decode(Double.self, forKey: .seq)
+        turnId = try c.decodeIfPresent(String.self, forKey: .turnId)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = try c.decode(String.self, forKey: .text)
+        activity = try c.decodeIfPresent(String.self, forKey: .activity)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
+        refs = try c.decodeIfPresent([Chip].self, forKey: .refs)
+        link = try c.decodeIfPresent(Link.self, forKey: .link)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        from = try c.decodeIfPresent(From.self, forKey: .from)
+        card = try c.decodeIfPresent(CardWords.self, forKey: .card)
+        answer = try c.decodeIfPresent(CardAnswer.self, forKey: .answer)
+        // Decode structured receipts tolerantly so a malformed or newer-schema
+        // receipt falls back to Markdown `text` instead of failing the whole page.
+        receipt = (try? c.decodeIfPresent(ReceiptData.self, forKey: .receipt)) ?? nil
+    }
 
     /// A question card the iPhone draws.
     var question: QuestionCard? { kind == "question" ? card?.drawn : nil }

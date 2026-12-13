@@ -9,7 +9,7 @@
 // count limit: a big save is one transaction too. The same call again gives
 // the same save; any problem saves nothing. A change rests on a message of
 // the user's, found by where it is in the chat, never by its words.
-import type { Ref } from "@rufi/contracts";
+import type { ReceiptData, ReceiptItem, Ref } from "@rufi/contracts";
 import { Schema } from "effect";
 import { sql, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
@@ -253,6 +253,8 @@ export interface Saved {
   id: string;
   /** The receipt as Markdown, from what was written. */
   receipt: string;
+  /** Structured receipt payload for crisp card rendering; omitted on replays. */
+  receiptData?: ReceiptData;
   /** False when nothing new was written: the call was saved before, or every item was. */
   fresh: boolean;
   changes: { kind: string; action: Action; id: string }[];
@@ -762,10 +764,9 @@ export async function saveChanges(
   ) {
     await checkAllergies(trx, where.personId);
   }
-  const receipt = receiptText(
-    written,
-    await linksOf(trx, where.personId, written),
-  );
+  const links = await linksOf(trx, where.personId, written);
+  const receipt = receiptText(written, links);
+  const receiptData = receiptDataOf(written, links);
   // A chat's receipt goes in its transcript; a form's stays with the save.
   if (where.form !== undefined) {
     await trx
@@ -778,6 +779,7 @@ export async function saveChanges(
   return {
     id,
     receipt,
+    receiptData,
     fresh: true,
     changes: written.map((w) => ({
       kind: w.kind.name,
@@ -1727,4 +1729,203 @@ function receiptText(written: readonly Written[], links: Links): string {
       ? literal(documents[0] ?? "")
       : `${String(documents.length)} documents`;
   return `**Saved** from ${what}\n\n${lines.join("\n")}`;
+}
+
+/** Single-line plain text for structured receipt fields (no Markdown escaping). */
+const plain = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
+
+/** Short generic category noun for a record kind. */
+function receiptCategory(kind: Kind, row: Row): string {
+  switch (kind.name) {
+    case "medicine_use":
+      return "Medicine";
+    case "symptom":
+      return "Symptom";
+    case "condition":
+      return "Condition";
+    case "allergy":
+      return "Allergy";
+    case "result":
+      return row["category"] === "measurement" ? "Measurement" : "Lab result";
+    case "visit":
+      return "Visit";
+    case "care_event":
+      return row["type"] === "immunisation"
+        ? "Immunisation"
+        : row["type"] === "procedure"
+          ? "Procedure"
+          : "Care event";
+    case "none_known":
+      return "Allergies";
+    case "profile":
+      return "Profile";
+    case "test":
+      return "Test";
+    case "follow_up":
+      return "Follow-up";
+    default:
+      return kind.noun.slice(0, 1).toUpperCase() + kind.noun.slice(1);
+  }
+}
+
+/** In-app Rufi path for opening a saved record, or undefined when removed. */
+function receiptPath(w: Written): string | undefined {
+  if (w.action === "remove" || w.after["removed"] === 1) return undefined;
+  const rawId = w.after["id"];
+  if (typeof rawId !== "string" || rawId === "") return undefined;
+  const id = encodeURIComponent(rawId);
+  switch (w.kind.name) {
+    case "result": {
+      if (w.after["category"] === "measurement") {
+        return `/record/measurement?open=${id}`;
+      }
+      const testId = w.after["test_id"];
+      if (typeof testId === "string" && testId !== "") {
+        return `/tests/${encodeURIComponent(testId)}?open=${id}`;
+      }
+      return `/record/lab_result?open=${id}`;
+    }
+    case "test":
+      return `/tests/${id}`;
+    case "visit":
+      return `/visits/${id}`;
+    case "follow_up":
+      return `/follow-ups?open=${id}`;
+    case "none_known":
+      return "/record/allergy";
+    case "profile":
+      return "/settings/profile";
+    default:
+      return `/record/${w.kind.name}?open=${id}`;
+  }
+}
+
+/** Structured receipt payload for crisp card rendering across Web and iPhone. */
+function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
+  const documents = [
+    ...new Map(
+      written.flatMap((w) => (w.page ? [[w.page.document, w.page.name]] : [])),
+    ).values(),
+  ];
+  const cited = (cite: Cite) =>
+    cite.type === "visit"
+      ? `Visit ${links.get(linkKey("visit", cite.id)) ?? String(cite.id)}`
+      : `${cite.name}, p. ${String(cite.page)}`;
+
+  const items: ReceiptItem[] = written.map((w) => {
+    const { kind, action, before, after } = w;
+    const rawLabel = plain(kind.label(after));
+    const label =
+      kind.name === "none_known" || kind.single
+        ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
+        : rawLabel;
+    const category = receiptCategory(kind, after);
+    const path = receiptPath(w);
+
+    let detail: string | undefined;
+    let source: string | undefined;
+
+    if (action === "link" || action === "unlink") {
+      const cite = w.cites[0];
+      const target = plain(
+        cite
+          ? cited(cite)
+          : `${w.page?.name ?? "a document"}, p. ${String(w.page?.page ?? "")}`,
+      );
+      if (w.already) {
+        detail = `Already linked to ${target}`;
+      } else {
+        detail =
+          action === "link" ? `Source: ${target}` : `Removed source: ${target}`;
+      }
+    } else if (action === "add" || action === "change") {
+      const parts: string[] = [];
+      for (const [key, field] of Object.entries(kind.fields)) {
+        if (action === "add") {
+          const now = shownField(field, after, links);
+          if (now === undefined || now === "unknown") continue;
+          if (
+            field.type === "boolean" &&
+            field.notNull &&
+            after[field.column] === 0
+          ) {
+            continue;
+          }
+          if (kind.inLabel.includes(key)) continue;
+          if (kind.name === "result" && key === "category") continue;
+          if (
+            kind.name === "result" &&
+            key === "in_test" &&
+            now === after["test_name"]
+          ) {
+            continue;
+          }
+          if (
+            kind.name === "care_event" &&
+            key === "type" &&
+            (now === "immunisation" || now === "procedure")
+          ) {
+            continue;
+          }
+          const printedAs = {
+            test_number: "value_number",
+            test_second_number: "second_number",
+          }[key];
+          if (printedAs !== undefined && after[key] === after[printedAs]) {
+            continue;
+          }
+          parts.push(
+            field.shown === "status"
+              ? plain(cut(now))
+              : `${field.shown} ${plain(cut(now))}`,
+          );
+          continue;
+        }
+        if (before && storedOf(field, before) === storedOf(field, after)) {
+          continue;
+        }
+        let then = (before && shownField(field, before, links)) ?? "Not set";
+        let now = shownField(field, after, links) ?? "Not set";
+        if (then === now && (field.type === "link" || field.type === "test")) {
+          const col = field.type === "link" ? "linked_id" : field.column;
+          then = `${then} (${String(before?.[col])})`;
+          now = `${now} (${String(after[col])})`;
+        }
+        [then, now] = apart(then, now);
+        parts.push(`${field.shown} ${plain(then)} → ${plain(now)}`);
+      }
+      if (parts.length > 0) detail = parts.join(" · ");
+
+      if (w.cites.length > 0) {
+        const sources = w.cites.map((cite) => plain(cited(cite)));
+        if (w.source) sources.push("Your message");
+        source = sources.join(" · ");
+      } else if (w.page && w.item) {
+        const where =
+          documents.length === 1
+            ? `p. ${String(w.page.page)}`
+            : `${plain(w.page.name)}, p. ${String(w.page.page)}`;
+        source = w.source ? `${where} · Your message` : where;
+      } else if (w.source) {
+        source = "Your message";
+      }
+    }
+
+    return {
+      action,
+      category,
+      label,
+      ...(detail !== undefined && detail !== "" && { detail }),
+      ...(source !== undefined && source !== "" && { source }),
+      ...(path !== undefined && { path }),
+    };
+  });
+
+  const title = !written.some((w) => w.item)
+    ? "Saved"
+    : documents.length === 1
+      ? `Saved from ${plain(documents[0] ?? "")}`
+      : `Saved from ${String(documents.length)} documents`;
+
+  return { title, items };
 }
