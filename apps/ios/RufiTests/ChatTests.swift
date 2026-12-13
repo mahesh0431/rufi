@@ -4135,6 +4135,34 @@ struct ChatTests {
         #expect(rtlCell.isPulseAnimating == false)
     }
 
+    @Test @MainActor func visualLoadingCardShowsLoadingAndStopsShimmerOffscreen() {
+        let theme = Rufi.Theme()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 358, height: 220))
+        let card = VisualLoadingCardView(cornerRadius: 16)
+        card.frame = CGRect(x: 0, y: 0, width: 358, height: 160)
+        card.applyTheme(theme, dark: false)
+        card.setAnimating(true)
+
+        #expect(card.label.text == "Loading…")
+        #expect(card.accessibilityLabel == "Loading")
+        // Offscreen -> no running animation yet.
+        #expect(card.isShimmerAnimating == false)
+
+        window.addSubview(card)
+        card.setNeedsLayout()
+        card.layoutIfNeeded()
+        #expect(card.isShimmerAnimating == !UIAccessibility.isReduceMotionEnabled)
+
+        card.isHidden = true
+        #expect(card.isShimmerAnimating == false)
+
+        card.isHidden = false
+        #expect(card.isShimmerAnimating == !UIAccessibility.isReduceMotionEnabled)
+
+        card.removeFromSuperview()
+        #expect(card.isShimmerAnimating == false)
+    }
+
     static let visit = #"{"kind":"choice","key":"Next visit","details":"- Dr Rao, City Clinic\n- Tue 20 Oct, 10:00","question":"Book this visit?","answers":[{"label":"Book"},{"label":"Not now"}]}"#
 
     static func pairing(app: String = "app-asha", person: String = "asha", folder: String = "folder-1") -> Pairing {

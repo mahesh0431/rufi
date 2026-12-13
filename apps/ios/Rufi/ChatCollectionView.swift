@@ -1312,7 +1312,8 @@ struct ChatCollectionView: UIViewRepresentable {
                 )
 
             case .streamingVisualPlaceholder:
-                break
+                guard let placeholderCell = cell as? StreamingVisualPlaceholderCell else { return }
+                placeholderCell.configure(theme: parent.shell.theme, dark: parent.dark)
 
             case let .streamingTail(label):
                 guard let tailCell = cell as? StreamingTailCell else { return }
@@ -2610,28 +2611,36 @@ private final class LiveVisualCollectionCell: UICollectionViewCell {
 }
 
 /// Pure UIKit placeholder cell shown while a `rufi-visual` fenced block is still
-/// streaming: fixed height, zero SwiftUI hosting, zero `WKWebView`.
+/// streaming: fixed height, soft shimmer "Loading…", zero SwiftUI hosting, zero `WKWebView`.
 @MainActor
 private final class StreamingVisualPlaceholderCell: UICollectionViewCell {
     static let reuseIdentifier = "streaming-visual-placeholder"
     static let bottomPadding: CGFloat = 8
     static let totalHeight: CGFloat = CGFloat(VisualCard.waiting) + bottomPadding
 
-    private let cardView = UIView()
+    private let cardView = VisualLoadingCardView(cornerRadius: 16)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        cardView.backgroundColor = .quaternarySystemFill
-        cardView.layer.cornerRadius = 12
-        cardView.layer.cornerCurve = .continuous
+        cardView.setAnimating(true)
         contentView.addSubview(cardView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(theme: Theme, dark: Bool) {
+        cardView.applyTheme(theme, dark: dark)
+        cardView.setAnimating(true)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cardView.setAnimating(false)
     }
 
     override func layoutSubviews() {

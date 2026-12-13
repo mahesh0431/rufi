@@ -319,12 +319,42 @@ body {
     opacity: 0.32;
   }
 }
+@keyframes visual-shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+.visual-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.visual-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 60%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ink) 6%, transparent) 50%,
+    transparent 100%
+  );
+  animation: visual-shimmer-sweep 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
 .streaming-tail-dot {
   animation: streaming-tail-pulse 2.8s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .streaming-tail-dot {
+  .streaming-tail-dot,
+  .visual-shimmer::after {
     animation: none;
+  }
+  .visual-shimmer::after {
+    display: none;
   }
 }
 
