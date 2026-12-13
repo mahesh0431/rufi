@@ -72,11 +72,27 @@ describe("doses", () => {
       "FREQ=MONTHLY;BYMONTHDAY=32",
       "FREQ=WEEKLY;BYDAY=1SU",
       "DTSTART:20261101T080000Z\nRRULE:FREQ=DAILY",
+      "DTSTART:20261101T000000Z\nRRULE:FREQ=DAILY",
+      "DTSTART;VALUE=DATE:20260230\nRRULE:FREQ=DAILY",
+      "FREQ=WEEKLY;BYDAY=SU;WKST=XX",
+      "FREQ=DAILY;FREQ=WEEKLY",
+      "DTSTART;VALUE=DATE:20260201\nRRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31",
       "every day",
     ]) {
       expect(november({ ...amoxicillin, days })).toEqual([]);
       expect(daysProblem(days)).toBeTypeOf("string");
     }
+
+    // Valid monthly rules that skip shorter months or hit leap-year Feb 29 pass.
+    expect(daysProblem("FREQ=MONTHLY;BYMONTHDAY=31")).toBeUndefined();
+    expect(
+      daysProblem(
+        "DTSTART;VALUE=DATE:20260201\nRRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=29",
+      ),
+    ).toBeUndefined();
+    expect(
+      daysProblem("DTSTART:20261101\nRRULE:FREQ=DAILY;INTERVAL=2"),
+    ).toBeUndefined();
 
     // WKST is standard RFC 5545 and expands + formats cleanly.
     const weeklyDays = "FREQ=WEEKLY;BYDAY=SU;WKST=MO";

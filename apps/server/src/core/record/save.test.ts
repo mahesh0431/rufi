@@ -585,5 +585,40 @@ describe("save_changes", () => {
       "call-legacy-bad",
     );
     expect(legacyRefused.ok).toBe(false);
+
+    // Removing a legacy row that already has remind=1 and an invalid days rule still works.
+    store.db
+      .prepare("UPDATE medicine_uses SET remind = 1, times = ? WHERE id = ?")
+      .run('["09:00"]', "med-a1");
+    const legacyRemoved = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "remove",
+          id: "med-a1",
+        },
+      ],
+      "call-legacy-remove",
+    );
+    expect(legacyRemoved.ok).toBe(true);
+
+    // Impossible February-only 31st schedule is rejected even with remind: false.
+    const feb31 = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "add",
+          fields: {
+            name: "Monthly Shot",
+            times: ["09:00"],
+            days: "DTSTART;VALUE=DATE:20260201\nRRULE:FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31",
+            status: "current",
+            remind: false,
+          },
+        },
+      ],
+      "call-feb31",
+    );
+    expect(feb31.ok).toBe(false);
   });
 });

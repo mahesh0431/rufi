@@ -963,10 +963,13 @@ export function transcripts(
       refs?: readonly Chip[];
       /** A question's card. */
       card?: QuestionCard;
+      /** Original creation timestamp to preserve (e.g., queued user message time). */
+      createdAt?: string;
     },
   ): Promise<string> {
     const id = entry.id ?? uuid();
-    const at = now();
+    const updatedAt = now();
+    const createdAt = entry.createdAt ?? updatedAt;
     await trx
       .insertInto("transcript_entries")
       .values({
@@ -989,8 +992,8 @@ export function transcripts(
         agent_item_id: entry.agentItemId ?? null,
         card: entry.card === undefined ? null : JSON.stringify(entry.card),
         revision,
-        created_at: at,
-        updated_at: at,
+        created_at: createdAt,
+        updated_at: updatedAt,
       })
       .execute();
     return id;
@@ -1057,7 +1060,7 @@ export function transcripts(
   const handedOver = (trx: Db, chat: ChatRow, inputs: readonly string[]) =>
     trx
       .selectFrom("chat_queue")
-      .select(["id", "origin", "text", "refs", "turn_id"])
+      .select(["id", "origin", "text", "refs", "turn_id", "created_at"])
       .where("person_id", "=", chat.personId)
       .where("chat_id", "=", chat.id)
       .where("id", "in", inputs.length === 0 ? [""] : inputs)
@@ -1165,6 +1168,7 @@ export function transcripts(
       origin: string;
       text: string;
       refs: string;
+      created_at: string;
     }[],
     turnId: string | null,
     /** A steer went into a turn that ran already. */
@@ -1200,6 +1204,7 @@ export function transcripts(
           kind,
           text: row.text,
           refs: chips,
+          createdAt: row.created_at,
         }),
       );
       for (const { ref } of chips) {
@@ -2596,13 +2601,17 @@ export function transcripts(
         .where("chat_id", "=", chat.id)
         .where("id", "=", messageId)
         .executeTakeFirst();
-      const prev = await db
+      let prevQuery = db
         .selectFrom("transcript_entries")
         .select(["seq", "created_at"])
         .where("person_id", "=", chat.personId)
         .where("chat_id", "=", chat.id)
         .where("kind", "in", ["message", "steer"])
-        .where("id", "!=", messageId)
+        .where("id", "!=", messageId);
+      if (own !== undefined) {
+        prevQuery = prevQuery.where("seq", "<", own.seq);
+      }
+      const prev = await prevQuery
         .orderBy("seq", "desc")
         .limit(1)
         .executeTakeFirst();

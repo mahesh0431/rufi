@@ -1109,8 +1109,17 @@ async function checkAmendments(
  */
 function checkReminders(written: readonly Written[]): void {
   const issues: Problem[] = [];
-  for (const { kind, after } of written) {
-    if (kind.name !== "medicine_use" || after["remind"] !== 1) continue;
+  for (const { kind, action, before, after } of written) {
+    if (
+      kind.name !== "medicine_use" ||
+      after["remind"] !== 1 ||
+      after["removed"] === 1 ||
+      action === "remove" ||
+      action === "link" ||
+      action === "unlink"
+    ) {
+      continue;
+    }
     if (after["times"] === null) {
       issues.push({
         path: "changes",
@@ -1118,7 +1127,13 @@ function checkReminders(written: readonly Written[]): void {
         fix: "Reminders need times: turn reminders off too, or keep the times.",
       });
     }
-    if (typeof after["days"] === "string") {
+    const checkingDays =
+      action === "add" ||
+      action === "restore" ||
+      before === null ||
+      before["remind"] !== 1 ||
+      before["days"] !== after["days"];
+    if (checkingDays && typeof after["days"] === "string") {
       const wrong = daysProblem(after["days"]);
       if (wrong) {
         issues.push({
