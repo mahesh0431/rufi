@@ -14,6 +14,7 @@
 import {
   isProvider,
   MODELS,
+  signedOutMessage,
   type Chip,
   type DeviceKind,
   type Pointer,
@@ -273,7 +274,10 @@ export function chatQueue(
             text: row.line ?? row.text,
             state: row.state as QueueItem["state"],
             held: row.held as QueueItem["held"],
-            heldText: row.held_text,
+            heldText:
+              heldProvider !== undefined
+                ? signedOutMessage(heldProvider)
+                : row.held_text,
             ...(heldProvider !== undefined && { heldProvider }),
             holdId: row.hold_id,
             refs: JSON.parse(row.refs) as Chip[],

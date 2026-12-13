@@ -11,6 +11,7 @@ import { fakeProvider } from "@rufi/agents/fake";
 import type { OpenOptions, ProviderAdapter } from "@rufi/agents/provider";
 import {
   CLAUDE_SIGNED_OUT,
+  signedOutMessage,
   type Entry,
   type ProviderStatus,
 } from "@rufi/contracts";
@@ -926,11 +927,12 @@ describe("chat security, auditability, and provider isolation", () => {
       expect.objectContaining({
         held: "signed_out",
         heldProvider: "codex",
+        heldText: signedOutMessage("codex"),
       }),
     ]);
 
     // Switching to another signed-out provider leaves the held message asleep
-    // and updates its structured heldProvider to the newly chosen provider.
+    // and keeps both heldProvider and heldText aligned with the newly chosen provider.
     await chat?.selectModel(await chatRow(), "gemini-4-neon");
     expect(await waiting()).toEqual([
       ["Deleted report.pdf", "waiting", "signed_out"],
@@ -939,6 +941,7 @@ describe("chat security, auditability, and provider isolation", () => {
       expect.objectContaining({
         held: "signed_out",
         heldProvider: "antigravity",
+        heldText: signedOutMessage("antigravity"),
       }),
     ]);
 
