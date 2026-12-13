@@ -206,21 +206,14 @@ export async function createBrief(
     .executeTakeFirst();
 
   const problems: BriefRefused["problems"] = [];
-  const resolvedCharts = await resolveCharts(
-    trx,
-    where.personId,
-    input.charts,
-    problems,
-  );
-  const chartsJson =
-    resolvedCharts.length > 0 ? JSON.stringify(resolvedCharts) : null;
 
   if (earlier) {
+    const earlierCharts = parseStoredCharts(earlier.charts);
+    const sameCharts = chartsMatchRequest(earlierCharts, input.charts);
     const same =
-      problems.length === 0 &&
       earlier.markdown === input.markdown &&
       earlier.record_version === input.record_version &&
-      earlier.charts === chartsJson &&
+      sameCharts &&
       JSON.stringify(
         (JSON.parse(earlier.cited) as Cited[]).map(({ kind, id }) => ({
           kind,
@@ -242,7 +235,25 @@ export async function createBrief(
       got: String(input.record_version),
       fix: "Rufi gave no such record version. Read get_overview and give its record_version.",
     });
+  } else if (
+    input.record_version < now &&
+    input.charts?.some((c) => c.test_id !== undefined)
+  ) {
+    problems.push({
+      path: "record_version",
+      got: String(input.record_version),
+      fix: `The record changed since version ${String(input.record_version)} (now ${String(now)}), so test charts would not match that snapshot. Read get_overview or get_records and write the brief again from version ${String(now)}.`,
+    });
   }
+
+  const resolvedCharts = await resolveCharts(
+    trx,
+    where.personId,
+    input.charts,
+    problems,
+  );
+  const chartsJson =
+    resolvedCharts.length > 0 ? JSON.stringify(resolvedCharts) : null;
   const versions = await recordVersions(
     trx,
     where.personId,
@@ -408,6 +419,92 @@ const cleanPlainText = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+function formatChartValue(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs >= 1e9 || abs < 1e-4) return value.toPrecision(3);
+  if (abs >= 1000) return String(Math.round(value));
+  if (abs < 1) return String(Number(value.toPrecision(3)));
+  return String(Math.round(value * 100) / 100);
+}
+
+function parseStoredCharts(raw: string | null): BriefChart[] {
+  if (raw === null) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as BriefChart[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Compares a retry's chart specs against the brief's stored chart snapshots
+ * independently of later record writes so idempotent retries still succeed.
+ */
+function chartsMatchRequest(
+  stored: readonly BriefChart[],
+  requested: readonly BriefChartInput[] | undefined,
+): boolean {
+  const specs = requested ?? [];
+  if (stored.length !== specs.length) return false;
+  for (let i = 0; i < specs.length; i += 1) {
+    const chart = stored[i];
+    const spec = specs[i];
+    if (!chart || !spec) return false;
+    const reqRef =
+      spec.reference !== undefined
+        ? normalizeReference(spec.reference, "charts", [])
+        : undefined;
+    if (spec.test_id !== undefined) {
+      if (chart.testId !== spec.test_id) return false;
+      if (spec.title !== undefined) {
+        const cleanTitle = cleanPlainText(spec.title);
+        if (cleanTitle !== "" && chart.title !== cleanTitle) return false;
+      }
+      if (spec.unit !== undefined) {
+        const cleanUnit = cleanPlainText(spec.unit);
+        if (
+          cleanUnit !== "" &&
+          (chart.unit ?? "").toLowerCase() !== cleanUnit.toLowerCase()
+        ) {
+          return false;
+        }
+      }
+      if (
+        spec.reference !== undefined &&
+        JSON.stringify(chart.reference ?? null) !==
+          JSON.stringify(reqRef ?? null)
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (chart.testId !== undefined) return false;
+    const title = spec.title !== undefined ? cleanPlainText(spec.title) : "";
+    const unit =
+      spec.unit !== undefined ? cleanPlainText(spec.unit) : undefined;
+    const expectedPoints: BriefChartPoint[] = (spec.points ?? []).map((p) => {
+      const date = cleanPlainText(p.date);
+      const label = p.label !== undefined ? cleanPlainText(p.label) : undefined;
+      return {
+        date: date === "" ? p.date : date,
+        value: p.value,
+        ...(label !== undefined && label !== "" && { label }),
+      };
+    });
+    const expected: BriefChart = {
+      title,
+      ...(unit !== undefined && unit !== "" && { unit }),
+      ...(reqRef !== undefined && { reference: reqRef }),
+      points: expectedPoints,
+    };
+    if (JSON.stringify(chart) !== JSON.stringify(expected)) return false;
+  }
+  return true;
+}
+
 const RANGE_BETWEEN =
   /^\s*(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?)\s*$/i;
 const RANGE_UPPER = /^\s*(?:<=?|≤)\s*(-?\d+(?:\.\d+)?)\s*$/;
@@ -526,11 +623,12 @@ async function resolveCharts(
         second_number: number | null;
         test_number: number | null;
         test_second_number: number | null;
+        comparator: string | null;
         unit: string | null;
         reference_range: string | null;
         flag_text: string | null;
       }>`SELECT r.measured_at, r.value_text, r.value_number, r.second_number,
-                r.test_number, r.test_second_number, r.unit,
+                r.test_number, r.test_second_number, r.comparator, r.unit,
                 r.reference_range, r.flag_text
          FROM results r
          WHERE r.person_id = ${personId}
@@ -544,24 +642,81 @@ async function resolveCharts(
         trx,
       );
 
+      const canonicalUnit = test.unit?.trim() || undefined;
+      if (
+        spec.unit !== undefined &&
+        canonicalUnit !== undefined &&
+        cleanPlainText(spec.unit).toLowerCase() !== canonicalUnit.toLowerCase()
+      ) {
+        problems.push({
+          path: `${basePath}.unit`,
+          got: JSON.stringify(spec.unit),
+          fix: `Leave unit out for test_id charts so Rufi uses the test's own unit (${canonicalUnit}).`,
+        });
+        continue;
+      }
+
+      // When a test has no canonical unit of its own, only pool rows that share
+      // the latest dated result's unit so mixed units are never plotted together.
+      let targetUnit = canonicalUnit;
+      if (targetUnit === undefined) {
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          const u = rows[i]?.unit?.trim();
+          if (u !== undefined && u !== "") {
+            targetUnit = u;
+            break;
+          }
+        }
+      }
+
       const points: BriefChartPoint[] = [];
-      let latestUnit: string | undefined;
-      let latestRange: string | null = null;
+      let latestMatchingRange: string | null = null;
       for (const row of rows) {
+        const rowUnit = row.unit?.trim() || undefined;
+        const sameUnit =
+          targetUnit === undefined
+            ? rowUnit === undefined
+            : rowUnit !== undefined &&
+              rowUnit.toLowerCase() === targetUnit.toLowerCase();
+
         const numeric =
-          row.test_number !== null
-            ? row.test_number
-            : test.unit === null || row.unit === test.unit
-              ? row.value_number
+          canonicalUnit !== undefined
+            ? row.test_number !== null
+              ? row.test_number
+              : sameUnit
+                ? row.value_number
+                : null
+            : sameUnit
+              ? (row.test_number ?? row.value_number)
               : null;
         if (numeric === null || !Number.isFinite(numeric)) continue;
+
         const second =
-          row.test_second_number !== null
-            ? row.test_second_number
-            : test.unit === null || row.unit === test.unit
-              ? row.second_number
+          canonicalUnit !== undefined
+            ? row.test_second_number !== null
+              ? row.test_second_number
+              : sameUnit
+                ? row.second_number
+                : null
+            : sameUnit
+              ? (row.test_second_number ?? row.second_number)
               : null;
-        const label = cleanPlainText(row.value_text);
+
+        const converted =
+          !sameUnit ||
+          (row.value_number !== null &&
+            Math.abs(numeric - row.value_number) > 1e-9);
+        const comp = row.comparator?.trim() ?? "";
+        const formattedNumeric =
+          second !== null && Number.isFinite(second)
+            ? `${comp}${formatChartValue(numeric)}/${formatChartValue(second)}`
+            : `${comp}${formatChartValue(numeric)}`;
+        const printedText = cleanPlainText(row.value_text);
+        const label = converted
+          ? formattedNumeric
+          : printedText !== ""
+            ? printedText
+            : formattedNumeric;
         const flag =
           row.flag_text !== null ? cleanPlainText(row.flag_text) : undefined;
         points.push({
@@ -572,11 +727,12 @@ async function resolveCharts(
           ...(label !== "" && { label }),
           ...(flag !== undefined && flag !== "" && { flag }),
         });
-        if (row.unit !== null && row.unit.trim() !== "") {
-          latestUnit = row.unit.trim();
-        }
-        if (row.reference_range !== null && row.reference_range.trim() !== "") {
-          latestRange = row.reference_range;
+        if (
+          sameUnit &&
+          row.reference_range !== null &&
+          row.reference_range.trim() !== ""
+        ) {
+          latestMatchingRange = row.reference_range;
         }
       }
 
@@ -585,7 +741,7 @@ async function resolveCharts(
         problems.push({
           path: `${basePath}.test_id`,
           got: JSON.stringify(spec.test_id),
-          fix: `This test has ${String(bounded.length)} dated numeric saved result(s) in range; a trend chart needs at least ${String(CHART_POINTS_MIN)}.`,
+          fix: `This test has ${String(bounded.length)} comparable dated numeric saved result(s) in range; a trend chart needs at least ${String(CHART_POINTS_MIN)}.`,
         });
         continue;
       }
@@ -594,11 +750,8 @@ async function resolveCharts(
         spec.title !== undefined
           ? cleanPlainText(spec.title)
           : cleanPlainText(test.name);
-      const unit =
-        spec.unit !== undefined
-          ? cleanPlainText(spec.unit)
-          : (test.unit?.trim() ?? latestUnit);
-      const reference = explicitRef ?? parseReferenceRange(latestRange);
+      const unit = canonicalUnit ?? targetUnit;
+      const reference = explicitRef ?? parseReferenceRange(latestMatchingRange);
 
       resolved.push({
         title: title === "" ? test.name : title,

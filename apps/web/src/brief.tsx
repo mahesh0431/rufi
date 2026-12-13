@@ -202,7 +202,14 @@ function asText(brief: Brief): string {
                   ? ` (${chart.unit.trim()})`
                   : "";
               const series = chart.points
-                .map((p) => `${p.date}: ${p.label ?? String(p.value)}`)
+                .map((p) => {
+                  const val =
+                    p.label ??
+                    (p.secondValue !== undefined
+                      ? `${String(p.value)}/${String(p.secondValue)}`
+                      : String(p.value));
+                  return `${p.date}: ${val}`;
+                })
                 .join(", ");
               return `- ${chart.title}${unit}: ${series}`;
             }),

@@ -500,4 +500,172 @@ describe("visit briefs", () => {
     expect(svg).toContain("&lt;5");
     expect(svg).not.toContain("<script>");
   });
+
+  it("uses converted canonical values and matching-unit reference ranges for test_id charts", async () => {
+    // Seed a creatinine test in mg/dL, one native mg/dL result, and one converted µmol/L result (97 µmol/L -> 1.1 mg/dL).
+    store.db.exec(`
+      INSERT INTO tests (id, person_id, name, unit)
+      VALUES ('tst-cr', 'asha', 'Creatinine', 'mg/dL');
+      INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, comparator, unit, reference_range, entered_at)
+      VALUES
+        ('res-cr-1', 'asha', 'tst-cr', 'Creatinine', 'lab', '2026-01-10', '<0.9', 0.9, 0.9, '<', 'mg/dL', '0.7 - 1.3', '2026-01-10T10:00:00Z'),
+        ('res-cr-2', 'asha', 'tst-cr', 'Creatinine', 'lab', '2026-06-10', '97', 97, 1.1, '<', 'µmol/L', '62 - 115', '2026-06-10T10:00:00Z');
+    `);
+    const v = await version();
+
+    // Overriding unit on a test_id chart with a mismatched unit is refused.
+    const badUnit = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: v,
+        cited: CITED,
+        charts: [{ test_id: "tst-cr", unit: "µmol/L" }],
+      },
+      "brief-cr-bad-unit",
+    );
+    expect(badUnit.ok).toBe(false);
+
+    // Default test_id chart plots converted canonical value (1.1), preserves comparator (<1.1),
+    // never prints raw 97 under mg/dL, and uses only the matching mg/dL reference range (0.7 - 1.3).
+    const ok = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: v,
+        cited: CITED,
+        charts: [{ test_id: "tst-cr" }],
+      },
+      "brief-cr-ok",
+    );
+    expect(ok.ok).toBe(true);
+    const briefRow = rows(
+      "SELECT id FROM briefs WHERE call_id = 'brief-cr-ok'",
+    )[0] as { id: string };
+    const brief = await readBrief(store.query, "asha", briefRow.id);
+    const chart = brief?.charts?.[0];
+    expect(chart?.unit).toBe("mg/dL");
+    expect(chart?.reference).toEqual({
+      low: 0.7,
+      high: 1.3,
+      label: "0.7 - 1.3",
+    });
+    expect(chart?.points.map((p) => p.value)).toEqual([0.9, 1.1]);
+    expect(chart?.points.map((p) => p.label)).toEqual(["<0.9", "<1.1"]);
+  });
+
+  it("refuses stale record_version for test_id charts, keeps idempotent retries valid after later writes, and hides multi-result foreign tests", async () => {
+    // Seed a second LDL result on Ravi so foreign test_id has >=2 rows.
+    store.db.exec(`
+      INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, unit, entered_at)
+      VALUES ('res-ravi-ldl-2', 'ravi', 'tst-ldl', 'LDL cholesterol', 'lab', '2026-09-15', '128', 128, 128, 'mg/dL', '2026-09-15T10:00:00Z');
+    `);
+
+    const foreign = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-ldl" }],
+      },
+      "brief-foreign-2rows",
+    );
+    const absent = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-does-not-exist" }],
+      },
+      "brief-absent-test",
+    );
+    expect(foreign.ok).toBe(false);
+    expect(absent.ok).toBe(false);
+    const foreignProblems = foreign.body["problems"] as
+      | { fix?: string }[]
+      | undefined;
+    const absentProblems = absent.body["problems"] as
+      | { fix?: string }[]
+      | undefined;
+    expect(foreignProblems?.[0]?.fix).toBe(absentProblems?.[0]?.fix);
+
+    // Create brief at version 0 with Asha's Weight test_id chart.
+    const created = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-weight" }],
+      },
+      "brief-retry-weight",
+    );
+    expect(created.ok).toBe(true);
+
+    // Amend a Weight result (advances Asha's record_version to 1 and changes tst-weight live rows).
+    await saveSaid("Actually my September weight was 61.0 kg", {
+      kind: "result",
+      action: "add",
+      fields: {
+        test: "Weight",
+        value: "61.0",
+        unit: "kg",
+        replaces: "res-a10",
+      },
+    });
+
+    // Replaying the exact same call_id succeeds despite the later write.
+    const replay = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-weight" }],
+      },
+      "brief-retry-weight",
+    );
+    expect(replay.ok).toBe(true);
+
+    // A brand-new brief at stale version 0 requesting a test_id chart is refused.
+    const stale = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: 0,
+        cited: CITED,
+        charts: [{ test_id: "tst-weight" }],
+      },
+      "brief-stale-weight",
+    );
+    expect(stale.ok).toBe(false);
+  });
+
+  it("preserves small decimal precision, finite geometry on extreme ranges, and non-overlapping labels in SVG", () => {
+    const smallSvg = renderBriefChartSvg({
+      title: "Micro marker",
+      unit: "ng/mL",
+      points: [
+        { date: "2026-01-01", value: 0.001 },
+        { date: "2026-01-02", value: 0.002 },
+        { date: "2026-12-31", value: 0.004 },
+      ],
+    });
+    expect(smallSvg).toContain('font-weight="600" fill="#2e2e32">0.001<');
+    expect(smallSvg).toContain('font-weight="600" fill="#2e2e32">0.004<');
+    // Clustered Jan 1 + Jan 2 suppress the colliding middle point label while Y-axis keeps precision.
+    expect(smallSvg).not.toContain('font-weight="600" fill="#2e2e32">0.002<');
+
+    const extremeSvg = renderBriefChartSvg({
+      title: "Wide range",
+      points: [
+        { date: "2026-01-01", value: -1e308 },
+        { date: "2026-12-31", value: 1e308 },
+      ],
+    });
+    expect(extremeSvg).not.toContain("NaN");
+    expect(extremeSvg).not.toContain("Infinity");
+  });
 });

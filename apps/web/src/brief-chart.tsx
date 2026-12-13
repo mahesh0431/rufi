@@ -21,7 +21,11 @@ function round1(value: number): number {
 
 function formatNumber(value: number): string {
   if (!Number.isFinite(value)) return "";
-  if (Math.abs(value) >= 1000) return String(Math.round(value));
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs >= 1e9 || abs < 1e-4) return value.toPrecision(3);
+  if (abs >= 1000) return String(Math.round(value));
+  if (abs < 1) return String(Number(value.toPrecision(3)));
   return String(Math.round(value * 100) / 100);
 }
 
@@ -85,21 +89,29 @@ function chooseLabelIndices(
   points: readonly { x: number; value: number }[],
 ): Set<number> {
   const n = points.length;
-  if (n <= 8) return new Set(points.map((_, i) => i));
+  if (n === 0) return new Set();
   let minIdx = 0;
   let maxIdx = 0;
   for (let i = 1; i < n; i++) {
     if ((points[i]?.value ?? 0) < (points[minIdx]?.value ?? 0)) minIdx = i;
     if ((points[i]?.value ?? 0) > (points[maxIdx]?.value ?? 0)) maxIdx = i;
   }
-  const chosen = new Set<number>([0, n - 1]);
-  const placedX = [points[0]?.x ?? 0, points[n - 1]?.x ?? 0];
-  for (const idx of [maxIdx, minIdx]) {
-    if (chosen.has(idx)) continue;
+  const chosen = new Set<number>([0]);
+  const placedX: number[] = [points[0]?.x ?? 0];
+  const tryAdd = (idx: number, minGap: number) => {
+    if (chosen.has(idx)) return;
     const x = points[idx]?.x ?? 0;
-    if (placedX.every((other) => Math.abs(other - x) >= 36)) {
+    if (placedX.every((other) => Math.abs(other - x) >= minGap)) {
       chosen.add(idx);
       placedX.push(x);
+    }
+  };
+  if (n > 1) tryAdd(n - 1, 24);
+  tryAdd(maxIdx, 30);
+  tryAdd(minIdx, 30);
+  if (n <= 8) {
+    for (let i = 1; i < n - 1; i += 1) {
+      tryAdd(i, 32);
     }
   }
   return chosen;
@@ -147,19 +159,41 @@ function BriefChartCard({ chart }: { chart: BriefChart }) {
 
   let yMin = allValues.length > 0 ? Math.min(...allValues) : 0;
   let yMax = allValues.length > 0 ? Math.max(...allValues) : 1;
+  const rawSpan = yMax - yMin;
   if (yMin === yMax) {
-    const pad = Math.max(Math.abs(yMin) * 0.1, 1);
-    yMin -= pad;
-    yMax += pad;
-  } else {
-    const span = yMax - yMin;
-    yMin -= span * 0.12;
-    yMax += span * 0.18;
+    const pad = Number.isFinite(Math.abs(yMin) * 0.1)
+      ? Math.max(Math.abs(yMin) * 0.1, 1)
+      : 1;
+    if (Number.isFinite(yMin - pad) && Number.isFinite(yMax + pad)) {
+      yMin -= pad;
+      yMax += pad;
+    }
+  } else if (Number.isFinite(rawSpan)) {
+    const lowPad = yMin - rawSpan * 0.12;
+    const highPad = yMax + rawSpan * 0.18;
+    if (Number.isFinite(lowPad)) yMin = lowPad;
+    if (Number.isFinite(highPad)) yMax = highPad;
   }
 
   const plotHeight = PLOT_BOTTOM - PLOT_TOP;
-  const yOf = (value: number) =>
-    round1(PLOT_BOTTOM - ((value - yMin) / (yMax - yMin)) * plotHeight);
+  const yOf = (value: number): number => {
+    const span = yMax - yMin;
+    let ratio: number;
+    if (Number.isFinite(span) && span > 0) {
+      ratio = (value - yMin) / span;
+    } else {
+      const halfSpan = yMax / 2 - yMin / 2;
+      ratio =
+        Number.isFinite(halfSpan) && halfSpan > 0
+          ? (value / 2 - yMin / 2) / halfSpan
+          : 0.5;
+    }
+    const clamped = Math.max(
+      0,
+      Math.min(1, Number.isFinite(ratio) ? ratio : 0.5),
+    );
+    return round1(PLOT_BOTTOM - clamped * plotHeight);
+  };
 
   const parsedTimes = points.map((p) => parseIsoTimeMs(p.date));
   const numericTimes = parsedTimes.filter((t): t is number => t !== undefined);
@@ -406,6 +440,33 @@ function BriefChartCard({ chart }: { chart: BriefChart }) {
           );
         })}
       </svg>
+      <ul className="sr-only">
+        {points.map((point, index) => {
+          const baseValue =
+            point.label !== undefined && point.label.trim() !== ""
+              ? point.label.trim()
+              : point.secondValue !== undefined
+                ? `${formatNumber(point.value)}/${formatNumber(point.secondValue)}`
+                : formatNumber(point.value);
+          const withSecond =
+            point.secondValue !== undefined && !baseValue.includes("/")
+              ? `${baseValue} / ${formatNumber(point.secondValue)}`
+              : baseValue;
+          const unitSuffix =
+            chart.unit !== undefined && chart.unit.trim() !== ""
+              ? ` ${chart.unit.trim()}`
+              : "";
+          const flagSuffix =
+            point.flag !== undefined && point.flag.trim() !== ""
+              ? ` (${point.flag.trim()})`
+              : "";
+          return (
+            <li key={`${point.date}-${String(index)}`}>
+              {`${point.date}: ${withSecond}${unitSuffix}${flagSuffix}`}
+            </li>
+          );
+        })}
+      </ul>
     </figure>
   );
 }

@@ -43,6 +43,35 @@ describe("BriefCharts pure React SVG rendering", () => {
     expect(html).toContain("7.4");
   });
 
+  it("exposes sr-only accessible dates and values for primary and secondary series and preserves small decimals", () => {
+    const html = renderToStaticMarkup(
+      createElement(BriefCharts, {
+        charts: [
+          {
+            title: "Blood pressure",
+            unit: "mmHg",
+            points: [
+              { date: "2026-08-01", value: 132, secondValue: 86, flag: "High" },
+              { date: "2026-09-20", value: 128, secondValue: 84 },
+            ],
+          },
+          {
+            title: "Micro",
+            points: [
+              { date: "2026-01-01", value: 0.001 },
+              { date: "2026-06-01", value: 0.002 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(html).toContain('class="sr-only"');
+    expect(html).toContain("2026-08-01: 132/86 mmHg (High)");
+    expect(html).toContain("2026-09-20: 128/84 mmHg");
+    expect(html).toContain("0.001");
+    expect(html).toContain("0.002");
+  });
+
   it("renders nothing when charts is empty", () => {
     expect(
       renderToStaticMarkup(createElement(BriefCharts, { charts: [] })),

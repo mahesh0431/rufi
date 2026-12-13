@@ -341,19 +341,38 @@ const INTERNAL_MCP_SCHEMA_PATH =
  * tool schema JSONs) so it is never shown as user-facing Activity — while user
  * workspace files like `work/glucose-schema.json` are NEVER hidden.
  */
+/** Tools that opt into AI-supplied `summary` overrides (matching `activitySummary: true`). */
+const SUMMARY_OPTED_IN_TOOLS: ReadonlySet<string> = new Set([
+  "get_overview",
+  "get_records",
+  "get_documents",
+  "read_chat",
+  "read_doses",
+  "get_device_trends",
+  "get_device_window",
+  "get_device_readings",
+  "query_health_data",
+]);
+
 export function isInternalPlumbingStep(step: {
   kind?: string | null | undefined;
   title?: string | null | undefined;
   detail?: string | null | undefined;
   payload?: unknown;
 }): boolean {
-  if (step.kind !== undefined && step.kind !== null && step.kind !== "other") {
-    return false;
-  }
   const title = (step.title ?? "").trim();
   const lower = title.toLowerCase();
-  if (lower === "toolsearch" || lower === "tool_search" || lower === "skill") {
+  if (
+    (step.kind === undefined ||
+      step.kind === null ||
+      step.kind === "other" ||
+      step.kind === "tool") &&
+    (lower === "toolsearch" || lower === "tool_search" || lower === "skill")
+  ) {
     return true;
+  }
+  if (step.kind !== undefined && step.kind !== null && step.kind !== "other") {
+    return false;
   }
   for (const path of candidatePaths(step)) {
     if (path === "" || USER_WORKSPACE_PATH.test(path)) continue;
@@ -385,7 +404,9 @@ export function formatActivityLabel(step: {
     case "tool": {
       const name = exactRufiToolName(trimmed);
       if (name !== undefined && name in TOOL_LABELS) {
-        const summary = extractActivitySummary(step.detail, step.payload);
+        const summary = SUMMARY_OPTED_IN_TOOLS.has(name)
+          ? extractActivitySummary(step.detail, step.payload)
+          : undefined;
         if (summary !== undefined) {
           switch (state) {
             case "running":

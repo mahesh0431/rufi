@@ -234,5 +234,29 @@ describe("activity-labels server-side plumbing filter", () => {
         detail: null,
       }),
     ).toBe(false);
+    expect(
+      isInternalPlumbingStep({
+        kind: "tool",
+        title: "tool_search",
+        detail: null,
+      }),
+    ).toBe(true);
+    expect(
+      isInternalPlumbingStep({
+        kind: "tool",
+        title: "ToolSearch",
+        detail: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("ignores custom summary overrides on non-opted-in tools like save_changes", () => {
+    const label = formatActivityLabel({
+      kind: "tool",
+      title: "rufi.save_changes",
+      status: "done",
+      detail: JSON.stringify({ summary: "Should not override" }),
+    });
+    expect(label).toBe("Updated health record");
   });
 });

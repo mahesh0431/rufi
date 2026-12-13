@@ -131,6 +131,44 @@ struct RecordTests {
         #expect(brief.plainText.contains("HbA1c (%): 2025-11-10: 7.1, 2026-08-12: 6.8"))
     }
 
+    @Test func briefFormattingHandlesLargeAndTinyNumbersAndSkipsMalformedCharts() throws {
+        #expect(!VisitBrief.formatNumber(1e20).isEmpty)
+        #expect(VisitBrief.formatNumber(0.001) == "0.001")
+        #expect(VisitBrief.formatNumber(0.002) == "0.002")
+
+        let json = """
+        {
+          "brief": {
+            "id": "brf-lossy",
+            "createdAt": "2026-10-08T10:00:00Z",
+            "origin": "Prepared by Rufi",
+            "markdown": "# Summary\\nBody preserved.",
+            "changedSince": false,
+            "charts": [
+              {
+                "title": "Corrupt chart",
+                "points": [{ "date": "2026-01-01", "value": "not-a-number" }]
+              },
+              {
+                "title": "Weight",
+                "unit": "kg",
+                "points": [
+                  { "date": "2026-01-01", "value": 62.0 },
+                  { "date": "2026-06-01", "value": 61.5 }
+                ]
+              }
+            ],
+            "sources": []
+          }
+        }
+        """
+        let brief = try JSONDecoder().decode(BriefPage.self, from: Data(json.utf8)).brief
+        #expect(brief.markdown.contains("Body preserved."))
+        let charts = try #require(brief.charts)
+        #expect(charts.count == 1)
+        #expect(charts[0].title == "Weight")
+    }
+
     @Test func aRowThatCantBeReadDoesntStopTheOthers() throws {
         let page = try JSONDecoder().decode(RecordPage.self, from: Data("""
         {"groups": [{"id": "g", "type": "row", "rows": [

@@ -38,9 +38,12 @@ function round1(value: number): number {
 
 function formatNumber(value: number): string {
   if (!Number.isFinite(value)) return "";
-  if (Math.abs(value) >= 1000) return String(Math.round(value));
-  const rounded = Math.round(value * 100) / 100;
-  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs >= 1e9 || abs < 1e-4) return value.toPrecision(3);
+  if (abs >= 1000) return String(Math.round(value));
+  if (abs < 1) return String(Number(value.toPrecision(3)));
+  return String(Math.round(value * 100) / 100);
 }
 
 const ISO_DATE_PREFIX = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/;
@@ -108,21 +111,29 @@ function chooseLabelIndices(
   points: readonly { x: number; value: number }[],
 ): Set<number> {
   const n = points.length;
-  if (n <= 8) return new Set(points.map((_, i) => i));
+  if (n === 0) return new Set();
   let minIdx = 0;
   let maxIdx = 0;
   for (let i = 1; i < n; i++) {
     if ((points[i]?.value ?? 0) < (points[minIdx]?.value ?? 0)) minIdx = i;
     if ((points[i]?.value ?? 0) > (points[maxIdx]?.value ?? 0)) maxIdx = i;
   }
-  const chosen = new Set<number>([0, n - 1]);
-  const placedX = [points[0]?.x ?? 0, points[n - 1]?.x ?? 0];
-  for (const idx of [maxIdx, minIdx]) {
-    if (chosen.has(idx)) continue;
+  const chosen = new Set<number>([0]);
+  const placedX: number[] = [points[0]?.x ?? 0];
+  const tryAdd = (idx: number, minGap: number) => {
+    if (chosen.has(idx)) return;
     const x = points[idx]?.x ?? 0;
-    if (placedX.every((other) => Math.abs(other - x) >= 36)) {
+    if (placedX.every((other) => Math.abs(other - x) >= minGap)) {
       chosen.add(idx);
       placedX.push(x);
+    }
+  };
+  if (n > 1) tryAdd(n - 1, 24);
+  tryAdd(maxIdx, 30);
+  tryAdd(minIdx, 30);
+  if (n <= 8) {
+    for (let i = 1; i < n - 1; i += 1) {
+      tryAdd(i, 32);
     }
   }
   return chosen;
@@ -174,19 +185,43 @@ export function renderBriefChartSvg(chart: BriefChart): string {
 
   let yMin = allValues.length > 0 ? Math.min(...allValues) : 0;
   let yMax = allValues.length > 0 ? Math.max(...allValues) : 1;
+  const rawSpan = yMax - yMin;
   if (yMin === yMax) {
-    const pad = Math.max(Math.abs(yMin) * 0.1, 1);
-    yMin -= pad;
-    yMax += pad;
-  } else {
-    const span = yMax - yMin;
-    yMin -= span * 0.12;
-    yMax += span * 0.18;
+    const pad = Number.isFinite(Math.abs(yMin) * 0.1)
+      ? Math.max(Math.abs(yMin) * 0.1, 1)
+      : 1;
+    if (Number.isFinite(yMin - pad) && Number.isFinite(yMax + pad)) {
+      yMin -= pad;
+      yMax += pad;
+    }
+  } else if (Number.isFinite(rawSpan)) {
+    const lowPad = yMin - rawSpan * 0.12;
+    const highPad = yMax + rawSpan * 0.18;
+    if (Number.isFinite(lowPad)) yMin = lowPad;
+    if (Number.isFinite(highPad)) yMax = highPad;
   }
 
-  const plotHeight = PLOT_BOTTOM - PLOT_TOP;
-  const yOf = (value: number) =>
-    round1(PLOT_BOTTOM - ((value - yMin) / (yMax - yMin)) * plotHeight);
+  const plotTop = refCaption !== undefined ? PLOT_TOP + 10 : PLOT_TOP;
+  const plotHeight = PLOT_BOTTOM - plotTop;
+  const yOf = (value: number): number => {
+    const span = yMax - yMin;
+    let ratio: number;
+    if (Number.isFinite(span) && span > 0) {
+      ratio = (value - yMin) / span;
+    } else {
+      // Overflow-safe half-scaled ratio when yMax - yMin exceeds Number.MAX_VALUE.
+      const halfSpan = yMax / 2 - yMin / 2;
+      ratio =
+        Number.isFinite(halfSpan) && halfSpan > 0
+          ? (value / 2 - yMin / 2) / halfSpan
+          : 0.5;
+    }
+    const clamped = Math.max(
+      0,
+      Math.min(1, Number.isFinite(ratio) ? ratio : 0.5),
+    );
+    return round1(PLOT_BOTTOM - clamped * plotHeight);
+  };
 
   const parsedTimes = points.map((p) => parseIsoTimeMs(p.date));
   const numericTimes = parsedTimes.filter((t): t is number => t !== undefined);
@@ -218,12 +253,12 @@ export function renderBriefChartSvg(chart: BriefChart): string {
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${String(SVG_WIDTH)}" height="${String(SVG_HEIGHT)}" viewBox="0 0 ${String(SVG_WIDTH)} ${String(SVG_HEIGHT)}" role="img" aria-label="${escapeXml(headerTitle)}">`,
     `<rect x="0.5" y="0.5" width="${String(SVG_WIDTH - 1)}" height="${String(SVG_HEIGHT - 1)}" rx="8" fill="${COLOR_BG}" stroke="${COLOR_BORDER}" stroke-width="1"/>`,
-    `<text x="14" y="22" font-family="Inter" font-size="11.5" font-weight="600" fill="${COLOR_INK}">${escapeXml(headerTitle)}</text>`,
+    `<text x="14" y="20" font-family="Inter" font-size="11.5" font-weight="600" fill="${COLOR_INK}">${escapeXml(headerTitle)}</text>`,
   ];
 
   if (refCaption !== undefined) {
     parts.push(
-      `<text x="506" y="22" text-anchor="end" font-family="Inter" font-size="8.5" fill="${COLOR_MUTED}">${escapeXml(refCaption)}</text>`,
+      `<text x="14" y="33" font-family="Inter" font-size="8.5" fill="${COLOR_MUTED}">${escapeXml(refCaption)}</text>`,
     );
   }
 
@@ -233,11 +268,11 @@ export function renderBriefChartSvg(chart: BriefChart): string {
   if (refLow !== undefined || refHigh !== undefined) {
     const bandTop =
       refHigh !== undefined
-        ? Math.max(PLOT_TOP, Math.min(PLOT_BOTTOM, yOf(refHigh)))
-        : PLOT_TOP;
+        ? Math.max(plotTop, Math.min(PLOT_BOTTOM, yOf(refHigh)))
+        : plotTop;
     const bandBottom =
       refLow !== undefined
-        ? Math.max(PLOT_TOP, Math.min(PLOT_BOTTOM, yOf(refLow)))
+        ? Math.max(plotTop, Math.min(PLOT_BOTTOM, yOf(refLow)))
         : PLOT_BOTTOM;
     if (bandBottom > bandTop) {
       parts.push(
@@ -247,7 +282,7 @@ export function renderBriefChartSvg(chart: BriefChart): string {
     for (const bound of [refHigh, refLow]) {
       if (bound === undefined) continue;
       const y = yOf(bound);
-      if (y >= PLOT_TOP && y <= PLOT_BOTTOM) {
+      if (y >= plotTop && y <= PLOT_BOTTOM) {
         parts.push(
           `<line x1="${String(PLOT_LEFT)}" y1="${String(y)}" x2="${String(PLOT_RIGHT)}" y2="${String(y)}" stroke="${COLOR_LINE}" stroke-opacity="0.35" stroke-width="0.8" stroke-dasharray="3 3"/>`,
         );
@@ -258,7 +293,7 @@ export function renderBriefChartSvg(chart: BriefChart): string {
   // Horizontal gridlines & Y ticks.
   for (const tick of niceTicks(yMin, yMax, 4)) {
     const y = yOf(tick);
-    if (y < PLOT_TOP - 1 || y > PLOT_BOTTOM + 1) continue;
+    if (y < plotTop - 1 || y > PLOT_BOTTOM + 1) continue;
     parts.push(
       `<line x1="${String(PLOT_LEFT)}" y1="${String(y)}" x2="${String(PLOT_RIGHT)}" y2="${String(y)}" stroke="${COLOR_GRID}" stroke-width="0.75"/>`,
       `<text x="${String(PLOT_LEFT - 6)}" y="${String(round1(y + 3))}" text-anchor="end" font-family="Inter" font-size="8.5" fill="${COLOR_MUTED}">${escapeXml(formatNumber(tick))}</text>`,
@@ -315,7 +350,7 @@ export function renderBriefChartSvg(chart: BriefChart): string {
           ? p.label.trim()
           : formatNumber(p.value);
       const labelY = round1(
-        Math.max(PLOT_TOP + 9, p.y - (p.flag !== undefined ? 10 : 7.5)),
+        Math.max(plotTop + 9, p.y - (p.flag !== undefined ? 10 : 7.5)),
       );
       parts.push(
         `<text x="${String(p.x)}" y="${String(labelY)}" text-anchor="middle" font-family="Inter" font-size="8.5" font-weight="600" fill="${COLOR_INK}">${escapeXml(valueLabel)}</text>`,
