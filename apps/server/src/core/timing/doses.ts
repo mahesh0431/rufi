@@ -48,32 +48,72 @@ const REFERENCE = new Date(Date.UTC(2000, 0, 1));
 
 /** What each frequency may say besides itself and DTSTART. */
 const FORMS: Readonly<Record<number, readonly string[]>> = {
-  [RRule.DAILY]: ["interval"],
-  [RRule.WEEKLY]: ["interval", "byweekday"],
-  [RRule.MONTHLY]: ["interval", "bymonthday"],
+  [RRule.DAILY]: ["interval", "wkst"],
+  [RRule.WEEKLY]: ["interval", "byweekday", "wkst"],
+  [RRule.MONTHLY]: ["interval", "bymonthday", "wkst"],
 };
+
+function parseRule(days: string): Rule | undefined {
+  let parsed: unknown;
+  try {
+    // rrule.js 2.8 reads a date-only DTSTART only without VALUE=DATE.
+    parsed = rrulestr(days.replace(/DTSTART;VALUE=DATE:/i, "DTSTART:"));
+  } catch {
+    return undefined;
+  }
+  return parsed instanceof RRule ? parsed : undefined;
+}
+
+function validMonthDays(value: unknown): boolean {
+  const list = Array.isArray(value) ? value : [value];
+  return (
+    list.length > 0 &&
+    list.every(
+      (day) =>
+        typeof day === "number" &&
+        Number.isInteger(day) &&
+        day !== 0 &&
+        day >= -31 &&
+        day <= 31,
+    )
+  );
+}
+
+function hasOrdinalWeekday(value: unknown): boolean {
+  const list = Array.isArray(value) ? value : [value];
+  return list.some(
+    (day) =>
+      typeof day === "object" &&
+      day !== null &&
+      "n" in day &&
+      (day as { n?: unknown }).n != null,
+  );
+}
 
 /**
  * The rule for `days`, with whether it named its start; undefined for a
  * rule outside the forms Rufi takes, or one that doesn't parse.
  */
 function ruleOf(days: string | null): { rule: Rule; from?: Date } | undefined {
-  let parsed: unknown;
-  try {
-    // rrule.js 2.8 reads a date-only DTSTART only without VALUE=DATE.
-    parsed = rrulestr(
-      (days ?? "FREQ=DAILY").replace(/DTSTART;VALUE=DATE:/i, "DTSTART:"),
-    );
-  } catch {
-    // Shown as saved, with no doses.
-    return undefined;
-  }
-  if (!(parsed instanceof RRule)) return undefined;
+  const parsed = parseRule(days ?? "FREQ=DAILY");
+  if (!parsed) return undefined;
   const { dtstart, tzid, freq, ...rest } = parsed.origOptions;
   const allowed = FORMS[freq ?? -1];
   if (allowed === undefined || tzid != null) return undefined;
   for (const [key, value] of Object.entries(rest)) {
     if (value != null && !allowed.includes(key)) return undefined;
+  }
+  if (
+    rest.interval != null &&
+    (!Number.isInteger(rest.interval) || rest.interval < 1)
+  ) {
+    return undefined;
+  }
+  if (rest.bymonthday != null && !validMonthDays(rest.bymonthday)) {
+    return undefined;
+  }
+  if (rest.byweekday != null && hasOrdinalWeekday(rest.byweekday)) {
+    return undefined;
   }
   // A start day only: a DTSTART with a time isn't one of the forms.
   if (dtstart != null && dtstart.getTime() % 86_400_000 !== 0) return undefined;
@@ -81,6 +121,49 @@ function ruleOf(days: string | null): { rule: Rule; from?: Date } | undefined {
     rule: new RRule({ ...parsed.origOptions, dtstart: dtstart ?? REFERENCE }),
     ...(dtstart != null && { from: dtstart }),
   };
+}
+
+/** Why `days` isn't one of the calendar rules Rufi can schedule; undefined when valid. */
+export function daysProblem(days: string): string | undefined {
+  if (ruleOf(days) !== undefined) return undefined;
+  const parsed = parseRule(days);
+  if (!parsed) {
+    return 'Invalid days rule. Use an RFC 5545 rule such as "FREQ=WEEKLY;BYDAY=SU", "FREQ=WEEKLY;BYDAY=MO,TH", "FREQ=MONTHLY;BYMONTHDAY=1", or "DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2" (leave days out or null for every day).';
+  }
+  const {
+    dtstart,
+    tzid,
+    freq,
+    count,
+    until,
+    interval,
+    byhour,
+    byminute,
+    bysecond,
+  } = parsed.origOptions;
+  if (count != null || until != null) {
+    return 'Put the course end in until instead of COUNT or UNTIL in days. Keep days to the repeating pattern only (for example, "FREQ=WEEKLY;BYDAY=SU").';
+  }
+  if (
+    byhour != null ||
+    byminute != null ||
+    bysecond != null ||
+    freq === RRule.HOURLY ||
+    freq === RRule.MINUTELY ||
+    freq === RRule.SECONDLY
+  ) {
+    return 'Put clock times in times, and keep days to calendar days only ("FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO,TH", or "FREQ=MONTHLY;BYMONTHDAY=1").';
+  }
+  if (
+    tzid != null ||
+    (dtstart != null && dtstart.getTime() % 86_400_000 !== 0)
+  ) {
+    return 'Keep days to calendar days only: use a date-only DTSTART ("DTSTART;VALUE=DATE:YYYYMMDD") with no time or timezone, and put clock times in times.';
+  }
+  if (interval != null && (!Number.isInteger(interval) || interval < 1)) {
+    return "INTERVAL in days must be a positive whole number (for example, INTERVAL=2).";
+  }
+  return 'Unsupported days rule. Use FREQ=DAILY, FREQ=WEEKLY (with BYDAY, optional WKST), or FREQ=MONTHLY (with BYMONTHDAY), optional positive INTERVAL, and optional date-only DTSTART;VALUE=DATE:YYYYMMDD (put start/end in started/until and clock times in times).';
 }
 
 /** A local day as the UTC midnight rrule.js counts in. */

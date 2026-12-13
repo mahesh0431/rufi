@@ -1,7 +1,14 @@
 // Medicine dose calendar math (docs/adr/0031): course start/until boundaries
 // and RRULE expansion / rejection.
 import { describe, expect, it } from "vitest";
-import { dosesOn, latestDose, laterDose, type Timing } from "./doses.ts";
+import {
+  daysProblem,
+  daysWords,
+  dosesOn,
+  latestDose,
+  laterDose,
+  type Timing,
+} from "./doses.ts";
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min);
@@ -58,9 +65,38 @@ describe("doses", () => {
       "FREQ=HOURLY",
       "FREQ=DAILY;BYHOUR=9",
       "FREQ=DAILY;COUNT=3",
+      "FREQ=WEEKLY;BYDAY=SU;UNTIL=20261231",
+      "FREQ=DAILY;INTERVAL=0",
+      "FREQ=DAILY;INTERVAL=-1",
+      "FREQ=MONTHLY;BYMONTHDAY=0",
+      "FREQ=MONTHLY;BYMONTHDAY=32",
+      "FREQ=WEEKLY;BYDAY=1SU",
+      "DTSTART:20261101T080000Z\nRRULE:FREQ=DAILY",
       "every day",
     ]) {
       expect(november({ ...amoxicillin, days })).toEqual([]);
+      expect(daysProblem(days)).toBeTypeOf("string");
     }
+
+    // WKST is standard RFC 5545 and expands + formats cleanly.
+    const weekly: Timing = {
+      times: ["09:00"],
+      days: "FREQ=WEEKLY;BYDAY=SU;WKST=MO",
+      started: "2026-11-01",
+      until: "2026-11-22",
+    };
+    expect(daysProblem(weekly.days!)).toBeUndefined();
+    expect(daysWords(weekly.days!)).toBe("every week on Sunday");
+    expect(november(weekly)).toEqual([
+      "2026-11-01 09:00:00",
+      "2026-11-08 09:00:00",
+      "2026-11-15 09:00:00",
+      "2026-11-22 09:00:00",
+    ]);
+
+    // Targeted guidance for common AI mistakes (COUNT/UNTIL, clock times).
+    expect(daysProblem("FREQ=WEEKLY;BYDAY=SU;COUNT=8")).toMatch(/until/i);
+    expect(daysProblem("FREQ=DAILY;BYHOUR=9")).toMatch(/times/i);
+    expect(daysProblem("FREQ=DAILY;INTERVAL=0")).toMatch(/INTERVAL/i);
   });
 });

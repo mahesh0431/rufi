@@ -20,6 +20,8 @@ import {
 } from "../store/database.ts";
 import { rufiCaller, forAgent } from "../tools/tools.ts";
 import { turnScope } from "../../../tests/scope.ts";
+import { reminderPlan } from "../reminders/plan.ts";
+import { dosesOn, timingOf } from "../timing/doses.ts";
 import { saveChanges, type FormOrigin } from "./save.ts";
 
 const TZ = process.env["TZ"];
@@ -476,5 +478,112 @@ describe("save_changes", () => {
       ).ok,
     ).toBe(false);
     expect(written()).toEqual(after);
+  });
+
+  it("refuses unsupported or malformed medicine days rules and plans reminders for valid ones", async () => {
+    await say("I take Vitamin D 60,000 IU every Sunday for 8 weeks at 9am");
+    const before = written();
+    for (const [n, badDays] of [
+      "FREQ=WEEKLY;BYDAY=SU;COUNT=8",
+      "FREQ=WEEKLY;BYDAY=SU;UNTIL=20261220",
+      "every Sunday",
+      "FREQ=DAILY;INTERVAL=0",
+      "FREQ=DAILY;BYHOUR=9",
+    ].entries()) {
+      const refused = await save(
+        [
+          {
+            kind: "medicine_use",
+            action: "add",
+            fields: {
+              name: "Vitamin D3",
+              strength: "60,000 IU",
+              times: ["09:00"],
+              days: badDays,
+              status: "current",
+              remind: true,
+            },
+          },
+        ],
+        `call-bad-${String(n)}`,
+      );
+      expect(refused.ok).toBe(false);
+    }
+    expect(written()).toEqual(before);
+
+    // Also refused even when remind is false (Today still schedules doses from days).
+    const refusedNoRemind = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "add",
+          fields: {
+            name: "Vitamin D3",
+            times: ["09:00"],
+            days: "FREQ=WEEKLY;BYDAY=SU;COUNT=8",
+            status: "current",
+            remind: false,
+          },
+        },
+      ],
+      "call-bad-noremind",
+    );
+    expect(refusedNoRemind.ok).toBe(false);
+    expect(written()).toEqual(before);
+
+    // Valid rule with WKST + until saves cleanly and produces real doses & reminder plan.
+    const saved = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "add",
+          fields: {
+            name: "Vitamin D3",
+            strength: "60,000 IU",
+            times: ["09:00"],
+            days: "FREQ=WEEKLY;BYDAY=SU;WKST=MO",
+            started: { date: "2026-11-01", words: "1 Nov 2026" },
+            until: { date: "2026-12-20", words: "20 Dec 2026" },
+            status: "current",
+            remind: true,
+          },
+        },
+      ],
+      "call-good-vitd",
+    );
+    expect(saved.ok).toBe(true);
+    const medId = saved.body.result.changes[0]!.id;
+    const row = rows(
+      `SELECT * FROM medicine_uses WHERE id = '${medId}'`,
+    )[0] as Record<string, unknown>;
+    expect(dosesOn(timingOf(row), new Date(2026, 10, 1))).toHaveLength(1);
+    expect(dosesOn(timingOf(row), new Date(2026, 10, 2))).toHaveLength(0);
+
+    const plan = await reminderPlan(reader.query, "asha", "2026-11-01", 14);
+    const vitDAt = plan.doses
+      .filter((d) => d.medicines.some((m) => m.id === medId))
+      .map((d) => d.at);
+    expect(vitDAt).toEqual([
+      "2026-11-01T09:00",
+      "2026-11-08T09:00",
+      "2026-11-15T09:00",
+    ]);
+
+    // Legacy row with an invalid days rule still cannot have reminders turned on.
+    store.db
+      .prepare("UPDATE medicine_uses SET days = ? WHERE id = ?")
+      .run("FREQ=WEEKLY;BYDAY=SU;COUNT=8", "med-a1");
+    const legacyRefused = await save(
+      [
+        {
+          kind: "medicine_use",
+          action: "change",
+          id: "med-a1",
+          fields: { times: ["09:00"], remind: true },
+        },
+      ],
+      "call-legacy-bad",
+    );
+    expect(legacyRefused.ok).toBe(false);
   });
 });
