@@ -215,4 +215,58 @@ describe("person scope and boundaries", () => {
       "isn't a record this Rufi knows",
     );
   });
+
+  it("paginates exact-id get_records reads over the 32 KB cap via remaining_ids until all ids are read", async () => {
+    const note = "Detailed clinic follow-up notes. ".repeat(320); // ~10.5 KB each
+    const ids = Array.from({ length: 6 }, (_, i) => `vis-big-${String(i + 1)}`);
+    const inserts = ids
+      .map(
+        (id, i) =>
+          `INSERT INTO visits (id, person_id, setting, date, as_written, removed)
+           VALUES ('${id}', 'asha', 'clinic', '2026-0${String(i + 1)}-10', '${note}', 0);`,
+      )
+      .join("\n");
+    const store = makeDatabase(family, inserts);
+
+    const first = await call({ store, personId: "asha" }, "get_records", {
+      kind: "visit",
+      ids: [...ids, "vis-missing"],
+    });
+    expect(first.ok).toBe(true);
+    const firstResult = first.body["result"] as {
+      records: { id: string }[];
+      complete: boolean;
+      next?: string;
+      remaining_ids?: string[];
+      not_found?: string[];
+      capped?: string;
+    };
+    expect(firstResult.complete).toBe(false);
+    expect(firstResult.next).toBeUndefined();
+    expect(firstResult.not_found).toEqual(["vis-missing"]);
+    expect(firstResult.remaining_ids?.length).toBeGreaterThan(0);
+    expect(firstResult.capped).toContain("remaining_ids");
+
+    // Loop with ids = remaining_ids until complete: true — must fetch 100% of requested IDs cleanly.
+    const fetched: string[] = firstResult.records.map((r) => r.id);
+    let remaining = firstResult.remaining_ids;
+    let pages = 1;
+    while (remaining && remaining.length > 0) {
+      const next = await call({ store, personId: "asha" }, "get_records", {
+        kind: "visit",
+        ids: remaining,
+      });
+      expect(next.ok).toBe(true);
+      const nextResult = next.body["result"] as typeof firstResult;
+      fetched.push(...nextResult.records.map((r) => r.id));
+      remaining = nextResult.remaining_ids;
+      pages += 1;
+      expect(pages).toBeLessThanOrEqual(ids.length);
+      if (!remaining) expect(nextResult.complete).toBe(true);
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(new Set(fetched).size).toBe(ids.length);
+    expect(fetched.toSorted()).toEqual(ids.toSorted());
+    store.close();
+  });
 });

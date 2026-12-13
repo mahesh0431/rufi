@@ -14,6 +14,7 @@ import { Schema } from "effect";
 import { sql, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
 import type { Tables } from "../store/tables.ts";
+import { daysProblem } from "../timing/doses.ts";
 import { localTime, shownDate } from "./dates.ts";
 import {
   ItemSave,
@@ -582,6 +583,14 @@ export async function saveChanges(
             : "replaces is only for adding an amended result.";
         if (wrong) problem(path, value, wrong);
       }
+      if (
+        kind.name === "medicine_use" &&
+        name === "days" &&
+        typeof value === "string"
+      ) {
+        const wrong = daysProblem(value);
+        if (wrong) problem(path, value, wrong);
+      }
       Object.assign(columns, columnsOf(field, value));
     }
 
@@ -1096,24 +1105,47 @@ async function checkAmendments(
 
 /**
  * Checks each medicine as written, after its change is merged with what was
- * stored: reminders need times.
+ * stored: reminders need times and a valid calendar rule when days is set.
  */
 function checkReminders(written: readonly Written[]): void {
-  const missing = written.filter(
-    ({ kind, after }) =>
-      kind.name === "medicine_use" &&
-      after["remind"] === 1 &&
-      after["times"] === null,
-  );
-  if (missing.length === 0) return;
-  throw new SaveRefused(
-    "Nothing was saved.",
-    missing.map(({ kind, after }) => ({
-      path: "changes",
-      got: kind.label(after),
-      fix: "Reminders need times: turn reminders off too, or keep the times.",
-    })),
-  );
+  const issues: Problem[] = [];
+  for (const { kind, action, before, after } of written) {
+    if (
+      kind.name !== "medicine_use" ||
+      after["remind"] !== 1 ||
+      after["removed"] === 1 ||
+      action === "remove" ||
+      action === "link" ||
+      action === "unlink"
+    ) {
+      continue;
+    }
+    if (after["times"] === null) {
+      issues.push({
+        path: "changes",
+        got: kind.label(after),
+        fix: "Reminders need times: turn reminders off too, or keep the times.",
+      });
+    }
+    const checkingDays =
+      action === "add" ||
+      action === "restore" ||
+      before === null ||
+      before["remind"] !== 1 ||
+      before["days"] !== after["days"];
+    if (checkingDays && typeof after["days"] === "string") {
+      const wrong = daysProblem(after["days"]);
+      if (wrong) {
+        issues.push({
+          path: "changes",
+          got: after["days"],
+          fix: wrong,
+        });
+      }
+    }
+  }
+  if (issues.length === 0) return;
+  throw new SaveRefused("Nothing was saved.", issues);
 }
 
 /** Why a result can't be amended by a new one. */

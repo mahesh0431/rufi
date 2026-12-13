@@ -47,7 +47,12 @@ import {
 } from "../core/store/database.ts";
 import { forAgent, rufiCaller, TOOLS } from "../core/tools/tools.ts";
 import { agentsPath } from "./agents.ts";
-import { chat as openChat, type Chat } from "./chat.ts";
+import {
+  chat as openChat,
+  newThreadContext,
+  withRefs,
+  type Chat,
+} from "./chat.ts";
 import { agentSetup, claudeSetup } from "./core.ts";
 import { mcpEndpoint, mcpKeys, serveMcp } from "./mcp.ts";
 import { subAgents } from "./sub-agents.ts";
@@ -1076,6 +1081,11 @@ describe("chat security, auditability, and provider isolation", () => {
     expect(log).toHaveLength(2);
     expect(log[0]).toContain("[Device: iPhone]");
     expect(log[1]).toContain("[Device: Mac]");
+    // Live turns carry local time and the previous user message's committed seq.
+    expect(log[0]).toMatch(/\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/);
+    expect(log[1]).toMatch(
+      /\[Previous user msg #1 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/,
+    );
 
     const messages = (await transcript()).entries.filter(
       ([kind]) => kind === "message",
@@ -1084,5 +1094,150 @@ describe("chat security, auditability, and provider isolation", () => {
       ["message", "Show sleep trend"],
       ["message", "Show labs"],
     ]);
+  });
+
+  it("preserves original queue timestamp on transcript entry when held across midnight and delivered later", async () => {
+    const prevTz = process.env["TZ"];
+    try {
+      process.env["TZ"] = "UTC";
+      let releaseTurn1: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn1 = resolve;
+      });
+      let markStarted: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      await startChat({
+        scenario: {
+          callsByText: {
+            "First turn": [{ tool: "get_overview", arguments: {} }],
+          },
+        },
+        waitFor: (tool) => {
+          if (tool !== "get_overview") return undefined;
+          markStarted();
+          return gate;
+        },
+      });
+      const row = await chatRow();
+
+      // Start a turn so the next queued message waits before delivery.
+      await chat?.send(row, uuid(), "First turn", [], "steer", false, "mobile");
+      await started;
+
+      const msgId = uuid();
+      await chat?.send(
+        row,
+        msgId,
+        "I started Magnesium yesterday",
+        [],
+        "queue",
+        false,
+        "mobile",
+      );
+      await until(async () =>
+        (await waiting()).some(
+          ([text]) => text === "I started Magnesium yesterday",
+        ),
+      );
+      // Backdate the queued row to 23:59 on an earlier calendar day (held across midnight).
+      store.db
+        .prepare("UPDATE chat_queue SET created_at = ? WHERE id = ?")
+        .run("2026-10-08T23:59:00.000Z", msgId);
+
+      // Finish turn 1 so the queued message delivers at the current clock (later day).
+      releaseTurn1();
+      await ended(2);
+
+      const entryRow = store.db
+        .prepare("SELECT seq, created_at FROM transcript_entries WHERE id = ?")
+        .get(msgId) as { seq: number; created_at: string } | undefined;
+      expect(entryRow?.created_at).toBe("2026-10-08T23:59:00.000Z");
+
+      // Follow-up turn sees the original 23:59 timestamp for the previous message.
+      await chat?.send(
+        row,
+        uuid(),
+        "Yes, save it",
+        [],
+        "steer",
+        false,
+        "mobile",
+      );
+      await ended(3);
+      const turns = (await readFile(join(home, "fake.jsonl"), "utf8"))
+        .split("\n")
+        .filter((line) => line.includes('"method":"turn/start"'));
+      expect(turns[1]).toContain("[2026-10-08 23:59]");
+      expect(turns[2]).toContain(
+        `[Previous user msg #${String(entryRow?.seq ?? 1)} · 2026-10-08 23:59]`,
+      );
+    } finally {
+      if (prevTz === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = prevTz;
+    }
+  });
+
+  it("stamps user messages with seq and local wall-clock time across edge cases and timezones", () => {
+    const prevTz = process.env["TZ"];
+    try {
+      process.env["TZ"] = "Asia/Kolkata";
+      expect(
+        withRefs("I started Magnesium yesterday", [], "mobile", {
+          seq: 41,
+          at: "2026-10-08T03:45:00.000Z",
+        }),
+      ).toBe(
+        "I started Magnesium yesterday\n\n[msg #41 · 2026-10-08 09:15]\n\n[Device: iPhone]",
+      );
+
+      // Pending/missing seq omits #seq without fabricating one.
+      expect(
+        withRefs("Yes, save it", [], undefined, {
+          at: "2026-10-08T03:46:00.000Z",
+          previous: { seq: 41, at: "2026-10-08T03:45:00.000Z" },
+        }),
+      ).toBe(
+        "Yes, save it\n\n[2026-10-08 09:16]\n\n[Previous user msg #41 · 2026-10-08 09:15]",
+      );
+
+      // Missing/invalid timestamp with valid seq, and neither seq nor timestamp.
+      expect(
+        withRefs("Check TSH", [], undefined, { seq: 7, at: "not-a-date" }),
+      ).toBe("Check TSH\n\n[msg #7]");
+      expect(withRefs("Check TSH", [], undefined, {})).toBe("Check TSH");
+
+      // Timezone formatting shifts wall clock cleanly.
+      process.env["TZ"] = "America/New_York";
+      expect(
+        withRefs("Evening dose", [], undefined, {
+          seq: 12,
+          at: "2026-10-08T03:45:00.000Z",
+        }),
+      ).toBe("Evening dose\n\n[msg #12 · 2026-10-07 23:45]");
+
+      // newThreadContext stamps user lines only and preserves AI/Rufi/agent lines.
+      const context = newThreadContext([
+        {
+          from: "user",
+          seq: 41,
+          at: "2026-10-08T03:45:00.000Z",
+          text: "I started Magnesium 200 mg",
+        },
+        { from: "ai", text: "Shall I save Magnesium 200 mg?" },
+        { from: "user", text: "Pending turn without meta" },
+        { from: "rufi", text: "Saved: Magnesium 200 mg" },
+      ]);
+      expect(context).toContain(
+        "User [msg #41 · 2026-10-07 23:45]: I started Magnesium 200 mg",
+      );
+      expect(context).toContain("AI: Shall I save Magnesium 200 mg?");
+      expect(context).toContain("User: Pending turn without meta");
+      expect(context).toContain("Rufi: Saved: Magnesium 200 mg");
+    } finally {
+      if (prevTz === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = prevTz;
+    }
   });
 });

@@ -107,7 +107,7 @@ const datedBy = KINDS.flatMap((kind) =>
 
 export const getRecords = defineTool({
   name: "get_records",
-  description: `Reads the active person's records of one kind as stored, newest first (undated last), including \`removed:true\` and \`replaced_by\` items, each with id, version, fields, and sources (message, document page, visit, or entered_in). Date filters (${datedBy}) match overlapping partial dates ("2026" matches from 2026-03) and exclude undated rows. For \`result\`: filter by \`category\`, \`report\`, or \`test\`. For \`test\` (undated): includes \`results\` count, \`latest\`, \`printed_names\`, and \`units\`. Caps: ${String(LIMITS.records)} records / ${String(LIMITS.bytes / 1000)} KB; when \`complete:false\`, pass \`next\` as \`after\` with identical filters. Read only; Rufi chooses the person.`,
+  description: `Reads the active person's records of one kind as stored, newest first (undated last), including \`removed:true\` and \`replaced_by\` items, each with id, version, fields, and sources (message, document page, visit, or entered_in). Date filters (${datedBy}) match overlapping partial dates ("2026" matches from 2026-03) and exclude undated rows. For \`result\`: filter by \`category\`, \`report\`, or \`test\`. For \`test\` (undated): includes \`results\` count, \`latest\`, \`printed_names\`, and \`units\`. Caps: ${String(LIMITS.records)} records / ${String(LIMITS.bytes / 1000)} KB; when \`complete:false\`, pass \`next\` as \`after\` with identical filters (or \`remaining_ids\` as \`ids\` for exact-id reads). Read only; Rufi chooses the person.`,
   input: Input,
   callers: "model",
   readOnly: true,
@@ -343,6 +343,11 @@ export const getRecords = defineTool({
       records.push(record);
     }
     const missing = input.ids?.filter((id) => !ids.includes(id)) ?? [];
+    const returnedIds = new Set(records.map((record) => String(record["id"])));
+    const remainingIds =
+      capped && input.ids !== undefined
+        ? ids.filter((id) => !returnedIds.has(id))
+        : undefined;
     return {
       kind: kind.name,
       ...(input.category !== undefined && { category: input.category }),
@@ -353,10 +358,16 @@ export const getRecords = defineTool({
       returned: records.length,
       complete: !capped,
       ...(missing.length > 0 && { not_found: missing }),
-      ...(capped && {
-        next: records.at(-1)?.["id"],
-        capped: `More records matched than come back at once (${records.length === LIMITS.records ? `${String(LIMITS.records)} records` : `${String(LIMITS.bytes / 1000)} KB`}). These are the next ${String(records.length)}: read on with after set to next.`,
-      }),
+      ...(capped &&
+        (remainingIds !== undefined
+          ? {
+              remaining_ids: remainingIds,
+              capped: `More requested records matched than come back at once (${records.length === LIMITS.records ? `${String(LIMITS.records)} records` : `${String(LIMITS.bytes / 1000)} KB`}). Returned ${String(records.length)}: call get_records again with ids set to remaining_ids to read the rest.`,
+            }
+          : {
+              next: records.at(-1)?.["id"],
+              capped: `More records matched than come back at once (${records.length === LIMITS.records ? `${String(LIMITS.records)} records` : `${String(LIMITS.bytes / 1000)} KB`}). These are the next ${String(records.length)}: read on with after set to next.`,
+            })),
     };
   },
 });

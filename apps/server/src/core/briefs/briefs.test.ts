@@ -235,4 +235,58 @@ describe("visit briefs", () => {
     expect(text).toContain("Metformin 500 mg");
     expect(text).toContain("HbA1c 6.8 %");
   });
+
+  it("keeps chat excerpts in-app but omits raw chat text from exported Visit Brief PDFs", async () => {
+    const privateRemark =
+      "Started Vitamin D 2000 IU after arguing with my manager and feeling overwhelmed";
+    await saveSaid(privateRemark, {
+      kind: "medicine_use",
+      action: "add",
+      fields: {
+        name: "Vitamin D3",
+        strength: "2000 IU",
+        status: "current",
+      },
+    });
+    const med = (
+      rows("SELECT id FROM medicine_uses WHERE name = 'Vitamin D3'") as {
+        id: string;
+      }[]
+    )[0];
+    expect(med).toBeDefined();
+    const created = await use(
+      "create_brief",
+      {
+        markdown:
+          "## For the visit\n\n### Current medicines\n- Vitamin D3 2000 IU",
+        record_version: await version(),
+        cited: [{ kind: "medicine_use", id: med?.id ?? "" }],
+      },
+      "brief-privacy",
+    );
+    expect(created.ok).toBe(true);
+    const id = (rows("SELECT id FROM briefs")[0] as { id: string }).id;
+
+    // In-app Visit Brief keeps the user's chat excerpt.
+    const inApp = await readBrief(store.query, "asha", id);
+    expect(inApp?.sources[0]?.from).toContain("arguing with my manager");
+
+    // Exported PDF prints only date + message reference, never raw user chat text.
+    const made = await briefPdf(store.query, "asha", id);
+    expect(made).toBeDefined();
+    const task = getDocument({
+      data: (made?.bytes ?? new Uint8Array()).slice(),
+      verbosity: 0,
+    });
+    const pdf = await task.promise;
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    const pdfText = items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    await task.destroy();
+
+    expect(pdfText).toContain("Your message, 4 Oct 2026 (chat #1)");
+    expect(pdfText).not.toContain("arguing with my manager");
+    expect(pdfText).not.toContain("overwhelmed");
+  });
 });

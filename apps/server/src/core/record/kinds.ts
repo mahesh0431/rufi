@@ -195,7 +195,7 @@ export const KINDS: readonly Kind[] = [
       days: {
         ...text("days"),
         takes:
-          ' (an RFC 5545 rule for the days: "FREQ=WEEKLY;BYDAY=SU", "DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2"; none: every day)',
+          ' (calendar-day RFC 5545 rule: "FREQ=WEEKLY;BYDAY=SU", "FREQ=MONTHLY;BYMONTHDAY=1", "DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day)',
         said: (stored) => daysWords(String(stored)) ?? String(stored),
       },
       route: text("route"),
