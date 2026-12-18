@@ -14,6 +14,40 @@ struct ChatTests {
         Door.standIn = StandInDoor.self
     }
 
+    @Test func hostedRowTracksCellUnderTopSafeArea() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        host.additionalSafeAreaInsets.top = 59 - host.view.safeAreaInsets.top
+        host.view.layoutIfNeeded()
+
+        let cell = HostedRowCell(frame: CGRect(x: 0, y: 15, width: 358, height: 124))
+        let probe = UIView()
+        cell.contentConfiguration = UIHostingConfiguration {
+            HostedRowTopAligner(
+                content: HostedRowTopProbe(probe: probe)
+                    .frame(height: 124)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+        }
+        .margins(.all, 0)
+        host.view.addSubview(cell)
+
+        // A shorter cell must still clip from the bottom only.
+        for height: CGFloat in [124, 80] {
+            cell.frame.size.height = height
+            cell.layoutIfNeeded()
+            #expect(abs(cell.safeAreaInsets.top - 44) < 0.5)
+            let rect = probe.convert(probe.bounds, to: cell.contentView)
+            #expect(abs(rect.minY) < 0.5)
+            #expect(abs(rect.height - 124) < 0.5)
+        }
+    }
+
     @Test func aReplysLinksOpenOnlyThePersonsPages() throws {
         let link = { (address: String) throws in ReplyLink.of(try #require(URL(string: address)), person: "asha") }
         #expect(try link("rufi:/tests/tst-hba1c") == .page("/people/asha/tests/tst-hba1c"))
