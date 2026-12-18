@@ -171,7 +171,7 @@ describe("the iPhone's fixture of the visual's pages", () => {
       const body = await answer.text();
       // The iPhone replays the saved document under its original script policy.
       if (path === "/visual-frame.html") {
-        const card = /^  const card = (.+);$/m.exec(body)?.[1];
+        const card = /^\s*const card = (.+);$/m.exec(body)?.[1];
         const script = JSON.parse(card ?? "null") as string;
         const digest = createHash("sha256").update(script).digest("base64");
         expect(answer.headers.get("content-security-policy")).toContain(
