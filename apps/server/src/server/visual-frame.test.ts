@@ -159,15 +159,16 @@ describe("visual frame and card pages", () => {
     expect(sanitizeVisualAskPrompt(42)).toBeNull();
   });
 
-  it("includes uniform tinted button styles and chevron affordance for visual actions in CARD", async () => {
+  it("keeps grouped follow-ups and page actions keyboard-visible and respects reduced motion", async () => {
     const app: App = new Hono();
-    visualFrameRoute(app, "window.rufiVisual = { draw() {} };");
-    const response = await app.request("/visual-frame.html");
-    expect(response.status).toBe(200);
-    const html = await response.text();
-    expect(html).toContain("button[data-rufi-ask]{");
-    expect(html).toContain("width:100%");
-    expect(html).toContain("button[data-rufi-ask]::after{content:'›'");
-    expect(html).toContain("button[data-rufi-open]{");
+    visualFrameRoute(app, "");
+    const html = await (await app.request("/visual-frame.html")).text();
+    expect(html).toContain("button[data-rufi-ask] + button[data-rufi-ask]");
+    expect(html).toContain(
+      "[data-rufi-open]:focus-visible,[data-rufi-ask]:focus-visible",
+    );
+    expect(html).toContain(
+      "@media (prefers-reduced-motion:reduce){[data-rufi-open],[data-rufi-ask]{transition:none}",
+    );
   });
 });

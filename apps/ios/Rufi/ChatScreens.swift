@@ -60,6 +60,8 @@ struct ChatView: View {
     /// running state so an override resets automatically when a turn finishes.
     @State private var activityToggles: [String: (running: Bool, open: Bool)] = [:]
 
+    @Environment(\.chatKeyboardRaised) private var keyboardRaised
+
     var body: some View {
         let transcript = chat.transcript
         let projection = chat.projection()
@@ -102,6 +104,8 @@ struct ChatView: View {
                 sheet: sheet,
                 rows: collectionRows,
                 bottomKey: bottomKey,
+                sends: chat.sends,
+                composerMessageID: chat.composerMessageID,
                 canLoadOlder: canLoadOlder,
                 topInset: topInset,
                 bottomInset: bottomInset,
@@ -157,7 +161,7 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            let showTabBar = !sheet && !shell.composerFocused
+            let showTabBar = !sheet && !keyboardRaised
             // Over the box: Rufi AI's agents at work, what waits, then the
             // pill while Rufi can't be reached. Progressive bottom blur softens
             // scrolling chat behind the composer and obscures content behind TabBar.
@@ -170,7 +174,7 @@ struct ChatView: View {
                     QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card,
                                       signIn: { signingIn = true }).id(entry.id)
                 } else {
-                    ChatBoxView(shell: shell, chat: chat, signIn: { signingIn = true })
+                    ChatBoxView(shell: shell, chat: chat, keyboardRaised: keyboardRaised, signIn: { signingIn = true })
                 }
             }
             .padding(.top, 4)

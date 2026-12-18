@@ -229,6 +229,21 @@ const ACTION_VALIDATORS_JS = `const ACTION_TAGS = new Set(${JSON.stringify(SAFE_
 const TAILWIND =
   '@import "tailwindcss";@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));@theme inline{--color-page:var(--page);--color-side:var(--side);--color-surface:var(--surface);--color-line:var(--line);--color-ink:var(--ink);--color-muted:var(--muted);--color-accent:var(--accent);--color-accent-soft:var(--accent-soft);--color-accent-ink:var(--accent-ink);--color-on-accent:var(--on-accent);--color-chart-1:var(--chart-1);--color-chart-2:var(--chart-2);--color-chart-3:var(--chart-3);--color-chart-4:var(--chart-4);--color-chart-5:var(--chart-5);--color-chart-6:var(--chart-6);--font-sans:var(--font-ui)}@layer base{th,td{padding:0.25rem 0.5rem}}';
 
+// Clear the column gap even on older visuals with inline flex spacing.
+const ACTION_STYLES = `
+[data-rufi-open],[data-rufi-ask]{cursor:pointer;transition:background-color .15s ease}
+[data-rufi-open]:focus-visible,[data-rufi-ask]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[data-rufi-ask],button[data-rufi-open]{box-sizing:border-box;align-items:center;font:inherit;font-weight:550;line-height:1.35;text-align:start;box-shadow:none}
+button[data-rufi-ask]{display:flex;width:100%;min-height:44px;justify-content:space-between;gap:10px;padding:10px 4px;color:var(--ink);background:transparent;border:0;border-block:1px solid var(--line);border-radius:0}
+:has(> button[data-rufi-ask] + button[data-rufi-ask]){row-gap:0!important}
+button[data-rufi-ask]:has(+ button[data-rufi-ask]){border-block:0}
+button[data-rufi-ask] + button[data-rufi-ask]{border-top:1px solid var(--line);border-bottom:0}
+button[data-rufi-open]{display:inline-flex;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--accent-ink)}
+button[data-rufi-ask]::after,button[data-rufi-open]::after{content:'›' / '';color:var(--accent-ink);font-size:1.2em;line-height:1;flex-shrink:0}
+:is([data-rufi-open],[data-rufi-ask]):is(:hover,:active){background-color:color-mix(in srgb,var(--ink) 5%,transparent)}
+@media (prefers-reduced-motion:reduce){[data-rufi-open],[data-rufi-ask]{transition:none}}
+`;
+
 /**
  * The visual's own document runs this first. Rufi's theme as CSS variables,
  * under its own names (tokens.css), and the base look: no background,
@@ -242,7 +257,7 @@ const CARD = `(() => {
   ${ACTION_VALIDATORS_JS}
   const style = document.createElement("style");
   document.head.append(style);
-  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios],html[data-framed=ios] body{overflow:hidden}html[data-framed=ios] .rufi-card{border:0;border-radius:0}[data-rufi-open],[data-rufi-ask]{cursor:pointer;transition:opacity .15s ease,background-color .15s ease,transform .1s ease}[data-rufi-open]:hover,[data-rufi-ask]:hover{opacity:.88}[data-rufi-open]:active,[data-rufi-ask]:active{opacity:.76}[data-rufi-open]:focus-visible,[data-rufi-ask]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button[data-rufi-ask]{box-sizing:border-box;display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:11px;font-weight:600;line-height:1.35;text-align:left;background:var(--accent-soft);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));box-shadow:0 1px 2px rgba(0,0,0,.05)}button[data-rufi-ask]::after{content:'›';font-size:1.15em;line-height:1;opacity:.72;font-weight:500;flex-shrink:0}button[data-rufi-open]{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:9px;font-weight:600;line-height:1.3;background:var(--accent-soft);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));box-shadow:0 1px 2px rgba(0,0,0,.04)}button[data-rufi-ask]:active,button[data-rufi-open]:active{transform:translateY(1px)}@media (prefers-reduced-motion:reduce){[data-rufi-open],[data-rufi-ask]{transition:none}button[data-rufi-ask]:active,button[data-rufi-open]:active{transform:none}}";
+  const BASE = "html{background:transparent;color:var(--ink);font-family:var(--font-ui);line-height:1.5;-webkit-text-size-adjust:100%}body{margin:0;display:flow-root;font-size:0.8125rem;font-variant-numeric:tabular-nums}:root{--card-bg:var(--surface);--card-border:var(--line);--card-radius:16px}.rufi-card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--card-radius);padding:16px}@media (max-width:480px){.rufi-card{padding:12px}}html[data-framed=ios],html[data-framed=ios] body{overflow:hidden}html[data-framed=ios] .rufi-card{border:0;border-radius:0}" + ${JSON.stringify(ACTION_STYLES)};
   const CHARTS = ${JSON.stringify(CHART_PALETTE)};
   const paint = (t) => {
     if (!t || typeof t !== "object") return;

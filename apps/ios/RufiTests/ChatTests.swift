@@ -14,6 +14,159 @@ struct ChatTests {
         Door.standIn = StandInDoor.self
     }
 
+    private func withChatWindow(_ check: (Shell, ChatUICollectionView, ChatCollectionView.Coordinator, [UIView]) async throws -> Void) async throws {
+        let host = "motion-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: host) { _ in (200, #"{"text":"","refs":[]}"#) }
+        defer { StandInDoor.unregister(host: host) }
+        let pairing = Pairing(origin: URL(string: "https://\(host)")!, app: "app-asha",
+                              person: .init(id: "asha", name: "Asha Fictional"), mac: "Mac", folder: "motion")
+        let shell = Shell(pairing: pairing, key: "a-key", theme: Theme(),
+                          pending: Pending(file: PendingTests.file()), outbox: Outbox(file: PendingTests.file()),
+                          cache: nil, seen: { false }, refresh: {}, unpaired: {})
+        let chat = shell.chat
+        defer { chat.end() }
+        await chat.load()
+        let entries = (1...40).map { Self.entry(id: "m-\($0)", seq: Double($0), kind: "message", text: "Message \($0)") }
+        chat.take(.snapshot(Self.page(entries: entries, turns: [], before: nil)))
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ShellTabLayout(shell: shell) {
+            NavigationStack {
+                ChatView(shell: shell, chat: chat).toolbar(.hidden, for: .navigationBar)
+            }
+        }.environment(shell.theme))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        func views(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap { views($0) } }
+        let all = views(window)
+        let collection = try #require(all.compactMap { $0 as? ChatUICollectionView }.first)
+        let coordinator = try #require(collection.delegate as? ChatCollectionView.Coordinator)
+        coordinator.reduceMotionEnabledProvider = { false }
+        try await check(shell, collection, coordinator, all)
+    }
+
+    @Test func keyboardTracksComposerWithoutReversing() async throws {
+        try await withChatWindow { shell, collection, coordinator, views in
+            // A real input view makes UIKit drive the keyboard transition even
+            // when the Simulator is connected to a hardware keyboard.
+            let field = try #require(views.first { ($0 as? UITextView)?.isEditable == true || $0 is UITextField })
+            let keyboard = UIInputView(frame: CGRect(x: 0, y: 0, width: 390, height: 310), inputViewStyle: .keyboard)
+            (field as? UITextView)?.inputView = keyboard
+            (field as? UITextField)?.inputView = keyboard
+            for pinned in [true, false] {
+                if !pinned {
+                    coordinator.scrollViewWillBeginDragging(collection)
+                    collection.contentOffset.y -= 500
+                    coordinator.scrollViewDidEndDragging(collection, willDecelerate: false)
+                    try await Task.sleep(for: .milliseconds(60))
+                }
+                #expect(coordinator.isPinned == pinned)
+                for opening in [true, false] {
+                    let inset = collection.contentInset.bottom
+                    let start = collection.contentOffset.y
+                    let path = try #require(collection.indexPathsForVisibleItems.max())
+                    let cell = try #require(collection.cellForItem(at: path))
+                    var offsets = [start]
+                    var bottomEdges = [cell.frame.maxY - start]
+                    if opening {
+                        #expect(field.becomeFirstResponder())
+                    } else {
+                        shell.dismissKeyboard()
+                    }
+                    let began = CACurrentMediaTime()
+                    let deadline = began + 3.0
+                    while CACurrentMediaTime() < deadline {
+                        try await Task.sleep(for: .milliseconds(8))
+                        let moved = opening ? collection.contentInset.bottom > inset : collection.contentInset.bottom < inset
+                        if let y = collection.layer.presentation()?.bounds.minY {
+                            offsets.append(y)
+                            bottomEdges.append(cell.frame.maxY - y)
+                            if moved,
+                               shell.composerFocused == opening,
+                               CACurrentMediaTime() - began >= 0.4,
+                               abs(y - collection.contentOffset.y) < 0.5,
+                               collection.layer.animation(forKey: "bounds.origin") == nil {
+                                break
+                            }
+                        }
+                    }
+                    let change = collection.contentInset.bottom - inset
+                    #expect(opening ? change > 0 : change < 0)
+                    #expect(shell.composerFocused == opening)
+                    let expected = start + (opening || pinned ? change : 0)
+                    #expect(abs(collection.contentOffset.y - expected) < 0.5)
+                    #expect(abs((offsets.last ?? start) - expected) < 0.5)
+                    #expect(zip(offsets, offsets.dropFirst()).allSatisfy { opening ? $1 >= $0 : $1 <= $0 })
+                    #expect(zip(bottomEdges, bottomEdges.dropFirst()).allSatisfy { opening ? $1 <= $0 : $1 >= $0 })
+                    if opening || pinned {
+                        #expect(offsets.contains { abs($0 - start) > 1 && abs($0 - expected) > 1 })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func onlyLocalComposerSendsEnterOnceAndRespectReduceMotion() async throws {
+        try await withChatWindow { shell, collection, coordinator, _ in
+            let chat = shell.chat
+            let layout = try #require(coordinator.layout)
+            @MainActor func bubble(_ id: ChatCollectionRow.ID) throws -> UICollectionViewCell {
+                let item = layout.indexByID[id]
+                let index = try #require(item)
+                return try #require(collection.cellForItem(at: IndexPath(item: index, section: 0)))
+            }
+            let history = try bubble(.line(.entry("m-40")))
+            #expect(history.layer.animation(forKey: "transform") == nil)
+            let start = collection.contentOffset.y
+            chat.typed("First message")
+            chat.send()
+            let id = try #require(chat.composerMessageID)
+            try await Task.sleep(for: .milliseconds(60))
+            let sent = try bubble(.outgoing(id))
+            let visible = try #require(sent.layer.presentation())
+            #expect(visible.transform.m42 > 0)
+            #expect(visible.transform.m11 < 1)
+            #expect(visible.opacity < 1)
+            #expect(collection.contentOffset.y > start)
+            #expect(collection.layer.animation(forKey: "bounds.origin") != nil)
+            let spring = try #require(sent.layer.animation(forKey: "transform"))
+            let echo = Self.entry(id: id, seq: 41, kind: "message", text: "First message")
+            chat.take(.update(revision: 2, entries: [echo], turns: [], chat: nil))
+            try await Task.sleep(for: .milliseconds(50))
+            let confirmed = try bubble(.line(.entry(id)))
+            let continued = try #require(confirmed.layer.animation(forKey: "transform"))
+            #expect(continued.beginTime == spring.beginTime)
+            #expect(continued.beginTime > 0)
+            #expect(confirmed.transform == .identity && confirmed.alpha == 1)
+
+            coordinator.reduceMotionEnabledProvider = { true }
+            chat.typed("Second message")
+            chat.send()
+            let secondID = try #require(chat.composerMessageID)
+            try await Task.sleep(for: .milliseconds(60))
+            let second = try bubble(.outgoing(secondID))
+            #expect(second.layer.animation(forKey: "transform") == nil)
+            #expect(second.transform == .identity && second.alpha == 1)
+
+            coordinator.reduceMotionEnabledProvider = { false }
+            chat.typed("One more")
+            chat.send()
+            let thirdID = try #require(chat.composerMessageID)
+            try await Task.sleep(for: .milliseconds(60))
+            let reused = try bubble(.outgoing(thirdID))
+            #expect(reused.layer.animation(forKey: "transform") != nil)
+            reused.prepareForReuse()
+            #expect(reused.layer.animation(forKey: "transform") == nil)
+            #expect(reused.layer.animation(forKey: "opacity") == nil)
+            #expect(reused.transform == .identity && reused.alpha == 1)
+        }
+    }
+
     @Test func hostedRowTracksCellUnderTopSafeArea() throws {
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)

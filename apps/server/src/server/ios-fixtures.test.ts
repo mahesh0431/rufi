@@ -4,6 +4,7 @@
 // decode. A route that answers differently fails here until the files
 // are written again (`pnpm ios:fixtures`), so a change to what the screens
 // read can't leave the iPhone behind unseen.
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -167,9 +168,19 @@ describe("the iPhone's fixture of the visual's pages", () => {
     for (const path of ["/visual-card.html", "/visual-frame.html"]) {
       const answer = await door.request(path);
       expect(answer.status).toBe(200);
+      const body = await answer.text();
+      // The iPhone replays the saved document under its original script policy.
+      if (path === "/visual-frame.html") {
+        const card = /^\s*const card = (.+);$/m.exec(body)?.[1];
+        const script = JSON.parse(card ?? "null") as string;
+        const digest = createHash("sha256").update(script).digest("base64");
+        expect(answer.headers.get("content-security-policy")).toContain(
+          `'sha256-${digest}'`,
+        );
+      }
       pages[path] = {
         headers: Object.fromEntries(answer.headers),
-        body: await answer.text(),
+        body,
       };
     }
     const file = join(FIXTURES, "visual-pages.json");

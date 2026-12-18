@@ -86,6 +86,8 @@ final class ChatModel {
     private(set) var accepted: [PendingMessage] = []
     /// Goes up at each send: the transcript goes to its end.
     private(set) var sends = 0
+    /// Only a successful send from this composer gets a bubble entrance.
+    private(set) var composerMessageID: String?
     /// Goes up each time the stream opens: a card that couldn't load tries again.
     private(set) var reaches = 0
     /// Rufi can't be reached: a message kept says Pending.
@@ -955,7 +957,7 @@ final class ChatModel {
         // While a reply runs: as the Mac's setting says.
         let kind = transcript.running == nil ? nil : whileReplying
         do {
-            try pending.add(words, refs: chips, kind: kind)
+            composerMessageID = try pending.add(words, refs: chips, kind: kind).id
         } catch {
             notice = "Rufi couldn't keep that. Try again."
             return
