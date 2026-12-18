@@ -158,4 +158,16 @@ describe("visual frame and card pages", () => {
     expect(sanitizeVisualAskPrompt("\u0000\u001f\u007f")).toBeNull();
     expect(sanitizeVisualAskPrompt(42)).toBeNull();
   });
+
+  it("includes uniform tinted button styles and chevron affordance for visual actions in CARD", async () => {
+    const app: App = new Hono();
+    visualFrameRoute(app, "window.rufiVisual = { draw() {} };");
+    const response = await app.request("/visual-frame.html");
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("button[data-rufi-ask]{");
+    expect(html).toContain("width:100%");
+    expect(html).toContain("button[data-rufi-ask]::after{content:'›'");
+    expect(html).toContain("button[data-rufi-open]{");
+  });
 });
