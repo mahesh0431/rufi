@@ -2,13 +2,14 @@ import SwiftUI
 
 /// The chat's floating Liquid Glass composer pill:
 /// - At rest: circular `+`, text field, compact `Model ▾` pill, and crisp circular send button.
-/// - Focused or typing: expanded pill with multiline text field above `+`, `Model · Effort ▾`,
+/// - Keyboard raised or typing: expanded pill with multiline text field above `+`, `Model · Effort ▾`,
 ///   context `%` ring, and send button.
 struct ChatBoxView: View {
     static let showContextUsedKey = "rufi.showContextUsed"
 
     let shell: Shell
     let chat: ChatModel
+    let keyboardRaised: Bool
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @AppStorage(Self.showContextUsedKey) private var showContextUsed = false
@@ -20,7 +21,7 @@ struct ChatBoxView: View {
     @State private var sendHaptic = 0
 
     var body: some View {
-        let expanded = focused || !chat.text.isEmpty || !chat.chips.isEmpty
+        let expanded = keyboardRaised || !chat.text.isEmpty || !chat.chips.isEmpty
         let away = shell.away
         let editable = chat.loaded && !chat.readOnly
         VStack(spacing: 4) {
@@ -72,7 +73,6 @@ struct ChatBoxView: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: sendHaptic)
-        .animation(.snappy(duration: 0.2), value: expanded)
         .onChange(of: focused) { _, isFocused in
             shell.composerFocused = isFocused
         }

@@ -496,6 +496,10 @@ struct ChatCollectionView: UIViewRepresentable {
     let sheet: Bool
     let rows: [ChatCollectionRow]
     let bottomKey: ChatBottomKey
+    // Capture the send event with its rows. Reading the observable model in
+    // updateUIView can see a newer send before SwiftUI supplies its bubble.
+    var sends = 0
+    var composerMessageID: String?
     let canLoadOlder: Bool
     let topInset: CGFloat
     let bottomInset: CGFloat
@@ -573,7 +577,7 @@ struct ChatCollectionView: UIViewRepresentable {
         private var hasInitialScrolled = false
         private var lastSends: Int
         private var lastReaches: Int
-        private var lastComposerFocused: Bool
+        private var lastComposerMessageID: String?
         private var lastLayoutWidth: CGFloat = 0
         private var lastTopInset: CGFloat = 0
         private var lastBottomInset: CGFloat = 0
@@ -622,9 +626,9 @@ struct ChatCollectionView: UIViewRepresentable {
 
         init(_ parent: ChatCollectionView) {
             self.parent = parent
-            self.lastSends = parent.chat.sends
+            self.lastSends = parent.sends
+            self.lastComposerMessageID = parent.composerMessageID
             self.lastReaches = parent.chat.reaches
-            self.lastComposerFocused = parent.shell.composerFocused
             self.lastDark = parent.dark
             self.lastFontSize = parent.fontSize
             self.lastContentSizeCategory = parent.contentSizeCategory
@@ -717,10 +721,6 @@ struct ChatCollectionView: UIViewRepresentable {
             parent = next
             guard let collectionView, let layout else { return }
 
-            let composerFocused = next.shell.composerFocused
-            let composerToggled = composerFocused != lastComposerFocused
-            lastComposerFocused = composerFocused
-
             layout.topPadding = next.sheet ? 12 : 16
 
             let windowChanged = next.chat.transcript.window != lastTranscriptWindow
@@ -797,6 +797,27 @@ struct ChatCollectionView: UIViewRepresentable {
                 reconfigureVisibleVisualsForReconnect(in: collectionView, width: width)
             }
 
+            // Consume the local send once, even if its first row is already the echo.
+            if next.sends != lastSends {
+                lastSends = next.sends
+                let id = next.composerMessageID
+                let fromComposer = id != lastComposerMessageID
+                lastComposerMessageID = id
+                stopGelChase(hideOverlay: true)
+                recentLiveTurnID = nil
+                isPinned = true
+                lastBottomKey = next.bottomKey
+                if fromComposer, let id, collectionView.window != nil,
+                   !reduceMotionEnabledProvider(),
+                   let index = layout.indexByID[.outgoing(id)] ?? layout.indexByID[.line(.entry(id))] {
+                    showSentMessage(at: index, in: collectionView, layout: layout)
+                    hasInitialScrolled = true
+                } else {
+                    scrollToBottom(animated: hasInitialScrolled && !reduceMotionEnabledProvider())
+                }
+                return
+            }
+
             // Cold open: synchronously jump straight to the bottom on first non-empty layout.
             if !hasInitialScrolled, !rows.isEmpty, collectionView.bounds.width > 0, collectionView.bounds.height > 0 {
                 stopGelChase(hideOverlay: true)
@@ -804,25 +825,13 @@ struct ChatCollectionView: UIViewRepresentable {
                 hasInitialScrolled = true
                 isPinned = true
                 lastBottomKey = next.bottomKey
-                lastSends = next.chat.sends
                 return
             }
 
-            // User sent a message: re-pin and scroll to bottom.
-            if next.chat.sends != lastSends {
-                lastSends = next.chat.sends
-                stopGelChase(hideOverlay: true)
-                recentLiveTurnID = nil
-                isPinned = true
-                lastBottomKey = next.bottomKey
-                scrollToBottom(animated: hasInitialScrolled && !reduceMotionEnabledProvider())
-                return
-            }
-
-            // Keyboard / composer inset transition.
+            // The measured safe area arrives inside UIKit's keyboard transaction.
+            // Inherit its curve and duration for the offset as well as the inset.
             if bottomChanged, hasInitialScrolled, !isUserDragging {
-                stopGelChase(hideOverlay: true)
-                let targetY = ChatAnchorMath.adjustedOffsetForViewportShrink(
+                let target = ChatAnchorMath.adjustedOffsetForViewportShrink(
                     currentOffsetY: collectionView.contentOffset.y,
                     topInset: lastTopInset,
                     bottomInsetBefore: prevBottomInset,
@@ -831,16 +840,10 @@ struct ChatCollectionView: UIViewRepresentable {
                     viewportHeight: collectionView.bounds.height,
                     pinned: isPinned
                 )
-                if abs(targetY - collectionView.contentOffset.y) > 0.5 {
-                    if composerToggled && !reduceMotionEnabledProvider() {
-                        UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                            collectionView.contentOffset = CGPoint(x: 0, y: targetY)
-                        }
-                    } else {
-                        UIView.performWithoutAnimation {
-                            collectionView.contentOffset = CGPoint(x: 0, y: targetY)
-                        }
-                    }
+                if reduceMotionEnabledProvider() {
+                    UIView.performWithoutAnimation { collectionView.contentOffset.y = target }
+                } else {
+                    collectionView.contentOffset.y = target
                 }
                 lastBottomKey = next.bottomKey
                 return
@@ -1216,6 +1219,20 @@ struct ChatCollectionView: UIViewRepresentable {
             rows = nextRows
             signatureByID = nextSignatures
 
+            // A fast echo replaces the pending row during its entrance. Carry
+            // the running spring across the reload with its original start time.
+            var entrance: [(String, CAAnimation)] = []
+            if let id = lastComposerMessageID, !reduceMotionEnabledProvider(),
+               let index = layout.indexByID[.outgoing(id)] ?? layout.indexByID[.line(.entry(id))],
+               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
+                for key in ["transform", "opacity"] {
+                    if let animation = cell.layer.animation(forKey: key)?.copy() as? CAAnimation {
+                        animation.delegate = nil
+                        entrance.append((key, animation))
+                    }
+                }
+            }
+
             // General update or prepend (loadOlder / snapshot replacement / live completion).
             UIView.performWithoutAnimation {
                 for cell in collectionView.visibleCells {
@@ -1247,6 +1264,11 @@ struct ChatCollectionView: UIViewRepresentable {
                     layout: layout,
                     force: isPrepend
                 )
+            }
+            if !entrance.isEmpty, let id = lastComposerMessageID,
+               let index = layout.indexByID[.outgoing(id)] ?? layout.indexByID[.line(.entry(id))],
+               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
+                for (key, animation) in entrance { cell.layer.add(animation, forKey: key) }
             }
             return RowUpdateOutcome(isLiveContinuation: generalLiveContinuation, isPrepend: isPrepend)
         }
@@ -1834,6 +1856,22 @@ struct ChatCollectionView: UIViewRepresentable {
                !isUserDragging,
                !isTouchDown {
                 scrollToBottom(animated: false)
+            }
+        }
+
+        private func showSentMessage(at index: Int, in collectionView: ChatUICollectionView, layout: ChatTranscriptLayout) {
+            let target = bottomOffsetY(in: collectionView, layout: layout)
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) {
+                collectionView.contentOffset.y = target
+                collectionView.layoutIfNeeded()
+                guard let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) else { return }
+                UIView.performWithoutAnimation {
+                    cell.transform = CGAffineTransform(translationX: 0, y: 28).scaledBy(x: 0.94, y: 0.94)
+                    cell.alpha = 0.35
+                }
+                cell.transform = .identity
+                cell.alpha = 1
             }
         }
 
@@ -2437,6 +2475,15 @@ final class ChatUICollectionView: UICollectionView {
     }
 }
 
+private extension UICollectionViewCell {
+    func resetSendAnimation() {
+        layer.removeAnimation(forKey: "transform")
+        layer.removeAnimation(forKey: "opacity")
+        transform = .identity
+        alpha = 1
+    }
+}
+
 /// Pure UIKit day divider matching `DayLine`: two 0.5pt hairline separators flanking
 /// a centered `.caption1` secondary label. Constant single-line height, zero SwiftUI hosting.
 @MainActor
@@ -2683,6 +2730,7 @@ final class PlainMessageBubbleCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        resetSendAnimation()
         textView.selectedTextRange = nil
     }
 
@@ -3677,6 +3725,7 @@ final class HostedRowCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        resetSendAnimation()
         releaseConfiguration()
     }
 }

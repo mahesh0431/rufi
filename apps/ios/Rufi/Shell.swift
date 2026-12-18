@@ -592,19 +592,49 @@ final class Shell {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var chatKeyboardRaised = false
+}
+
+/// The tab bar, its reserved space and the expanded composer change together
+/// when the keyboard takes space. Focus can arrive a layout pass earlier.
+struct ShellTabLayout<Content: View>: View {
+    let shell: Shell
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GeometryReader { viewport in
+            let raised = viewport.safeAreaInsets.bottom > shell.indicator
+            ZStack(alignment: .bottom) {
+                content()
+                    .environment(\.chatKeyboardRaised, raised)
+                if !shell.onChat || !raised {
+                    BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
+                        .background(alignment: .bottom) {
+                            if !shell.onChat {
+                                BottomBlurVeil(pageColor: shell.theme.canvas, indicator: shell.indicator, mode: .tabBar)
+                            }
+                        }
+                        .transition(.opacity)
+                }
+            }
+        }
+        .background {
+            Color.clear
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
+                    if shell.indicator != insets.bottom { shell.indicator = insets.bottom }
+                    if shell.topInset != insets.top { shell.topInset = insets.top }
+                }
+                .ignoresSafeArea(.keyboard)
+        }
+    }
+}
+
 /// Four persistent warm tab stacks above the slim 4-icon bottom bar.
 struct ShellView: View {
     @Bindable var shell: Shell
     @State private var reminding = false
     let app: AppModel
-
-    private var hideTabBar: Bool {
-        shell.onChat && shell.composerFocused
-    }
-
-    private var tabBarBackground: Color {
-        shell.onChat ? shell.theme.page : shell.theme.canvas
-    }
 
     var body: some View {
         Group {
@@ -623,7 +653,7 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
             } else {
-                ZStack(alignment: .bottom) {
+                ShellTabLayout(shell: shell) {
                     ZStack {
                         ForEach(Tab.allCases) { tab in
                             let active = shell.tab == tab
@@ -634,7 +664,7 @@ struct ShellView: View {
                                     }
                             }
                             .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if !hideTabBar && !(tab == .chat && shell.onChat) {
+                                if !(tab == .chat && shell.onChat) {
                                     Color.clear
                                         .frame(height: BottomTabBar.height)
                                         .allowsHitTesting(false)
@@ -647,31 +677,8 @@ struct ShellView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !hideTabBar {
-                        BottomTabBar(selected: shell.tab, theme: shell.theme) { chosen in
-                            shell.select(chosen)
-                        }
-                        .background(alignment: .bottom) {
-                            if !shell.onChat {
-                                BottomBlurVeil(
-                                    pageColor: tabBarBackground,
-                                    indicator: shell.indicator,
-                                    mode: .tabBar
-                                )
-                            }
-                        }
-                        .transition(.opacity)
-                    }
                 }
-                .animation(.easeInOut(duration: 0.2), value: hideTabBar)
             }
-        }
-        .background {
-            Color.clear.ignoresSafeArea(.keyboard)
-                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
-                    if shell.indicator != insets.bottom { shell.indicator = insets.bottom }
-                    if shell.topInset != insets.top { shell.topInset = insets.top }
-                }
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
