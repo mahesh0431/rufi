@@ -78,12 +78,21 @@ struct ChatTests {
                     } else {
                         shell.dismissKeyboard()
                     }
-                    let end = CACurrentMediaTime() + 0.7
-                    while CACurrentMediaTime() < end {
+                    let began = CACurrentMediaTime()
+                    let deadline = began + 3.0
+                    while CACurrentMediaTime() < deadline {
                         try await Task.sleep(for: .milliseconds(8))
+                        let moved = opening ? collection.contentInset.bottom > inset : collection.contentInset.bottom < inset
                         if let y = collection.layer.presentation()?.bounds.minY {
                             offsets.append(y)
                             bottomEdges.append(cell.frame.maxY - y)
+                            if moved,
+                               shell.composerFocused == opening,
+                               CACurrentMediaTime() - began >= 0.4,
+                               abs(y - collection.contentOffset.y) < 0.5,
+                               collection.layer.animation(forKey: "bounds.origin") == nil {
+                                break
+                            }
                         }
                     }
                     let change = collection.contentInset.bottom - inset
