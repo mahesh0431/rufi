@@ -3708,6 +3708,8 @@ struct HostedRowTopAligner<Content: View>: View {
                 .overlay(alignment: .topLeading) {
                     content
                 }
+                // Follow the cell as it scrolls under the status bar.
+                .ignoresSafeArea(.container, edges: .vertical)
         }
     }
 }
