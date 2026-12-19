@@ -5,8 +5,8 @@ import SwiftUI
 /// Steps, or Active Energy) across Day, Week, and Month views with live touch scrubbing.
 struct MetricDetailView: View {
     let metric: HealthBentoMetric
-    let history: HealthHistory
-    let reader: HealthReader
+    private var history: HealthHistory { shell.charts.history }
+    let health: HealthSync?
     let shell: Shell
 
     @Environment(\.colorScheme) private var colorScheme
@@ -17,7 +17,8 @@ struct MetricDetailView: View {
     @State private var monthIndex: Int
     @State private var selectedSlotIndex: Int?
     @State private var selectedSleepDate: Date?
-    @State private var intradayCache: [String: DayIntradayData] = [:]
+    @State private var detail: DayIntradayData?
+    @State private var detailProblem: String?
     @State private var loadingIntraday = false
     @State private var stepHaptic = 0
 
@@ -30,13 +31,12 @@ struct MetricDetailView: View {
         initialDayLocalDate: String,
         initialWeekId: String,
         initialMonthId: String,
-        history: HealthHistory,
-        reader: HealthReader,
+        health: HealthSync?,
         shell: Shell
     ) {
         self.metric = metric
-        self.history = history
-        self.reader = reader
+        let history = shell.charts.history
+        self.health = health
         self.shell = shell
 
         let resolvedDay = history.days.firstIndex(where: { $0.localDate == initialDayLocalDate })
@@ -71,7 +71,8 @@ struct MetricDetailView: View {
 
     private var currentIntraday: DayIntradayData {
         guard let day = currentDay else { return .empty(for: "") }
-        return intradayCache[day.localDate] ?? .empty(for: day.localDate)
+        if let detail, detail.localDate == day.localDate { return detail }
+        return .empty(for: day.localDate)
     }
 
     private var canStepBackward: Bool {
@@ -105,7 +106,7 @@ struct MetricDetailView: View {
         switch grain {
         case .day:
             switch metric {
-            case .sleep: currentIntraday.sleepHourlyMinutes
+            case .sleep: []
             case .restingHR: currentIntraday.hourlyHeartRate
             case .steps: currentIntraday.hourlySteps
             case .activeEnergy: currentIntraday.hourlyActiveEnergy
@@ -132,7 +133,7 @@ struct MetricDetailView: View {
 
     private var hasPlottableData: Bool {
         if activeSleepTimeline != nil { return true }
-        return slots.contains { ($0.value ?? 0) > 0 }
+        return slots.contains { $0.value != nil }
     }
 
     private var selectedSlot: ChartSlot? {
@@ -205,8 +206,8 @@ struct MetricDetailView: View {
             return HealthHistory.formatSleep(segment.durationMinutes)
         }
         if let slot = selectedSlot {
-            if let value = slot.value, value > 0 {
-                return HealthHistory.formatSlotValue(value, metric: metric, grain: grain)
+            if let value = slot.value {
+                return HealthHistory.formatMetricValue(value, metric: metric, includeUnit: true)
             }
             return "–"
         }
@@ -265,11 +266,13 @@ struct MetricDetailView: View {
 
                 statsRow
 
-                Text("From Apple Health")
-                    .font(.footnote)
-                    .foregroundStyle(theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 2)
+                if let synced = history.lastSyncAt {
+                    Text("Last synced \(synced.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote)
+                        .foregroundStyle(theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 2)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -305,12 +308,10 @@ struct MetricDetailView: View {
         .onChange(of: grain) { _, _ in
             selectedSlotIndex = nil
             selectedSleepDate = nil
-            Task { await ensureIntradayLoaded() }
         }
         .onChange(of: dayIndex) { _, _ in
             selectedSlotIndex = nil
             selectedSleepDate = nil
-            Task { await ensureIntradayLoaded() }
         }
         .onChange(of: weekIndex) { _, _ in
             selectedSlotIndex = nil
@@ -318,9 +319,10 @@ struct MetricDetailView: View {
         .onChange(of: monthIndex) { _, _ in
             selectedSlotIndex = nil
         }
-        .task {
-            await ensureIntradayLoaded()
-        }
+        .task(id: grain == .day ? currentDay?.localDate : nil) { await loadDetail() }
+        .onChange(of: health?.lastSyncAt) { _, _ in Task { await refresh() } }
+        .onChange(of: shell.fresh) { _, _ in Task { await refresh() } }
+        .refreshable { await refresh() }
     }
 
     // MARK: - Subviews
@@ -379,6 +381,9 @@ struct MetricDetailView: View {
                 .foregroundStyle(theme.ink)
                 .contentTransition(.numericText())
 
+            if metric == .sleep, grain == .day, let nap = currentDay?.napCaption {
+                Text(nap).font(.footnote).foregroundStyle(theme.muted)
+            }
             Text(shownSubtitle)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(theme.muted)
@@ -392,6 +397,8 @@ struct MetricDetailView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .frame(height: 210)
+            } else if grain == .day && !hasPlottableData && (shell.away || detailProblem != nil) {
+                Waiting(shell: shell, problem: detailProblem).frame(height: 210)
             } else if let timeline = activeSleepTimeline {
                 sleepTimelineChart(timeline)
                     .frame(height: 210)
@@ -509,21 +516,19 @@ struct MetricDetailView: View {
 
     @ViewBuilder
     private var nativeChart: some View {
-        let nonNilValues = slots.compactMap(\.value).filter { $0 > 0 }
+        let points = ChartSlot.points(in: slots)
+        let nonNilValues = points.map(\.value)
         let yDomain = yAxisDomain(values: nonNilValues)
         let xTicks = xAxisTickIndices()
 
         Chart {
             if metric.usesLineChart {
-                let points = slots.compactMap { slot -> (slot: ChartSlot, value: Double)? in
-                    guard let v = slot.value, v > 0 else { return nil }
-                    return (slot, v)
-                }
                 ForEach(points, id: \.slot.id) { item in
                     AreaMark(
                         x: .value("Slot", item.slot.index),
                         yStart: .value("Baseline", yDomain.lowerBound),
-                        yEnd: .value(metric.title, item.value)
+                        yEnd: .value(metric.title, item.value),
+                        series: .value("Run", item.run)
                     )
                     .interpolationMethod(points.count >= 3 ? .catmullRom : .linear)
                     .foregroundStyle(
@@ -536,7 +541,8 @@ struct MetricDetailView: View {
 
                     LineMark(
                         x: .value("Slot", item.slot.index),
-                        y: .value(metric.title, item.value)
+                        y: .value(metric.title, item.value),
+                        series: .value("Run", item.run)
                     )
                     .interpolationMethod(points.count >= 3 ? .catmullRom : .linear)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
@@ -550,14 +556,15 @@ struct MetricDetailView: View {
                     .foregroundStyle(metricColor)
                 }
             } else {
-                ForEach(slots) { slot in
-                    let val = max(0, slot.value ?? 0)
+                ForEach(points, id: \.slot.id) { item in
+                    let slot = item.slot
+                    let val = item.value
                     let isSelected = selectedSlotIndex == slot.index
                     let opacity: Double = {
                         if let sel = selectedSlotIndex {
                             return sel == slot.index ? 1.0 : 0.34
                         }
-                        return slot.index == slots.lastIndex(where: { ($0.value ?? 0) > 0 }) ? 0.96 : 0.74
+                        return slot.index == points.last?.slot.index ? 0.96 : 0.74
                     }()
 
                     BarMark(
@@ -693,9 +700,6 @@ struct MetricDetailView: View {
     private func formatYAxisValue(_ val: Double) -> String {
         switch metric {
         case .sleep:
-            if grain == .day {
-                return "\(Int(val.rounded()))m"
-            }
             return "\(Int(val.rounded()))h"
         case .restingHR:
             return "\(Int(val.rounded()))"
@@ -732,13 +736,31 @@ struct MetricDetailView: View {
         stepHaptic += 1
     }
 
-    private func ensureIntradayLoaded() async {
-        guard grain == .day, let day = currentDay else { return }
-        if intradayCache[day.localDate] != nil { return }
+    private func refresh() async {
+        await shell.charts.reload(shell)
+        await loadDetail()
+    }
+
+    private func loadDetail() async {
+        guard grain == .day, let day = currentDay?.localDate else { return }
         loadingIntraday = true
-        let fetched = await reader.loadDayIntraday(for: day.localDate, zone: history.zone)
-        intradayCache[day.localDate] = fetched
-        loadingIntraday = false
+        detailProblem = nil
+        defer { if !Task.isCancelled { loadingIntraday = false } }
+        do throws(Door.Problem) {
+            let loaded: DayIntradayData
+            if metric == .sleep {
+                let sleep: SyncedSleep = try await shell.read("device-data/sleep", query: ["from": day, "to": day])
+                loaded = sleep.detail(for: day)
+            } else {
+                let key = metric == .steps ? "steps" : metric == .activeEnergy ? "active_energy" : "heart_rate"
+                let buckets: SyncedBuckets = try await shell.read("device-data/\(key)",
+                    query: ["from": day, "to": day, "grain": "15m"])
+                loaded = buckets.detail(for: metric, day: day, zone: history.zone)
+            }
+            if !Task.isCancelled, currentDay?.localDate == day { detail = loaded }
+        } catch {
+            if !Task.isCancelled { detailProblem = error.shown }
+        }
     }
 }
 

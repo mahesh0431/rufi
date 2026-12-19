@@ -106,7 +106,7 @@ If nothing rings, check **This iPhone**: **Notifications** says whether iOS lets
 
 ## Apple Health
 
-In **This iPhone** › **Apple Health** or **Browse** › **Apple Health**, connect Apple Health, see a quick snapshot (latest heart rate, resting heart rate, today's steps, and last night's sleep), and tap **Sync now** or let Rufi sync automatically in the background and when you open it. When connected, **Today** shows your latest sleep, resting heart rate, and steps too. See [Device data](device-data.md#apple-health-from-your-iphone) for how it works and what each line means.
+In **This iPhone** › **Apple Health** or **Browse** › **Apple Health**, connect Apple Health, see a quick snapshot (latest heart rate, resting heart rate, today's steps, and last night's sleep), and tap **Sync now** or let Rufi sync automatically in the background and when you open it. **Today** shows main sleep, naps, resting heart rate, steps, active energy and workouts from the last sync to your Mac. If your Mac is out of reach, you can still see the last charts loaded in this session and when the data synced. Pull down to refresh when you're connected again. See [Device data](device-data.md#apple-health-from-your-iphone) for how it works and what each line means.
 
 ## What the iPhone keeps
 

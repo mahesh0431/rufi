@@ -4,6 +4,12 @@ Device data is what your devices measure, such as your heart rate, steps, sleep,
 
 Rufi on your iPhone sends it (see [Apple Health from your iPhone](#apple-health-from-your-iphone)). A developer can also put fictional device data in with the terminal (see [For developers](#for-developers)).
 
+## Reading your charts
+
+Overview on your Mac, Today on your iPhone and chat use the readings synced to your Mac. Check **Last synced** for their age. A gap means there was no reading. If two phones send steps for the same day, Rufi uses the one that synced most recently.
+
+**Main sleep** shows the longest sleep ending on that day. If you slept seven hours overnight and took a 40-minute nap, the chart shows seven hours and lists the nap separately.
+
 ## Apple Health from your iPhone
 
 Pair Rufi on your iPhone with your Mac first (see [iPhone](iphone.md)). Then, on the iPhone, open **This iPhone** › **Apple Health** (or **Browse** › **Apple Health**).

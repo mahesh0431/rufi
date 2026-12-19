@@ -726,7 +726,16 @@ describe("remote door", () => {
         })
       ).status,
     ).toBe(200);
+    for (const path of [
+      "/api/people/asha/device-data",
+      "/api/people/asha/device-data/steps",
+    ]) {
+      expect((await door(port, "GET", path, { key })).status).toBe(200);
+      expect((await door(port, "GET", path, {})).status).toBe(401);
+    }
     for (const [method, path, body] of [
+      ["GET", "/api/people/ravi/device-data", undefined],
+      ["GET", "/api/people/ravi/device-data/steps", undefined],
       ["GET", "/api/people/ravi/overview", undefined],
       ["GET", "/api/people/ravi/chat", undefined],
       [

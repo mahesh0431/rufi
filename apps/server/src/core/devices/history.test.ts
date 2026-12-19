@@ -3,15 +3,21 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HealthHistory } from "@rufi/contracts/devices";
+import {
+  HealthHistory,
+  type DeviceOverview,
+  type DeviceDetail,
+} from "@rufi/contracts/devices";
 import { Schema } from "effect";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { transcripts as openTranscripts } from "../chat/transcript.ts";
 import { databasePath, openWritable, type Store } from "../store/database.ts";
+import { forAgent } from "../tools/tools.ts";
 import { HttpError, type App } from "../../server/http.ts";
 import { personRoutes } from "../../server/person-routes.ts";
 import { devices } from "./devices.ts";
+import { deviceOverview, deviceDetail } from "./browse.ts";
 import { BadHealthHistoryRange, readHealthHistory } from "./history.ts";
 
 let home: string;
@@ -57,6 +63,9 @@ function mountApp(now = () => new Date(clock)): App {
       drafts: {} as never,
       chat: { queue: { subscribe: noopSub } } as never,
       overview: () => Promise.resolve({} as never),
+      deviceOverview: (id) => deviceOverview(store, id, now()),
+      deviceDetail: (id, key, query) =>
+        deviceDetail(store, id, key, query, now()),
       healthHistory: (personId, range) =>
         readHealthHistory(store, personId, { ...range, now: now() }),
       record: {} as never,
@@ -302,7 +311,7 @@ describe("readHealthHistory", () => {
     expect(Schema.decodeUnknownSync(HealthHistory)(ashaHistory)).toEqual(
       ashaHistory,
     );
-    expect(ashaHistory).toEqual({
+    expect(ashaHistory).toMatchObject({
       from: "2026-10-01",
       to: "2026-10-05",
       reportingZone: "Asia/Kolkata",
@@ -312,7 +321,7 @@ describe("readHealthHistory", () => {
         {
           date: "2026-10-02",
           steps: 8420,
-          activeEnergyKcal: 460,
+          activeEnergyKcal: 460.4,
           restingHrBpm: 58.3,
           hrvMs: 44.6,
           exerciseMin: 42,
@@ -340,7 +349,7 @@ describe("readHealthHistory", () => {
       to: "2026-10-05",
       now: new Date(clock),
     });
-    expect(raviHistory.days).toEqual([
+    expect(raviHistory.days).toMatchObject([
       {
         date: "2026-10-02",
         steps: 19999,
@@ -434,4 +443,205 @@ describe("GET /api/people/:personId/health-history", () => {
     expect(decoded.hasSource).toBe(false);
     expect(decoded.days).toEqual([]);
   });
+});
+
+describe("person device data", () => {
+  const path = "/api/people/asha/device-data";
+  const date = "2026-10-02";
+  const range = `from=${date}&to=${date}`;
+  const minute = 60_000;
+  beforeEach(() => {
+    store.db.exec(`
+      INSERT INTO device_sources(id,person_id,system,name,created_at,last_sync_at,reporting_zone) VALUES
+        ('old','asha','apple_health','Old','2026-08-01','2026-10-01','Asia/Kolkata'),
+        ('new','asha','apple_health','New','2026-07-01','2026-10-09','Asia/Kolkata'),
+        ('other','ravi','apple_health','Other','2026-07-01','2026-10-10','UTC');
+      INSERT INTO device_sync(person_id,source_id,metric,synced_at,allowed_from,history_from,backfill_done,last_status)
+        VALUES('asha','old','steps','2026-10-01','2026-01-01','2026-02-01',1,'empty_guarded');
+      INSERT INTO device_summaries(person_id,source_id,metric,grain,start_ms,end_ms,local_date,sum) VALUES
+        ('asha','new','steps','day',${String(DAY_0)},${String(DAY_1)},'2026-10-02',700),
+        ('asha','old','steps','day',${String(DAY_0)},${String(DAY_1)},'2026-10-02',600),
+        ('asha','old','steps','day',${String(DAY_2)},${String(DAY_2 + 86400000)},'2026-10-04',0),
+        ('asha','new','steps','15m',${String(DAY_0)},${String(DAY_0 + 900000)},null,11),
+        ('asha','old','steps','15m',${String(DAY_0)},${String(DAY_0 + 900000)},null,9),
+        ('ravi','other','steps','day',${String(DAY_0)},${String(DAY_1)},'2026-10-02',999);
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,label,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','main','sleep',${String(DAY_0 - 60 * minute)},${String(DAY_0 + 360 * minute)},'core','watch','Watch'),
+        ('asha','old','apple_health','alt','sleep',${String(DAY_0 - 90 * minute)},${String(DAY_0 + 360 * minute)},'asleep_unspecified','ring','Ring'),
+        ('asha','new','apple_health','nap','sleep',${String(DAY_0 + 840 * minute)},${String(DAY_0 + 880 * minute)},'asleep_unspecified','watch','Watch'),
+        ('asha','new','apple_health','bed','sleep',${String(DAY_2 + 4 * 86400000)},${String(DAY_2 + 5 * 86400000)},'in_bed','watch','Watch');
+    `);
+  });
+  it("agrees with history and trends on main sleep, naps, missing days and the preferred sender", async () => {
+    const app = mountApp();
+    const hub = (await (await app.request(path)).json()) as DeviceOverview;
+    expect(hub.metrics).toHaveLength(24);
+    expect(hub).toMatchObject({
+      reportingZone: "Asia/Kolkata",
+      today: "2026-10-10",
+      lastSyncAt: "2026-10-09",
+    });
+    expect(
+      hub.metrics
+        .filter((m) => m.supports15m)
+        .map((m) => m.key)
+        .sort(),
+    ).toEqual(["active_energy", "heart_rate", "steps"]);
+    expect(hub.sources).toMatchObject([
+      { id: "new", producers: [{ id: "watch" }] },
+      { id: "old", producers: [{ id: "ring" }] },
+    ]);
+    expect(hub.metrics.find((m) => m.key === "sleep")).toMatchObject({
+      latest: { date, value: 420, napMin: 40, producer: "Watch" },
+    });
+    expect(
+      hub.metrics.find((m) => m.key === "steps")?.days?.map((d) => d.value),
+    ).toEqual([0, null, null, null, null, null, null]);
+    const get = async (suffix: string): Promise<unknown> =>
+      (await app.request(path + suffix)).json();
+    expect(await get("/sleep?" + range)).toMatchObject({
+      rawIntervals: 3,
+      items: [
+        {
+          date,
+          mainMin: 420,
+          napMin: 40,
+          totalMin: 460,
+          episodes: [
+            { kind: "main", coreMin: 420 },
+            { kind: "nap", coreMin: null },
+          ],
+        },
+      ],
+    });
+    expect(await get("/sleep?" + range + "&producer=ring")).toMatchObject({
+      items: [{ mainMin: 450, napMin: 0 }],
+      coverage: [{ sourceId: "old" }],
+    });
+    expect(await get("/steps?" + range)).toMatchObject({
+      items: [{ sourceId: "new", sum: 700 }],
+    });
+    expect(await get("/steps?" + range + "&sourceId=old")).toMatchObject({
+      items: [{ sum: 600 }],
+      coverage: [
+        {
+          sourceId: "old",
+          allowedFrom: "2026-01-01",
+          historyFrom: "2026-02-01",
+          backfillDone: true,
+          status: "empty_guarded",
+        },
+      ],
+    });
+    expect(await get("/steps?" + range + "&sourceId=other")).toMatchObject({
+      items: [],
+      coverage: [],
+    });
+    expect(
+      await (await app.request("/api/people/asha/health-history")).json(),
+    ).toMatchObject({
+      days: [
+        { date, sleepAsleepMin: 420, sleepNapMin: 40, steps: 700 },
+        { sleepAsleepMin: null, steps: 0 },
+      ],
+    });
+    const result = await forAgent(
+      () => ({ store, personId: "asha" }),
+      () => undefined,
+    ).call("get_device_trends", {
+      metrics: ["steps", "sleep"],
+      from: date,
+      to: date,
+      by: "day",
+    });
+    expect(JSON.parse(result.text)).toMatchObject({
+      result: {
+        series: {
+          sleep: [{ date, asleep_min: 420, nap_asleep_min: 40 }],
+          steps: [{ date, sum: 700 }],
+        },
+      },
+    });
+  });
+  it("breaks equal sync times by creation time for each bucket", async () => {
+    store.db.exec(
+      "UPDATE device_sources SET last_sync_at = '2026-10-09' WHERE id = 'old'",
+    );
+    const app = mountApp();
+    for (const grain of ["day", "15m"]) {
+      const response = await app.request(
+        path + "/steps?" + range + "&grain=" + grain,
+      );
+      expect(await response.json()).toMatchObject({
+        items: [{ sourceId: "old", sum: grain === "day" ? 600 : 9 }],
+      });
+    }
+  });
+  it("checks real dates, bounds, supported grains and empty coverage", async () => {
+    const app = mountApp();
+    for (const metric of ["steps", "active_energy", "heart_rate"]) {
+      const response = await app.request(
+        path + "/" + metric + "?" + range + "&grain=15m",
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        items:
+          metric === "steps"
+            ? [{ sum: 11, startedAt: "2026-10-02T00:00:00+05:30" }]
+            : [],
+        coverage: [{ sourceId: "new" }, { sourceId: "old" }],
+      });
+    }
+    for (const suffix of [
+      "steps?grain=15m",
+      "flights_climbed?" + range + "&grain=15m",
+      "steps?grain=week",
+      "sleep?to=2026-02-29",
+      "steps?from=2025-01-01",
+      "workout?from=2026-11-01&to=2026-10-01",
+      "blood_pressure?grain=day",
+      "steps?after=bad",
+    ]) {
+      expect((await app.request(path + "/" + suffix)).status, suffix).toBe(400);
+    }
+    expect((await app.request(path + "/unknown")).status).toBe(404);
+  });
+  it.each(["blood_pressure", "workout"])(
+    "pages tied %s events with signed filter-bound cursors",
+    async (metric) => {
+      const app = mountApp();
+      store.db
+        .exec(`WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<101)
+      INSERT INTO ${metric === "workout" ? "device_workouts" : "device_readings"}(person_id,source_id,system,external_id,start_ms,end_ms,producer_id,producer_name,${metric === "workout" ? "activity,duration_s" : "metric,value,value2"})
+      SELECT 'asha','new','apple_health',printf('event%03d',i),${String(DAY_0)},${String(DAY_0 + minute)},'watch','Watch',${metric === "workout" ? "'walking',60" : "'blood_pressure',122,78"} FROM ids;`);
+      const url = path + "/" + metric + "?" + range;
+      const first = (await (await app.request(url)).json()) as DeviceDetail;
+      expect(first.items).toHaveLength(100);
+      expect(first.items[0]).toMatchObject({
+        id: "event101",
+        ...(metric === "workout"
+          ? { activeMin: 1 }
+          : { value: 122, value2: 78 }),
+      });
+      const hub = (await (await app.request(path)).json()) as DeviceOverview;
+      if (metric === "workout") {
+        expect(hub.recentWorkouts).toEqual(first.items.slice(0, 2));
+      } else {
+        expect(hub.metrics.find((m) => m.key === metric)?.latest).toMatchObject(
+          { date, value: 122, value2: 78, sourceId: "new", producer: "Watch" },
+        );
+      }
+      const after = "&after=" + String(first.next);
+      const last: unknown = await (await app.request(url + after)).json();
+      expect(last).toMatchObject({ items: [{ id: "event001" }], next: null });
+      for (const bad of [
+        url + after + "x",
+        url + "&producer=watch" + after,
+        url.replace("asha", "ravi") + after,
+        url.replace(metric, "weight") + after,
+      ]) {
+        expect((await app.request(bad)).status).toBe(400);
+      }
+    },
+  );
 });

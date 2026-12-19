@@ -156,6 +156,18 @@ describe("shared sleep engine", () => {
     ]);
   });
 
+  it("starts a calendar range at the first instant of a skipped or repeated midnight", () => {
+    expect(localToUtcMs("2026-09-06", "America/Santiago")).toBe(
+      Date.parse("2026-09-06T01:00:00-03:00"),
+    );
+    expect(localToUtcMs("2026-03-08", "America/Havana")).toBe(
+      Date.parse("2026-03-08T01:00:00-04:00"),
+    );
+    expect(localToUtcMs("2026-11-01", "America/Havana")).toBe(
+      Date.parse("2026-11-01T00:00:00-04:00"),
+    );
+  });
+
   it("handles DST 23-hour spring-forward and 25-hour fall-back nights with unambiguous offsets", () => {
     // UK spring-forward: 2026-03-29 01:00 GMT -> 02:00 BST (23:00 -> 07:00 = 7 real hours)
     const springRows = [

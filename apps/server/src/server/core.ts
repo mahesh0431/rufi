@@ -61,6 +61,7 @@ import {
 import { SKILLS } from "../core/skills/skills.ts";
 import { backupsPath } from "../core/store/backup.ts";
 import { devices as openDevices } from "../core/devices/devices.ts";
+import { deviceOverview, deviceDetail } from "../core/devices/browse.ts";
 import { readHealthHistory } from "../core/devices/history.ts";
 import { pairedApps } from "../core/paired/paired-apps.ts";
 import {
@@ -531,6 +532,9 @@ export const startCore = (options: CoreOptions) =>
           },
         };
       },
+      deviceOverview: (id) => deviceOverview(reader ?? writer, id, clock()),
+      deviceDetail: (id, key, query) =>
+        deviceDetail(reader ?? writer, id, key, query, clock()),
       healthHistory: (personId, range) =>
         readHealthHistory(reader ?? writer, personId, {
           ...range,

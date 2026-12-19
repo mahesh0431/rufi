@@ -32,6 +32,7 @@ export interface SleepReadingRow {
   start_ms: number;
   end_ms: number;
   label: string;
+  source_id?: string;
   producer_id: string;
   producer_name: string;
 }
@@ -66,6 +67,8 @@ export interface SleepEpisodeSummary {
   awakenings: number;
   unknown_min?: number;
   producer_name: string;
+  producer_id: string;
+  source_id?: string;
 }
 
 export interface SleepHypnogramEpisode extends SleepEpisodeSummary {
@@ -218,7 +221,23 @@ export function localToUtcMs(local: string, zone: string): number {
   const off1 = formatInZone(wallUtc, zone).utcOffset;
   const t1 = wallUtc - off1 * 60_000;
   const off2 = formatInZone(t1, zone).utcOffset;
-  return wallUtc - off2 * 60_000;
+  const candidate = wallUtc - off2 * 60_000;
+  if (local.includes("T")) return candidate;
+  // Some zones skip or repeat midnight. A day starts at its first instant,
+  // including when the first clock reading is 01:00.
+  if (
+    formatInZone(candidate, zone).date === datePart &&
+    formatInZone(candidate - 1, zone).date < datePart
+  )
+    return candidate;
+  let lo = candidate - 86_400_000;
+  let hi = candidate + 86_400_000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (formatInZone(mid, zone).date < datePart) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 const roundMin = (ms: number) => Math.round((ms / 60_000) * 10) / 10;
@@ -542,6 +561,10 @@ function computeEpisodes(
         awakenings,
         ...(unknownMs > 0 && { unknown_min: roundMin(unknownMs) }),
         producer_name: winner.producerName,
+        producer_id: winner.producerId,
+        ...(winner.rows[0]?.source_id !== undefined && {
+          source_id: winner.rows[0].source_id,
+        }),
       },
     });
   }

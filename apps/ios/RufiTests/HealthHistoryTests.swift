@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Rufi
 
-/// Pure Swift Testing suite for in-memory HealthKit history aggregation, overlap-merged
+/// Pure Swift Testing suite for synced history, resolved
 /// sleep stages, Day/Week/Month rollups, interactive calendar cells, delta badges,
 /// chart slot builders, and Ask Rufi prompts.
 struct HealthHistoryTests {
@@ -21,47 +21,52 @@ struct HealthHistoryTests {
         return comps.calendar!.date(from: comps)!
     }
 
-    @Test func dailySleepMergesOverlappingSourcesAttributesByWakeDayAndIgnoresShorterNap() throws {
-        // Overnight sleep Dec 11 23:00 -> Dec 12 06:00 (420 min) recorded by Watch (staged)
-        // AND overlapping iPhone asleepUnspecified 23:15 -> 05:45 (must NOT double-count!),
-        // plus a 40-min afternoon nap on Dec 12 14:00 -> 14:40 (must NOT overwrite or add to overnight).
-        let intervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 0, 30), stage: .deep),     // 90m
-            SleepInterval(start: date(2026, 12, 12, 0, 30), end: date(2026, 12, 12, 4, 30), stage: .core),     // 240m
-            SleepInterval(start: date(2026, 12, 12, 4, 30), end: date(2026, 12, 12, 6, 0), stage: .rem),       // 90m
-            // Overlapping second source (ring/phone)
-            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 5, 45), stage: .asleepUnspecified),
-            // Awake moment inside night (does not count as asleep)
-            SleepInterval(start: date(2026, 12, 12, 2, 0), end: date(2026, 12, 12, 2, 15), stage: .awake),
-            // Afternoon nap on Dec 12
-            SleepInterval(start: date(2026, 12, 12, 14, 0), end: date(2026, 12, 12, 14, 40), stage: .core),
-        ]
-
-        let byDate = HealthHistory.dailySleepByLocalDate(from: intervals, zone: utc)
-        #expect(byDate["2026-12-11"] == nil)
-
-        let dec12 = try #require(byDate["2026-12-12"])
-        #expect(dec12.minutes == 420)
-        #expect(dec12.breakdown.totalMinutes == 420)
-        #expect(dec12.breakdown.deepMinutes == 90)
-        #expect(dec12.breakdown.coreMinutes == 240)
-        #expect(dec12.breakdown.remMinutes == 90)
-        #expect(dec12.breakdown.awakeMinutes == 15)
-        #expect(dec12.breakdown.hasStages == true)
+    @Test func syncedHistoryKeepsTheMacDayMainSleepNapsAndMeasuredZero() throws {
+        let json = """
+        {"to":"2026-12-12","reportingZone":"Asia/Kolkata","lastSyncAt":"2026-12-12T07:12:00.000Z",
+         "days":[{"date":"2026-12-12","steps":0,"activeEnergyKcal":460.4,"restingHrBpm":58,
+                  "sleepAsleepMin":420,"sleepNapMin":40,
+                  "workouts":[{"id":"a","activity":"running","startMs":1797015600000,
+                               "endMs":1797017400000,"durationS":1800}]}]}
+        """
+        let history = try JSONDecoder().decode(SyncedHistory.self, from: Data(json.utf8)).history()
+        let day = try #require(history.days.last)
+        #expect(history.zone.identifier == "Asia/Kolkata")
+        #expect(history.lastSyncAt == date(2026, 12, 12, 7, 12))
+        #expect(day.steps == 0)
+        #expect(day.activeEnergyKcal == 460.4)
+        #expect(day.restingHeartRateBpm == 58)
+        #expect(day.workouts.first?.durationMinutes == 30)
+        #expect(day.sleepMinutes == 420)
+        #expect(day.napMinutes == 40)
+        #expect(history.bentoDisplay(for: .sleep, day: day).primaryValue == "7h 00m")
+        #expect(history.weeks.last?.avgSleepMinutes == 420)
+        #expect(history.daysByDate["2026-12-11"]?.sleepMinutes == nil)
     }
 
-    @Test func sleepHourlySlotsBucketAcrossMidnightWithoutDoubleCounting() throws {
-        // 23:30 Dec 11 -> 02:30 Dec 12 (30m in 11p, 60m in 12a, 60m in 1a, 30m in 2a)
-        // plus overlapping duplicate source 23:45 -> 02:15.
-        let intervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 30), end: date(2026, 12, 12, 2, 30), stage: .core),
-            SleepInterval(start: date(2026, 12, 11, 23, 45), end: date(2026, 12, 12, 2, 15), stage: .asleepUnspecified),
-        ]
+    @Test func hourlyDetailUsesOnlySyncedBucketsAndWeightsPulseBySampleCount() throws {
+        let json = """
+        {"items":[{"startedAt":"2026-12-12T09:00:00+00:00","mean":60,"min":54,"sampleCount":3},
+                  {"startedAt":"2026-12-12T09:15:00+00:00","mean":80,"max":90,"sampleCount":1}]}
+        """
+        let buckets = try JSONDecoder().decode(SyncedBuckets.self, from: Data(json.utf8))
+        let data = buckets.detail(for: .restingHR, day: "2026-12-12", zone: utc)
+        #expect(data.hourlyHeartRate[9].value == 65)
+        #expect(data.hourlyHeartRate[10].value == nil)
+        #expect(data.minHeartRate == 54)
+        #expect(data.maxHeartRate == 90)
+    }
 
-        let result = HealthHistory.sleepHourlySlots(for: "2026-12-12", from: intervals, zone: utc)
-        #expect(result.breakdown?.totalMinutes == 180)
-        #expect(result.slots.map(\.label) == ["11p", "12a", "1a", "2a"])
-        #expect(result.slots.map(\.value) == [30, 60, 60, 30])
+    @Test func missingSlotsBreakLinesAndZeroIsStillAReading() {
+        let values: [Double?] = [60, 61, nil, 0, nil, 58]
+        let slots = values.enumerated().map { index, value in
+            ChartSlot(id: String(index), index: index, label: "", detailLabel: "", value: value)
+        }
+        let points = ChartSlot.points(in: slots)
+        #expect(points.map(\.value) == [60, 61, 0, 58])
+        #expect(points[0].run == points[1].run)
+        #expect(points[1].run != points[2].run)
+        #expect(points[2].run != points[3].run)
     }
 
     @Test func buildsRollingWeeksAndCalendarMonthsWithAccurateAveragesAndCalendarDots() throws {
@@ -108,10 +113,7 @@ struct HealthHistoryTests {
             distanceMetersByDate: [
                 "2026-12-12": 6400,
             ],
-            sleepIntervals: [
-                SleepInterval(start: date(2026, 12, 10, 23, 0), end: date(2026, 12, 11, 6, 0), stage: .core), // 420m on Dec 11
-                SleepInterval(start: date(2026, 12, 11, 22, 30), end: date(2026, 12, 12, 6, 30), stage: .core), // 480m on Dec 12
-            ],
+            sleepByDate: ["2026-12-11": 420, "2026-12-12": 480],
             workouts: [walk, run]
         )
 
@@ -182,10 +184,7 @@ struct HealthHistoryTests {
             activeEnergyByDate: ["2026-12-12": 460],
             restingHRByDate: ["2026-12-11": 58, "2026-12-12": 58],
             distanceMetersByDate: ["2026-12-12": 6400],
-            sleepIntervals: [
-                SleepInterval(start: date(2026, 12, 10, 23, 0), end: date(2026, 12, 11, 5, 30), stage: .core), // 390m
-                SleepInterval(start: date(2026, 12, 11, 22, 42), end: date(2026, 12, 12, 6, 0), stage: .core), // 438m
-            ],
+            sleepByDate: ["2026-12-11": 390, "2026-12-12": 438],
             workouts: [walk]
         )
 
@@ -238,24 +237,17 @@ struct HealthHistoryTests {
             activeEnergyByDate: [:],
             restingHRByDate: ["2026-12-12": 58],
             distanceMetersByDate: ["2026-12-12": 6400],
-            sleepIntervals: [
-                SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 0, 28), stage: .deep),
-                SleepInterval(start: date(2026, 12, 12, 0, 28), end: date(2026, 12, 12, 2, 14), stage: .rem),
-                SleepInterval(start: date(2026, 12, 12, 2, 14), end: date(2026, 12, 12, 6, 18), stage: .core),
-            ],
+            sleepByDate: ["2026-12-12": 438],
             workouts: []
         )
         let today = try #require(history.daysByDate["2026-12-12"])
         let intraday = DayIntradayData(
             localDate: "2026-12-12",
-            hourlySteps: HealthHistory.buildHourlySlots(prefix: "steps", valuesByHour: [9: 1200, 18: 2360]),
-            hourlyActiveEnergy: [],
-            hourlyHeartRate: HealthHistory.buildHourlySlots(prefix: "hr", valuesByHour: [6: 54, 18: 118]),
-            minHeartRate: 52,
-            maxHeartRate: 128,
-            sleepHourlyMinutes: [],
-            sleepBreakdown: today.sleepBreakdown,
-            sleepIntervals: []
+            hourlySteps: [ChartSlot(id: "evening", index: 18, label: "6p", detailLabel: "6 PM", value: 2360)],
+            hourlyActiveEnergy: [], hourlyHeartRate: [],
+            minHeartRate: 52, maxHeartRate: 128,
+            sleepBreakdown: SleepBreakdown(totalMinutes: 438, deepMinutes: 88, remMinutes: 106,
+                                           coreMinutes: 244, awakeMinutes: 0)
         )
 
         let sleepStats = HealthHistory.dayStats(for: .sleep, day: today, intraday: intraday)
@@ -333,7 +325,7 @@ struct HealthHistoryTests {
             activeEnergyByDate: [:],
             restingHRByDate: [:],
             distanceMetersByDate: [:],
-            sleepIntervals: [],
+            sleepByDate: [:],
             workouts: [],
             monthCount: 2,
             weekCount: 4
@@ -365,21 +357,6 @@ struct HealthHistoryTests {
         #expect(slots[2].label == "1a (2)")
     }
 
-    @Test func conflictingMultiSourceSleepStagesNeverDoubleCount() throws {
-        // Watch reports 7h Core; ring overlaps 90m as Deep. Total is 420m,
-        // non-conflicting Core is 330m, conflicting 90m stays unspecified (not counted in both).
-        let intervals = [
-            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 6, 0), stage: .core),
-            SleepInterval(start: date(2026, 12, 12, 0, 0), end: date(2026, 12, 12, 1, 30), stage: .deep),
-        ]
-        let breakdown = try #require(HealthHistory.sleepBreakdown(from: intervals))
-        #expect(breakdown.totalMinutes == 420)
-        #expect(breakdown.coreMinutes == 330)
-        #expect(breakdown.deepMinutes == 0)
-        #expect(breakdown.unspecifiedMinutes == 90)
-        #expect(breakdown.deepMinutes + breakdown.remMinutes + breakdown.coreMinutes <= breakdown.totalMinutes)
-    }
-
     @Test func barMarkWidthAlwaysUsesPositiveFixedWidthNeverRatio() {
         for count in 1...25 {
             let points = MetricDetailView.barMarkWidthPoints(slotCount: count)
@@ -399,19 +376,21 @@ struct HealthHistoryTests {
     }
 
     @Test func sleepTimelineBuildsNonOverlappingStagedSegmentsAndIgnoresNap() throws {
-        let intervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 30), end: date(2026, 12, 12, 0, 42), stage: .core),
-            SleepInterval(start: date(2026, 12, 12, 0, 42), end: date(2026, 12, 12, 1, 40), stage: .deep),
-            SleepInterval(start: date(2026, 12, 12, 1, 40), end: date(2026, 12, 12, 1, 55), stage: .awake),
-            SleepInterval(start: date(2026, 12, 12, 1, 55), end: date(2026, 12, 12, 4, 30), stage: .core),
-            // Contiguous Core segment coalesces with previous Core.
-            SleepInterval(start: date(2026, 12, 12, 4, 30), end: date(2026, 12, 12, 5, 30), stage: .core),
-            SleepInterval(start: date(2026, 12, 12, 5, 30), end: date(2026, 12, 12, 7, 12), stage: .rem),
-            // Shorter afternoon nap must not belong to overnight episode.
-            SleepInterval(start: date(2026, 12, 12, 14, 0), end: date(2026, 12, 12, 14, 40), stage: .core),
-        ]
-
-        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: intervals, zone: utc))
+        func stage(_ kind: SleepStage, _ start: Date, _ end: Date) -> SyncedSleep.Stage {
+            .init(startMs: start.timeIntervalSince1970 * 1000, endMs: end.timeIntervalSince1970 * 1000, stage: kind)
+        }
+        let main = SyncedSleep.Episode(kind: "main", asleepMin: 447, awakeMin: 15,
+                                       coreMin: 287, deepMin: 58, remMin: 102, stages: [
+            stage(.core, date(2026, 12, 11, 23, 30), date(2026, 12, 12, 0, 42)),
+            stage(.deep, date(2026, 12, 12, 0, 42), date(2026, 12, 12, 1, 40)),
+            stage(.awake, date(2026, 12, 12, 1, 40), date(2026, 12, 12, 1, 55)),
+            stage(.core, date(2026, 12, 12, 1, 55), date(2026, 12, 12, 5, 30)),
+            stage(.rem, date(2026, 12, 12, 5, 30), date(2026, 12, 12, 7, 12))
+        ])
+        let nap = SyncedSleep.Episode(kind: "nap", asleepMin: 40, awakeMin: 0,
+                                      coreMin: nil, deepMin: nil, remMin: nil, stages: [])
+        let sleep = SyncedSleep(items: [.init(episodes: [nap, main])])
+        let timeline = try #require(sleep.detail(for: "2026-12-12").sleepTimeline)
         #expect(timeline.hasStages == true)
         #expect(timeline.stageRows == ["Awake", "REM", "Core", "Deep"])
         #expect(timeline.start == date(2026, 12, 11, 23, 30))
@@ -431,47 +410,16 @@ struct HealthHistoryTests {
         #expect(HealthHistory.formatClockTime(date(2026, 12, 12, 2, 0), zone: utc, compactMinutes: true) == "2 AM")
     }
 
-    @Test func sleepTimelineResolvesMultiSourceOverlapsChronologicallyWithoutOverlap() throws {
-        // Watch reports staged Core night; Ring overlaps a Deep span inside Watch's Core
-        // (ambiguous -> unspecified `Asleep`, matching `sleepBreakdown` totals); Watch logs a brief Awake bout.
-        let intervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 3, 0), stage: .core),
-            SleepInterval(start: date(2026, 12, 11, 23, 15), end: date(2026, 12, 12, 2, 45), stage: .asleepUnspecified),
-            SleepInterval(start: date(2026, 12, 12, 0, 0), end: date(2026, 12, 12, 1, 30), stage: .deep),
-            SleepInterval(start: date(2026, 12, 12, 3, 0), end: date(2026, 12, 12, 3, 15), stage: .awake),
-            SleepInterval(start: date(2026, 12, 12, 3, 15), end: date(2026, 12, 12, 6, 0), stage: .core),
-        ]
-
-        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: intervals, zone: utc))
-        let breakdown = try #require(HealthHistory.sleepBreakdown(from: intervals))
-        #expect(timeline.hasStages == true)
-        #expect(timeline.stageRows == ["Awake", "REM", "Core", "Deep", "Asleep"])
-        #expect(timeline.segments.map(\.stage) == [.core, .asleep, .core, .awake, .core])
-
-        let timelineCoreMin = Int((timeline.segments.filter { $0.stage == .core }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
-        let timelineDeepMin = Int((timeline.segments.filter { $0.stage == .deep }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
-        let timelineAsleepMin = Int((timeline.segments.filter { $0.stage == .asleep }.reduce(0.0) { $0 + $1.durationSeconds } / 60.0).rounded())
-        #expect(timelineCoreMin == breakdown.coreMinutes)
-        #expect(timelineDeepMin == breakdown.deepMinutes)
-        #expect(timelineAsleepMin == breakdown.unspecifiedMinutes)
-
-        for idx in 0..<(timeline.segments.count - 1) {
-            #expect(timeline.segments[idx].end <= timeline.segments[idx + 1].start)
-            #expect(timeline.segments[idx].end > timeline.segments[idx].start)
-        }
-        for seg in timeline.segments {
-            #expect(timeline.stageRows.contains(seg.stage.rowLabel))
-        }
-    }
-
     @Test func sleepTimelineFallsBackToUnstagedRowsAndHandlesEmptyNight() throws {
-        let unstagedIntervals: [SleepInterval] = [
-            SleepInterval(start: date(2026, 12, 11, 23, 0), end: date(2026, 12, 12, 2, 0), stage: .asleepUnspecified),
-            SleepInterval(start: date(2026, 12, 12, 2, 0), end: date(2026, 12, 12, 2, 20), stage: .awake),
-            SleepInterval(start: date(2026, 12, 12, 2, 20), end: date(2026, 12, 12, 6, 30), stage: .asleepUnspecified),
-        ]
-
-        let timeline = try #require(HealthHistory.sleepTimeline(for: "2026-12-12", from: unstagedIntervals, zone: utc))
+        let json = """
+        {"items":[{"episodes":[{"kind":"main","asleepMin":430,"awakeMin":20,"coreMin":null,
+          "deepMin":null,"remMin":null,"stages":[
+            {"startMs":1797030000000,"endMs":1797040800000,"stage":"asleep_unspecified"},
+            {"startMs":1797040800000,"endMs":1797042000000,"stage":"awake"},
+            {"startMs":1797042000000,"endMs":1797057000000,"stage":"asleep_unspecified"}]}]}]}
+        """
+        let intraday = try JSONDecoder().decode(SyncedSleep.self, from: Data(json.utf8)).detail(for: "2026-12-12")
+        let timeline = try #require(intraday.sleepTimeline)
         #expect(timeline.hasStages == false)
         #expect(timeline.stageRows == ["Awake", "Asleep"])
         #expect(timeline.segments.map(\.stage) == [.asleep, .awake, .asleep])
@@ -483,22 +431,10 @@ struct HealthHistoryTests {
             activeEnergyByDate: [:],
             restingHRByDate: [:],
             distanceMetersByDate: [:],
-            sleepIntervals: unstagedIntervals,
+            sleepByDate: ["2026-12-12": 430],
             workouts: []
         )
         let today = try #require(history.daysByDate["2026-12-12"])
-        let intraday = DayIntradayData(
-            localDate: "2026-12-12",
-            hourlySteps: [],
-            hourlyActiveEnergy: [],
-            hourlyHeartRate: [],
-            minHeartRate: nil,
-            maxHeartRate: nil,
-            sleepHourlyMinutes: [],
-            sleepBreakdown: today.sleepBreakdown,
-            sleepIntervals: unstagedIntervals,
-            sleepTimeline: timeline
-        )
         let stats = HealthHistory.dayStats(for: .sleep, day: today, intraday: intraday, zone: utc)
         #expect(stats == [
             MetricStatItem(title: "Total", value: "7h 10m"),
@@ -506,9 +442,7 @@ struct HealthHistoryTests {
             MetricStatItem(title: "Wake", value: "6:30 AM"),
         ])
 
-        // Empty night or non-matching date returns nil cleanly.
-        #expect(HealthHistory.sleepTimeline(for: "2026-12-12", from: [], zone: utc) == nil)
-        #expect(HealthHistory.sleepTimeline(for: "2026-12-13", from: unstagedIntervals, zone: utc) == nil)
+        #expect(SyncedSleep(items: []).detail(for: "2026-12-12").sleepTimeline == nil)
     }
 
     @Test func dayHourlyXAxisTicksSpanFullDayIncludingDST() {

@@ -10,7 +10,23 @@
 //
 // Strictly read-only and person-scoped from ToolContext.personId, matching
 // get_records and read_doses. Never zero-fills missing days.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { signHmac, verifyHmac } from "../devices/cursors.ts";
+import {
+  parseDetails,
+  addDays,
+  parseDayUtcMs,
+  DAY_MS,
+  preferredBuckets,
+  deviceContext,
+  dailySummaries,
+  readNights,
+  latestNight,
+  latestSummary,
+  sleepRows as selectSleep,
+  readingPage,
+  workoutPage,
+  EVENT_PAGE_SIZE,
+} from "../devices/selectors.ts";
 import {
   READING_METRICS,
   SUMMARY_METRICS,
@@ -18,13 +34,12 @@ import {
   type SummaryMetricKey,
 } from "@rufi/contracts/devices";
 import { Schema } from "effect";
-import { sql } from "kysely";
+
 import {
   averageClockTimeFrom1800,
   formatInZone,
   localToUtcMs,
   resolveStrictLocalToUtcMs,
-  SLEEP_QUERY_PAD_MS,
   sleepHypnogram,
   summarizeSleepNights,
   type SleepEpisodeSummary,
@@ -34,10 +49,9 @@ import { DEVICE_TYPES, summarySpec } from "../devices/types.ts";
 import type { Store } from "../store/database.ts";
 import { defineTool, Refusal } from "./registry.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_MAX_MS = 72 * 60 * 60 * 1000;
 const TREND_PERIODS_MAX = 400;
-const READINGS_LIMIT_DEFAULT = 100;
+const READINGS_LIMIT_DEFAULT = EVENT_PAGE_SIZE;
 const READINGS_LIMIT_MAX = 300;
 /**
  * Max UTF-8 bytes for the FULL serialized MCP tool answer including the
@@ -84,20 +98,6 @@ const WindowTime = Schema.String.check(
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const round2 = (n: number) => Math.round(n * 100) / 100;
-
-/** Parses a real 'YYYY-MM-DD' into UTC midnight ms, or undefined if invalid. */
-function parseDayUtcMs(text: string): number | undefined {
-  const ms = Date.parse(`${text}T00:00:00Z`);
-  return Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== text
-    ? undefined
-    : ms;
-}
-
-function addDays(day: string, delta: number): string {
-  const ms = parseDayUtcMs(day);
-  if (ms === undefined) return day;
-  return new Date(ms + delta * DAY_MS).toISOString().slice(0, 10);
-}
 
 const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 const ISO_OFFSET_RE =
@@ -187,40 +187,6 @@ function countPeriods(
   return Math.floor((toMon - fromMon) / (7 * DAY_MS)) + 1;
 }
 
-/** Resolves the person's reporting IANA time zone (persisted on source, else Mac local). */
-async function resolveReportingZone(
-  store: Store,
-  personId: string,
-): Promise<string> {
-  const row = await store.query
-    .selectFrom("device_sources")
-    .select("reporting_zone")
-    .where("person_id", "=", personId)
-    .where("reporting_zone", "is not", null)
-    .orderBy("last_sync_at", "desc")
-    .orderBy("created_at", "desc")
-    .limit(1)
-    .executeTakeFirst();
-  return (
-    row?.reporting_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  );
-}
-
-/** Preference order of a person's device sources (most recently synced first). */
-async function sourceRank(
-  store: Store,
-  personId: string,
-): Promise<Map<string, number>> {
-  const rows = await store.query
-    .selectFrom("device_sources")
-    .select("id")
-    .where("person_id", "=", personId)
-    .orderBy("last_sync_at", "desc")
-    .orderBy("created_at", "desc")
-    .execute();
-  return new Map(rows.map((r, i) => [r.id, i]));
-}
-
 interface MetricCoverage {
   last_synced_at: string | null;
   allowed_from: string | null;
@@ -279,25 +245,6 @@ async function syncCoverageFor(
     }
   }
   return out;
-}
-
-function parseDetails(
-  text: string | null,
-): Record<string, unknown> | undefined {
-  if (text === null) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed)
-    ) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function formatReadingRow(
@@ -378,43 +325,6 @@ function formatWorkoutRow(
     ...(row.device !== null && { device: row.device }),
     ...(details !== undefined && { details }),
   };
-}
-
-// Per-process HMAC key binding opaque pagination cursors to person & filters.
-const CURSOR_SECRET = randomBytes(32);
-
-function signHmac(payload: object): string {
-  const body = Buffer.from(JSON.stringify(payload), "utf8").toString(
-    "base64url",
-  );
-  const sig = createHmac("sha256", CURSOR_SECRET)
-    .update(body)
-    .digest("base64url");
-  return `${body}.${sig}`;
-}
-
-function verifyHmac(token: string): Record<string, unknown> | undefined {
-  const parts = token.split(".");
-  if (parts.length !== 2) return undefined;
-  const [body = "", sig = ""] = parts;
-  const want = createHmac("sha256", CURSOR_SECRET)
-    .update(body)
-    .digest("base64url");
-  const sigBuf = Buffer.from(sig);
-  const wantBuf = Buffer.from(want);
-  if (sigBuf.length !== wantBuf.length || !timingSafeEqual(sigBuf, wantBuf)) {
-    return undefined;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return undefined;
-  }
-  return parsed as Record<string, unknown>;
 }
 
 interface ReadingsCursorPayload {
@@ -606,115 +516,32 @@ function paginateToByteBudget<
 // ---------------------------------------------------------------------------
 
 async function runTrendsOverview(store: Store, personId: string) {
-  const [
-    reportingZone,
-    ranks,
-    syncMap,
-    sourceRows,
-    sumCounts,
-    readCounts,
-    workCounts,
-    latestDayRows,
-    latest15mRows,
-    latestReadingRows,
-    latestSleepEnd,
-    latestWorkout,
-  ] = await Promise.all([
-    resolveReportingZone(store, personId),
-    sourceRank(store, personId),
-    syncCoverageFor(store, personId),
-    store.query
-      .selectFrom("device_sources")
-      .select(["id", "name", "system", "last_sync_at"])
-      .where("person_id", "=", personId)
-      .orderBy("last_sync_at", "desc")
-      .orderBy("created_at", "desc")
-      .execute(),
-    store.query
-      .selectFrom("device_summaries")
-      .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
-      .where("person_id", "=", personId)
-      .groupBy("source_id")
-      .execute(),
-    store.query
-      .selectFrom("device_readings")
-      .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
-      .where("person_id", "=", personId)
-      .groupBy("source_id")
-      .execute(),
-    store.query
-      .selectFrom("device_workouts")
-      .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
-      .where("person_id", "=", personId)
-      .groupBy("source_id")
-      .execute(),
-    sql<{
-      source_id: string;
-      metric: string;
-      local_date: string;
-      sum: number | null;
-      avg: number | null;
-    }>`SELECT s.source_id, s.metric, s.local_date, s.sum, s.avg
-       FROM device_summaries s
-       JOIN (
-         SELECT metric, MAX(local_date) AS max_date
-         FROM device_summaries
-         WHERE person_id = ${personId} AND grain = 'day' AND local_date IS NOT NULL
-         GROUP BY metric
-       ) m ON s.metric = m.metric AND s.local_date = m.max_date
-       WHERE s.person_id = ${personId} AND s.grain = 'day'`.execute(
-      store.query,
-    ),
-    sql<{
-      source_id: string;
-      metric: string;
-      start_ms: number;
-      sum: number | null;
-      avg: number | null;
-    }>`SELECT s.source_id, s.metric, s.start_ms, s.sum, s.avg
-       FROM device_summaries s
-       JOIN (
-         SELECT metric, MAX(start_ms) AS max_ms
-         FROM device_summaries
-         WHERE person_id = ${personId} AND grain = '15m'
-         GROUP BY metric
-       ) m ON s.metric = m.metric AND s.start_ms = m.max_ms
-       WHERE s.person_id = ${personId} AND s.grain = '15m'`.execute(
-      store.query,
-    ),
-    sql<{
-      metric: string;
-      start_ms: number;
-      value: number | null;
-      value2: number | null;
-      label: string | null;
-    }>`SELECT r.metric, r.start_ms, r.value, r.value2, r.label
-       FROM device_readings r
-       JOIN (
-         SELECT metric, MAX(start_ms) AS max_ms
-         FROM device_readings
-         WHERE person_id = ${personId} AND metric != 'sleep'
-         GROUP BY metric
-       ) m ON r.metric = m.metric AND r.start_ms = m.max_ms
-       WHERE r.person_id = ${personId} AND r.metric != 'sleep'
-       ORDER BY r.system DESC, r.external_id DESC`.execute(store.query),
-    store.query
-      .selectFrom("device_readings")
-      .select((eb) => eb.fn.max<number | null>("end_ms").as("max_end_ms"))
-      .where("person_id", "=", personId)
-      .where("metric", "=", "sleep")
-      .executeTakeFirst(),
-    store.query
-      .selectFrom("device_workouts")
-      .select(["activity", "start_ms", "duration_s"])
-      .where("person_id", "=", personId)
-      .orderBy("start_ms", "desc")
-      .orderBy("system", "desc")
-      .orderBy("external_id", "desc")
-      .limit(1)
-      .executeTakeFirst(),
-  ]);
+  const [ctx, syncMap, sumCounts, readCounts, workCounts, [latestWorkout]] =
+    await Promise.all([
+      deviceContext(store, personId),
+      syncCoverageFor(store, personId),
+      store.query
+        .selectFrom("device_summaries")
+        .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+        .where("person_id", "=", personId)
+        .groupBy("source_id")
+        .execute(),
+      store.query
+        .selectFrom("device_readings")
+        .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+        .where("person_id", "=", personId)
+        .groupBy("source_id")
+        .execute(),
+      store.query
+        .selectFrom("device_workouts")
+        .select(["source_id", (eb) => eb.fn.countAll<number>().as("count")])
+        .where("person_id", "=", personId)
+        .groupBy("source_id")
+        .execute(),
+      workoutPage(store, personId, { limit: 1 }),
+    ]);
 
+  const { reportingZone, sources: sourceRows } = ctx;
   const sumMap = new Map(sumCounts.map((r) => [r.source_id, r.count]));
   const readMap = new Map(readCounts.map((r) => [r.source_id, r.count]));
   const workMap = new Map(workCounts.map((r) => [r.source_id, r.count]));
@@ -733,68 +560,23 @@ async function runTrendsOverview(store: Store, personId: string) {
     { date: string; value?: number | string }
   >();
 
-  // 1. Latest daily summaries (ranked by source preference).
-  const dayBest = new Map<
-    string,
-    { rank: number; row: (typeof latestDayRows.rows)[number] }
-  >();
-  for (const row of latestDayRows.rows) {
-    const rank = ranks.get(row.source_id) ?? Number.MAX_SAFE_INTEGER;
-    const prev = dayBest.get(row.metric);
-    if (prev === undefined || rank < prev.rank) {
-      dayBest.set(row.metric, { rank, row });
-    }
+  for (const metric of SUMMARY_METRICS) {
+    const preview = await latestSummary(
+      store,
+      ctx,
+      metric,
+      summarySpec(metric).grains.includes("15m"),
+    );
+    if (preview)
+      latestByMetric.set(metric, {
+        date: preview.date,
+        ...(preview.value !== null && { value: round2(preview.value) }),
+      });
   }
-  for (const [metric, { row }] of dayBest) {
-    if (!SUMMARY_METRIC_SET.has(metric)) continue;
-    const spec = summarySpec(metric as SummaryMetricKey);
-    const val =
-      spec.aggregation === "sum"
-        ? row.sum !== null
-          ? round2(row.sum)
-          : undefined
-        : row.avg !== null
-          ? round2(row.avg)
-          : undefined;
-    latestByMetric.set(metric, {
-      date: row.local_date,
-      ...(val !== undefined && { value: val }),
-    });
-  }
-
-  // 2. Fallback to latest 15m summary for metrics without daily rows.
-  const m15Best = new Map<
-    string,
-    { rank: number; row: (typeof latest15mRows.rows)[number] }
-  >();
-  for (const row of latest15mRows.rows) {
-    if (latestByMetric.has(row.metric)) continue;
-    const rank = ranks.get(row.source_id) ?? Number.MAX_SAFE_INTEGER;
-    const prev = m15Best.get(row.metric);
-    if (prev === undefined || rank < prev.rank) {
-      m15Best.set(row.metric, { rank, row });
-    }
-  }
-  for (const [metric, { row }] of m15Best) {
-    if (!SUMMARY_METRIC_SET.has(metric)) continue;
-    const spec = summarySpec(metric as SummaryMetricKey);
-    const val =
-      spec.aggregation === "sum"
-        ? row.sum !== null
-          ? round2(row.sum)
-          : undefined
-        : row.avg !== null
-          ? round2(row.avg)
-          : undefined;
-    latestByMetric.set(metric, {
-      date: formatInZone(row.start_ms, reportingZone).date,
-      ...(val !== undefined && { value: val }),
-    });
-  }
-
-  // 3. Latest non-sleep readings.
-  for (const row of latestReadingRows.rows) {
-    if (latestByMetric.has(row.metric)) continue;
+  for (const metric of READING_METRICS) {
+    if (metric === "sleep") continue;
+    const [row] = await readingPage(store, personId, { limit: 1 }, metric);
+    if (!row) continue;
     const date = formatInZone(row.start_ms, reportingZone).date;
     let value: number | string | undefined;
     if (
@@ -819,47 +601,15 @@ async function runTrendsOverview(store: Store, personId: string) {
     });
   }
 
-  // 4. Latest sleep night.
-  const maxSleepEnd = latestSleepEnd?.max_end_ms ?? null;
-  if (maxSleepEnd !== null) {
-    const recentSleep = await store.query
-      .selectFrom("device_readings")
-      .select(["start_ms", "end_ms", "label", "producer_id", "producer_name"])
-      .where("person_id", "=", personId)
-      .where("metric", "=", "sleep")
-      .where("end_ms", ">=", maxSleepEnd - 2 * DAY_MS)
-      .execute();
-    const episodes = summarizeSleepNights(
-      recentSleep
-        .filter((r): r is typeof r & { label: string } => r.label !== null)
-        .map((r) => ({
-          start_ms: r.start_ms,
-          end_ms: r.end_ms,
-          label: r.label,
-          producer_id: r.producer_id,
-          producer_name: r.producer_name,
-        })),
-      { reportingZone },
-    ).sort(
-      (a, b) =>
-        b.wake_date.localeCompare(a.wake_date) ||
-        (a.kind === "main" ? -1 : b.kind === "main" ? 1 : 0) ||
-        b.sleep_end_ms - a.sleep_end_ms,
-    );
-    const newest = episodes[0];
-    if (newest !== undefined) {
-      latestByMetric.set("sleep", {
-        date: newest.wake_date,
-        value: `${String(newest.asleep_min)} min`,
-      });
-    } else {
-      latestByMetric.set("sleep", {
-        date: formatInZone(maxSleepEnd, reportingZone).date,
-      });
-    }
-  }
+  // Latest sleep night.
+  const night = await latestNight(store, ctx);
+  if (night)
+    latestByMetric.set("sleep", {
+      date: night.main.wake_date,
+      value: `${String(night.main.asleep_min)} min`,
+    });
 
-  // 5. Latest workout.
+  // Latest workout.
   if (latestWorkout !== undefined) {
     latestByMetric.set("workout", {
       date: formatInZone(latestWorkout.start_ms, reportingZone).date,
@@ -1048,12 +798,9 @@ export const getDeviceTrends = defineTool({
       }
     }
 
-    const reportingZone = await resolveReportingZone(store, personId);
-    const [ranks, syncMap] = await Promise.all([
-      sourceRank(store, personId),
-      syncCoverageFor(store, personId, uniqueMetrics),
-    ]);
-
+    const ctx = await deviceContext(store, personId);
+    const { reportingZone } = ctx;
+    const syncMap = await syncCoverageFor(store, personId, uniqueMetrics);
     const rangeStartMs = localToUtcMs(from, reportingZone);
     const rangeEndMs = localToUtcMs(addDays(to, 1), reportingZone);
 
@@ -1088,53 +835,19 @@ export const getDeviceTrends = defineTool({
       SUMMARY_METRIC_SET.has(m),
     );
     if (summaryKeys.length > 0) {
-      const rows = await store.query
-        .selectFrom("device_summaries")
-        .select([
-          "source_id",
-          "metric",
-          "local_date",
-          "sum",
-          "avg",
-          "min",
-          "max",
-          "sample_count",
-        ])
-        .where("person_id", "=", personId)
-        .where("grain", "=", "day")
-        .where("metric", "in", summaryKeys)
-        .where("local_date", ">=", from)
-        .where("local_date", "<=", to)
-        .orderBy("local_date", "asc")
-        .execute();
-
-      // Deduplicate same (metric, local_date) across multiple device sources.
-      const bestByMetricDay = new Map<
-        string,
-        Map<string, { rank: number; row: (typeof rows)[number] }>
-      >();
-      for (const row of rows) {
-        if (row.local_date === null) continue;
-        const rank = ranks.get(row.source_id) ?? Number.MAX_SAFE_INTEGER;
-        let byDay = bestByMetricDay.get(row.metric);
-        if (byDay === undefined) {
-          byDay = new Map();
-          bestByMetricDay.set(row.metric, byDay);
-        }
-        const prev = byDay.get(row.local_date);
-        if (prev === undefined || rank < prev.rank) {
-          byDay.set(row.local_date, { rank, row });
-        }
-      }
-
+      const bestByMetricDay = await dailySummaries(
+        store,
+        ctx,
+        summaryKeys,
+        from,
+        to,
+      );
       for (const metric of summaryKeys) {
         const spec = summarySpec(metric);
-        const byDay = bestByMetricDay.get(metric);
-        const dayRows = byDay
-          ? [...byDay.entries()]
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([date, v]) => ({ date, row: v.row }))
-          : [];
+        const dayRows = Array.from(
+          bestByMetricDay.get(metric) ?? [],
+          ([date, row]) => ({ date, row }),
+        );
         recordCoverage(metric, dayRows.length);
 
         if (by === "day") {
@@ -1199,67 +912,33 @@ export const getDeviceTrends = defineTool({
 
     // 2. Sleep (computed on read via shared sleep.ts)
     if (uniqueMetrics.includes("sleep")) {
-      const sleepRows = await store.query
-        .selectFrom("device_readings")
-        .select(["start_ms", "end_ms", "label", "producer_id", "producer_name"])
-        .where("person_id", "=", personId)
-        .where("metric", "=", "sleep")
-        .where("start_ms", "<", rangeEndMs + SLEEP_QUERY_PAD_MS)
-        .where("end_ms", ">", rangeStartMs - SLEEP_QUERY_PAD_MS)
-        .execute();
-
-      const episodes = summarizeSleepNights(
-        sleepRows
-          .filter((r): r is typeof r & { label: string } => r.label !== null)
-          .map((r) => ({
-            start_ms: r.start_ms,
-            end_ms: r.end_ms,
-            label: r.label,
-            producer_id: r.producer_id,
-            producer_name: r.producer_name,
-          })),
-        { reportingZone, fromDate: from, toDate: to },
-      );
-
-      const byDate = new Map<
-        string,
-        { main?: SleepEpisodeSummary; naps: SleepEpisodeSummary[] }
-      >();
-      for (const ep of episodes) {
-        const entry = byDate.get(ep.wake_date) ?? { naps: [] };
-        if (ep.kind === "main") entry.main = ep;
-        else entry.naps.push(ep);
-        byDate.set(ep.wake_date, entry);
-      }
+      const byDate = await readNights(store, ctx, from, to);
       recordCoverage("sleep", byDate.size);
 
       if (by === "day") {
         series["sleep"] = [...byDate.entries()]
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([date, { main, naps }]) => ({
+          .map(([date, { main, naps, napMin }]) => ({
             date,
-            ...(main !== undefined && {
-              sleep_start: main.sleep_start,
-              sleep_end: main.sleep_end,
-              ...(main.in_bed_min !== undefined && {
-                in_bed_min: main.in_bed_min,
-              }),
-              asleep_min: main.asleep_min,
-              core_min: main.core_min,
-              deep_min: main.deep_min,
-              rem_min: main.rem_min,
-              ...(main.unspecified_min > 0 && {
-                unspecified_min: main.unspecified_min,
-              }),
-              awake_min: main.awake_min,
-              awakenings: main.awakenings,
-              producer: main.producer_name,
+
+            sleep_start: main.sleep_start,
+            sleep_end: main.sleep_end,
+            ...(main.in_bed_min !== undefined && {
+              in_bed_min: main.in_bed_min,
             }),
+            asleep_min: main.asleep_min,
+            core_min: main.core_min,
+            deep_min: main.deep_min,
+            rem_min: main.rem_min,
+            ...(main.unspecified_min > 0 && {
+              unspecified_min: main.unspecified_min,
+            }),
+            awake_min: main.awake_min,
+            awakenings: main.awakenings,
+            producer: main.producer_name,
             ...(naps.length > 0 && {
               nap_count: naps.length,
-              nap_asleep_min: round1(
-                naps.reduce((acc, n) => acc + n.asleep_min, 0),
-              ),
+              nap_asleep_min: napMin,
             }),
           }));
       } else {
@@ -1279,7 +958,7 @@ export const getDeviceTrends = defineTool({
             naps: [],
           };
           entry.days.add(date);
-          if (main !== undefined) entry.mains.push(main);
+          entry.mains.push(main);
           entry.naps.push(...naps);
           buckets.set(pk, entry);
         }
@@ -1647,7 +1326,7 @@ export const getDeviceWindow = defineTool({
         "No person is chosen in Rufi, so device data can't be read. Ask the user which person they mean.",
       );
     }
-    const reportingZone = await resolveReportingZone(store, personId);
+    const { reportingZone, ranks } = await deviceContext(store, personId);
     const parsedFrom = parseWindowBound(input.from, reportingZone);
     const parsedTo = parseWindowBound(input.to, reportingZone);
     for (const [label, parsed, raw] of [
@@ -1694,9 +1373,8 @@ export const getDeviceWindow = defineTool({
       }
     }
 
-    const [ranks, syncMap, intradayRows, sleepRows, readingRows, workoutRows] =
+    const [syncMap, intradayRows, sleepRows, readingRows, workoutRows] =
       await Promise.all([
-        sourceRank(store, personId),
         syncCoverageFor(store, personId),
         store.query
           .selectFrom("device_summaries")
@@ -1718,20 +1396,7 @@ export const getDeviceWindow = defineTool({
           .where("end_ms", ">", fromMs)
           .orderBy("start_ms", "asc")
           .execute(),
-        store.query
-          .selectFrom("device_readings")
-          .select([
-            "start_ms",
-            "end_ms",
-            "label",
-            "producer_id",
-            "producer_name",
-          ])
-          .where("person_id", "=", personId)
-          .where("metric", "=", "sleep")
-          .where("start_ms", "<", toMs + SLEEP_QUERY_PAD_MS)
-          .where("end_ms", ">", fromMs - SLEEP_QUERY_PAD_MS)
-          .execute(),
+        selectSleep(store, personId, { fromMs, toMs }),
         store.query
           .selectFrom("device_readings")
           .select([
@@ -1783,23 +1448,11 @@ export const getDeviceWindow = defineTool({
       ]);
 
     // Deduplicate 15m buckets across sources by source rank.
-    const intradayBest = new Map<
-      string,
-      Map<number, { rank: number; row: (typeof intradayRows)[number] }>
-    >();
-    for (const row of intradayRows) {
-      const rank = ranks.get(row.source_id) ?? Number.MAX_SAFE_INTEGER;
-      let byStart = intradayBest.get(row.metric);
-      if (byStart === undefined) {
-        byStart = new Map();
-        intradayBest.set(row.metric, byStart);
-      }
-      const prev = byStart.get(row.start_ms);
-      if (prev === undefined || rank < prev.rank) {
-        byStart.set(row.start_ms, { rank, row });
-      }
-    }
-
+    const intradayBest = preferredBuckets(
+      intradayRows,
+      ranks,
+      (r) => r.start_ms,
+    );
     const formatIntradayEntries = (
       metric: "heart_rate" | "steps" | "active_energy",
     ): { startMs: number; item: Record<string, unknown> }[] => {
@@ -1808,7 +1461,7 @@ export const getDeviceWindow = defineTool({
       const spec = summarySpec(metric);
       return [...byStart.entries()]
         .sort(([a], [b]) => a - b)
-        .map(([startMs, { row }]) => {
+        .map(([startMs, row]) => {
           const s = formatInZone(row.start_ms, reportingZone);
           const e = formatInZone(row.end_ms, reportingZone);
           return {
@@ -1832,18 +1485,7 @@ export const getDeviceWindow = defineTool({
         });
     };
 
-    const sleep = sleepHypnogram(
-      sleepRows
-        .filter((r): r is typeof r & { label: string } => r.label !== null)
-        .map((r) => ({
-          start_ms: r.start_ms,
-          end_ms: r.end_ms,
-          label: r.label,
-          producer_id: r.producer_id,
-          producer_name: r.producer_name,
-        })),
-      { reportingZone, fromMs, toMs },
-    );
+    const sleep = sleepHypnogram(sleepRows, { reportingZone, fromMs, toMs });
 
     const lastSyncedAt = [...syncMap.values()].reduce<string | null>(
       (acc, c) => maxStr(acc, c.last_synced_at),
@@ -1898,7 +1540,9 @@ export const getDeviceWindow = defineTool({
       ...(next !== undefined && { next }),
       ...(cappedHint !== undefined && { capped: cappedHint }),
       intraday: sections.intraday,
-      sleep: sections.sleep,
+      sleep: sections.sleep.map(
+        ({ producer_id: _producer, source_id: _source, ...episode }) => episode,
+      ),
       readings: sections.readings,
       workouts: sections.workouts,
       coverage: {
@@ -2318,7 +1962,7 @@ export const getDeviceReadings = defineTool({
     }
 
     const limit = input.limit ?? READINGS_LIMIT_DEFAULT;
-    const reportingZone = await resolveReportingZone(store, personId);
+    const { reportingZone } = await deviceContext(store, personId);
     const fromMs =
       input.from !== undefined
         ? localToUtcMs(input.from, reportingZone)
@@ -2381,43 +2025,14 @@ export const getDeviceReadings = defineTool({
       coverage,
     });
 
+    const filters = {
+      ...(fromMs !== undefined && { fromMs }),
+      ...(toMs !== undefined && { toMs }),
+      ...(cursor && { after: cursor }),
+      limit: limit + 1,
+    };
     if (input.kind === "readings") {
-      const afterSql =
-        cursor !== undefined && cursor.y !== undefined && cursor.e !== undefined
-          ? sql`AND (start_ms < ${cursor.s}
-              OR (start_ms = ${cursor.s} AND system < ${cursor.y})
-              OR (start_ms = ${cursor.s} AND system = ${cursor.y} AND external_id < ${cursor.e}))`
-          : sql``;
-      const metricSql =
-        input.metric !== undefined
-          ? sql`AND metric = ${input.metric}`
-          : sql`AND metric != 'sleep'`;
-      const fromSql =
-        fromMs !== undefined ? sql`AND start_ms >= ${fromMs}` : sql``;
-      const toSql = toMs !== undefined ? sql`AND start_ms < ${toMs}` : sql``;
-
-      const { rows } = await sql<{
-        system: string;
-        external_id: string;
-        metric: string;
-        start_ms: number;
-        end_ms: number;
-        value: number | null;
-        value2: number | null;
-        label: string | null;
-        producer_name: string;
-        device: string | null;
-        details: string | null;
-      }>`SELECT system, external_id, metric, start_ms, end_ms, value, value2, label, producer_name, device, details
-        FROM device_readings
-        WHERE person_id = ${personId}
-        ${metricSql}
-        ${fromSql}
-        ${toSql}
-        ${afterSql}
-        ORDER BY start_ms DESC, system DESC, external_id DESC
-        LIMIT ${limit + 1}`.execute(store.query);
-
+      const rows = await readingPage(store, personId, filters, input.metric);
       return paginateToByteBudget({
         rows,
         limit,
@@ -2434,45 +2049,7 @@ export const getDeviceReadings = defineTool({
     }
 
     if (input.kind === "workouts") {
-      const afterSql =
-        cursor !== undefined && cursor.y !== undefined && cursor.e !== undefined
-          ? sql`AND (start_ms < ${cursor.s}
-              OR (start_ms = ${cursor.s} AND system < ${cursor.y})
-              OR (start_ms = ${cursor.s} AND system = ${cursor.y} AND external_id < ${cursor.e}))`
-          : sql``;
-      const actSql =
-        input.activity !== undefined
-          ? sql`AND activity = ${input.activity}`
-          : sql``;
-      const fromSql =
-        fromMs !== undefined ? sql`AND start_ms >= ${fromMs}` : sql``;
-      const toSql = toMs !== undefined ? sql`AND start_ms < ${toMs}` : sql``;
-
-      const { rows } = await sql<{
-        system: string;
-        external_id: string;
-        activity: string;
-        start_ms: number;
-        end_ms: number;
-        duration_s: number;
-        distance_m: number | null;
-        active_energy_kcal: number | null;
-        avg_hr: number | null;
-        max_hr: number | null;
-        indoor: number | null;
-        producer_name: string;
-        device: string | null;
-        details: string | null;
-      }>`SELECT system, external_id, activity, start_ms, end_ms, duration_s, distance_m, active_energy_kcal, avg_hr, max_hr, indoor, producer_name, device, details
-        FROM device_workouts
-        WHERE person_id = ${personId}
-        ${actSql}
-        ${fromSql}
-        ${toSql}
-        ${afterSql}
-        ORDER BY start_ms DESC, system DESC, external_id DESC
-        LIMIT ${limit + 1}`.execute(store.query);
-
+      const rows = await workoutPage(store, personId, filters, input.activity);
       return paginateToByteBudget({
         rows,
         limit,
@@ -2488,30 +2065,8 @@ export const getDeviceReadings = defineTool({
       });
     }
 
-    // sleep_nights
-    let query = store.query
-      .selectFrom("device_readings")
-      .select(["start_ms", "end_ms", "label", "producer_id", "producer_name"])
-      .where("person_id", "=", personId)
-      .where("metric", "=", "sleep");
-    if (fromMs !== undefined) {
-      query = query.where("end_ms", ">", fromMs - SLEEP_QUERY_PAD_MS);
-    }
-    if (toMs !== undefined) {
-      query = query.where("start_ms", "<", toMs + SLEEP_QUERY_PAD_MS);
-    }
-    const sleepRows = await query.execute();
-
     const episodes = summarizeSleepNights(
-      sleepRows
-        .filter((r): r is typeof r & { label: string } => r.label !== null)
-        .map((r) => ({
-          start_ms: r.start_ms,
-          end_ms: r.end_ms,
-          label: r.label,
-          producer_id: r.producer_id,
-          producer_name: r.producer_name,
-        })),
+      await selectSleep(store, personId, filters),
       {
         reportingZone,
         ...(input.from !== undefined && { fromDate: input.from }),

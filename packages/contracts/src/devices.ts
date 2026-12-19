@@ -271,8 +271,22 @@ export const HealthHistoryDay = Schema.Struct({
   hrvMs: Schema.NullOr(Schema.Finite),
   /** Exercise minutes (cumulative sum), null if not recorded. */
   exerciseMin: Schema.NullOr(Schema.Finite),
-  /** Total asleep minutes for sleep episodes waking on this date, null if none. */
+  /** Main episode by wake date, excluding naps. */
   sleepAsleepMin: Schema.NullOr(Schema.Finite),
+  sleepNapMin: Schema.NullOr(Schema.Finite),
+  distanceM: Schema.NullOr(Schema.Finite),
+  workouts: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      activity: Schema.String,
+      startMs: EpochMs,
+      endMs: EpochMs,
+      durationS: Schema.Finite,
+      distanceM: Schema.NullOr(Schema.Finite),
+      energyKcal: Schema.NullOr(Schema.Finite),
+      rawActivity: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** Number of workouts starting on this local date. */
   workoutCount: NonNegativeInt,
   /** Longest workout activity key for this date (e.g. 'running'), null if none. */
@@ -290,3 +304,139 @@ export const HealthHistory = Schema.Struct({
   days: Schema.Array(HealthHistoryDay),
 });
 export type HealthHistory = typeof HealthHistory.Type;
+
+interface DeviceConnection {
+  name: string;
+  system: string;
+}
+
+export interface DeviceCoverage extends DeviceConnection {
+  sourceId: string;
+  syncedAt: string | null;
+  allowedFrom: string | null;
+  historyFrom: string | null;
+  backfillDone: boolean | null;
+  status: "ok" | "empty_guarded" | null;
+}
+
+interface DeviceEvent {
+  id: string;
+  startedAt: string;
+  endedAt: string;
+  tzOffsetMin: number;
+  sourceId: string;
+  producer: string;
+  producerId: string;
+  device: string | null;
+  details: Record<string, unknown> | null;
+}
+export interface DeviceWorkout extends DeviceEvent {
+  activity: string;
+  activeMin: number;
+  distanceM: number | null;
+  energyKcal: number | null;
+  hrAvgBpm: number | null;
+  hrMaxBpm: number | null;
+  indoor: boolean | null;
+}
+export interface DeviceReading extends DeviceEvent {
+  value: number | null;
+  value2: number | null;
+  label: string | null;
+}
+
+export interface DeviceBucket {
+  date: string;
+  sourceId: string;
+  startedAt: string;
+  endedAt: string;
+  tzOffsetMin: number;
+  sum: number | null;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+  sampleCount: number | null;
+}
+
+export interface DeviceNight {
+  date: string;
+  mainMin: number;
+  napMin: number;
+  totalMin: number;
+  episodes: {
+    kind: "main" | "nap";
+    startedAt: string;
+    endedAt: string;
+    producer: string;
+    producerId: string;
+    sourceId: string | null;
+    asleepMin: number;
+    deepMin: number | null;
+    coreMin: number | null;
+    remMin: number | null;
+    awakeMin: number;
+    unspecifiedMin: number;
+    stages: { startMs: number; endMs: number; stage: SleepStage }[];
+  }[];
+}
+
+export interface DevicePreview {
+  date: string;
+  observedAt?: string;
+  value: number | null;
+  value2?: number | null;
+  label?: string | null;
+  napMin?: number;
+  sourceId: string | null;
+  producer: string | null;
+  producerId?: string;
+}
+
+export interface DeviceOverview {
+  reportingZone: string;
+  today: string;
+  lastSyncAt: string | null;
+  sources: (DeviceConnection & {
+    id: string;
+    reportingZone: string | null;
+    lastSyncAt: string;
+    producers: { id: string; name: string }[];
+  })[];
+  metrics: {
+    key: SummaryMetricKey | ReadingMetricKey;
+    kind: "summary" | "sleep" | "reading";
+    unit: string | null;
+    supports15m: boolean;
+    latest: DevicePreview | null;
+    days?: { date: string; value: number | null }[];
+  }[];
+  recentWorkouts: DeviceWorkout[];
+}
+
+export type DeviceDetail = {
+  reportingZone: string;
+  coverage: DeviceCoverage[];
+  from: string | null;
+  to: string | null;
+  unit: string | null;
+  next: string | null;
+} & (
+  | {
+      metric: SummaryMetricKey;
+      kind: "summary";
+      grain: SummaryGrain;
+      items: DeviceBucket[];
+    }
+  | {
+      metric: "sleep";
+      kind: "sleep";
+      items: DeviceNight[];
+      rawIntervals: number;
+    }
+  | {
+      metric: Exclude<ReadingMetricKey, "sleep">;
+      kind: "reading";
+      items: DeviceReading[];
+    }
+  | { metric: "workout"; kind: "workout"; items: DeviceWorkout[] }
+);
