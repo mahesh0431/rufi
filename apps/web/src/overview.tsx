@@ -378,7 +378,7 @@ export function OverviewPage({ person }: { person: Person }) {
   const busy = edit.isPending;
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="mb-4 flex items-center justify-between gap-2 @max-[1040px]/pane:pr-11">
         <div>
           <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
             Focus

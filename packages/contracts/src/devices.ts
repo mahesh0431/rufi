@@ -358,6 +358,27 @@ export interface DeviceBucket {
   sampleCount: number | null;
 }
 
+export interface DeviceMonthBucket {
+  /** Local calendar month 'YYYY-MM'. */
+  month: string;
+  /** Recorded days (summary/sleep) or events (reading/workout) in this month. */
+  count: number;
+  /** Number of readings with a numeric primary `value` in this month (defaults to `count` when omitted). */
+  valueCount?: number;
+  /** Number of readings with a numeric secondary `value2` in this month (defaults to `count` when omitted). */
+  value2Count?: number;
+  /** Total across the month when cumulative (steps, energy, sleep min, workout min), else null. */
+  sum: number | null;
+  /** Average across recorded days/events in this month, else null. */
+  mean: number | null;
+  /** Secondary average (e.g. diastolic blood pressure), else null. */
+  mean2: number | null;
+  /** Minimum recorded value in this month, else null. */
+  min: number | null;
+  /** Maximum recorded value in this month, else null. */
+  max: number | null;
+}
+
 export interface DeviceNight {
   date: string;
   mainMin: number;
@@ -549,6 +570,18 @@ const DeviceBucketSchema = Schema.Struct({
   sampleCount: Schema.NullOr(Schema.Number),
 });
 
+const DeviceMonthBucketSchema = Schema.Struct({
+  month: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}$/)),
+  count: NonNegativeInt,
+  valueCount: Schema.optionalKey(NonNegativeInt),
+  value2Count: Schema.optionalKey(NonNegativeInt),
+  sum: Schema.NullOr(Schema.Finite),
+  mean: Schema.NullOr(Schema.Finite),
+  mean2: Schema.NullOr(Schema.Finite),
+  min: Schema.NullOr(Schema.Finite),
+  max: Schema.NullOr(Schema.Finite),
+});
+
 const DeviceNightSchema = Schema.Struct({
   date: Schema.String,
   mainMin: Schema.Finite,
@@ -658,6 +691,7 @@ const DeviceDetailBase = {
   to: Schema.NullOr(Schema.String),
   unit: Schema.NullOr(Schema.String),
   next: Schema.NullOr(Schema.String),
+  monthly: Schema.optionalKey(Schema.Array(DeviceMonthBucketSchema)),
 };
 
 /** Runtime decoder for `GET /api/people/:personId/device-data/:metric`. */
@@ -697,6 +731,7 @@ export type DeviceDetail = {
   to: string | null;
   unit: string | null;
   next: string | null;
+  monthly?: DeviceMonthBucket[];
 } & (
   | {
       metric: SummaryMetricKey;

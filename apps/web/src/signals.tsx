@@ -8,6 +8,7 @@ import type {
   DeviceBucket,
   DeviceCoverage,
   DeviceMetricKey,
+  DeviceMonthBucket,
   DeviceReading,
   DeviceWorkout,
   HealthHistoryDay,
@@ -42,12 +43,17 @@ import {
   formatReadingContext,
   formatSignalNumber,
   formatSystemLabel,
+  isAtLatestSignalPeriod,
   localClockTime,
   localDatePart,
   localUtcOffset,
   SIGNAL_GROUP_LIST,
   signalCatalogFor,
+  signalPeriodQuery,
+  stepSignalPeriodAnchor,
+  summarizeYearMonths,
   type SignalCatalogEntry,
+  type SignalDetailPeriod,
 } from "./signal-catalog.ts";
 import { buttonLook, IconButton, Problem } from "./ui.tsx";
 
@@ -869,7 +875,7 @@ export function SignalsPage({ person }: { person: Person }) {
 
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-2.5">
+      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-2.5 @max-[1040px]/pane:pr-11">
         <div>
           <Link
             to="/people/$personId/health"
@@ -1514,8 +1520,6 @@ export function SignalsPage({ person }: { person: Person }) {
 
 // MARK: - Signal Detail Page (`/people/$personId/signals/$metric`)
 
-type DetailRange = "15m" | "7d" | "30d";
-
 export function SignalDetailPage({
   person,
   metric,
@@ -1538,7 +1542,12 @@ export function SignalDetailPage({
   const [fallbackToday] = useState(() => localIsoDate(new Date()));
   const todayStr = overview?.today ?? fallbackToday;
 
-  const [range, setRange] = useState<DetailRange>("7d");
+  const isSeries = entry?.kind === "summary" || entry?.kind === "sleep";
+  const isEventList = entry?.kind === "reading" || entry?.kind === "workout";
+
+  const [period, setPeriod] = useState<SignalDetailPeriod>(() =>
+    isEventList && initialDate === undefined ? "year" : "week",
+  );
   const [chosenAnchor, setChosenAnchor] = useState<string | null>(
     initialDate ?? null,
   );
@@ -1550,35 +1559,30 @@ export function SignalDetailPage({
         ? chosenAnchor
         : todayStr
       : todayStr;
-  const effectiveRange: DetailRange =
-    range === "15m" && !(entry?.supports15m ?? false) ? "7d" : range;
 
-  const bounds = useMemo(() => {
-    if (effectiveRange === "15m") {
-      return {
-        from: effectiveAnchor,
-        to: effectiveAnchor,
-        grain: "15m" as const,
-      };
-    }
-    const spanDays = effectiveRange === "30d" ? 29 : 6;
-    return {
-      from: shiftDays(effectiveAnchor, -spanDays),
-      to: effectiveAnchor,
-      grain: "day" as const,
-    };
-  }, [effectiveRange, effectiveAnchor]);
+  const periodSpec = useMemo(
+    () =>
+      signalPeriodQuery(period, effectiveAnchor, entry?.supports15m ?? false),
+    [period, effectiveAnchor, entry?.supports15m],
+  );
 
-  const isSeries = entry?.kind === "summary" || entry?.kind === "sleep";
-  const isEventList = entry?.kind === "reading" || entry?.kind === "workout";
+  const atLatestPeriod = isAtLatestSignalPeriod(
+    period,
+    effectiveAnchor,
+    todayStr,
+  );
 
   const seriesQuery = useDeviceDetail(
     person.id,
     metric,
     {
-      from: bounds.from,
-      to: bounds.to,
-      ...(entry?.kind === "summary" ? { grain: bounds.grain } : {}),
+      ...(periodSpec.kind === "year"
+        ? { year: String(periodSpec.year) }
+        : {
+            from: periodSpec.from,
+            to: periodSpec.to,
+            ...(entry?.kind === "summary" ? { grain: periodSpec.grain } : {}),
+          }),
       ...(source !== undefined ? { sourceId: source } : {}),
       ...(entry?.kind !== "summary" && producer !== undefined
         ? { producer }
@@ -1591,6 +1595,9 @@ export function SignalDetailPage({
     person.id,
     metric,
     {
+      ...(periodSpec.kind === "year"
+        ? { year: String(periodSpec.year) }
+        : { from: periodSpec.from, to: periodSpec.to }),
       ...(source !== undefined ? { sourceId: source } : {}),
       ...(producer !== undefined ? { producer } : {}),
     },
@@ -1702,10 +1709,9 @@ export function SignalDetailPage({
   };
 
   const stepPeriod = (direction: -1 | 1) => {
-    const delta =
-      effectiveRange === "15m" ? 1 : effectiveRange === "30d" ? 30 : 7;
-    const candidate = shiftDays(effectiveAnchor, direction * delta);
-    setChosenAnchor(candidate >= todayStr ? null : candidate);
+    setChosenAnchor(
+      stepSignalPeriodAnchor(period, effectiveAnchor, todayStr, direction),
+    );
   };
 
   const detailCoverage: readonly DeviceCoverage[] =
@@ -1715,12 +1721,39 @@ export function SignalDetailPage({
     pagesQuery.data?.pages[0]?.reportingZone ??
     overview?.reportingZone;
 
+  const showSourcesButton =
+    (overview?.sources.length ?? 0) > 1 ||
+    detailCoverage.length > 1 ||
+    source !== undefined ||
+    producer !== undefined;
+  const showCoverageCard =
+    detailCoverage.length > 1 ||
+    detailCoverage.some(
+      (cov) => cov.status === "empty_guarded" || cov.allowedFrom !== null,
+    );
+
+  const periodCaption =
+    period === "year"
+      ? String(
+          periodSpec.kind === "year"
+            ? periodSpec.year
+            : effectiveAnchor.slice(0, 4),
+        )
+      : period === "month"
+        ? formatMonthLong(effectiveAnchor.slice(0, 7))
+        : period === "day"
+          ? formatDayShort(effectiveAnchor)
+          : formatRangeShort(periodSpec.from, periodSpec.to);
+
   const askAboutSignal = () => {
-    const rangeWords = isSeries
-      ? effectiveRange === "15m"
-        ? `on ${effectiveAnchor}`
-        : `from ${bounds.from} to ${bounds.to}`
-      : "recent synced history";
+    const rangeWords =
+      period === "year"
+        ? `in ${periodCaption}`
+        : period === "month"
+          ? `in ${periodCaption}`
+          : period === "day"
+            ? `on ${effectiveAnchor}`
+            : `from ${periodSpec.from} to ${periodSpec.to}`;
     const zoneWords = reportingZone ? ` (${reportingZone})` : "";
     const producerLabel =
       producer !== undefined ? (producerNames.get(producer) ?? producer) : null;
@@ -1743,10 +1776,14 @@ export function SignalDetailPage({
   };
 
   const activeError = isSeries ? seriesQuery.error : pagesQuery.error;
+  const yearMonths: readonly DeviceMonthBucket[] | undefined =
+    period === "year"
+      ? (seriesQuery.data?.monthly ?? pagesQuery.data?.pages[0]?.monthly)
+      : undefined;
 
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3 @max-[1040px]/pane:pr-11">
         <div>
           <Link
             to="/people/$personId/signals"
@@ -1773,16 +1810,18 @@ export function SignalDetailPage({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSourcesOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-side"
-          >
-            <Layers size={13} className="text-muted" aria-hidden />
-            Sources
-          </button>
+          {showSourcesButton && (
+            <button
+              type="button"
+              onClick={() => {
+                setSourcesOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-side"
+            >
+              <Layers size={13} className="text-muted" aria-hidden />
+              Sources
+            </button>
+          )}
           <button
             type="button"
             {...ASKS}
@@ -1795,7 +1834,7 @@ export function SignalDetailPage({
         </div>
       </div>
 
-      {/* Source / Producer filter pills */}
+      {/* Source / Producer filter pills (only shown when >1 source/producer or filter is active) */}
       {(filterChoices.mode !== "none" ||
         source !== undefined ||
         producer !== undefined) && (
@@ -1864,95 +1903,81 @@ export function SignalDetailPage({
         </div>
       )}
 
-      {/* Period navigation for summary & sleep metrics */}
-      {isSeries && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Previous period"
-              onClick={() => {
-                stepPeriod(-1);
-              }}
-              className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side"
-            >
-              <ChevronLeft size={15} aria-hidden />
-            </button>
-            <span className="min-w-[140px] text-center text-xs font-semibold text-ink">
-              {effectiveRange === "15m"
-                ? formatDayShort(effectiveAnchor)
-                : formatRangeShort(bounds.from, bounds.to)}
-            </span>
-            <button
-              type="button"
-              aria-label="Next period"
-              disabled={effectiveAnchor >= todayStr}
-              onClick={() => {
-                stepPeriod(1);
-              }}
-              className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side disabled:opacity-40"
-            >
-              <ChevronRight size={15} aria-hidden />
-            </button>
-            {effectiveAnchor !== todayStr && (
-              <button
-                type="button"
-                onClick={() => {
-                  setChosenAnchor(null);
-                }}
-                className="ml-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink hover:bg-side"
-              >
-                Today
-              </button>
-            )}
-          </div>
-
-          <div
-            role="group"
-            aria-label="Detail range"
-            className="inline-flex gap-0.5 rounded-[10px] bg-side p-0.5"
+      {/* Day | Week | Month | Year period navigation across all 24 signals + Workouts */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Previous period"
+            onClick={() => {
+              stepPeriod(-1);
+            }}
+            className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side"
           >
-            {entry.supports15m && (
-              <button
-                type="button"
-                aria-pressed={effectiveRange === "15m"}
-                onClick={() => {
-                  setRange("15m");
-                }}
-                className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  effectiveRange === "15m"
-                    ? "bg-surface text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                Day (15m)
-              </button>
-            )}
-            {(
-              [
-                ["7d", "7 days"],
-                ["30d", "30 days"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={effectiveRange === key}
-                onClick={() => {
-                  setRange(key);
-                }}
-                className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  effectiveRange === key
-                    ? "bg-surface text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            <ChevronLeft size={15} aria-hidden />
+          </button>
+          <span className="min-w-[140px] text-center text-xs font-semibold text-ink tabular-nums">
+            {periodCaption}
+          </span>
+          <button
+            type="button"
+            aria-label="Next period"
+            disabled={atLatestPeriod}
+            onClick={() => {
+              stepPeriod(1);
+            }}
+            className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side disabled:opacity-40"
+          >
+            <ChevronRight size={15} aria-hidden />
+          </button>
+          {!atLatestPeriod && (
+            <button
+              type="button"
+              onClick={() => {
+                setChosenAnchor(null);
+              }}
+              className="ml-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink hover:bg-side"
+            >
+              {period === "year"
+                ? "This year"
+                : period === "month"
+                  ? "This month"
+                  : "Today"}
+            </button>
+          )}
         </div>
-      )}
+
+        <div
+          role="group"
+          aria-label="Detail range"
+          className="inline-flex gap-0.5 rounded-[10px] bg-side p-0.5"
+        >
+          {(
+            [
+              ["day", "Day"],
+              ["week", "Week"],
+              ["month", "Month"],
+              ["year", "Year"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={period === key}
+              onClick={() => {
+                setPeriod(key);
+              }}
+              className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
+                period === key
+                  ? "bg-surface text-ink shadow-sm"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {activeError && (
         <div className="mb-4">
@@ -1973,58 +1998,74 @@ export function SignalDetailPage({
         <p className="py-10 text-center text-xs text-muted">Loading…</p>
       )}
 
-      {seriesQuery.data?.kind === "summary" && (
+      {period === "year" && yearMonths !== undefined && (
+        <YearDetailBody
+          entry={entry}
+          year={
+            periodSpec.kind === "year"
+              ? periodSpec.year
+              : Number(todayStr.slice(0, 4))
+          }
+          months={yearMonths}
+        />
+      )}
+
+      {period !== "year" && seriesQuery.data?.kind === "summary" && (
         <SummaryDetailBody
           entry={entry}
           metricKey={seriesQuery.data.metric}
           grain={seriesQuery.data.grain}
           reportingZone={seriesQuery.data.reportingZone}
-          from={bounds.from}
-          to={bounds.to}
+          from={periodSpec.from}
+          to={periodSpec.to}
           items={seriesQuery.data.items}
           sourceNames={sourceNames}
         />
       )}
 
-      {seriesQuery.data?.kind === "sleep" && (
+      {period !== "year" && seriesQuery.data?.kind === "sleep" && (
         <SleepDetailBody
-          from={bounds.from}
-          to={bounds.to}
+          from={periodSpec.from}
+          to={periodSpec.to}
           items={seriesQuery.data.items}
           sourceNames={sourceNames}
         />
       )}
 
       {entry.kind === "reading" && pagesQuery.data && (
-        <ReadingsDetailBody
-          metricKey={entry.key as DeviceMetricKey}
-          items={pagesQuery.data.pages.flatMap((p) =>
-            p.kind === "reading" ? p.items : [],
-          )}
-          sourceNames={sourceNames}
-          hasMore={pagesQuery.hasNextPage}
-          loadingMore={pagesQuery.isFetchingNextPage}
-          onLoadMore={() => {
-            void pagesQuery.fetchNextPage();
-          }}
-        />
+        <div className={period === "year" ? "mt-4" : ""}>
+          <ReadingsDetailBody
+            metricKey={entry.key as DeviceMetricKey}
+            items={pagesQuery.data.pages.flatMap((p) =>
+              p.kind === "reading" ? p.items : [],
+            )}
+            sourceNames={sourceNames}
+            hasMore={pagesQuery.hasNextPage}
+            loadingMore={pagesQuery.isFetchingNextPage}
+            onLoadMore={() => {
+              void pagesQuery.fetchNextPage();
+            }}
+          />
+        </div>
       )}
 
       {entry.kind === "workout" && pagesQuery.data && (
-        <WorkoutsDetailBody
-          items={pagesQuery.data.pages.flatMap((p) =>
-            p.kind === "workout" ? p.items : [],
-          )}
-          sourceNames={sourceNames}
-          hasMore={pagesQuery.hasNextPage}
-          loadingMore={pagesQuery.isFetchingNextPage}
-          onLoadMore={() => {
-            void pagesQuery.fetchNextPage();
-          }}
-        />
+        <div className={period === "year" ? "mt-4" : ""}>
+          <WorkoutsDetailBody
+            items={pagesQuery.data.pages.flatMap((p) =>
+              p.kind === "workout" ? p.items : [],
+            )}
+            sourceNames={sourceNames}
+            hasMore={pagesQuery.hasNextPage}
+            loadingMore={pagesQuery.isFetchingNextPage}
+            onLoadMore={() => {
+              void pagesQuery.fetchNextPage();
+            }}
+          />
+        </div>
       )}
 
-      {detailCoverage.length > 0 && (
+      {showCoverageCard && (
         <section
           aria-label="Sync coverage"
           className="mt-6 rounded-[14px] border border-line bg-surface px-4 py-3 text-xs"
@@ -2410,7 +2451,7 @@ function DetailSeriesChart({
   const minVal = kind === "bars" ? 0 : Math.min(...present);
   const span = maxVal - minVal || 1;
   const count = Math.max(1, slots.length);
-  const stepLabelEvery = Math.max(1, Math.ceil(count / 7));
+  const stepLabelEvery = count <= 12 ? 1 : Math.max(1, Math.ceil(count / 7));
 
   if (kind === "line") {
     const path: string[] = [];
@@ -2905,6 +2946,212 @@ function WorkoutsDetailBody({
             {loadingMore ? "Loading…" : "Load older workouts"}
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** 12-month calendar year overview: monthly Jan–Dec chart, Average / Min / Max cards, and monthly breakdown. */
+function YearDetailBody({
+  entry,
+  year,
+  months,
+}: {
+  entry: SignalCatalogEntry;
+  year: number;
+  months: readonly DeviceMonthBucket[];
+}) {
+  const stats = useMemo(() => summarizeYearMonths(months), [months]);
+  const isWorkout = entry.kind === "workout";
+  const isEventOnly =
+    entry.kind === "reading" && stats.average === null && stats.totalCount > 0;
+
+  const formatMetricVal = (
+    val: number | null,
+    val2?: number | null,
+  ): string => {
+    if (val === null) return "—";
+    if (isWorkout) return formatActiveMinutes(val);
+    const fmt = formatSignalNumber(entry.key as DeviceMetricKey, val, val2);
+    return fmt.unit ? `${fmt.value} ${fmt.unit}` : fmt.value;
+  };
+
+  const chartSlots = useMemo(
+    () =>
+      months.map((bucket, idx) => {
+        let value: number | null;
+        if (isWorkout) {
+          value = bucket.count > 0 ? bucket.sum : null;
+        } else if (isEventOnly) {
+          value = bucket.count > 0 ? bucket.count : null;
+        } else {
+          value = bucket.count > 0 ? bucket.mean : null;
+        }
+        return {
+          key: bucket.month,
+          label: MONTHS_SHORT[idx] ?? bucket.month.slice(5),
+          value,
+        };
+      }),
+    [months, isWorkout, isEventOnly],
+  );
+
+  if (stats.totalCount === 0) {
+    return (
+      <div className="rounded-[14px] border border-line bg-surface px-5 py-8 text-center text-xs text-muted">
+        No {entry.label.toLowerCase()} readings in {String(year)}.
+      </div>
+    );
+  }
+
+  const headlineLabel = isWorkout
+    ? "Total active time"
+    : isEventOnly
+      ? "Total events"
+      : entry.kind === "reading"
+        ? "Yearly average"
+        : entry.kind === "sleep"
+          ? "Average main sleep"
+          : entry.chartKind === "bars"
+            ? "Daily average"
+            : "Yearly average";
+
+  const headlineText = isWorkout
+    ? formatActiveMinutes(stats.totalSum ?? 0)
+    : isEventOnly
+      ? plural(stats.totalCount, "event", "events")
+      : formatMetricVal(stats.average, stats.average2);
+
+  const summaryCards: { label: string; value: string }[] = isEventOnly
+    ? [
+        { label: "Total", value: String(stats.totalCount) },
+        {
+          label: "Active months",
+          value: `${String(stats.recordedMonths)} of 12`,
+        },
+        {
+          label: "Peak month",
+          value: String(Math.max(...months.map((m) => m.count))),
+        },
+      ]
+    : [
+        {
+          label: "Average",
+          value: formatMetricVal(stats.average, stats.average2),
+        },
+        { label: "Min", value: formatMetricVal(stats.min) },
+        { label: "Max", value: formatMetricVal(stats.max) },
+      ];
+
+  const recordedMonths = months.filter((m) => m.count > 0).toReversed();
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="rounded-[14px] border border-line bg-surface p-4">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <p className="text-[0.6875rem] font-semibold tracking-[0.04em] text-muted uppercase">
+              {headlineLabel} · {String(year)}
+            </p>
+            <p className="text-[1.5rem] leading-tight font-bold tracking-[-0.02em] text-ink tabular-nums">
+              {headlineText}
+            </p>
+          </div>
+          <span className="text-xs text-muted tabular-nums">
+            {isWorkout
+              ? plural(stats.totalCount, "session", "sessions")
+              : entry.kind === "reading"
+                ? plural(stats.totalCount, "reading", "readings")
+                : entry.kind === "sleep"
+                  ? plural(stats.totalCount, "night", "nights")
+                  : plural(stats.totalCount, "day", "days")}
+            {" · "}
+            {plural(stats.recordedMonths, "month", "months")}
+          </span>
+        </div>
+
+        <DetailSeriesChart
+          slots={chartSlots}
+          colorVar={entry.chartVar}
+          kind={isWorkout || isEventOnly ? "bars" : entry.chartKind}
+          ariaLabel={`${entry.label} ${String(year)} monthly chart`}
+        />
+      </section>
+
+      <section aria-label="Year summary" className="grid grid-cols-3 gap-2.5">
+        {summaryCards.map((card) => (
+          <div
+            key={card.label}
+            className="rounded-[14px] border border-line bg-surface px-3.5 py-2.5"
+          >
+            <p className="text-[0.6875rem] font-semibold text-muted">
+              {card.label}
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-ink tabular-nums">
+              {card.value}
+            </p>
+          </div>
+        ))}
+      </section>
+
+      {recordedMonths.length > 0 && (
+        <section
+          aria-label="Monthly breakdown"
+          className="rounded-[14px] border border-line bg-surface px-4 py-3"
+        >
+          <h2 className="mb-2 text-[0.8125rem] font-bold text-ink">
+            Monthly breakdown
+          </h2>
+          <ul>
+            {recordedMonths.map((bucket) => {
+              const totalFmt =
+                entry.chartKind === "bars" &&
+                entry.kind === "summary" &&
+                bucket.sum !== null
+                  ? formatMetricVal(bucket.sum)
+                  : null;
+              const unitLabel = isWorkout
+                ? plural(bucket.count, "session", "sessions")
+                : entry.kind === "reading"
+                  ? plural(bucket.count, "reading", "readings")
+                  : entry.kind === "sleep"
+                    ? plural(bucket.count, "night", "nights")
+                    : plural(bucket.count, "day", "days");
+              const primaryValue = isWorkout
+                ? formatActiveMinutes(bucket.sum ?? 0)
+                : isEventOnly || bucket.mean === null
+                  ? plural(bucket.count, "event", "events")
+                  : formatMetricVal(bucket.mean, bucket.mean2);
+              const meta = [
+                unitLabel,
+                isWorkout && bucket.mean !== null
+                  ? `Avg ${formatActiveMinutes(bucket.mean)}`
+                  : null,
+                totalFmt ? `Total ${totalFmt}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <li
+                  key={bucket.month}
+                  className="flex items-center justify-between gap-3 border-t border-line py-2 text-xs first:border-t-0 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-ink">
+                      {formatMonthLong(bucket.month)}
+                    </p>
+                    <p className="text-[0.71875rem] text-muted tabular-nums">
+                      {meta}
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-bold text-ink tabular-nums">
+                    {primaryValue}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
     </div>
   );

@@ -106,6 +106,7 @@ struct ChatView: View {
                 bottomKey: bottomKey,
                 sends: chat.sends,
                 composerMessageID: chat.composerMessageID,
+                scrollToTopTrigger: sheet ? 0 : (shell.scrollToTop[.rufi] ?? 0),
                 canLoadOlder: canLoadOlder,
                 topInset: topInset,
                 bottomInset: bottomInset,
@@ -182,8 +183,7 @@ struct ChatView: View {
             .background(alignment: .bottom) {
                 BottomBlurVeil(
                     pageColor: shell.theme.page,
-                    indicator: shell.indicator,
-                    mode: .chat(withTabBar: showTabBar)
+                    withTabBar: showTabBar
                 )
             }
         }

@@ -265,6 +265,7 @@ export const useDeviceOverview = (personId: string) =>
 export interface DeviceDetailParams {
   from?: string;
   to?: string;
+  year?: string;
   grain?: "day" | "15m";
   sourceId?: string;
   producer?: string;
@@ -277,6 +278,7 @@ function deviceDetailQueryString(
   const qs = new URLSearchParams();
   if (params.from !== undefined) qs.set("from", params.from);
   if (params.to !== undefined) qs.set("to", params.to);
+  if (params.year !== undefined) qs.set("year", params.year);
   if (params.grain !== undefined) qs.set("grain", params.grain);
   if (params.sourceId !== undefined) qs.set("sourceId", params.sourceId);
   if (params.producer !== undefined) qs.set("producer", params.producer);

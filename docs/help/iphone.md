@@ -57,7 +57,7 @@ iOS can lock any app with Face ID or your passcode: touch and hold Rufi's icon o
 
 ## On the iPhone
 
-The four tabs are **Focus**, **Rufi**, **My Health** and **Settings**. Each keeps its place when you switch tabs. **My Health** puts your health record groups and **Signals** together on one scrollable page, with search at the top. **Settings** shows your connection to your Mac, Apple Health, Reminders, Appearance, chat options, AI sign-in status and Unpair.
+The four tabs are **Focus**, **Rufi**, **My Health** and **Settings**. Each keeps its place when you switch tabs; tap the active tab icon to jump straight back to its top page (or scroll to the top when already there). **My Health** puts your health record groups and **Signals** tiles together on one scrollable page, with search at the top; tap any signal tile to view it across **Day**, **Week**, **Month** and **Year**. **Settings** shows your connection to your Mac, Apple Health, Reminders, Appearance, chat options, AI sign-in status and Unpair.
 
 On **Focus**, touch and hold a card to move or hide it, change a signal's size or ask Rufi to change it. Tap **Edit** to drag blocks into order, add a block (including **Recent saves**), undo the latest change or reset to the default layout. Tap **Done** to return to Focus. Your Mac shows the same layout. In **Rufi**, [review a proposed change](chat.md#change-focus-in-chat) before applying it.
 

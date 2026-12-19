@@ -634,3 +634,193 @@ export function localUtcOffset(isoLocal: string): string {
   if (!match) return "";
   return match[1] === "Z" ? "+00:00" : (match[1] ?? "");
 }
+
+export type SignalDetailPeriod = "day" | "week" | "month" | "year";
+
+const pad2Num = (n: number) => String(n).padStart(2, "0");
+
+function parseNoonIso(iso: string): Date {
+  const [y = 2026, m = 1, d = 1] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0);
+}
+
+function toIsoDate(d: Date): string {
+  return `${String(d.getFullYear())}-${pad2Num(d.getMonth() + 1)}-${pad2Num(d.getDate())}`;
+}
+
+function lastDayOfMonth(ym: string): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const last = new Date(y, m, 0, 12, 0, 0).getDate();
+  return `${String(y)}-${pad2Num(m)}-${pad2Num(last)}`;
+}
+
+/** Resolves query parameters and bounds for Day / Week / Month / Year signal detail views. */
+export function signalPeriodQuery(
+  period: SignalDetailPeriod,
+  anchorIso: string,
+  supports15m: boolean,
+):
+  | {
+      kind: "range";
+      from: string;
+      to: string;
+      grain: "15m" | "day";
+    }
+  | {
+      kind: "year";
+      year: number;
+      from: string;
+      to: string;
+    } {
+  if (period === "year") {
+    const year = Number(anchorIso.slice(0, 4)) || 2026;
+    return {
+      kind: "year",
+      year,
+      from: `${String(year)}-01-01`,
+      to: `${String(year)}-12-31`,
+    };
+  }
+  if (period === "month") {
+    const ym = anchorIso.slice(0, 7);
+    return {
+      kind: "range",
+      from: `${ym}-01`,
+      to: lastDayOfMonth(ym),
+      grain: "day",
+    };
+  }
+  if (period === "day") {
+    return {
+      kind: "range",
+      from: anchorIso,
+      to: anchorIso,
+      grain: supports15m ? "15m" : "day",
+    };
+  }
+  const d = parseNoonIso(anchorIso);
+  d.setDate(d.getDate() - 6);
+  return {
+    kind: "range",
+    from: toIsoDate(d),
+    to: anchorIso,
+    grain: "day",
+  };
+}
+
+/** Steps an anchor date backward or forward by one period, clamping to `todayIso` (`null` means latest). */
+export function stepSignalPeriodAnchor(
+  period: SignalDetailPeriod,
+  anchorIso: string,
+  todayIso: string,
+  direction: -1 | 1,
+): string | null {
+  if (period === "year") {
+    const currentYear = Number(todayIso.slice(0, 4)) || 2026;
+    const anchorYear = Number(anchorIso.slice(0, 4)) || currentYear;
+    const nextYear = anchorYear + direction;
+    if (nextYear >= currentYear) return null;
+    return `${String(Math.max(1970, nextYear))}-01-01`;
+  }
+  if (period === "month") {
+    const currentYm = todayIso.slice(0, 7);
+    const [y = 2026, m = 1] = anchorIso.slice(0, 7).split("-").map(Number);
+    const shifted = new Date(y, m - 1 + direction, 1, 12, 0, 0);
+    const nextYm = `${String(shifted.getFullYear())}-${pad2Num(shifted.getMonth() + 1)}`;
+    if (nextYm >= currentYm) return null;
+    return `${nextYm}-01`;
+  }
+  const delta = period === "day" ? 1 : 7;
+  const d = parseNoonIso(anchorIso);
+  d.setDate(d.getDate() + direction * delta);
+  const candidate = toIsoDate(d);
+  return candidate >= todayIso ? null : candidate;
+}
+
+/** Whether stepping forward is disabled (already at current day/week/month/year). */
+export function isAtLatestSignalPeriod(
+  period: SignalDetailPeriod,
+  anchorIso: string,
+  todayIso: string,
+): boolean {
+  if (period === "year") {
+    return anchorIso.slice(0, 4) >= todayIso.slice(0, 4);
+  }
+  if (period === "month") {
+    return anchorIso.slice(0, 7) >= todayIso.slice(0, 7);
+  }
+  return anchorIso >= todayIso;
+}
+
+/** Computes weighted year Average / Min / Max and totals across 12 monthly buckets. */
+export function summarizeYearMonths(
+  months: readonly {
+    month: string;
+    count: number;
+    valueCount?: number;
+    value2Count?: number;
+    sum: number | null;
+    mean: number | null;
+    mean2: number | null;
+    min: number | null;
+    max: number | null;
+  }[],
+): {
+  recordedMonths: number;
+  totalCount: number;
+  measuredCount: number;
+  totalSum: number | null;
+  average: number | null;
+  average2: number | null;
+  min: number | null;
+  max: number | null;
+} {
+  let recordedMonths = 0;
+  let totalCount = 0;
+  let sumAcc = 0;
+  let hasSum = false;
+  let weightedMeanSum = 0;
+  let weightedMeanCount = 0;
+  let weightedMean2Sum = 0;
+  let weightedMean2Count = 0;
+  let minVal: number | null = null;
+  let maxVal: number | null = null;
+
+  for (const m of months) {
+    if (m.count <= 0) continue;
+    recordedMonths += 1;
+    totalCount += m.count;
+    if (m.sum !== null && Number.isFinite(m.sum)) {
+      hasSum = true;
+      sumAcc += m.sum;
+    }
+    const v1Weight = m.valueCount ?? m.count;
+    if (m.mean !== null && Number.isFinite(m.mean) && v1Weight > 0) {
+      weightedMeanSum += m.mean * v1Weight;
+      weightedMeanCount += v1Weight;
+    }
+    const v2Weight = m.value2Count ?? m.count;
+    if (m.mean2 !== null && Number.isFinite(m.mean2) && v2Weight > 0) {
+      weightedMean2Sum += m.mean2 * v2Weight;
+      weightedMean2Count += v2Weight;
+    }
+    if (m.min !== null && Number.isFinite(m.min)) {
+      minVal = minVal === null ? m.min : Math.min(minVal, m.min);
+    }
+    if (m.max !== null && Number.isFinite(m.max)) {
+      maxVal = maxVal === null ? m.max : Math.max(maxVal, m.max);
+    }
+  }
+
+  return {
+    recordedMonths,
+    totalCount,
+    measuredCount: weightedMeanCount,
+    totalSum: hasSum ? sumAcc : null,
+    average: weightedMeanCount > 0 ? weightedMeanSum / weightedMeanCount : null,
+    average2:
+      weightedMean2Count > 0 ? weightedMean2Sum / weightedMean2Count : null,
+    min: minVal,
+    max: maxVal,
+  };
+}
