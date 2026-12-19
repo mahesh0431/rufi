@@ -83,15 +83,29 @@ struct ChatBoxView: View {
                 lit = false
             }
         }
-        .onChange(of: chat.focusComposer) {
-            if editable {
+        .onAppear {
+            if editable && chat.pendingComposerFocus {
                 focused = true
+                chat.consumeComposerFocus()
+            }
+        }
+        .onChange(of: chat.focusComposer) {
+            if editable && chat.pendingComposerFocus {
+                focused = true
+                chat.consumeComposerFocus()
+            }
+        }
+        .onChange(of: editable) { _, canEdit in
+            if canEdit && chat.pendingComposerFocus {
+                focused = true
+                chat.consumeComposerFocus()
             }
         }
         // Leaving the screen keeps what is typed now.
         .onDisappear {
             if focused { focused = false }
             shell.composerFocused = false
+            chat.clearPendingComposerFocus()
             if editable { chat.save() }
         }
         .addingDocuments(shell: shell, from: $adding)

@@ -69,3 +69,21 @@ export const Brief = Schema.Struct({
 export type Brief = typeof Brief.Type;
 
 export const BriefPage = Schema.Struct({ brief: Brief });
+
+/** One saved visit brief in a person's Visit briefs list, newest first. */
+export const BriefSummary = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  createdAt: Schema.String,
+  recordVersion: Schema.Int,
+  /** A save after the brief was made changed the record. */
+  changedSince: Schema.Boolean,
+  citedCount: Schema.Int,
+  chartCount: Schema.Int,
+});
+export type BriefSummary = typeof BriefSummary.Type;
+
+export const BriefList = Schema.Struct({
+  briefs: Schema.Array(BriefSummary),
+});
+export type BriefList = typeof BriefList.Type;

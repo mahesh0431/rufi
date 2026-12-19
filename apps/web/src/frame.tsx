@@ -1,7 +1,7 @@
-// Unified Calm Mac shell: slim 212px sidebar mirroring iPhone (Chat · Today ·
-// Browse + compact Health Record + Settings/Help), ⌘K quick search dialog,
-// frosted draggable top header bar with calm notifications, and Rufi's
-// floating ChatDock ("chat everywhere") on reading pages.
+// Unified Calm Mac shell: slim 212px sidebar (Focus · Rufi · MY HEALTH with
+// My Health, collapsible Health Record shortcuts, and Signals + Settings/Help),
+// ⌘K quick search dialog, frosted draggable top header bar with calm
+// notifications, and Rufi's floating ChatDock ("chat everywhere") on reading pages.
 // Holds the person's live stream on every page so saves show immediately.
 import { Popover } from "@base-ui/react/popover";
 import {
@@ -14,12 +14,12 @@ import {
   Activity,
   Bell,
   CalendarClock,
-  CalendarDays,
+  ChevronRight,
   CircleHelp,
+  ClipboardList,
   FileText,
   FlaskConical,
   HeartPulse,
-  LayoutGrid,
   LogIn,
   MessageCircle,
   Pill,
@@ -28,6 +28,7 @@ import {
   Settings,
   ShieldAlert,
   Stethoscope,
+  Sunrise,
   Syringe,
   WifiOff,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import { AgentSheet } from "./agents.tsx";
 import { QuestionSheet } from "./question.tsx";
 import { ReadingSheet } from "./reading.tsx";
 import {
+  useBriefs,
   useDocuments,
   useFirstRun,
   useOverview,
@@ -73,9 +75,17 @@ const TITLES: Record<string, string> = {
 const isChatPage = (pathname: string) =>
   /^\/people\/[^/]+\/chat$/.test(pathname);
 
-/** Whether the address is a person's Browse page. */
-const isBrowsePage = (pathname: string) =>
-  /^\/people\/[^/]+\/browse$/.test(pathname);
+/** Whether the address is a person's My Health page (or legacy Browse). */
+const isMyHealthPage = (pathname: string) =>
+  /^\/people\/[^/]+\/(health|browse)$/.test(pathname);
+
+/** Whether the address is a person's Signals page. */
+const isSignalsPage = (pathname: string) =>
+  /^\/people\/[^/]+\/signals$/.test(pathname);
+
+/** Whether the address is a person's Visit briefs list page. */
+const isBriefsListPage = (pathname: string) =>
+  /^\/people\/[^/]+\/briefs$/.test(pathname);
 
 /** Whether the address is one of a person's visit briefs. */
 const isBriefPage = (pathname: string) =>
@@ -113,24 +123,32 @@ const isFollowUpsPage = (pathname: string) =>
 const isDocumentsPage = (pathname: string) =>
   /^\/people\/[^/]+\/documents(\/[^/]+)?$/.test(pathname);
 
+/** Whether the address belongs under the Health Record branch. */
+const isRecordBranch = (pathname: string) =>
+  recordKind(pathname) !== undefined ||
+  isFollowUpsPage(pathname) ||
+  isDocumentsPage(pathname) ||
+  isBriefsListPage(pathname) ||
+  isBriefPage(pathname) ||
+  isVisitPage(pathname) ||
+  isTestPage(pathname);
+
 /**
  * Whether the page has the chat bar: the pages where you read your health.
  * Not the chat's page (it has its own box), Help or Sign in.
  */
 const hasBar = (pathname: string) =>
   pathname === "/" ||
-  isBrowsePage(pathname) ||
-  recordKind(pathname) !== undefined ||
-  isFollowUpsPage(pathname) ||
-  isDocumentsPage(pathname) ||
-  isBriefPage(pathname) ||
-  isVisitPage(pathname) ||
-  isTestPage(pathname);
+  isMyHealthPage(pathname) ||
+  isSignalsPage(pathname) ||
+  isRecordBranch(pathname);
 
 /** Pages that render their own primary `<h1>`, so the minimal top bar never repeats a title. */
 const ownsTitle = (pathname: string) =>
   pathname === "/" ||
-  isBrowsePage(pathname) ||
+  isMyHealthPage(pathname) ||
+  isSignalsPage(pathname) ||
+  isBriefsListPage(pathname) ||
   isChatPage(pathname) ||
   isHelpPage(pathname);
 
@@ -138,14 +156,16 @@ const ownsTitle = (pathname: string) =>
 function titleOf(pathname: string): string {
   const kind = recordKind(pathname);
   if (isChatPage(pathname)) return CHAT_TITLE;
-  if (isBrowsePage(pathname)) return "Browse";
+  if (isMyHealthPage(pathname)) return "My Health";
+  if (isSignalsPage(pathname)) return "Signals";
+  if (isBriefsListPage(pathname)) return "Visit briefs";
   if (kind !== undefined) return KIND_TITLES[kind];
   if (isFollowUpsPage(pathname)) return "Follow-ups";
   if (isDocumentsPage(pathname)) return "Documents";
   if (isBriefPage(pathname)) return "Visit brief";
   if (isVisitPage(pathname)) return "Visit";
   if (isTestPage(pathname)) return "Test";
-  return TITLES[pathname.split("/")[1] ?? ""] ?? "Today";
+  return TITLES[pathname.split("/")[1] ?? ""] ?? "Focus";
 }
 
 export function Frame() {
@@ -280,6 +300,9 @@ export function Frame() {
           aria-label="Pages"
           className="-mx-0.5 mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-0.5 pb-1"
         >
+          <Place to="/" icon={<Sunrise size={15} aria-hidden />}>
+            Focus
+          </Place>
           {person && (
             <Link
               to="/people/$personId/chat"
@@ -293,24 +316,8 @@ export function Frame() {
               {CHAT_TITLE}
             </Link>
           )}
-          <Place to="/" icon={<CalendarDays size={15} aria-hidden />}>
-            Today
-          </Place>
-          {person && (
-            <Link
-              to="/people/$personId/browse"
-              params={{ personId: person.id }}
-              className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
-              activeProps={{
-                className: "bg-accent-soft font-semibold text-accent-ink",
-              }}
-            >
-              <LayoutGrid size={15} aria-hidden />
-              Browse
-            </Link>
-          )}
 
-          {person && <HealthRecordNav person={person} />}
+          {person && <MyHealthNav person={person} pathname={pathname} />}
         </nav>
 
         <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-2">
@@ -392,16 +399,16 @@ export function Frame() {
   );
 }
 
-/** Sidebar order for the compact Health Record section. */
+/** Sidebar order for the collapsible Health Record shortcuts. */
 const RECORD_ORDER: readonly PageKind[] = [
   "lab_result",
+  "measurement",
   "medicine_use",
+  "visit",
   "condition",
   "allergy",
   "symptom",
-  "measurement",
   "care_event",
-  "visit",
 ];
 
 /** Each record page's icon in the sidebar. */
@@ -416,73 +423,189 @@ const KIND_ICONS: Record<PageKind, Icon> = {
   care_event: Syringe,
 };
 
-/** Compact Health Record links with muted item counts. */
-function HealthRecordNav({ person }: { person: Person }) {
+const HEALTH_RECORD_OPEN_KEY = "rufi.sidebar.healthRecordOpen";
+
+function readHealthRecordOpen(): boolean {
+  try {
+    return localStorage.getItem(HEALTH_RECORD_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeHealthRecordOpen(open: boolean): boolean {
+  try {
+    localStorage.setItem(HEALTH_RECORD_OPEN_KEY, open ? "1" : "0");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** MY HEALTH section: clickable My Health hub, collapsible Health Record shortcuts, and Signals. */
+function MyHealthNav({
+  person,
+  pathname,
+}: {
+  person: Person;
+  pathname: string;
+}) {
+  const [expanded, setExpanded] = useState(readHealthRecordOpen);
   const overview = useOverview(person.id).data;
   const documents = useDocuments(person.id).data;
+  const briefs = useBriefs(person.id).data;
   const tiles = overview?.tiles;
   const openFollowUps = overview?.openFollowUps ?? 0;
   const docCount = documents?.length ?? 0;
+  const briefCount = briefs?.length ?? 0;
+  const onRecordSubpage = isRecordBranch(pathname);
+
+  const toggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      writeHealthRecordOpen(next);
+      return next;
+    });
+  };
 
   return (
     <>
       <p className="px-2 pt-3 pb-1 text-[0.65rem] font-semibold tracking-[0.05em] text-muted uppercase">
-        Health Record
+        My Health
       </p>
-      {RECORD_ORDER.map((kind) => {
-        const count = tiles?.find((tile) => tile.kind === kind)?.count ?? 0;
-        const KindIcon = KIND_ICONS[kind];
-        return (
+      <Link
+        to="/people/$personId/health"
+        params={{ personId: person.id }}
+        className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+        activeProps={{
+          className: "bg-accent-soft font-semibold text-accent-ink",
+        }}
+      >
+        <HeartPulse size={15} aria-hidden />
+        <span className="truncate">My Health</span>
+      </Link>
+
+      <div
+        className={`flex items-center rounded-[9px] transition-colors ${
+          !expanded && onRecordSubpage
+            ? "bg-accent-soft font-semibold text-accent-ink"
+            : "text-muted hover:bg-surface/60 hover:text-ink"
+        }`}
+      >
+        <Link
+          to="/people/$personId/health"
+          params={{ personId: person.id }}
+          hash="health-record"
+          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 pl-2 text-[0.8125rem] font-medium"
+        >
+          <ClipboardList size={15} aria-hidden />
+          <span className="truncate">Health Record</span>
+        </Link>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={
+            expanded
+              ? "Collapse Health Record shortcuts"
+              : "Expand Health Record shortcuts"
+          }
+          onClick={toggleExpanded}
+          className="flex size-7 shrink-0 items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-surface/80 hover:text-ink"
+        >
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={`transition-transform ${expanded ? "rotate-90" : ""}`}
+          />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="flex flex-col gap-0.5 pl-3">
+          {RECORD_ORDER.map((kind) => {
+            const count = tiles?.find((tile) => tile.kind === kind)?.count ?? 0;
+            const KindIcon = KIND_ICONS[kind];
+            return (
+              <Link
+                key={kind}
+                to="/people/$personId/record/$kind"
+                params={{ personId: person.id, kind }}
+                className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+                activeProps={{
+                  className: "bg-accent-soft font-semibold text-accent-ink",
+                }}
+              >
+                <KindIcon size={14} aria-hidden />
+                <span className="truncate">{KIND_TITLES[kind]}</span>
+                {count > 0 && (
+                  <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+                    {count}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
           <Link
-            key={kind}
-            to="/people/$personId/record/$kind"
-            params={{ personId: person.id, kind }}
+            to="/people/$personId/follow-ups"
+            params={{ personId: person.id }}
             className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
             activeProps={{
               className: "bg-accent-soft font-semibold text-accent-ink",
             }}
           >
-            <KindIcon size={14} aria-hidden />
-            <span className="truncate">{KIND_TITLES[kind]}</span>
-            {count > 0 && (
+            <CalendarClock size={14} aria-hidden />
+            <span className="truncate">Follow-ups</span>
+            {openFollowUps > 0 && (
               <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
-                {count}
+                {openFollowUps}
               </span>
             )}
           </Link>
-        );
-      })}
+          <Link
+            to="/people/$personId/documents"
+            params={{ personId: person.id }}
+            className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+            activeProps={{
+              className: "bg-accent-soft font-semibold text-accent-ink",
+            }}
+          >
+            <FileText size={14} aria-hidden />
+            <span className="truncate">Documents</span>
+            {docCount > 0 && (
+              <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+                {docCount}
+              </span>
+            )}
+          </Link>
+          <Link
+            to="/people/$personId/briefs"
+            params={{ personId: person.id }}
+            className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+            activeProps={{
+              className: "bg-accent-soft font-semibold text-accent-ink",
+            }}
+          >
+            <ClipboardList size={14} aria-hidden />
+            <span className="truncate">Visit briefs</span>
+            {briefCount > 0 && (
+              <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
+                {briefCount}
+              </span>
+            )}
+          </Link>
+        </div>
+      )}
+
       <Link
-        to="/people/$personId/follow-ups"
+        to="/people/$personId/signals"
         params={{ personId: person.id }}
-        className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
+        className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
         activeProps={{
           className: "bg-accent-soft font-semibold text-accent-ink",
         }}
       >
-        <CalendarClock size={14} aria-hidden />
-        <span className="truncate">Follow-ups</span>
-        {openFollowUps > 0 && (
-          <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
-            {openFollowUps}
-          </span>
-        )}
-      </Link>
-      <Link
-        to="/people/$personId/documents"
-        params={{ personId: person.id }}
-        className="flex items-center gap-2 rounded-[8px] px-2 py-1 text-[0.8125rem] text-muted transition-colors hover:bg-surface/60 hover:text-ink"
-        activeProps={{
-          className: "bg-accent-soft font-semibold text-accent-ink",
-        }}
-      >
-        <FileText size={14} aria-hidden />
-        <span className="truncate">Documents</span>
-        {docCount > 0 && (
-          <span className="ml-auto text-[0.6875rem] text-muted tabular-nums">
-            {docCount}
-          </span>
-        )}
+        <Activity size={15} aria-hidden />
+        <span className="truncate">Signals</span>
       </Link>
     </>
   );

@@ -1,33 +1,44 @@
 import SwiftUI
 
-/// Slim, borderless 4-icon bottom navigation bar (`Chat · Today · Browse · Profile`):
-/// no text labels and no outer chrome box — only a soft capsule behind the active icon.
+/// Crisp 3-destination bottom navigation bar (`Focus · Rufi · My Health`)
+/// with visible labels that fit cleanly across narrow iPhones and scale safely
+/// with Dynamic Type and Large Content Viewer.
 struct BottomTabBar: View {
-    static let height: CGFloat = 46
+    static let height: CGFloat = 56
 
     let selected: Tab
     let theme: Theme
     let choose: (Tab) -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ForEach(Tab.allCases) { tab in
                 let isSelected = tab == selected
                 Button {
                     choose(tab)
                 } label: {
-                    Image(systemName: tab.symbol(selected: isSelected))
-                        .font(.system(size: 20, weight: isSelected ? .semibold : .regular))
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(isSelected ? theme.ink : theme.muted)
-                        .frame(width: 58, height: 36)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(theme.tabPill)
-                            }
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.symbol(selected: isSelected))
+                            .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                            .symbolRenderingMode(.monochrome)
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(isSelected ? theme.ink : theme.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(theme.tabPill)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(.rect)
+                    }
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.title)
@@ -37,21 +48,57 @@ struct BottomTabBar: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.top, 2)
-        .frame(height: Self.height)
+        .frame(minHeight: Self.height)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .sensoryFeedback(.selection, trigger: selected)
     }
 }
 
+/// Slim floating `Ask Rufi…` pill bar shown just above the bottom tab bar on
+/// Focus and My Health roots so conversation is always one tap away.
+struct FloatingAskRufiBar: View {
+    static let height: CGFloat = 44
+
+    let theme: Theme
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(theme.accent)
+                Text("Ask Rufi…")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.muted)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(theme.accent.opacity(0.85))
+            }
+            .padding(.leading, 15)
+            .padding(.trailing, 9)
+            .frame(height: Self.height)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.horizontal, 16)
+        .accessibilityLabel("Ask Rufi")
+        .accessibilityHint("Opens Rufi chat")
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+}
+
 /// Progressive bottom blur + subtle canvas fade mirroring `TopBlurVeil` so
-/// scrolling content softens gently behind the floating chat composer and
-/// dissolves cleanly behind the 4-icon `BottomTabBar` down to the home indicator.
+/// scrolling content softens gently behind the floating bar and dissolves
+/// cleanly behind `BottomTabBar` down to the home indicator.
 struct BottomBlurVeil: View {
     enum Mode {
-        /// Progressive blur behind `BottomTabBar` on Today, Browse, Profile, and pushed screens.
-        case tabBar
+        /// Progressive blur behind `BottomTabBar` (plus optional floating `Ask Rufi` bar).
+        case tabBar(extraHeight: CGFloat = 0)
         /// Two-band progressive blur behind the floating chat composer (upper subtle band)
         /// and `BottomTabBar` (lower richer band when visible).
         case chat(withTabBar: Bool)
@@ -63,7 +110,7 @@ struct BottomBlurVeil: View {
 
     var body: some View {
         switch mode {
-        case .tabBar:
+        case let .tabBar(extraHeight):
             ZStack(alignment: .bottom) {
                 Rectangle()
                     .fill(.thickMaterial)
@@ -91,7 +138,7 @@ struct BottomBlurVeil: View {
                     endPoint: .bottom
                 )
             }
-            .frame(height: BottomTabBar.height + indicator + 28)
+            .frame(height: BottomTabBar.height + extraHeight + indicator + 28)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
 
@@ -112,7 +159,6 @@ struct BottomBlurVeil: View {
                         )
                     }
 
-                // Gentle page-colour fade keeping the bottom icons crisp with no hard edge.
                 LinearGradient(
                     stops: withTabBar
                         ? [

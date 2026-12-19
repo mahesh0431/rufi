@@ -14,7 +14,7 @@ import {
   SendMessage,
   type StreamLine,
 } from "@rufi/contracts";
-import type { Brief } from "@rufi/contracts/briefs";
+import type { Brief, BriefSummary } from "@rufi/contracts/briefs";
 import type {
   DeviceDetail,
   DeviceOverview,
@@ -94,6 +94,8 @@ export interface PersonDeps {
       changes: SaveProfile["changes"],
     ) => Promise<void>;
   };
+  /** The person's saved visit briefs, newest first. */
+  briefs: (personId: string) => Promise<readonly BriefSummary[]>;
   /** A visit brief of the person's, with its Sources; undefined: none. */
   brief: (personId: string, briefId: string) => Promise<Brief | undefined>;
   /** That brief as a PDF, with its file name; undefined: none. */
@@ -411,6 +413,9 @@ export function personRoutes(
     c.json(await deps.record.followUps((await person(c)).id)),
   );
 
+  app.get("/api/people/:personId/briefs", async (c) =>
+    c.json({ briefs: await deps.briefs((await person(c)).id) }),
+  );
   app.get("/api/people/:personId/briefs/:briefId", async (c) => {
     const brief = await deps.brief(
       (await person(c)).id,

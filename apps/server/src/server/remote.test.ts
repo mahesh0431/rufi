@@ -719,6 +719,11 @@ describe("remote door", () => {
     const core = await start();
     const { port, key } = await paired(await settings(core));
 
+    const ownBriefs = await door(port, "GET", "/api/people/asha/briefs", {
+      key,
+    });
+    expect(ownBriefs.status).toBe(200);
+    expect(ownBriefs.body["briefs"]).toHaveLength(1);
     expect(
       (
         await door(port, "GET", "/api/people/asha/briefs/brief-asha/pdf", {
@@ -756,6 +761,7 @@ describe("remote door", () => {
         },
       ],
       ["PUT", "/api/people/ravi/reminders", { show: "names", ring: "mac" }],
+      ["GET", "/api/people/ravi/briefs", undefined],
       ["GET", "/api/people/ravi/briefs/brief-ravi/pdf", undefined],
       ["GET", "/api/people/asha/briefs/brief-ravi/pdf", undefined],
     ] as const) {

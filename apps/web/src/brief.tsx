@@ -9,15 +9,118 @@
 import type { Person } from "@rufi/contracts";
 import type { Brief, BriefSource } from "@rufi/contracts/briefs";
 import { Link } from "@tanstack/react-router";
-import { Copy, FileText, Info } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, FileText, Info } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AskRufi } from "./ask.tsx";
 import { BriefCharts } from "./brief-chart.tsx";
+import { printedDate } from "./dates.ts";
 import { FilePopup, FileShown } from "./documents.tsx";
-import { useBrief } from "./reads.ts";
+import { askRufi, openPanel } from "./panel.ts";
+import { useBrief, useBriefs } from "./reads.ts";
 import { isPageKind } from "./record-kinds.ts";
 import { SettingsLink } from "./settings-link.tsx";
 import { Marked } from "./transcript.tsx";
 import { Button, Problem } from "./ui.tsx";
+
+export function BriefsListPage({ person }: { person: Person }) {
+  const briefs = useBriefs(person.id);
+  const items = briefs.data ?? [];
+
+  return (
+    <div className="mx-auto max-w-[790px] px-6 pt-6 pb-10">
+      <div className="mb-4">
+        <Link
+          to="/people/$personId/health"
+          params={{ personId: person.id }}
+          className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-ink"
+        >
+          <ArrowLeft size={13} aria-hidden />
+          My Health
+        </Link>
+        <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
+          Visit briefs
+        </h1>
+        <p className="mt-0.5 text-xs text-muted">
+          Dated summaries prepared by Rufi with cited records
+        </p>
+      </div>
+
+      {briefs.error ? (
+        <Problem error={briefs.error} retry={() => void briefs.refetch()} />
+      ) : briefs.isPending ? null : items.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-4">
+          <div className="min-w-0">
+            <p className="font-semibold text-ink">No visit briefs yet</p>
+            <p className="mt-0.5 text-xs text-muted">
+              Ask Rufi to prepare a visit brief before an appointment.
+            </p>
+          </div>
+          <AskRufi
+            onClick={() => {
+              askRufi(
+                person.id,
+                [],
+                "Prepare a visit brief for my next appointment.",
+              );
+              openPanel();
+            }}
+          />
+        </div>
+      ) : (
+        <ul className="overflow-hidden rounded-xl border border-line bg-surface">
+          {items.map((item) => {
+            const meta = [
+              printedDate(item.createdAt.slice(0, 10)),
+              `${String(item.citedCount)} ${item.citedCount === 1 ? "record" : "records"} cited`,
+              item.chartCount > 0
+                ? `${String(item.chartCount)} ${item.chartCount === 1 ? "chart" : "charts"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
+            return (
+              <li
+                key={item.id}
+                className="border-t border-line first:border-t-0"
+              >
+                <Link
+                  to="/people/$personId/briefs/$briefId"
+                  params={{ personId: person.id, briefId: item.id }}
+                  className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-side"
+                >
+                  <FileText
+                    size={16}
+                    className="shrink-0 text-muted"
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold text-ink">
+                      {item.title}
+                    </span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                      <span>{meta}</span>
+                      {item.changedSince && (
+                        <span className="rounded-md bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted">
+                          Record changed since
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    size={15}
+                    className="shrink-0 text-muted"
+                    aria-hidden
+                  />
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function BriefPage({
   person,

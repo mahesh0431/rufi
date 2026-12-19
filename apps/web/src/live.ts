@@ -111,7 +111,7 @@ function open(personId: string): Opened {
    */
   const recordChanged = () => {
     documentsChanged();
-    for (const key of ["record", "follow-ups", "brief"]) {
+    for (const key of ["record", "follow-ups", "brief", "briefs"]) {
       void queries.invalidateQueries({ queryKey: [key, personId] });
     }
     // A profile change can change the name, which the sidebar shows.
@@ -182,7 +182,11 @@ function open(personId: string): Opened {
     } else {
       store.setState({ ...next, status: "open" });
       if (isFirstLine) refreshOutOfBand();
-      if (line.entries.some((entry) => entry.kind === "receipt")) {
+      if (
+        line.entries.some(
+          (entry) => entry.kind === "receipt" || entry.kind === "brief",
+        )
+      ) {
         recordChanged();
       }
     }

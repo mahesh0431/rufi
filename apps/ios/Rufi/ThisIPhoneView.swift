@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-/// Profile (Tab 4): whose record and paired Mac connection state, Apple Health &
+/// This iPhone sheet: whose record and paired Mac connection state, Apple Health &
 /// Reminders links, Appearance, AI provider status, and Unpair.
 struct ThisIPhoneView: View {
     let app: AppModel
@@ -107,7 +107,7 @@ struct ThisIPhoneView: View {
                 Task { await shell.chat.readStatus(confirmed: ["codex"]) }
             }
         }
-        .navigationTitle("Profile")
+        .navigationTitle("This iPhone")
         .navigationBarTitleDisplayMode(.inline)
     }
 

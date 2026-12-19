@@ -413,6 +413,74 @@ export interface DeviceOverview {
   recentWorkouts: DeviceWorkout[];
 }
 
+const DeviceOverviewPreview = Schema.Struct({
+  date: Schema.String,
+  observedAt: Schema.optionalKey(Schema.String),
+  value: Schema.NullOr(Schema.Finite),
+  value2: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  napMin: Schema.optionalKey(Schema.Finite),
+  sourceId: Schema.NullOr(Schema.String),
+  producer: Schema.NullOr(Schema.String),
+  producerId: Schema.optionalKey(Schema.String),
+});
+
+const DeviceOverviewWorkout = Schema.Struct({
+  id: Schema.String,
+  startedAt: Schema.String,
+  endedAt: Schema.String,
+  tzOffsetMin: Schema.Number,
+  sourceId: Schema.String,
+  producer: Schema.String,
+  producerId: Schema.String,
+  device: Schema.NullOr(Schema.String),
+  details: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  activity: Schema.String,
+  activeMin: Schema.Finite,
+  distanceM: Schema.NullOr(Schema.Finite),
+  energyKcal: Schema.NullOr(Schema.Finite),
+  hrAvgBpm: Schema.NullOr(Schema.Finite),
+  hrMaxBpm: Schema.NullOr(Schema.Finite),
+  indoor: Schema.NullOr(Schema.Boolean),
+});
+
+/** Runtime decoder for `GET /api/people/:personId/device-data`. */
+export const DeviceOverviewSchema = Schema.Struct({
+  reportingZone: Schema.String,
+  today: LocalDate,
+  lastSyncAt: Schema.NullOr(Schema.String),
+  sources: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      system: Schema.String,
+      reportingZone: Schema.NullOr(Schema.String),
+      lastSyncAt: Schema.String,
+      producers: Schema.Array(
+        Schema.Struct({ id: Schema.String, name: Schema.String }),
+      ),
+    }),
+  ),
+  metrics: Schema.Array(
+    Schema.Struct({
+      key: Schema.Union([SummaryMetricKey, ReadingMetricKey]),
+      kind: Schema.Literals(["summary", "sleep", "reading"]),
+      unit: Schema.NullOr(Schema.String),
+      supports15m: Schema.Boolean,
+      latest: Schema.NullOr(DeviceOverviewPreview),
+      days: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            date: LocalDate,
+            value: Schema.NullOr(Schema.Finite),
+          }),
+        ),
+      ),
+    }),
+  ),
+  recentWorkouts: Schema.Array(DeviceOverviewWorkout),
+});
+
 export type DeviceDetail = {
   reportingZone: string;
   coverage: DeviceCoverage[];

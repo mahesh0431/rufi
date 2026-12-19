@@ -377,7 +377,26 @@ describe("the local API", () => {
       ).status,
     ).toBe(404);
 
-    // Brief PDF is health data: served only on its own person's path.
+    // Brief list & PDF are health data: served only on their own person's path.
+    const raviList = await page.api("GET", `${ravi}/briefs`);
+    expect(raviList.status).toBe(200);
+    expect(raviList.body["briefs"]).toEqual([
+      {
+        id: "brief-ravi",
+        title: "For the visit",
+        createdAt: "2026-10-04T09:00:00Z",
+        recordVersion: 0,
+        changedSince: false,
+        citedCount: 0,
+        chartCount: 0,
+      },
+    ]);
+    const ashaList = await page.api("GET", `${asha}/briefs`);
+    expect(ashaList.status).toBe(200);
+    expect(ashaList.body["briefs"]).toEqual([]);
+    expect((await page.api("GET", "/api/people/nobody/briefs")).status).toBe(
+      404,
+    );
     const ownPdf = await page.api("GET", `${ravi}/briefs/brief-ravi/pdf`);
     expect(ownPdf.status).toBe(200);
     expect(ownPdf.headers["content-type"]).toBe("application/pdf");

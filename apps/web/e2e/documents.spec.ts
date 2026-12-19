@@ -48,7 +48,14 @@ test("adding and sending a PDF lists it in Documents and opens its document page
   );
   await rufi.start();
   await page.goto(rufi.link());
-  await page.getByRole("link", { name: "Documents" }).click();
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "My Health", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Documents/ })
+    .click();
   await expect(page.getByText("No documents yet")).toBeVisible();
 
   const chooser = page.waitForEvent("filechooser");

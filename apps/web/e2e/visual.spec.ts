@@ -42,7 +42,7 @@ async function opened(
   await rufi.start(options);
   await page.goto(rufi.link());
   await expect(
-    page.getByRole("heading", { name: "Health record" }),
+    page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
 }
 
@@ -250,7 +250,7 @@ test("a visual runs no script of its own and reaches neither the network nor Ruf
     expect(toRufi).toEqual([]);
     expect(page.context().pages()).toHaveLength(1);
     await expect(
-      page.getByRole("heading", { name: "Health record" }),
+      page.getByRole("heading", { name: "Focus", level: 1 }),
     ).toBeVisible();
     // Rufi's page refused only a frame's move.
     for (const refusal of await refusedIn(page)) {
@@ -826,7 +826,7 @@ test("a visual taller than 800px expands to its full height in Chat without an i
   await opened(page, rufi);
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Rufi", exact: true })
     .click();
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
 
@@ -877,7 +877,7 @@ test("charts respect padded cards, Tailwind fixed heights, and the 340px wide de
   });
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Rufi", exact: true })
     .click();
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
 
@@ -979,7 +979,7 @@ test("interactive visual actions open allowlisted Rufi pages, pre-fill and focus
   await opened(page, rufi);
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Rufi", exact: true })
     .click();
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
 
@@ -1082,7 +1082,7 @@ test("interactive visual actions open allowlisted Rufi pages, pre-fill and focus
   // Go back to Chat and click data-rufi-open for a specific test page.
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Rufi", exact: true })
     .click();
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
   await expect(card.contentFrame().locator("#open-hba1c")).toBeVisible({

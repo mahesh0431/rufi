@@ -9,6 +9,7 @@ import type {
   BriefChart,
   BriefChartPoint,
   BriefChartReference,
+  BriefSummary,
 } from "@rufi/contracts/briefs";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
@@ -345,6 +346,67 @@ export interface Brief {
   /** Optional grounded trend charts saved immutably with the brief. */
   charts?: BriefChart[];
   sources: Source[];
+}
+
+/** Extracts a short readable title from a brief's Markdown body. */
+export function briefTitle(markdown: string): string {
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === "") continue;
+    const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(line)?.[1];
+    const cleaned = cleanPlainText(
+      (heading ?? line).replace(/^[-*+]\s+/, "").replace(/[*_`~]+/g, ""),
+    );
+    if (cleaned !== "") {
+      return cleaned.length > 90
+        ? `${cleaned.slice(0, 89).trimEnd()}…`
+        : cleaned;
+    }
+  }
+  return "Visit brief";
+}
+
+/** A person's saved visit briefs, newest first. */
+export async function listBriefs(
+  query: Kysely<Tables>,
+  personId: string,
+): Promise<BriefSummary[]> {
+  const [rows, currentVersion] = await Promise.all([
+    query
+      .selectFrom("briefs")
+      .select([
+        "id",
+        "markdown",
+        "record_version",
+        "cited",
+        "charts",
+        "created_at",
+      ])
+      .where("person_id", "=", personId)
+      .orderBy("created_at", "desc")
+      .orderBy(sql`rowid`, "desc")
+      .execute(),
+    recordVersion(query, personId),
+  ]);
+
+  return rows.map((row) => {
+    let citedCount = 0;
+    try {
+      const parsed = JSON.parse(row.cited) as unknown;
+      if (Array.isArray(parsed)) citedCount = parsed.length;
+    } catch {
+      citedCount = 0;
+    }
+    return {
+      id: row.id,
+      title: briefTitle(row.markdown),
+      createdAt: row.created_at,
+      recordVersion: row.record_version,
+      changedSince: currentVersion > row.record_version,
+      citedCount,
+      chartCount: parseStoredCharts(row.charts).length,
+    };
+  });
 }
 
 /** A brief of the person's, with its Sources; undefined when there is none. */

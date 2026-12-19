@@ -23,6 +23,7 @@ struct ChatTests {
         let shell = Shell(pairing: pairing, key: "a-key", theme: Theme(),
                           pending: Pending(file: PendingTests.file()), outbox: Outbox(file: PendingTests.file()),
                           cache: nil, seen: { false }, refresh: {}, unpaired: {})
+        shell.openChat()
         let chat = shell.chat
         defer { chat.end() }
         await chat.load()
@@ -126,15 +127,25 @@ struct ChatTests {
             chat.typed("First message")
             chat.send()
             let id = try #require(chat.composerMessageID)
-            try await Task.sleep(for: .milliseconds(60))
-            let sent = try bubble(.outgoing(id))
-            let visible = try #require(sent.layer.presentation())
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            var sent: UICollectionViewCell?
+            var presentation: CALayer?
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+                if let cell = try? bubble(.outgoing(id)), let layer = cell.layer.presentation() {
+                    sent = cell
+                    presentation = layer
+                    break
+                }
+            }
+            let sentCell = try #require(sent)
+            let visible = try #require(presentation)
             #expect(visible.transform.m42 > 0)
             #expect(visible.transform.m11 < 1)
             #expect(visible.opacity < 1)
             #expect(collection.contentOffset.y > start)
             #expect(collection.layer.animation(forKey: "bounds.origin") != nil)
-            let spring = try #require(sent.layer.animation(forKey: "transform"))
+            let spring = try #require(sentCell.layer.animation(forKey: "transform"))
             let echo = Self.entry(id: id, seq: 41, kind: "message", text: "First message")
             chat.take(.update(revision: 2, entries: [echo], turns: [], chat: nil))
             try await Task.sleep(for: .milliseconds(50))
@@ -990,11 +1001,17 @@ struct ChatTests {
         #expect(Words.shortModel("claude-opus-5-5") == "Opus")
         #expect(Words.shortModel("custom-model") == "custom-model")
 
-        // Browse, Apple Health, and Profile routes stay person-scoped.
+        // My Health, legacy Browse, Signals, Visit briefs, Apple Health, and Profile routes stay person-scoped.
+        #expect(NativePage.of(Navigator.myHealthPath("asha"), person: "asha") == .browse)
         #expect(NativePage.of(Navigator.browsePath("asha"), person: "asha") == .browse)
+        #expect(NativePage.of(Navigator.signalsPath("asha"), person: "asha") == .signals)
+        #expect(NativePage.of(Navigator.briefsPath("asha"), person: "asha") == .briefs)
         #expect(NativePage.of(Navigator.healthPath("asha"), person: "asha") == .health)
         #expect(NativePage.of(Navigator.profilePath("asha"), person: "asha") == .profile)
+        #expect(NativePage.of(Navigator.myHealthPath("ravi"), person: "asha") == nil)
         #expect(NativePage.of(Navigator.browsePath("ravi"), person: "asha") == nil)
+        #expect(NativePage.of(Navigator.signalsPath("ravi"), person: "asha") == nil)
+        #expect(NativePage.of(Navigator.briefsPath("ravi"), person: "asha") == nil)
     }
 
     @Test func unpinnedAnchorPreservesFinalOlderPageAndCoastingResizes() throws {

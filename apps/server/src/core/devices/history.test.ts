@@ -70,6 +70,7 @@ function mountApp(now = () => new Date(clock)): App {
         readHealthHistory(store, personId, { ...range, now: now() }),
       record: {} as never,
       profile: {} as never,
+      briefs: () => Promise.resolve([]),
       brief: () => Promise.resolve(undefined),
       briefPdf: () => Promise.resolve(undefined),
       documents: {} as never,

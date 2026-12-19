@@ -23,7 +23,7 @@ import { IconButton } from "./ui.tsx";
 import { FloatingWaiting } from "./waiting.tsx";
 
 /** The chat's name on screen. */
-export const CHAT_TITLE = "Chat";
+export const CHAT_TITLE = "Rufi";
 
 /** How long the bar stays lit after a page added to it. */
 const LIT_MS = 900;
@@ -237,7 +237,7 @@ export function ChatPage({ person }: { person: Person }) {
 
   return (
     <FileDrop personId={person.id} className="flex h-full flex-col">
-      <h1 className="sr-only">Chat</h1>
+      <h1 className="sr-only">{CHAT_TITLE}</h1>
       <div ref={menus} />
       <Menus value={menus}>
         <TranscriptView

@@ -18,7 +18,7 @@ import {
 } from "../store/database.ts";
 import { rufiCaller } from "../tools/tools.ts";
 import { turnScope } from "../../../tests/scope.ts";
-import { readBrief } from "./briefs.ts";
+import { listBriefs, readBrief } from "./briefs.ts";
 import { renderBriefChartSvg } from "./chart-svg.ts";
 import { briefPdf } from "./pdf.ts";
 
@@ -667,5 +667,49 @@ describe("visit briefs", () => {
     });
     expect(extremeSvg).not.toContain("NaN");
     expect(extremeSvg).not.toContain("Infinity");
+  });
+
+  it("lists a person's saved briefs newest first with title, freshness, and counts", async () => {
+    store.db.exec(`
+      INSERT INTO transcript_entries (id, person_id, chat_id, seq, kind, text, revision, created_at, updated_at) VALUES
+        ('br-older', 'asha', 'c-asha', 10, 'brief', 'Visit brief', 1, '2026-10-01T08:00:00Z', '2026-10-01T08:00:00Z'),
+        ('br-newer', 'asha', 'c-asha', 11, 'brief', 'Visit brief', 2, '2026-10-05T09:00:00Z', '2026-10-05T09:00:00Z'),
+        ('br-ravi', 'ravi', 'c-ravi', 1, 'brief', 'Visit brief', 1, '2026-10-06T10:00:00Z', '2026-10-06T10:00:00Z');
+      INSERT INTO briefs (id, person_id, chat_id, call_id, markdown, record_version, cited, charts, created_at) VALUES
+        ('br-older', 'asha', 'c-asha', 'call-old', '## Endocrinology follow-up\n\nHbA1c overview.', 0, '[{"kind":"result","id":"res-a1","version":null}]', NULL, '2026-10-01T08:00:00Z'),
+        ('br-newer', 'asha', 'c-asha', 'call-new', '# Cardiology visit\n\nBlood pressure trend.', 1, '[{"kind":"result","id":"res-a1","version":null},{"kind":"condition","id":"cond-a1","version":null}]', '[{"title":"Weight","points":[{"date":"2026-01-01","value":62},{"date":"2026-06-01","value":61.5}]}]', '2026-10-05T09:00:00Z'),
+        ('br-ravi', 'ravi', 'c-ravi', 'call-ravi', '## Ravi checkup', 0, '[]', NULL, '2026-10-06T10:00:00Z');
+    `);
+    // Advance Asha's record_version to 1 via a real save so br-older is stale and br-newer is fresh.
+    await saveSaid("I stopped taking creatine", {
+      kind: "medicine_use",
+      action: "remove",
+      id: "med-a2",
+    });
+
+    const ashaBriefs = await listBriefs(store.query, "asha");
+    expect(ashaBriefs).toEqual([
+      {
+        id: "br-newer",
+        title: "Cardiology visit",
+        createdAt: "2026-10-05T09:00:00Z",
+        recordVersion: 1,
+        changedSince: false,
+        citedCount: 2,
+        chartCount: 1,
+      },
+      {
+        id: "br-older",
+        title: "Endocrinology follow-up",
+        createdAt: "2026-10-01T08:00:00Z",
+        recordVersion: 0,
+        changedSince: true,
+        citedCount: 1,
+        chartCount: 0,
+      },
+    ]);
+
+    const raviBriefs = await listBriefs(store.query, "ravi");
+    expect(raviBriefs.map((b) => b.id)).toEqual(["br-ravi"]);
   });
 });

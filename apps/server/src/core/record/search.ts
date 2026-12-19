@@ -2,6 +2,7 @@
 // records and live documents (`GET /api/people/:personId/search?q=...`).
 import type { SearchItem, SearchResults } from "@rufi/contracts/record";
 import { sql, type Kysely } from "kysely";
+import { briefTitle } from "../briefs/briefs.ts";
 import { documentName } from "../documents/naming.ts";
 import type { Tables } from "../store/tables.ts";
 import { kindNamed, type Kind } from "./kinds.ts";
@@ -450,6 +451,33 @@ export async function searchRecord(
           ),
         );
       }
+    }
+  }
+
+  // 12. Visit briefs (matched on extracted title)
+  if (remaining() > 0) {
+    const needle = trimmed.toLowerCase();
+    const briefs = await db
+      .selectFrom("briefs as b")
+      .select(["b.id", "b.markdown", "b.created_at"])
+      .where("b.person_id", "=", personId)
+      .orderBy("b.created_at", "desc")
+      .execute();
+    for (const b of briefs) {
+      if (remaining() <= 0) break;
+      const title = briefTitle(b.markdown);
+      if (!title.toLowerCase().includes(needle)) continue;
+      items.push(
+        withSubtitle(
+          {
+            id: b.id,
+            kind: "brief",
+            title,
+            path: `${base}/briefs/${encodeURIComponent(b.id)}`,
+          },
+          b.created_at.slice(0, 10),
+        ),
+      );
     }
   }
 

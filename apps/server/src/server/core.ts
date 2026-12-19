@@ -18,7 +18,7 @@ import type { ProviderAdapter } from "@rufi/agents/provider";
 import { openAgentStore, type AgentStore } from "@rufi/agents/store";
 import { Effect } from "effect";
 import type { AgentSandbox } from "../agent/runtime.ts";
-import { readBrief } from "../core/briefs/briefs.ts";
+import { listBriefs, readBrief } from "../core/briefs/briefs.ts";
 import { briefPdf } from "../core/briefs/pdf.ts";
 import { agentAccessOf } from "../core/chat/access.ts";
 import { continuesAfterRestart } from "../core/chat/continues.ts";
@@ -560,6 +560,8 @@ export const startCore = (options: CoreOptions) =>
             );
         },
       },
+      briefs: async (personId) =>
+        reader ? await listBriefs(reader.query, personId) : [],
       brief: async (personId, briefId) =>
         reader && (await readBrief(reader.query, personId, briefId)),
       briefPdf: async (personId, briefId) =>
