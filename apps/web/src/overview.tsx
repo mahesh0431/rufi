@@ -503,7 +503,11 @@ export function OverviewPage({ person }: { person: Person }) {
             </ol>
           </>
         ) : visible.length === 0 && (!state.isDefault || synced) ? (
-          <p className="text-muted">Nothing waiting today</p>
+          data &&
+          !todayDoses.isPending &&
+          !devices.isPending && (
+            <p className="text-muted">Nothing waiting today</p>
+          )
         ) : visible.length === 0 ? (
           data &&
           !todayDoses.isPending &&

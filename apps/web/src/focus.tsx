@@ -113,10 +113,10 @@ export function FocusPreview({
   const { home, edit, conflict } = useHome(personId);
   const { state, layout, diffSummary: diff, id, appliedRevision } = proposal;
   const stale =
-    conflict ||
-    (state === "pending" &&
-      home.data &&
-      home.data.revision !== proposal.baseRevision);
+    state === "pending" &&
+    (conflict ||
+      (home.data !== undefined &&
+        home.data.revision !== proposal.baseRevision));
   const changes = [
     ["Added", diff.added],
     ["Removed", diff.removed],
@@ -141,7 +141,11 @@ export function FocusPreview({
             {block.kind === "signal" && block.when === "available" && (
               <span className={badge}>If available</span>
             )}
-            <span className={badge}>{compact(block) ? "Compact" : "Wide"}</span>
+            {block.kind === "signal" && (
+              <span className={badge}>
+                {compact(block) ? "Compact" : "Wide"}
+              </span>
+            )}
             {changes.map(
               ([title, items]) =>
                 items.some((item) => blockKey(item) === blockKey(block)) && (
@@ -183,6 +187,9 @@ export function FocusPreview({
         ) : state === "applied" ? (
           <>
             <span className={badge}>Applied</span>
+            {conflict && (
+              <span className="text-muted">Focus updated elsewhere</span>
+            )}
             {home.data?.canUndo && appliedRevision === home.data.revision && (
               <button
                 className={buttonLook({ look: "quiet" })}

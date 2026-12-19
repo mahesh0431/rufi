@@ -1848,7 +1848,9 @@ private struct FocusPreview: View {
                     HStack {
                         Text(block.title).font(.subheadline.weight(.medium))
                         Spacer(minLength: 4)
-                        chip(block.compact ? "Compact" : "Wide")
+                        if block.kind == "signal" {
+                            chip(block.compact ? "Compact" : "Wide")
+                        }
                     }
                     let changes = proposal.diffSummary.changes(for: block)
                     if !changes.isEmpty || block.when == "available" {
@@ -1860,7 +1862,9 @@ private struct FocusPreview: View {
                 }
             }
             Divider()
-            if shell.homeNoticeFor == proposal.id, let notice = shell.homeNotice {
+            if shell.homeNoticeFor == proposal.id,
+               proposal.state == "pending" || proposal.state == "applied",
+               let notice = shell.homeNotice {
                 Text(notice).font(.footnote).foregroundStyle(theme.muted)
             }
             actions.disabled(shell.homeBusy)

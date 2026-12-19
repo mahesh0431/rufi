@@ -933,7 +933,16 @@ export function transcripts(
       .where("turn_id", "=", turn.id)
       .where((eb) =>
         eb.or([
-          eb("kind", "in", ["message", "event", "activity"]),
+          eb("kind", "in", ["message", "activity"]),
+          // Opening events (such as uploaded documents), not Focus layout previews made during the turn.
+          eb.and([
+            eb("kind", "=", "event"),
+            eb(
+              sql`coalesce(json_extract(details, '$.kind'), '')`,
+              "!=",
+              "home_proposal",
+            ),
+          ]),
           // An agent's message it started with; not one steered in later.
           eb.and([
             eb("kind", "=", "agent"),
