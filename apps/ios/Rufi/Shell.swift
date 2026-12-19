@@ -71,7 +71,8 @@ final class Shell {
     @ObservationIgnored var waitingPages: Set<OfflinePage> = []
     @ObservationIgnored var fullSync = false
     @ObservationIgnored var syncGeneration = 0
-    @ObservationIgnored var recordRevision = 0
+    var recordRevision = 0
+    var searchRevision = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
     private(set) var homeNotice: String?

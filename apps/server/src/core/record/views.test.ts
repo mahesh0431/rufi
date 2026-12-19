@@ -123,6 +123,28 @@ describe("record views", () => {
     ]);
   });
 
+  it("includes current non-lab values linked to catalog tests, without changing the lab count", async () => {
+    store.db
+      .exec(`INSERT INTO results (id,person_id,category,test_name,value_text,measured_at,entered_at,test_id)
+    VALUES ('linked','asha','measurement','TSH','5','2026-09-01','2026-09-02T10:00:00Z','tst-tsh')`);
+    const expanded = await views.labResults("asha", true);
+    const pages = expanded.pages ?? [];
+    expect(pages.map((p) => p.test.id)).toEqual(
+      expanded.sections.flatMap((s) => s.tests.map((t) => t.test.id)),
+    );
+    const tsh = pages.find((p) => p.test.id === "tst-tsh");
+    expect(tsh).toEqual(await views.test("asha", "tst-tsh"));
+    expect(tsh?.values.map((v) => [v.row.id, v.report?.issuer])).toEqual([
+      ["linked", undefined],
+      ["res-a5", "Sunrise Labs"],
+    ]);
+    expect(
+      expanded.sections
+        .flatMap((s) => s.tests)
+        .find((t) => t.test.id === "tst-tsh")?.count,
+    ).toBe(1);
+  });
+
   it("degrades a corrupt stored row to a problem item without breaking the page", async () => {
     store.db.exec(
       `INSERT INTO tests (id, person_id, name) VALUES ('tst-iron', 'asha', 'Iron');

@@ -18,7 +18,7 @@ struct MetricDetailView: View {
     @State private var selectedYear: Int
     @State private var selectedSlotIndex: Int?
     @State private var selectedSleepDate: Date?
-    @State private var detail: DayIntradayData?
+    @State private var detail: DayGraph?
     @State private var detailProblem: String?
     @State private var loadingIntraday = false
     @State private var yearDetail: DeviceDetailPayload?
@@ -81,7 +81,8 @@ struct MetricDetailView: View {
 
     private var currentIntraday: DayIntradayData {
         guard let day = currentDay else { return .empty(for: "") }
-        if let detail, detail.localDate == day.localDate { return detail }
+        if let graph = shell.graph(metric, day: day.localDate) { return graph }
+        if let detail, detail.zone == history.zone, detail.detail.localDate == day.localDate { return detail.detail }
         return .empty(for: day.localDate)
     }
 
@@ -106,7 +107,7 @@ struct MetricDetailView: View {
     private var periodLabel: String {
         switch grain {
         case .day:
-            currentDay.map { history.dayCaption(for: $0) } ?? "Today"
+            currentDay.map { history.dayCaption(for: $0, now: shell.clock) } ?? "Today"
         case .week:
             currentWeek?.label ?? "This week"
         case .month:
@@ -232,13 +233,7 @@ struct MetricDetailView: View {
 
     private var dayShortLabel: String {
         guard let day = currentDay else { return "Today" }
-        if day.localDate == history.todayLocalDate { return "Today" }
-        let cal = HealthDates.gregorian(in: history.zone)
-        if let todayStart = HealthDates.startOfLocalDate(history.todayLocalDate, in: history.zone),
-           let yesterday = cal.date(byAdding: .day, value: -1, to: todayStart),
-           day.localDate == HealthDates.localDate(of: yesterday, in: history.zone) {
-            return "Yesterday"
-        }
+        if let relative = history.relativeDay(day, now: shell.clock) { return relative }
         return HealthHistory.formatDayMonth(day.date, zone: history.zone)
     }
 
@@ -811,43 +806,43 @@ struct MetricDetailView: View {
     }
 
     private func loadYear() async {
-        guard grain == .year else { return }
+        yearProblem = nil
+        guard grain == .year else {
+            loadingYear = false
+            return
+        }
         let targetYear = selectedYear
         loadingYear = true
-        yearProblem = nil
         defer { if !Task.isCancelled { loadingYear = false } }
         do throws(Door.Problem) {
-            let loaded: DeviceDetailPayload = try await shell.read(
-                "device-data/\(metric.deviceMetricKey)",
+            let loaded = try await shell.openedSignal(
+                metric: metric.deviceMetricKey,
                 query: ["year": "\(targetYear)"]
-            )
+            ) {
+                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
+            }
             if !Task.isCancelled, selectedYear == targetYear {
                 yearDetail = loaded
             }
         } catch {
-            if !Task.isCancelled { yearProblem = error.shown }
+            if !Task.isCancelled, selectedYear == targetYear { yearProblem = error.shown }
         }
     }
 
     private func loadDetail() async {
-        guard grain == .day, let day = currentDay?.localDate else { return }
-        loadingIntraday = true
         detailProblem = nil
+        guard grain == .day, let day = currentDay?.localDate, shell.graph(metric, day: day) == nil else {
+            loadingIntraday = false
+            return
+        }
+        loadingIntraday = true
         defer { if !Task.isCancelled { loadingIntraday = false } }
         do throws(Door.Problem) {
-            let loaded: DayIntradayData
-            if metric == .sleep {
-                let sleep: SyncedSleep = try await shell.read("device-data/sleep", query: ["from": day, "to": day])
-                loaded = sleep.detail(for: day)
-            } else {
-                let key = metric == .steps ? "steps" : metric == .activeEnergy ? "active_energy" : "heart_rate"
-                let buckets: SyncedBuckets = try await shell.read("device-data/\(key)",
-                    query: ["from": day, "to": day, "grain": "15m"])
-                loaded = buckets.detail(for: metric, day: day, zone: history.zone)
-            }
+            let loaded: DayGraph = try await shell.openedSignal(metric: metric.graphKey,
+                query: metric.dayQuery(day), graph: true) { [metric] in try DayGraph($0, metric: metric) }
             if !Task.isCancelled, currentDay?.localDate == day { detail = loaded }
         } catch {
-            if !Task.isCancelled { detailProblem = error.shown }
+            if !Task.isCancelled, currentDay?.localDate == day { detailProblem = error.shown }
         }
     }
 }
@@ -2660,10 +2655,9 @@ struct SignalMetricDetailView: View {
         pageTask = nil
         let gen = queryState.beginLoad(queryKey: queryKey)
         do throws(Door.Problem) {
-            let loaded: DeviceDetailPayload = try await shell.read(
-                "device-data/\(metricKey)",
-                query: queryParams()
-            )
+            let loaded = try await shell.openedSignal(metric: metricKey, query: queryParams()) {
+                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
+            }
             if Task.isCancelled {
                 queryState.cancelLoad(generation: gen)
                 return

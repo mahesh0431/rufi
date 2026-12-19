@@ -54,7 +54,7 @@ extension Shell {
         case .saved:
             recordRevision += 1
             refresh()
-            schedule(OfflinePage.records.union([.overview, .today, .followUps]))
+            schedule(OfflinePage.clinical.union([.overview, .today]))
         case .documents: schedule([.documents, .overview])
         case .doses:
             refresh()
@@ -86,6 +86,10 @@ extension Shell {
             while !queued.isEmpty, !ended, !away, compatible, syncGeneration == run {
                 waitingPages = queued
                 queued.removeAll()
+                // A second history read may roll over to a different reporting day.
+                if waitingPages.contains(.history) {
+                    waitingPages.formUnion(HealthBentoMetric.allCases.map(\.graphPage))
+                }
                 await wave(OfflinePage.priority)
                 await wave(OfflinePage.allCases.filter { !OfflinePage.priority.contains($0) })
             }
@@ -119,11 +123,14 @@ extension Shell {
             }
             if page == .doses, today?.day == nil { return }
             let revision = recordRevision
-            let (snapshot, data) = try await page.fetch(door, person: pairing.person.id, day: today?.day)
+            if page.metric != nil, pages[.history] == nil { return }
+            let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
+                day: page.metric == nil ? today?.day : history.todayLocalDate,
+                previous: pages[page], file: offline.file(page))
             guard !ended, !Task.isCancelled else { return }
             // A receipt during pagination invalidates the entire walk. Its
             // hint has already queued a new walk from the head.
-            if OfflinePage.records.contains(page), revision != recordRevision { return }
+            if OfflinePage.clinical.contains(page), revision != recordRevision { return }
             if let layout = snapshot.value as? HomeLayoutState, layout.revision < (home?.revision ?? 0) { return }
             await install(snapshot, data, for: page)
         } catch {
@@ -136,13 +143,20 @@ extension Shell {
     }
 
     @discardableResult
-    private func install(_ snapshot: OfflinePage.Snapshot, _ data: Data, for page: OfflinePage) async -> Bool {
+    private func install(_ snapshot: OfflinePage.Snapshot, _ data: Data?, for page: OfflinePage) async -> Bool {
+        if pages[page]?.revision != snapshot.revision,
+           OfflinePage.clinical.contains(page) || page == .documents {
+            searchRevision += 1
+        }
         pages[page] = snapshot
         pageProblems[page] = nil
         let saved = await offline.save(data, for: page)
         guard !ended else { return false }
         if saved { savedAt[page] = snapshot.at }
-        else { pageProblems[page] = "Couldn't save" }
+        else {
+            pages[page]?.payloads = []
+            pageProblems[page] = "Couldn't save"
+        }
         return saved
     }
 
@@ -168,20 +182,8 @@ extension Shell {
 extension OfflinePage {
     /// Build and validate a whole replacement off the UI thread. A failed
     /// page never exposes a prefix or overwrites a previous complete list.
-    @concurrent func fetch(_ door: Door, person: String, day: String?) async throws -> (Snapshot, Data) {
-        if Self.records.contains(self), self != .labs {
-            var groups: [RecordGroup] = []
-            var query: [String: String] = [:]
-            while true {
-                try Task.checkCancellation()
-                let page: RecordPage = try await door.read(rawValue, for: person, query: query)
-                groups += page.groups
-                guard let next = page.next else { break }
-                query["after"] = next
-            }
-            let complete = RecordPage(groups: groups, next: nil)
-            return (.init(value: complete, at: .now), try JSONEncoder().encode(complete))
-        }
+    @concurrent func fetch(_ door: Door, person: String, day: String?, previous: Snapshot?,
+                           file: URL) async throws -> (Snapshot, Data?) {
         if self == .doses {
             guard let day, let from = Words.days(before: day, 13) else { throw Door.Problem.mismatch }
             let doses: Doses = try await door.read(rawValue, for: person, query: ["from": from, "to": day])
@@ -192,7 +194,62 @@ extension OfflinePage {
         if self == .history {
             query["from"] = HealthDates.localDate(of: Date.now.addingTimeInterval(-370 * 86400), in: .current)
         }
-        let data = try await door.bytes(rawValue, for: person, query: query)
-        return (try decode(data, at: .now), data)
+        if self == .labs { query["include"] = "values" }
+        if self == .briefs { query["include"] = "body" }
+        if let metric, let day { query = metric.dayQuery(day) }
+
+        let available: @Sendable () -> Bool = { FileManager.default.isReadableFile(atPath: file.path(percentEncoded: false)) }
+        var payloads: [Door.Payload] = []
+        var parts: [RecordPage] = []
+        var changed = false
+        while true {
+            try Task.checkCancellation()
+            let index = payloads.count
+            let old = previous.flatMap { $0.payloads.indices.contains(index) ? $0.payloads[index] : nil }
+            let response = try await door.payload(rawValue, for: person, query: query, previous: old, available: available)
+            guard let accepted = response ?? old else { throw Door.Problem.mismatch }
+            payloads.append(accepted)
+            if response != nil { changed = true }
+            guard rawValue.hasPrefix("record/") else { break }
+            // A 304 for the head still requires checking every subsequent cursor.
+            let part: RecordPage
+            if response == nil, let previous { part = previous.parts[index] }
+            else { part = try JSONDecoder().decode(RecordPage.self, from: accepted.data) }
+            parts.append(part)
+            guard let next = part.next else { break }
+            query["after"] = next
+        }
+        if !changed, var previous {
+            previous.at = .now
+            return (previous, nil)
+        }
+        var snapshot = try parts.isEmpty ? decode(payloads[0].data, at: .now)
+            : Snapshot(value: RecordPage(groups: parts.flatMap(\.groups), next: nil), at: .now, parts: parts)
+        snapshot.payloads = payloads
+        return (snapshot, try PropertyListEncoder().encode(payloads))
+    }
+}
+
+extension Shell {
+    func graph(_ metric: HealthBentoMetric, day: String) -> DayIntradayData? {
+        guard let graph = pages[metric.graphPage]?.value as? DayGraph,
+              graph.zone == history.zone, graph.detail.localDate == day else { return nil }
+        return graph.detail
+    }
+
+    func openedSignal<T: Sendable>(metric: String, query: [String: String], graph: Bool = false,
+                                   decode: @Sendable (Data) throws -> T) async throws(Door.Problem) -> T {
+        let online = compatible && !away
+        do {
+            let answer = try await offline.opened(door, person: pairing.person.id, metric: metric,
+                                                  query: query, online: online, graph: graph, decode: decode)
+            guard !ended else { throw Door.Problem.unpaired }
+            return answer
+        } catch {
+            let reason = error as? Door.Problem ?? .mismatch
+            if reason == .unpaired, !ended { unpaired() }
+            if reason == .unreachable, online, !Task.isCancelled { lost() }
+            throw reason
+        }
     }
 }

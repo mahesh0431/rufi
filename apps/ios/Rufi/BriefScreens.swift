@@ -17,6 +17,23 @@ nonisolated struct BriefSummary: Decodable, Equatable, Identifiable, Sendable {
     let changedSince: Bool
     let citedCount: Int
     let chartCount: Int
+    let body: VisitBrief?
+
+    private enum CodingKeys: CodingKey {
+        case id, title, createdAt, recordVersion, changedSince, citedCount, chartCount, markdown
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        recordVersion = try c.decode(Int.self, forKey: .recordVersion)
+        changedSince = try c.decode(Bool.self, forKey: .changedSince)
+        citedCount = try c.decode(Int.self, forKey: .citedCount)
+        chartCount = try c.decode(Int.self, forKey: .chartCount)
+        body = c.contains(.markdown) ? try VisitBrief(from: decoder, summary: true) : nil
+    }
 }
 
 nonisolated struct BriefList: Decodable, Equatable, Sendable {
@@ -89,6 +106,7 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
     let changedSince: Bool
     let charts: [TrendChart]?
     let sources: [Source]
+    let sourcesAvailable: Bool
 
     private enum CodingKeys: String, CodingKey {
         case id, createdAt, origin, markdown, changedSince, charts, sources
@@ -103,13 +121,18 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
     }
 
     init(from decoder: any Decoder) throws {
+        try self.init(from: decoder, summary: false)
+    }
+
+    init(from decoder: any Decoder, summary: Bool) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         createdAt = try c.decode(String.self, forKey: .createdAt)
         origin = try c.decode(String.self, forKey: .origin)
         markdown = try c.decode(String.self, forKey: .markdown)
         changedSince = try c.decode(Bool.self, forKey: .changedSince)
-        sources = try c.decode([Source].self, forKey: .sources)
+        sourcesAvailable = !summary
+        sources = summary ? [] : try c.decode([Source].self, forKey: .sources)
         if let rawCharts = try? c.decodeIfPresent([LossyChart].self, forKey: .charts) {
             let valid = rawCharts.compactMap(\.value).filter {
                 $0.points.count >= 2 && $0.points.allSatisfy { p in
@@ -252,12 +275,15 @@ struct BriefView: View {
     let id: String
 
     var body: some View {
-        Reading(shell: shell, path: "briefs/\(id)", load: { shell async throws(Door.Problem) in
+        DetailRead(shell: shell, page: .briefs, load: { shell async throws(Door.Problem) in
             try await shell.readBrief(id)
-        }) { (brief: VisitBrief, _: Date) in
-            BriefBody(shell: shell, brief: brief)
-                .onAppear { shell.titled(screen, "Visit brief") }
+        }) { (full: VisitBrief?) in
+            if let brief = full ?? shell.pages[.briefs]?.index.briefs[id] {
+                BriefBody(shell: shell, brief: brief)
+                    .onAppear { shell.titled(screen, "Visit brief") }
+            } else { Waiting(shell: shell, problem: nil) }
         }
+        .modifier(DetailRefresh(shell: shell, page: .briefs))
     }
 }
 
@@ -289,6 +315,7 @@ private struct BriefBody: View {
                 Button("View PDF", systemImage: "doc.text") {
                     Task { await shell.showBrief(brief.id) }
                 }
+                .disabled(shell.away || !shell.compatible)
                 Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = brief.plainText
                     copied = true
@@ -298,6 +325,7 @@ private struct BriefBody: View {
                         if !Task.isCancelled { copied = false }
                     }
                 }
+                .disabled(!brief.sourcesAvailable)
             }
             .listRowBackground(surface)
 
@@ -316,16 +344,18 @@ private struct BriefBody: View {
                 .listRowBackground(surface)
             }
 
-            Section {
-                ForEach(Array(brief.sources.enumerated()), id: \.offset) { _, source in
-                    BriefSourceLine(shell: shell, source: source)
+            if brief.sourcesAvailable {
+                Section {
+                    ForEach(Array(brief.sources.enumerated()), id: \.offset) { _, source in
+                        BriefSourceLine(shell: shell, source: source)
+                    }
+                } header: {
+                    Text("Sources")
+                } footer: {
+                    Text("The records this brief rests on, as Rufi has them saved.")
                 }
-            } header: {
-                Text("Sources")
-            } footer: {
-                Text("The records this brief rests on, as Rufi has them saved.")
-            }
-            .listRowBackground(surface)
+                .listRowBackground(surface)
+            } else { MissingSources(shell: shell) }
         }
         .onDisappear {
             resetCopy?.cancel()

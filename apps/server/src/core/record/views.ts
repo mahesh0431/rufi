@@ -628,7 +628,11 @@ const NEWEST = sql`${calendar(sql`r.measured_at`)} DESC, r.measured_at DESC, r.e
  * latest by sample date (so an older report saved later isn't latest) and
  * how many there are; by section, then name, no section last.
  */
-async function labResults(db: Db, personId: string): Promise<LabResults> {
+async function labResults(
+  db: Db,
+  personId: string,
+  includeValues: boolean,
+): Promise<LabResults> {
   const result = kindOf("result");
   const { rows: results } = await sql<Row>`
     SELECT r.* FROM results r
@@ -666,6 +670,13 @@ async function labResults(db: Db, personId: string): Promise<LabResults> {
   }
   return {
     sections,
+    ...(includeValues && {
+      pages: await testPages(
+        db,
+        personId,
+        sections.flatMap((s) => s.tests.map((t) => t.test)),
+      ),
+    }),
     trends: await trends(
       db,
       personId,
@@ -686,26 +697,34 @@ async function testPage(
 ): Promise<TestPage | undefined> {
   const test = await stored(db, personId, kindOf("test"), testId);
   if (!test) return undefined;
+  return (await testPages(db, personId, [shown(kindOf("test"), test)]))[0];
+}
+
+async function testPages(
+  db: Db,
+  personId: string,
+  tests: readonly ShownRow[],
+): Promise<TestPage[]> {
+  if (!tests.length) return [];
   const result = kindOf("result");
   const { rows } = await sql<Row>`
     SELECT r.*, p.issuer AS report_issuer FROM results r
     LEFT JOIN reports p ON p.person_id = r.person_id AND p.id = r.report_id
-    WHERE r.person_id = ${personId} AND r.test_id = ${testId} AND ${isCurrent(result, "r")}
+    WHERE r.person_id = ${personId} AND r.test_id IN (${sql.join(tests.map((t) => t.id))}) AND ${isCurrent(result, "r")}
     ORDER BY ${NEWEST}`.execute(db);
-  const values = rows.map((row) => ({
-    row: shown(result, row),
-    report:
-      row["report_id"] === null
-        ? null
-        : typeof row["report_issuer"] === "string"
-          ? { issuer: row["report_issuer"] }
-          : {},
-  }));
-  return {
-    test: shown(kindOf("test"), test),
-    values,
-    line: lineOfPage(values),
-  };
+  const groups = Map.groupBy(rows, (row) => String(row["test_id"]));
+  return tests.map((test) => {
+    const values = (groups.get(test.id) ?? []).map((row) => ({
+      row: shown(result, row),
+      report:
+        row["report_id"] === null
+          ? null
+          : typeof row["report_issuer"] === "string"
+            ? { issuer: row["report_issuer"] }
+            : {},
+    }));
+    return { test, values, line: lineOfPage(values) };
+  });
 }
 
 /** A page's tile: its count and what it counts. */
@@ -1023,7 +1042,8 @@ export function recordViews(store: Store, now: () => Date = () => new Date()) {
     today: (personId: string) => read((db) => today(db, personId, now())),
     page: (personId: string, kind: PageKind, after?: string) =>
       read((db) => page(db, personId, kind, after)),
-    labResults: (personId: string) => read((db) => labResults(db, personId)),
+    labResults: (personId: string, includeValues = false) =>
+      read((db) => labResults(db, personId, includeValues)),
     test: (personId: string, testId: string) =>
       read((db) => testPage(db, personId, testId)),
     detail: (personId: string, kind: string, id: string) =>

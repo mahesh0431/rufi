@@ -333,8 +333,11 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var responders: [String: @Sendable (URLRequest, @escaping @Sendable (Int, String) -> Void) -> Void] = [:]
 
-    static func register(host: String, responder: @escaping @Sendable (URLRequest) -> (Int, String)) {
+    nonisolated(unsafe) private static var tags: [String: String] = [:]
+
+    static func register(host: String, etag: String? = nil, responder: @escaping @Sendable (URLRequest) -> (Int, String)) {
         lock.withLock {
+            tags[host] = etag
             responders[host] = { request, reply in
                 let (status, body) = responder(request)
                 reply(status, body)
@@ -350,7 +353,7 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
     }
 
     static func unregister(host: String) {
-        lock.withLock { responders[host] = nil }
+        lock.withLock { responders[host] = nil; tags[host] = nil }
     }
 
     static func body(of request: URLRequest) -> Data? {
@@ -373,9 +376,12 @@ nonisolated final class StandInDoor: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let host = request.url?.host()
         let custom = host.flatMap { h in Self.lock.withLock { Self.responders[h] } }
+        let tag = host.flatMap { h in Self.lock.withLock { Self.tags[h] } }
         let finish: @Sendable (Int, String) -> Void = { status, body in
+            var headers = ["Content-Type": "application/json"]
+            headers["ETag"] = tag
             let response = HTTPURLResponse(url: self.request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Type": "application/json"])!
+                                           headerFields: headers)!
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             self.client?.urlProtocol(self, didLoad: Data(body.utf8))
             self.client?.urlProtocolDidFinishLoading(self)

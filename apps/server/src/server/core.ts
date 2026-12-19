@@ -564,8 +564,8 @@ export const startCore = (options: CoreOptions) =>
             );
         },
       },
-      briefs: async (personId) =>
-        reader ? await listBriefs(reader.query, personId) : [],
+      briefs: async (personId, includeBody) =>
+        reader ? await listBriefs(reader.query, personId, includeBody) : [],
       brief: async (personId, briefId) =>
         reader && (await readBrief(reader.query, personId, briefId)),
       briefPdf: async (personId, briefId) =>
