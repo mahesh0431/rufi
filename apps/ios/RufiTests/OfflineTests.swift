@@ -41,7 +41,7 @@ struct OfflineTests {
         switch url.path() {
         case "/api/me": return (200, #"{"person":{"id":"asha","name":"Asha"},"mac":"Mac","api":2}"#)
         case "/api/people/asha/health-history":
-            return (200, #"{"from":"2025-10-01","to":"2026-10-06","reportingZone":"UTC","days":[{"date":"2026-10-06","steps":23,"workouts":[]}]}"#)
+            return (200, #"{"from":"2025-10-01","to":"2026-10-06","reportingZone":"UTC","days":[{"date":"2026-10-06","steps":23,"activeEnergyKcal":145,"restingHrBpm":64,"sleepAsleepMin":412,"workouts":[]}]}"#)
         case "/api/people/asha/lab-results" where url.query() == "include=values":
             let test = (try? fixture("test-tsh")) ?? "{}"
             return (200, #"{"sections":[],"pages":[\#(test)]}"#)
@@ -110,6 +110,19 @@ struct OfflineTests {
         #expect(cold.graph(.steps, day: day.localDate)?.hourlySteps[1].value == 23)
         #expect(cold.graph(.activeEnergy, day: day.localDate)?.hourlyActiveEnergy[1].value == 23)
         #expect(cold.graph(.restingHR, day: day.localDate)?.hourlyHeartRate[1].value == 23)
+        for metric in HealthBentoMetric.allCases {
+            let path = Navigator.signalPath("asha", metric: metric.deviceMetricKey)
+            let page = try #require(NativePage.of(path, person: "asha"))
+            #expect(page == .metricDetail(metric, grain: .day, day: "", week: "", month: ""))
+            #expect(!page.usesReachPill)
+            let latest = cold.history.latestDay(for: metric)
+            #expect(cold.graph(metric, day: latest) != nil)
+            let months = cold.history.yearMonths(for: metric, year: 2026)
+            #expect(months[9].mean == (metric == .sleep ? 412 : day.value(for: metric)))
+            #expect(months[9].count == 1)
+        }
+        #expect(NativePage.of("/people/asha/signals/steps?source=watch", person: "asha")
+                == .signalDetail("steps", sourceId: "watch", producerId: nil))
         #expect(cold.graph(.steps, day: "2026-10-07") == nil)
         #expect(warm.first { $0.lastPathComponent == "heart_rate" }?.query() == "from=2026-10-06&grain=15m&to=2026-10-06")
         #expect(warm.first { $0.lastPathComponent == "sleep" }?.query() == "from=2026-10-06&to=2026-10-06")
@@ -195,13 +208,56 @@ struct OfflineTests {
         #expect(!next.localSearch("Sunrise").contains { $0.kind == "document" })
     }
 
+    @Test func recordedSignalsOpenFromTheOverviewWithoutAFirstVisitOrNetwork() async throws {
+        defer { clean() }
+        let calls = Mutex(0)
+        StandInDoor.register(host: host) { _ in
+            calls.withLock { $0 += 1 }
+            return (503, "{}")
+        }
+        let data = Data(#"""
+        {"reportingZone":"UTC","today":"2026-12-15","sources":[],"metrics":[
+          {"key":"exercise_minutes","kind":"summary","supports15m":false,"latest":{"date":"2026-12-15","value":28},
+           "days":[{"date":"2026-12-14","value":12},{"date":"2026-12-15","value":28}]},
+          {"key":"blood_pressure","kind":"reading","supports15m":false,"latest":{"date":"2026-12-15","observedAt":"2026-12-15T09:00:00Z","value":121,"value2":78}},
+          {"key":"weight","kind":"reading","supports15m":false,"latest":{"date":"2026-12-14","value":65.2}}
+        ],"recentWorkouts":[{"id":"run","startedAt":"2026-12-14T07:00:00Z","endedAt":"2026-12-14T07:20:00Z",
+          "tzOffsetMin":0,"sourceId":"s","producer":"Watch","producerId":"w","activity":"running","activeMin":20}]}
+        """#.utf8)
+        #expect(await store.save(data, for: .device))
+        let cold = shell()
+        await cold.hydrate()
+        let overview = try #require(cold.device?.overview)
+        for key in ["exercise_minutes", "blood_pressure", "weight", "workout"] {
+            let path = Navigator.signalPath("asha", metric: key)
+            let page = try #require(NativePage.of(path, person: "asha"))
+            #expect(page == .signalDetail(key, sourceId: nil, producerId: nil))
+            #expect(!page.usesReachPill)
+            let query = key == "exercise_minutes"
+                ? ["from": "2026-12-09", "to": "2026-12-15", "grain": "day"] : ["year": "2026"]
+            let detail = try await cold.signalDetail(metric: key, query: query)
+            switch key {
+            case "exercise_minutes": #expect(detail.buckets.compactMap(\.sum) == [12, 28])
+            case "blood_pressure":
+                #expect(detail.readings.first?.value == 121)
+                #expect(detail.readings.first?.value2 == 78)
+            case "weight": #expect(detail.readings.first?.value == 65.2)
+            default: #expect(detail.workouts.first?.activeMin == 20)
+            }
+            #expect(overview.preview(metric: key, query: ["year": "2025"]) == nil)
+            #expect(overview.preview(metric: key, query: ["year": "2026", "producer": "other"]) == nil)
+        }
+        #expect(calls.withLock { $0 } == 0)
+    }
+
     @Test func shortSearchTermsMatchOnlyIndividualSignals() {
-        let heart = BrowseScreen.matchingSignals(for: "he").map(\.metricKey)
+        let heart = BrowseScreen.matchingSignals(for: "he", recorded: ["heart_rate", "steps"]).map(\.metricKey)
         #expect(heart.contains("heart_rate"))
         #expect(!heart.contains("steps"))
-        let alerts = BrowseScreen.matchingSignals(for: "al").map(\.metricKey)
+        let alerts = BrowseScreen.matchingSignals(for: "al", recorded: ["high_heart_rate_alert", "sleep"]).map(\.metricKey)
         #expect(alerts.contains("high_heart_rate_alert"))
         #expect(!alerts.contains("sleep"))
+        #expect(!alerts.contains("low_heart_rate_alert"))
     }
 
     @Test func localHitsStayWithThePersonWhenTheirIDContainsURLDelimiters() throws {
@@ -222,7 +278,7 @@ struct OfflineTests {
         let report: (String?, RefreshAction?) -> Void
 
         var body: some View {
-            Color.clear.onChange(of: problem, initial: true) { _, value in report(value, refresh) }
+            Color.clear.task(id: problem) { report(problem, refresh) }
         }
     }
 

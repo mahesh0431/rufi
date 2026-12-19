@@ -17,8 +17,6 @@ struct TodayScreen: View {
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
 
-    @State private var editing = false
-    @State private var adding = false
     private var signals: FocusSignals? {
         guard let device = shell.device, let zone = TimeZone(identifier: device.overview.reportingZone),
               device.focus.today == HealthDates.localDate(of: now, in: zone) else { return nil }
@@ -60,16 +58,6 @@ struct TodayScreen: View {
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $editing) {
-            NavigationStack {
-                if let home = shell.home { editor(home) }
-            }
-            .sheet(isPresented: $adding) {
-                NavigationStack {
-                    if let home = shell.home { picker(home) }
-                }
-            }
-        }
         .refreshable { await shell.refreshPages() }
     }
 
@@ -116,8 +104,6 @@ struct TodayScreen: View {
                     ForEach(row) { block in
                         card(block, shown: shown)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18))
-                            .contextMenu { actions(block, home: home) }
                     }
                     if row.count == 1, row[0].compact {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -142,101 +128,6 @@ struct TodayScreen: View {
         }
     }
 
-    private func ask(_ block: HomeBlock? = nil) {
-        editing = false
-        let prompt = block.map { "Update \($0.title) on my Focus layout: " } ?? "Update my Focus layout: "
-        _ = shell.chat.append(prompt, [])
-        shell.openChat(focus: true)
-    }
-
-    @ViewBuilder private func actions(_ block: HomeBlock, home: HomeLayoutState) -> some View {
-        let blocks = home.layout.blocks
-        if let index = blocks.firstIndex(of: block) {
-            Button("Ask Rufi to change…", systemImage: "bubble.left") { ask(block) }
-            Group {
-                if block.kind == "signal" {
-                    Button(block.compact ? "Make wide" : "Make compact", systemImage: "rectangle.expand.horizontal") {
-                        var next = blocks
-                        next[index].size = block.compact ? "wide" : "compact"
-                        shell.saveHome(next, baseRevision: home.revision)
-                    }
-                }
-                Button("Move up", systemImage: "arrow.up") {
-                    var next = blocks
-                    next.swapAt(index, index - 1)
-                    shell.saveHome(next, baseRevision: home.revision)
-                }.disabled(index == 0)
-                Button("Move down", systemImage: "arrow.down") {
-                    var next = blocks
-                    next.swapAt(index, index + 1)
-                    shell.saveHome(next, baseRevision: home.revision)
-                }.disabled(index == blocks.count - 1)
-                Button("Hide", systemImage: "eye.slash") {
-                    shell.saveHome(blocks.filter { $0.id != block.id }, baseRevision: home.revision)
-                }
-            }.disabled(shell.homeBusy)
-        }
-    }
-
-    private func editor(_ home: HomeLayoutState) -> some View {
-        let blocks = home.layout.blocks
-        return List {
-            notice
-            Section {
-                ForEach(blocks) { block in
-                    HStack {
-                        Text(block.title)
-                        Spacer()
-                        if block.kind == "signal" {
-                            Text(block.compact ? "Compact" : "Wide").font(.caption).foregroundStyle(theme.muted)
-                        }
-                        Menu { actions(block, home: home) } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("Customize \(block.title)")
-                    }
-                }
-                .onMove { offsets, destination in
-                    var next = blocks
-                    next.move(fromOffsets: offsets, toOffset: destination)
-                    if next != blocks { shell.saveHome(next, baseRevision: home.revision) }
-                }
-                .moveDisabled(shell.homeBusy)
-            }
-            Section {
-                Button("Add block", systemImage: "plus") { adding = true }
-                    .disabled(blocks.count == HomeBlock.catalog.count)
-                Button("Ask Rufi", systemImage: "bubble.left") { ask() }
-                if home.canUndo {
-                    Button("Undo", systemImage: "arrow.uturn.backward") { shell.undoHome(home.revision) }
-                }
-                Button("Reset to default", systemImage: "arrow.counterclockwise") {
-                    shell.saveHome(HomeBlock.defaults, baseRevision: home.revision)
-                }.disabled(home.isDefault)
-            }
-            .disabled(shell.homeBusy)
-        }
-        .environment(\.editMode, .constant(.active))
-        .navigationTitle("Focus")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Done") { editing = false } }
-    }
-
-    private func picker(_ home: HomeLayoutState) -> some View {
-        let hidden = HomeBlock.catalog.filter { item in
-            !home.layout.blocks.contains { $0.id == item.id }
-        }
-        return List(hidden) { block in
-            Button(block.title) {
-                adding = false
-                shell.saveHome(home.layout.blocks + [block], baseRevision: home.revision)
-            }
-        }
-        .navigationTitle("Add block")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Cancel") { adding = false } }
-    }
-
     // MARK: - Header
 
     private var header: some View {
@@ -255,9 +146,12 @@ struct TodayScreen: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button("Edit") { editing = true }
-                .font(.subheadline.weight(.medium))
-                .disabled(shell.home == nil)
+            Button("Ask Rufi") {
+                shell.chat.append("Customize my Focus", [])
+                shell.openChat(focus: true)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(theme.accentInk)
         }
         .padding(.horizontal, 2)
     }

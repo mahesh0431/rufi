@@ -23,17 +23,15 @@ struct NativePageView: View {
                     metricKey: metric,
                     initialSourceId: sourceId,
                     initialProducerId: producerId,
-                    shell: shell,
-                    health: app.health
+                    shell: shell
                 )
             case let .metricDetail(metric, grain, day, week, month):
                 MetricDetailView(
                     metric: metric,
                     initialGrain: grain,
-                    initialDayLocalDate: day.isEmpty ? shell.history.todayLocalDate : day,
+                    initialDayLocalDate: day.isEmpty ? shell.history.latestDay(for: metric) : day,
                     initialWeekId: week.isEmpty ? (shell.history.weeks.last?.id ?? "") : week,
                     initialMonthId: month.isEmpty ? (shell.history.months.last?.id ?? "") : month,
-                    health: app.health,
                     shell: shell
                 )
             case .health:
@@ -46,6 +44,7 @@ struct NativePageView: View {
                 }
             case .profile: ThisIPhoneView(app: app, shell: shell)
             case .reminders: ProfileRemindersScreen(app: app, pairing: shell.pairing)
+            case .procedures: RecordListView(shell: shell, kind: "care_event", proceduresOnly: true)
             case let .list(kind): RecordListView(shell: shell, kind: kind)
             case .labResults: LabResultsView(shell: shell)
             case let .test(id): TestView(shell: shell, screen: screen, id: id)
@@ -255,12 +254,14 @@ nonisolated struct OverviewRead: Decodable, Sendable {
 struct RecordListView: View {
     let shell: Shell
     let kind: String
+    var proceduresOnly = false
     private var page: OfflinePage { OfflinePage(rawValue: "record/\(kind)") ?? .labs }
 
     var body: some View {
         Group {
             if let groups = (shell.pages[page]?.value as? RecordPage)?.groups {
-                if groups.isEmpty {
+                let rows = groups.flatMap(\.rows.rows).filter { !proceduresOnly || $0.type == "procedure" }
+                if rows.isEmpty {
                     // Over an empty list, so pulling down reads again.
                     List {}.overlay {
                         ContentUnavailableView {
@@ -287,7 +288,7 @@ struct RecordListView: View {
                             }
                         } else {
                             Section {
-                                ForEach(groups.flatMap(\.rows.rows)) { RowLine(shell: shell, row: $0) }
+                                ForEach(rows) { RowLine(shell: shell, row: $0) }
                             }
                             .listRowBackground(shell.theme.surface)
                         }

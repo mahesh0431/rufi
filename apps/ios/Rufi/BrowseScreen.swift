@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// My Health (Tab 3): unified search across records, documents, visit briefs, and
-/// device signals; 4 calm Health Record tile groups (`Results`, `Care`, `Health history`,
-/// `Files`) followed by a uniform 2-column `Signals` tile grid on one clean scrollable page.
+/// Search and browse records, recorded signals and files.
 struct BrowseScreen: View {
     private static let topAnchorID = "my-health-top"
     private static let signalsSectionID = "my-health-signals"
@@ -58,20 +56,17 @@ struct BrowseScreen: View {
                     if trimmedQuery.isEmpty {
                         recordsContent
 
-                        SignalsTilesSection(
-                            shell: shell,
-                            health: health,
-                            showSectionHeader: true
-                        )
-                        .id(Self.signalsSectionID)
-                        .onAppear {
-                            if pendingScrollToSignals {
-                                pendingScrollToSignals = false
-                                withAnimation(.snappy(duration: 0.3)) {
-                                    proxy.scrollTo(Self.signalsSectionID, anchor: .top)
+                        SignalsTilesSection(shell: shell, health: health)
+                            .id(Self.signalsSectionID)
+                            .onAppear {
+                                if pendingScrollToSignals {
+                                    pendingScrollToSignals = false
+                                    withAnimation(.snappy(duration: 0.3)) {
+                                        proxy.scrollTo(Self.signalsSectionID, anchor: .top)
+                                    }
                                 }
                             }
-                        }
+                        recordGroup("Files", items: filesItems)
                     } else {
                         searchResultsContent
                     }
@@ -151,23 +146,20 @@ struct BrowseScreen: View {
     // MARK: - Records (4 Calm Groups Using One Generic Tile Primitive)
 
     private var recordsContent: some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
         return VStack(alignment: .leading, spacing: 16) {
-            recordGroup("Results", items: resultsItems, columns: columns)
-            recordGroup("Care", items: careItems, columns: columns)
-            recordGroup("Health history", items: historyItems, columns: columns)
-            recordGroup("Files", items: filesItems, columns: columns)
+            recordGroup("Results", items: resultsItems)
+            recordGroup("Care", items: careItems)
+            recordGroup("Health history", items: historyItems)
         }
     }
 
     private func recordGroup(
         _ title: String,
-        items: [TileItem],
-        columns: [GridItem]
+        items: [TileItem]
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader(title)
-            LazyVGrid(columns: columns, spacing: 11) {
+            LazyVGrid(columns: MyHealthTile.columns, spacing: 11) {
                 ForEach(items) { tile in
                     MyHealthTile(
                         title: tile.title,
@@ -224,7 +216,7 @@ struct BrowseScreen: View {
     @ViewBuilder
     private var searchResultsContent: some View {
         let categories = matchingCategories(for: trimmedQuery)
-        let signals = Self.matchingSignals(for: trimmedQuery)
+        let signals = Self.matchingSignals(for: trimmedQuery, recorded: shell.device?.overview.recordedKeys ?? [])
         let isCurrent = resultsQuery == trimmedQuery
         let grouped = groupedResults
         let failed = isCurrent && searchFailed
@@ -487,8 +479,10 @@ struct BrowseScreen: View {
         [
             tileItem(for: .conditions, keywords: ["diagnosis", "problem", "illness"], symbol: "cross.case.fill", tint: .blue, empty: "No conditions"),
             tileItem(for: .allergies, keywords: ["allergy", "reaction", "intolerance"], symbol: "exclamationmark.shield.fill", tint: .orange, empty: "No allergies"),
+            TileItem(id: "procedures", title: "Procedures", keywords: ["surgery"], symbol: "cross.case.fill",
+                     tint: .blue, value: nil, context: "Care events", path: Place.careEvents.path(person) + "?type=procedure"),
             tileItem(for: .symptoms, keywords: ["pain", "symptom", "feel"], symbol: "heart.text.clipboard.fill", tint: .red, empty: "No symptoms"),
-            tileItem(for: .careEvents, keywords: ["procedure", "vaccine", "immunisation", "surgery"], symbol: "syringe.fill", tint: .mint, empty: "No care events"),
+            tileItem(for: .careEvents, keywords: ["vaccine", "immunisation"], symbol: "syringe.fill", tint: .mint, empty: "No care events"),
         ]
     }
 
@@ -548,7 +542,7 @@ struct BrowseScreen: View {
         }()
         return TileItem(
             id: place.rawValue,
-            title: place.title,
+            title: place == .measurements ? "Measurements" : place.title,
             keywords: keywords,
             symbol: symbol,
             tint: tint,
@@ -587,9 +581,9 @@ struct BrowseScreen: View {
         )
     }
 
-    static func matchingSignals(for term: String) -> [SignalCatalogHit] {
+    static func matchingSignals(for term: String, recorded: Set<String>) -> [SignalCatalogHit] {
         Self.signalCatalog.filter { hit in
-            ([hit.title, hit.subtitle] + hit.keywords)
+            recorded.contains(hit.metricKey) && ([hit.title, hit.subtitle] + hit.keywords)
                 .contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }
@@ -632,6 +626,8 @@ struct BrowseScreen: View {
 // MARK: - Generic Responsive Tile Primitive (My Health › Records)
 
 private struct MyHealthTile: View {
+    static let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
+    @ScaledMetric(relativeTo: .subheadline) private var tileHeight: CGFloat = 92
     let title: String
     let value: String?
     let context: String
@@ -650,6 +646,8 @@ private struct MyHealthTile: View {
                         Text(value)
                             .font(.subheadline.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10.5, weight: .bold))
@@ -660,15 +658,17 @@ private struct MyHealthTile: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.ink)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Text(context)
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: tileHeight, maxHeight: tileHeight, alignment: .topLeading)
             .background(theme.card, in: .rect(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
             .contentShape(.rect)
@@ -689,7 +689,7 @@ struct SignalsScreen: View {
 
     var body: some View {
         ScrollView {
-            SignalsTilesSection(shell: shell, health: health, showSectionHeader: false)
+            SignalsTilesSection(shell: shell, health: health)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 20)
@@ -731,237 +731,59 @@ struct SignalsScreen: View {
 
 // MARK: - Simplified Tile-Only Signals Section (My Health & Signals Route)
 
-/// Clean 2-column uniform signal tiles for every recorded metric plus Workouts,
-/// with unrecorded signals tucked into one collapsed `More signals` disclosure.
 struct SignalsTilesSection: View {
     let shell: Shell
     let health: HealthSync?
-    var showSectionHeader = true
-
     @Environment(\.colorScheme) private var colorScheme
-    @State private var showUnrecordedSignals = false
 
-    private var deviceOverview: DeviceOverviewPayload? { shell.device?.overview }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
-    private var sourceCount: Int { deviceOverview?.sources.count ?? 0 }
-
-    private var overviewByKey: [String: DeviceMetricOverview] {
-        Dictionary(uniqueKeysWithValues: (deviceOverview?.metrics ?? []).map { ($0.key, $0) })
-    }
-
-    private struct RecordedSignalTile: Identifiable {
-        let id: String
-        let metricKey: String
-        let title: String
-        let value: String
-        let context: String
-        let symbol: String
-        let tint: Color
-    }
-
-    private struct UnrecordedSignalGroup: Identifiable {
-        var id: String { group.id }
-        let group: SignalGroupKind
-        let items: [SignalCatalogItem]
-    }
-
-    private var recordedTiles: [RecordedSignalTile] {
-        let lookup = overviewByKey
-        let zone = deviceOverview.flatMap { TimeZone(identifier: $0.reportingZone) } ?? shell.history.zone
-        let todayDate = deviceOverview?.today ?? HealthDates.localDate(of: shell.clock, in: zone)
-        let dark = colorScheme == .dark
-
-        var tiles: [RecordedSignalTile] = []
-        for group in SignalGroupKind.allCases {
-            for key in group.metricKeys {
-                guard let item = SignalCatalogItem.byKey(key),
-                      let latest = lookup[key]?.latest
-                else { continue }
-                let value = SignalCatalogItem.formatValue(
-                    key: item.key,
-                    value: latest.value,
-                    value2: latest.value2,
-                    label: latest.label
-                )
-                let dateText = latest.date == todayDate ? "Today" : Words.printed(latest.date)
-                tiles.append(RecordedSignalTile(
-                    id: item.key,
-                    metricKey: item.key,
-                    title: item.shortTitle,
-                    value: value,
-                    context: dateText,
-                    symbol: item.symbol,
-                    tint: item.tintColor(dark: dark)
-                ))
-            }
-        }
-
-        if let latestWorkout = deviceOverview?.recentWorkouts.first,
-           let workoutItem = SignalCatalogItem.byKey("workout") {
-            let workoutDate = SignalCatalogItem.localDatePart(latestWorkout.startedAt)
-            let dateText = workoutDate == todayDate ? "Today" : Words.printed(workoutDate)
-            let activity = SignalCatalogItem.formatWorkoutActivity(latestWorkout.activity)
-            tiles.append(RecordedSignalTile(
-                id: "workout",
-                metricKey: "workout",
-                title: workoutItem.shortTitle,
-                value: SignalCatalogItem.formatActiveMinutes(latestWorkout.activeMin),
-                context: "\(dateText) · \(activity)",
-                symbol: workoutItem.symbol,
-                tint: workoutItem.tintColor(dark: dark)
-            ))
-        }
-
-        return tiles
-    }
-
-    private var hasWorkouts: Bool {
-        !(deviceOverview?.recentWorkouts.isEmpty ?? true)
-    }
-
-    private var unrecordedSignalGroups: [UnrecordedSignalGroup] {
-        let lookup = overviewByKey
-        var result: [UnrecordedSignalGroup] = []
-        for group in SignalGroupKind.allCases {
-            var entries: [SignalCatalogItem] = []
-            for key in group.metricKeys {
-                if let item = SignalCatalogItem.byKey(key), lookup[key]?.latest == nil {
-                    entries.append(item)
-                }
-            }
-            if !entries.isEmpty {
-                result.append(UnrecordedSignalGroup(group: group, items: entries))
-            }
-        }
-        return result
-    }
-
-    private var unrecordedSignalCount: Int {
-        unrecordedSignalGroups.reduce(0) { $0 + $1.items.count } + (hasWorkouts ? 0 : 1)
-    }
 
     var body: some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let recorded = recordedTiles
-
-        VStack(alignment: .leading, spacing: 10) {
-            if showSectionHeader {
-                Text("Signals")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 2)
-            }
-
-            if !recorded.isEmpty {
-                LazyVGrid(columns: columns, spacing: 11) {
-                    ForEach(recorded) { tile in
-                        MyHealthTile(
-                            title: tile.title,
-                            value: tile.value,
-                            context: tile.context,
-                            symbol: tile.symbol,
-                            tint: tile.tint,
-                            theme: theme
-                        ) {
-                            Task { await shell.go(Navigator.signalPath(person, metric: tile.metricKey)) }
+        let overview = shell.device?.overview
+        let sections = SignalSection.recorded(overview?.recordedKeys ?? [])
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(section.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .padding(.horizontal, 4)
+                    LazyVGrid(columns: MyHealthTile.columns, spacing: 11) {
+                        ForEach(section.keys, id: \.self) { key in
+                            if let overview, let item = SignalCatalogItem.byKey(key) {
+                                signalTile(item, overview: overview)
+                            }
                         }
                     }
                 }
-            } else if deviceOverview == nil, (shell.away || shell.pageProblems[.device] != nil) {
-                Waiting(shell: shell, problem: shell.pageProblems[.device])
-                    .frame(height: 160)
             }
-
-            if deviceOverview != nil, unrecordedSignalCount > 0, !recorded.isEmpty {
-                unrecordedSignalsDisclosure
-            }
-
-            if let health, sourceCount == 0 && recorded.isEmpty {
+            if let health, overview?.sources.isEmpty == true, sections.isEmpty {
                 appleHealthConnectionRow(health: health)
             }
         }
     }
 
-    private var unrecordedSignalsDisclosure: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.snappy(duration: 0.2)) {
-                    showUnrecordedSignals.toggle()
-                }
-            } label: {
-                HStack {
-                    Text("More signals (\(unrecordedSignalCount) without data)")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                        .rotationEffect(.degrees(showUnrecordedSignals ? 180 : 0))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(theme.card, in: .rect(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-
-            if showUnrecordedSignals {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(unrecordedSignalGroups) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(section.group.title)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-                            ForEach(section.items) { item in
-                                unrecordedRow(item)
-                            }
-                        }
-                    }
-                    if !hasWorkouts, let workoutItem = SignalCatalogItem.byKey("workout") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Workouts")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-                            unrecordedRow(workoutItem)
-                        }
-                    }
-                }
-                .padding(14)
-                .background(theme.card, in: .rect(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
-            }
+    @ViewBuilder
+    private func signalTile(_ item: SignalCatalogItem, overview: DeviceOverviewPayload) -> some View {
+        if item.key == "workout", let workout = overview.recentWorkouts.first {
+            tile(item, value: SignalCatalogItem.formatActiveMinutes(workout.activeMin),
+                 date: SignalCatalogItem.localDatePart(workout.startedAt),
+                 caption: SignalCatalogItem.formatWorkoutActivity(workout.activity))
+        } else if let latest = overview.metrics.first(where: { $0.key == item.key })?.latest {
+            tile(item, value: SignalCatalogItem.formatValue(key: item.key, value: latest.value,
+                 value2: latest.value2, label: latest.label, compact: true),
+                 date: latest.date, caption: item.key == "blood_pressure" ? "mmHg" : nil)
         }
     }
 
-    private func unrecordedRow(_ item: SignalCatalogItem) -> some View {
-        Button {
+    private func tile(_ item: SignalCatalogItem, value: String, date: String, caption: String?) -> some View {
+        let when = date == shell.device?.overview.today ? "Today" : Words.printed(date)
+        return MyHealthTile(title: item.shortTitle, value: value, context: [when, caption].compactMap { $0 }.joined(separator: " · "),
+                            symbol: item.symbol, tint: item.tintColor(dark: colorScheme == .dark), theme: theme) {
             Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.symbol)
-                    .font(.footnote)
-                    .foregroundStyle(theme.muted)
-                    .frame(width: 20)
-                Text(item.title)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 6)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
     }
 
     private func appleHealthConnectionRow(health: HealthSync) -> some View {

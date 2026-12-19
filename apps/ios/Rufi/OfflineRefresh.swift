@@ -237,6 +237,19 @@ extension Shell {
         return graph.detail
     }
 
+    func signalDetail(metric: String, query: [String: String]) async throws(Door.Problem) -> DeviceDetailPayload {
+        do {
+            return try await openedSignal(metric: metric, query: query) {
+                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
+            }
+        } catch {
+            if error == .unreachable, let preview = device?.overview.preview(metric: metric, query: query) {
+                return preview
+            }
+            throw error
+        }
+    }
+
     func openedSignal<T: Sendable>(metric: String, query: [String: String], graph: Bool = false,
                                    decode: @Sendable (Data) throws -> T) async throws(Door.Problem) -> T {
         let online = compatible && !away

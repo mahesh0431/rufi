@@ -197,12 +197,6 @@ final class Shell {
         }
     }
 
-    func saveHome(_ blocks: [HomeBlock], baseRevision: Int) {
-        editHome { [door, pairing] in
-            try await door.saveHome(blocks, baseRevision: baseRevision, for: pairing.person.id)
-        }
-    }
-
     func undoHome(_ revision: Int, proposal: String? = nil) {
         editHome(proposal: proposal, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.undoHome(revision, for: pairing.person.id)
@@ -844,7 +838,7 @@ struct ShellView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if native != .chat {
                     VStack(spacing: 0) {
-                        if native != .overview, native != .browse, shell.away || shell.reach == .back {
+                        if native.usesReachPill, shell.away || shell.reach == .back {
                             ReachPill(shell: shell)
                                 .padding(.bottom, 8)
                         }

@@ -164,6 +164,9 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
   rufi,
 }) => {
   await rufi.family(`
+    INSERT INTO care_events (id, person_id, type, name, status, date) VALUES
+      ('proc-1', 'asha', 'procedure', 'Knee arthroscopy', 'done', '2026-10-02'),
+      ('vax-1', 'asha', 'immunisation', 'Flu vaccine', 'done', '2026-10-05');
     INSERT INTO transcript_entries (id, person_id, chat_id, seq, kind, text, revision, created_at, updated_at)
       VALUES ('brief-check-1', 'asha', 'c-asha', 99, 'brief', 'Visit brief', 1, '2026-10-04T09:00:00Z', '2026-10-04T09:00:00Z');
     INSERT INTO briefs (id, person_id, chat_id, call_id, markdown, record_version, cited, created_at)
@@ -223,16 +226,24 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
     page.getByRole("heading", { name: "My Health", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Health Record", level: 2 }),
+    page.getByRole("heading", { name: "Health history", level: 2 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Signals", level: 2 }),
-  ).toBeVisible();
+    page.getByRole("heading", { name: "Activity & Sleep", level: 2 }),
+  ).toHaveCount(0);
 
   const { violations: healthViolations } = await new AxeBuilder({
     page,
   }).analyze();
   expect(healthViolations.map((v) => v.id)).toEqual([]);
+
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Procedures/ })
+    .click();
+  await expect(page.getByRole("main")).toContainText("Knee arthroscopy");
+  await expect(page.getByRole("main")).not.toContainText("Flu vaccine");
+  await sidebar.getByRole("link", { name: "My Health", exact: true }).click();
 
   // Open Visit briefs list from My Health › Files and open the brief
   await page
@@ -417,7 +428,7 @@ test("header notifications render nothing at rest when nothing needs attention",
   );
 });
 
-test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer filter, Workouts detail, Ask Rufi, and ⌘K signal search", async ({
+test("Recorded signals, Sources, 15m intraday, filtered links, Workouts, Ask Rufi, and ⌘K search", async ({
   page,
   rufi,
 }) => {
@@ -453,12 +464,40 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
     INSERT INTO device_readings (person_id, system, external_id, source_id, metric, start_ms, end_ms, value, value2, label, producer_id, producer_name, device) VALUES
       ('asha', 'apple_health', 'bp-cuff', 'src-new', 'blood_pressure', ${String(bp2Ms)}, ${String(bp2Ms)}, 122, 78, NULL, 'com.omron', 'Omron Cuff', 'HEM-7361T'),
       ('asha', 'apple_health', 'bp-manual', 'src-old', 'blood_pressure', ${String(bp1Ms)}, ${String(bp1Ms)}, 118, 74, NULL, 'com.apple.health', 'Apple Health', NULL),
+      ('asha', 'apple_health', 'wt-old', 'src-new', 'weight', ${String(bp1Ms - 60000)}, ${String(bp1Ms - 60000)}, 64.1, NULL, NULL, 'old.scale', 'Withings Scale', NULL),
       ('asha', 'apple_health', 'wt-1', 'src-new', 'weight', ${String(bp1Ms)}, ${String(bp1Ms)}, 64.2, NULL, NULL, 'com.withings', 'Withings Scale', NULL);
     INSERT INTO device_workouts (person_id, system, external_id, source_id, activity, start_ms, end_ms, duration_s, distance_m, active_energy_kcal, avg_hr, max_hr, indoor, producer_id, producer_name) VALUES
       ('asha', 'apple_health', 'wk-run', 'src-new', 'running', ${String(wkStartMs)}, ${String(wkEndMs)}, 2400, 6200, 390, 148, 171, 0, 'com.apple.watch', 'Apple Watch');
   `);
   await rufi.start();
   await page.goto(rufi.link());
+
+  await page.getByRole("link", { name: "My Health", exact: true }).click();
+  const health = page.getByRole("main");
+  await expect(health.getByRole("heading", { level: 2 })).toHaveText([
+    "Results",
+    "Care",
+    "Health history",
+    "Activity & Sleep",
+    "Heart & Vitals",
+    "Body",
+    "Files",
+  ]);
+  await expect(
+    health.getByRole("link", { name: /^Blood pressure/ }),
+  ).toContainText("122/78");
+  await expect(
+    health.getByRole("link", { name: /Blood glucose|Sleep|Active Energy/ }),
+  ).toHaveCount(0);
+  const search = health.getByRole("searchbox");
+  await search.fill("blood glucose");
+  await expect(
+    health.getByRole("button", { name: /Blood glucose.*Signal/ }),
+  ).toHaveCount(0);
+  await search.fill("weight");
+  await expect(
+    health.getByRole("button", { name: /Body weight|Weight/ }),
+  ).toBeVisible();
 
   await page
     .getByRole("complementary")
@@ -478,12 +517,12 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(page.getByRole("main")).toContainText("64.2");
   await expect(page.getByRole("main")).toContainText("Withings Scale");
 
-  // Unrecorded metrics are tucked behind the collapsible disclosure
-  const moreSignals = page.getByRole("button", { name: /More signals/ });
-  await expect(moreSignals).toHaveAttribute("aria-expanded", "false");
-  await moreSignals.click();
-  await expect(moreSignals).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("link", { name: "Blood glucose" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /More signals/ })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("link", { name: "Blood glucose" })).toHaveCount(
+    0,
+  );
 
   // Sources drawer lists connections, producers, and sync settings link
   await page.getByRole("button", { name: /Sources/ }).click();
@@ -492,11 +531,13 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(sourcesDialog).toContainText("Asha's iPhone");
   await expect(sourcesDialog).toContainText("Spare Phone");
   await expect(sourcesDialog).toContainText("Omron Cuff");
-  await expect(sourcesDialog).toContainText("Withings Scale");
+  await expect(
+    sourcesDialog.getByText("Withings Scale", { exact: true }),
+  ).toHaveCount(1);
   await sourcesDialog.getByRole("button", { name: "Close sources" }).click();
   await expect(sourcesDialog).toHaveCount(0);
 
-  // Open Blood pressure detail (defaults to Year), verify monthly breakdown (both systolic/diastolic, empty months omitted) and producer filter pills
+  // Open Blood pressure detail (defaults to Year), verify monthly breakdown (both systolic/diastolic, empty months omitted)
   await page
     .getByRole("main")
     .getByRole("link", { name: /Blood pressure/ })
@@ -514,8 +555,11 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(readings).toContainText("122/78");
   await expect(readings).toContainText("118/74");
 
-  const filterGroup = page.getByRole("group", { name: "Filter by source" });
-  await filterGroup.getByRole("button", { name: "Omron Cuff" }).click();
+  await expect(
+    page.getByRole("group", { name: "Filter by source" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Sources/ })).toHaveCount(0);
+  await page.goto(`${page.url()}?source=src-new&producer=com.omron`);
   await expect(readings).toContainText("122/78");
   await expect(readings).not.toContainText("118/74");
 

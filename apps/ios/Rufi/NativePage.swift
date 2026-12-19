@@ -23,6 +23,7 @@ nonisolated enum NativePage: Hashable, Sendable {
     case reminders
     /// A record page: its kind's rows.
     case list(String)
+    case procedures
     /// Lab results: each test once, by section.
     case labResults
     /// A test's page: its values.
@@ -41,6 +42,14 @@ nonisolated enum NativePage: Hashable, Sendable {
     case brief(String)
     /// An unknown, removed, or Mac-only address.
     case missing
+
+    /// These pages show their own sync time or range-specific offline state.
+    var usesReachPill: Bool {
+        switch self {
+        case .overview, .browse, .metricDetail, .signalDetail: false
+        default: true
+        }
+    }
 
     /// The record pages drawn here.
     static let kinds: Set<String> = [
@@ -68,6 +77,10 @@ nonisolated enum NativePage: Hashable, Sendable {
             let sourceFilter = query("source").flatMap { $0.isEmpty ? nil : $0 }
                 ?? query("sourceId").flatMap { $0.isEmpty ? nil : $0 }
             let producerFilter = query("producer").flatMap { $0.isEmpty ? nil : $0 }
+            if sourceFilter == nil, producerFilter == nil,
+               let metric = HealthBentoMetric.allCases.first(where: { $0.deviceMetricKey == rest[1] }) {
+                return .metricDetail(metric, grain: .day, day: "", week: "", month: "")
+            }
             return .signalDetail(rest[1], sourceId: sourceFilter, producerId: producerFilter)
         case ("metrics", 2):
             guard let metric = HealthBentoMetric(rawValue: rest[1]) else { return nil }
@@ -105,6 +118,7 @@ nonisolated enum NativePage: Hashable, Sendable {
             return opened.map { .row(kind: "result", id: $0) } ?? .labResults
         case ("record", 2) where kinds.contains(rest[1]):
             let page = rest[1]
+            if page == "care_event", opened == nil, query("type") == "procedure" { return .procedures }
             guard let opened else { return page == "lab_result" ? .labResults : .list(page) }
             if page == "visit" { return .visit(opened) }
             // A row whose kind isn't its page's says so: a result, "No known allergies".

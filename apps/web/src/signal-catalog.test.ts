@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  SIGNAL_CATALOG,
+  recordedSections,
   formatReadingContext,
   formatSignalNumber,
   isAtLatestSignalPeriod,
@@ -12,6 +14,26 @@ import {
 } from "./signal-catalog.ts";
 
 describe("signal-catalog formatting", () => {
+  it("groups every recorded signal once and skips empty sections", () => {
+    const keys = SIGNAL_CATALOG.map((entry) => entry.key);
+    expect(
+      recordedSections(new Set(keys))
+        .flatMap((section) => section.keys)
+        .toSorted(),
+    ).toEqual(keys.toSorted());
+    expect(
+      recordedSections(new Set(["weight"])).map((group) => group.title),
+    ).toEqual(["Body"]);
+    expect(
+      recordedSections(new Set(["blood_glucose"])).map((group) => group.title),
+    ).toEqual(["Metabolic"]);
+    expect(
+      recordedSections(new Set(["blood_glucose", "body_fat"])).map(
+        (group) => group.title,
+      ),
+    ).toEqual(["Body & Metabolic"]);
+  });
+
   it("labels high and low heart rate alerts once as thresholds with and without a value", () => {
     expect(formatSignalNumber("high_heart_rate_alert", 120)).toEqual({
       value: "> 120",

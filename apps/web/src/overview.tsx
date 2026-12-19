@@ -1,21 +1,10 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import { DEFAULT_HOME_LAYOUT, type HomeBlock } from "@rufi/contracts/home";
-import { BlockMenu, blockKey, blockName, catalog, compact } from "./focus.tsx";
+import { blockKey, blockName, compact } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
 import type { DeviceOverviewSchema } from "@rufi/contracts/devices";
 import type { RecentChange } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  ArrowUpRight,
-  ArrowUp,
-  ArrowDown,
-  FileUp,
-  MessageCircle,
-  Settings2,
-  Undo2,
-  RotateCcw,
-  EyeOff,
-} from "lucide-react";
+import { ArrowUpRight, FileUp, MessageCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AskRufi } from "./ask.tsx";
 import { dayLine, printedTime } from "./dates.ts";
@@ -51,9 +40,8 @@ export function OverviewPage({ person }: { person: Person }) {
     };
   }, []);
 
-  const [editing, setEditing] = useState(false);
   const navigate = useNavigate();
-  const { home, edit, blocks, conflict } = useHome(person.id);
+  const { home, blocks } = useHome(person.id);
   const devices = useDeviceOverview(person.id);
   const overview = useOverview(person.id);
   const todayDoses = useToday(person.id);
@@ -91,55 +79,13 @@ export function OverviewPage({ person }: { person: Person }) {
     (dosesDay?.upcoming ?? false);
 
   const state = home.data;
-  const save = (next: readonly HomeBlock[]) => {
-    if (state)
-      edit.mutate({
-        baseRevision: state.revision,
-        layout: { v: 1, blocks: next },
-      });
-  };
-  const ask = (block?: HomeBlock) => {
-    if (
-      askRufi(
-        person.id,
-        [],
-        block
-          ? `Update ${blockName(block)} on my Focus layout: `
-          : "Update my Focus layout: ",
-      )
-    )
-      void navigate(chatPage(person.id));
-  };
-  const hide = (block: HomeBlock) => {
-    save(blocks.filter((b) => b !== block));
-  };
-  const resize = (block: HomeBlock) => {
-    save(
-      blocks.map((b) =>
-        b === block && b.kind === "signal"
-          ? { ...b, size: compact(b) ? "wide" : "compact" }
-          : b,
-      ),
-    );
-  };
-  const move = (index: number, offset: number) => {
-    const next = [...blocks];
-    const [item] = next.splice(index, 1);
-    if (item) {
-      next.splice(index + offset, 0, item);
-      save(next);
-    }
-  };
-  const hidden = catalog.filter(
-    (item) => !blocks.some((b) => blockKey(b) === blockKey(item)),
-  );
   const cards = {
     doses: showDoses && (
       <section
         aria-labelledby="todays-doses"
         className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
       >
-        <div className="mb-2 flex items-center justify-between gap-2 pr-9">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <h2 id="todays-doses" className="text-[0.8125rem] font-bold">
             Today's doses
           </h2>
@@ -185,7 +131,7 @@ export function OverviewPage({ person }: { person: Person }) {
         aria-labelledby="needs-you"
         className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
       >
-        <h2 id="needs-you" className="mb-2 pr-9 text-[0.8125rem] font-bold">
+        <h2 id="needs-you" className="mb-2 text-[0.8125rem] font-bold">
           Needs you
         </h2>
         <ul>
@@ -289,7 +235,7 @@ export function OverviewPage({ person }: { person: Person }) {
         aria-labelledby="coming-up"
         className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
       >
-        <div className="mb-2 flex items-center justify-between gap-2 pr-9">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <h2 id="coming-up" className="text-[0.8125rem] font-bold">
             Coming up
           </h2>
@@ -356,7 +302,7 @@ export function OverviewPage({ person }: { person: Person }) {
         aria-labelledby="recent-saves"
         className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
       >
-        <h2 id="recent-saves" className="mb-2 pr-9 text-[0.8125rem] font-bold">
+        <h2 id="recent-saves" className="mb-2 text-[0.8125rem] font-bold">
           Recent saves
         </h2>
         <ul>
@@ -373,9 +319,6 @@ export function OverviewPage({ person }: { person: Person }) {
         pulse(devices.data, block.metric).available
       : cards[block.kind],
   );
-  const quiet = buttonLook({ look: "quiet" });
-  const icon = buttonLook({ look: "quiet", shape: "icon" });
-  const busy = edit.isPending;
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
       <div className="mb-4 flex items-center justify-between gap-2 @max-[1040px]/pane:pr-11">
@@ -389,21 +332,16 @@ export function OverviewPage({ person }: { person: Person }) {
           </p>
         </div>
         <button
-          className={quiet}
-          disabled={!state}
+          className={buttonLook({ look: "quiet" })}
           onClick={() => {
-            setEditing(!editing);
+            if (askRufi(person.id, [], "Customize my Focus"))
+              void navigate(chatPage(person.id));
           }}
         >
-          <Settings2 size={ICON} aria-hidden />
-          {editing ? "Done" : "Customize"}
+          <MessageCircle size={ICON} aria-hidden />
+          Ask Rufi
         </button>
       </div>
-      {edit.error && (
-        <p role="status" className="mb-2 text-muted">
-          {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
-        </p>
-      )}
       {home.error && (
         <Problem error={home.error} retry={() => void home.refetch()} />
       )}
@@ -411,106 +349,8 @@ export function OverviewPage({ person }: { person: Person }) {
         <Problem error={overview.error} retry={() => void overview.refetch()} />
       )}
       {state &&
-        (editing ? (
-          <>
-            <div className="mb-3 flex flex-wrap items-center gap-1">
-              <BlockMenu
-                disabled={busy}
-                items={hidden.map((b) => ({
-                  label: blockName(b),
-                  run: () => {
-                    save([...blocks, b]);
-                  },
-                }))}
-              />
-              <button
-                className={quiet}
-                onClick={() => {
-                  ask();
-                }}
-              >
-                <MessageCircle size={ICON} aria-hidden />
-                Ask Rufi
-              </button>
-              {state.canUndo && (
-                <button
-                  className={quiet}
-                  disabled={busy}
-                  onClick={() => {
-                    edit.mutate({ targetRevision: state.revision });
-                  }}
-                >
-                  <Undo2 size={ICON} aria-hidden />
-                  Undo
-                </button>
-              )}
-              <button
-                className={quiet}
-                disabled={busy || state.isDefault}
-                onClick={() => {
-                  save(DEFAULT_HOME_LAYOUT.blocks);
-                }}
-              >
-                <RotateCcw size={ICON} aria-hidden />
-                Reset to default
-              </button>
-            </div>
-            <ol className="divide-y divide-line rounded-2xl border border-line bg-surface">
-              {blocks.map((block, i) => (
-                <li
-                  key={blockKey(block)}
-                  className="flex flex-wrap items-center gap-1 px-3 py-2"
-                >
-                  <span className="mr-auto font-semibold">
-                    {blockName(block)}
-                  </span>
-                  {block.kind === "signal" && (
-                    <button
-                      className={quiet}
-                      disabled={busy}
-                      onClick={() => {
-                        resize(block);
-                      }}
-                    >
-                      {compact(block) ? "Make wide" : "Make compact"}
-                    </button>
-                  )}
-                  <button
-                    className={icon}
-                    aria-label="Move up"
-                    disabled={busy || i === 0}
-                    onClick={() => {
-                      move(i, -1);
-                    }}
-                  >
-                    <ArrowUp size={ICON} />
-                  </button>
-                  <button
-                    className={icon}
-                    aria-label="Move down"
-                    disabled={busy || i === blocks.length - 1}
-                    onClick={() => {
-                      move(i, 1);
-                    }}
-                  >
-                    <ArrowDown size={ICON} />
-                  </button>
-                  <button
-                    className={quiet}
-                    disabled={busy}
-                    onClick={() => {
-                      hide(block);
-                    }}
-                  >
-                    <EyeOff size={ICON} aria-hidden />
-                    Hide
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </>
-        ) : visible.length === 0 &&
-          (!state.isDefault || synced || hasClinicalRecords) ? (
+        (visible.length === 0 &&
+        (!state.isDefault || synced || hasClinicalRecords) ? (
           data &&
           !todayDoses.isPending &&
           !devices.isPending && (
@@ -580,7 +420,7 @@ export function OverviewPage({ person }: { person: Person }) {
                     <Link
                       to="/people/$personId/signals"
                       params={{ personId: person.id }}
-                      className="block h-full rounded-[14px] hover:opacity-90 [&>div>div:first-child]:pr-9"
+                      className="block h-full rounded-[14px] hover:opacity-90"
                     >
                       <SignalMetricCard
                         label={blockName(block)}
@@ -610,38 +450,6 @@ export function OverviewPage({ person }: { person: Person }) {
                   ) : (
                     block.kind !== "signal" && cards[block.kind]
                   )}
-                  <div className="absolute top-1 right-2 text-muted">
-                    <BlockMenu
-                      block={block}
-                      disabled={busy}
-                      items={[
-                        {
-                          label: "Ask Rufi to change this",
-                          run: () => {
-                            ask(block);
-                          },
-                        },
-                        ...(block.kind === "signal"
-                          ? [
-                              {
-                                label: compact(block)
-                                  ? "Make wide"
-                                  : "Make compact",
-                                run: () => {
-                                  resize(block);
-                                },
-                              },
-                            ]
-                          : []),
-                        {
-                          label: "Hide",
-                          run: () => {
-                            hide(block);
-                          },
-                        },
-                      ]}
-                    />
-                  </div>
                 </div>
               );
             })}

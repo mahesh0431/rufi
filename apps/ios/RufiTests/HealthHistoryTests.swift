@@ -452,15 +452,14 @@ struct HealthHistoryTests {
         #expect(MetricDetailView.xAxisTickIndices(slotCount: 7, isDayHourly: false) == [0, 1, 2, 3, 4, 5, 6])
     }
 
-    @Test func signalCatalogCoversAll24MetricsIn6GroupsPlusWorkouts() {
-        let grouped = SignalGroupKind.allCases.flatMap(\.metricKeys)
-        #expect(SignalGroupKind.allCases.count == 6)
-        #expect(grouped.count == 24)
-        #expect(Set(grouped).count == 24)
-        #expect(SignalCatalogItem.all.count == 25)
-        for key in grouped {
-            #expect(SignalCatalogItem.byKey(key) != nil)
-        }
+    @Test func recordedSignalSectionsCoverTheCatalogOnceAndHideEmptyGroups() {
+        let keys = Set(SignalCatalogItem.all.map(\.key))
+        let grouped = SignalSection.recorded(keys).flatMap(\.keys)
+        #expect(grouped.sorted() == keys.sorted())
+        #expect(SignalSection.recorded(["weight"]).map(\.title) == ["Body"])
+        #expect(SignalSection.recorded(["blood_glucose"]).map(\.title) == ["Metabolic"])
+        #expect(SignalSection.recorded(["weight", "blood_glucose"]).map(\.title) == ["Body & Metabolic"])
+        #expect(SignalCatalogItem.formatValue(key: "blood_pressure", value: 121, value2: 78, compact: true) == "121/78")
         #expect(SignalCatalogItem.byKey("workout")?.kind == "workout")
         #expect(SignalCatalogItem.formatValue(key: "blood_pressure", value: 122, value2: 78) == "122/78 mmHg")
         #expect(SignalCatalogItem.formatValue(key: "spo2", value: 98) == "98%")

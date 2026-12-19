@@ -165,16 +165,6 @@ nonisolated struct Door: Sendable {
         case conflict(HomeLayoutState)
     }
 
-    func saveHome(_ blocks: [HomeBlock], baseRevision: Int, for person: String) async throws(Problem) -> HomeResult {
-        struct Save: Encodable {
-            let baseRevision: Int
-            let layout: HomeLayout
-            let requestId = UUID().uuidString
-        }
-        return try await editHome(person, method: "PUT", path: "",
-                                  body: Save(baseRevision: baseRevision, layout: HomeLayout(blocks: blocks)))
-    }
-
     func undoHome(_ revision: Int, for person: String) async throws(Problem) -> HomeResult {
         struct Undo: Encodable {
             let targetRevision: Int
@@ -191,9 +181,9 @@ nonisolated struct Door: Sendable {
         try await editHome(person, path: "/proposals/\(id)/cancel", body: nil)
     }
 
-    private func editHome(_ person: String, method: String = "POST", path: String,
+    private func editHome(_ person: String, path: String,
                           body: (any Encodable & Sendable)?) async throws(Problem) -> HomeResult {
-        let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: method,
+        let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: "POST",
             path: "\(Self.people)/\(person)/home-layout\(path)", query: [:], body: body, wait: nil)
         return try Self.homeResult(data, response)
     }
