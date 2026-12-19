@@ -1455,8 +1455,8 @@ struct SignalsHistorySection: View {
         if grain != .day {
             parts.append(HealthHistory.formatDayMonth(workout.startDate, zone: history.zone))
         }
-        if let kcal = workout.activeEnergyKcal, kcal >= 1 {
-            parts.append("\(Int(kcal.rounded())) kcal")
+        if let kcal = workout.activeEnergyKcal, kcal >= 1, let text = SignalCatalogItem.formatWhole(kcal) {
+            parts.append("\(text) kcal")
         }
         if let meters = workout.distanceMeters, meters >= 100 {
             parts.append(HealthHistory.formatKilometers(meters))

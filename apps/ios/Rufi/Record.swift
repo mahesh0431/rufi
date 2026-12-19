@@ -723,55 +723,99 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         raw.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
+    /// Maximum safe magnitude for converting a finite `Double` to `Int` without trapping.
+    private static let maxSafeIntDouble = Double(Int.max / 2)
+
+    /// Safely rounds a finite `Double` to `Int`, returning `nil` on NaN, infinity, or overflow magnitudes.
+    static func safeRoundedInt(_ value: Double) -> Int? {
+        guard value.isFinite else { return nil }
+        let rounded = value.rounded()
+        guard rounded.isFinite, abs(rounded) < maxSafeIntDouble else { return nil }
+        return Int(rounded)
+    }
+
+    /// Formats a rounded whole number safely, returning `nil` for non-finite or extreme values.
+    static func formatWhole(_ value: Double, grouped: Bool = false) -> String? {
+        guard let n = safeRoundedInt(value) else { return nil }
+        return grouped ? n.formatted() : String(n)
+    }
+
+    /// Formats a finite decimal value safely, returning `nil` for non-finite or extreme values.
+    static func formatDecimal(_ value: Double, decimals: Int = 1) -> String? {
+        guard value.isFinite, abs(value) < maxSafeIntDouble else { return nil }
+        return String(format: "%.\(decimals)f", value)
+    }
+
     static func formatValue(key: String, value: Double?, value2: Double? = nil, label: String? = nil) -> String {
         if key == "sleep" {
-            guard let value else { return "–" }
-            let rounded = Int(value.rounded())
+            guard let value, let rounded = safeRoundedInt(value), rounded >= 0 else { return "–" }
             return String(format: "%dh %02dm", rounded / 60, rounded % 60)
         }
         if key == "blood_pressure" {
-            guard let value else { return "–" }
-            let sys = Int(value.rounded())
-            if let value2 {
-                return "\(sys)/\(Int(value2.rounded())) mmHg"
+            guard let value, let sys = safeRoundedInt(value) else { return "–" }
+            if let value2, let dia = safeRoundedInt(value2) {
+                return "\(sys)/\(dia) mmHg"
             }
             return "\(sys) mmHg"
         }
         if key == "ecg" {
             let cls = formatEventLabel(label)
-            if let value {
-                let bpm = "\(Int(value.rounded())) bpm"
-                return cls.isEmpty ? bpm : "\(cls) · \(bpm)"
+            if let value, let bpm = formatWhole(value) {
+                let text = "\(bpm) bpm"
+                return cls.isEmpty ? text : "\(cls) · \(text)"
             }
             return cls.isEmpty ? "Recorded" : cls
         }
-        if key == "irregular_rhythm_alert" || key == "hypertension_alert"
-            || key == "high_heart_rate_alert" || key == "low_heart_rate_alert" {
-            if let value { return "\(Int(value.rounded())) bpm" }
+        if key == "high_heart_rate_alert" || key == "low_heart_rate_alert" {
+            if let value, let bpm = formatWhole(value) {
+                let op = key == "high_heart_rate_alert" ? ">" : "<"
+                return "\(op) \(bpm) bpm threshold"
+            }
+            let text = formatEventLabel(label)
+            if !text.isEmpty { return text }
+            return key == "high_heart_rate_alert" ? "High heart rate" : "Low heart rate"
+        }
+        if key == "irregular_rhythm_alert" || key == "hypertension_alert" {
+            if let value, let bpm = formatWhole(value) { return "\(bpm) bpm" }
             let text = formatEventLabel(label)
             return text.isEmpty ? "Recorded" : text
         }
-        guard let value else { return "–" }
+        guard let value, value.isFinite else { return "–" }
         switch key {
-        case "steps": return Int(value.rounded()).formatted()
-        case "active_energy": return "\(Int(value.rounded()).formatted()) kcal"
-        case "exercise_minutes": return "\(Int(value.rounded())) min"
+        case "steps":
+            return formatWhole(value, grouped: true) ?? "–"
+        case "active_energy":
+            return formatWhole(value, grouped: true).map { "\($0) kcal" } ?? "–"
+        case "exercise_minutes":
+            return formatWhole(value).map { "\($0) min" } ?? "–"
         case "flights_climbed":
-            let n = Int(value.rounded())
+            guard let n = safeRoundedInt(value) else { return "–" }
             return "\(n) \(n == 1 ? "flight" : "flights")"
         case "distance_walking_running":
-            return value >= 1000 ? String(format: "%.2f km", value / 1000.0) : "\(Int(value.rounded())) m"
+            if value >= 1000 {
+                return formatDecimal(value / 1000.0, decimals: 2).map { "\($0) km" } ?? "–"
+            }
+            return formatWhole(value).map { "\($0) m" } ?? "–"
         case "heart_rate", "resting_heart_rate", "walking_heart_rate_average":
-            return "\(Int(value.rounded())) bpm"
-        case "hrv_sdnn": return "\(Int(value.rounded())) ms"
-        case "spo2": return "\(Int(value.rounded()))%"
-        case "respiratory_rate": return String(format: "%.1f /min", value)
-        case "vo2_max": return String(format: "%.1f mL/kg/min", value)
-        case "wrist_temperature": return String(format: "%.1f °C", value)
-        case "weight": return String(format: "%.1f kg", value)
-        case "body_fat", "afib_burden": return String(format: "%.1f%%", value)
-        case "blood_glucose": return "\(Int(value.rounded())) mg/dL"
-        default: return String(format: "%.1f", value)
+            return formatWhole(value).map { "\($0) bpm" } ?? "–"
+        case "hrv_sdnn":
+            return formatWhole(value).map { "\($0) ms" } ?? "–"
+        case "spo2":
+            return formatWhole(value).map { "\($0)%" } ?? "–"
+        case "respiratory_rate":
+            return formatDecimal(value).map { "\($0) /min" } ?? "–"
+        case "vo2_max":
+            return formatDecimal(value).map { "\($0) mL/kg/min" } ?? "–"
+        case "wrist_temperature":
+            return formatDecimal(value).map { "\($0) °C" } ?? "–"
+        case "weight":
+            return formatDecimal(value).map { "\($0) kg" } ?? "–"
+        case "body_fat", "afib_burden":
+            return formatDecimal(value).map { "\($0)%" } ?? "–"
+        case "blood_glucose":
+            return formatWhole(value).map { "\($0) mg/dL" } ?? "–"
+        default:
+            return formatDecimal(value) ?? "–"
         }
     }
 
@@ -779,9 +823,6 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         var tags: [String] = []
         if key == "blood_glucose", let label = reading.label, !label.isEmpty {
             tags.append(formatEventLabel(label))
-        }
-        if (key == "high_heart_rate_alert" || key == "low_heart_rate_alert"), let v = reading.value {
-            tags.append("Threshold \(Int(v.rounded())) bpm")
         }
         if case let .string(sym) = reading.details?["symptomsStatus"], !sym.isEmpty, sym != "none" {
             tags.append("Symptoms: \(formatEventLabel(sym))")
@@ -802,6 +843,16 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         String(isoLocal.prefix(10))
     }
 
+    /// Extracts the UTC offset suffix (e.g. `+05:30`, `-04:00`, or `+00:00` for `Z`) from the same ISO timestamp.
+    static func localUtcOffset(_ isoLocal: String) -> String {
+        if isoLocal.hasSuffix("Z") { return "+00:00" }
+        guard let tIdx = isoLocal.firstIndex(of: "T") else { return "" }
+        let timePart = isoLocal[isoLocal.index(after: tIdx)...]
+        guard let signIdx = timePart.lastIndex(where: { $0 == "+" || $0 == "-" }) else { return "" }
+        let offset = String(timePart[signIdx...])
+        return offset.count == 6 ? offset : ""
+    }
+
     static func formatOffset(_ minutes: Int) -> String {
         let sign = minutes >= 0 ? "+" : "-"
         let absMin = abs(minutes)
@@ -809,7 +860,8 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
     }
 
     static func formatActiveMinutes(_ minutes: Double) -> String {
-        let mins = max(1, Int(minutes.rounded()))
+        guard let rounded = safeRoundedInt(minutes) else { return "–" }
+        let mins = max(1, rounded)
         if mins < 60 { return "\(mins)m" }
         let h = mins / 60
         let rem = mins % 60

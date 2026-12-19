@@ -799,6 +799,12 @@ describe("remote door", () => {
     store.db.exec(`
       INSERT INTO medicine_uses (id, person_id, name, status, times, remind)
         VALUES ('med-r1', 'ravi', 'Atorvastatin', 'current', '["21:00"]', 1);
+      INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
+        VALUES ('ravi-src', 'ravi', 'apple_health', 'Ravi''s iPhone', '2026-10-01T00:00:00Z', '2026-10-04T09:00:00Z', 'UTC');
+      INSERT INTO device_readings (person_id, source_id, system, external_id, metric, start_ms, end_ms, value, value2, producer_id, producer_name)
+        VALUES ('ravi', 'ravi-src', 'apple_health', 'ravi-bp-1', 'blood_pressure', 1791000000000, 1791000000000, 138, 88, 'omron', 'Omron Cuff');
+      INSERT INTO device_workouts (person_id, source_id, system, external_id, activity, start_ms, end_ms, duration_s, producer_id, producer_name)
+        VALUES ('ravi', 'ravi-src', 'apple_health', 'ravi-wk-1', 'running', 1791000000000, 1791001800000, 1800, 'watch', 'Apple Watch');
     `);
     for (const who of ["asha", "ravi"]) {
       store.db.exec(`
@@ -827,13 +833,28 @@ describe("remote door", () => {
     for (const path of [
       "/api/people/asha/device-data",
       "/api/people/asha/device-data/steps",
+      "/api/people/asha/device-data/workout",
     ]) {
       expect((await door(port, "GET", path, { key })).status).toBe(200);
       expect((await door(port, "GET", path, {})).status).toBe(401);
     }
+    // Paired request with another person's sourceId narrows to empty and never leaks rows or coverage.
+    for (const metric of ["blood_pressure", "workout"]) {
+      const foreignSource = await door(
+        port,
+        "GET",
+        `/api/people/asha/device-data/${metric}?source=ravi-src`,
+        { key },
+      );
+      expect(foreignSource.status).toBe(200);
+      expect(foreignSource.body["items"]).toEqual([]);
+      expect(foreignSource.body["coverage"]).toEqual([]);
+    }
     for (const [method, path, body] of [
       ["GET", "/api/people/ravi/device-data", undefined],
       ["GET", "/api/people/ravi/device-data/steps", undefined],
+      ["GET", "/api/people/ravi/device-data/workout", undefined],
+      ["GET", "/api/people/ravi/device-data/blood_pressure", undefined],
       ["GET", "/api/people/ravi/overview", undefined],
       ["GET", "/api/people/ravi/chat", undefined],
       [

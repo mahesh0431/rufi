@@ -82,10 +82,12 @@ async function connections(
       .select((eb) => [
         "source_id",
         "metric",
-        eb.fn.max<number>("end_ms").as("last_ms"),
+        "grain",
+        eb.fn.max<number>("start_ms").as("last_start_ms"),
+        eb.fn.max<number>("end_ms").as("last_end_ms"),
       ])
       .where("person_id", "=", personId)
-      .groupBy(["source_id", "metric"])
+      .groupBy(["source_id", "metric", "grain"])
       .execute(),
     store.query
       .selectFrom("device_readings")
@@ -119,7 +121,11 @@ async function connections(
     for (const row of summaryRows) {
       if (row.source_id !== s.id) continue;
       metricSet.add(row.metric);
-      if (typeof row.last_ms === "number") timestamps.push(row.last_ms);
+      // 15m buckets represent observed intervals; daily summaries end at
+      // tomorrow's local midnight, so use start_ms so a daily boundary never
+      // outranks observed readings or displays tomorrow.
+      const ts = row.grain === "15m" ? row.last_end_ms : row.last_start_ms;
+      if (typeof ts === "number") timestamps.push(ts);
     }
 
     const producerMap = new Map<

@@ -746,4 +746,72 @@ describe("person device data", () => {
     expect(foreign.items).toEqual([]);
     expect(foreign.coverage).toEqual([]);
   });
+
+  it("keeps startedAt clock and offset consistent for travel and fall-back DST, preserves nested source+producer filters, and never reports tomorrow for daily summary boundaries", async () => {
+    const app = mountApp();
+    // 1. Travel: 2026-11-01 12:00 UTC with Kolkata reporting zone (+05:30) and NY recorded offset (-300).
+    const travelMs = Date.parse("2026-11-01T12:00:00.000Z");
+    // 2. Partial day vs daily summary boundary, and summary-only connection.
+    const noonMs = DAY_0 + 12 * 3_600_000;
+    store.db.exec(`
+      UPDATE device_sources SET reporting_zone = 'Asia/Kolkata' WHERE id IN ('new', 'old');
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,utc_offset,value,value2,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','bp-travel','blood_pressure',${String(travelMs)},${String(travelMs)},-300,124,80,'shared','Shared App'),
+        ('asha','old','apple_health','bp-other-conn','blood_pressure',${String(noonMs)},${String(noonMs)},330,116,74,'shared','Shared App');
+    `);
+
+    // Travel reading's startedAt carries the reporting zone's offset (+05:30) and parses back to exact 12:00 UTC.
+    const nested = (await (
+      await app.request(`${path}/blood_pressure?source=new&producer=shared`)
+    ).json()) as DeviceDetail;
+    expect(nested.kind).toBe("reading");
+    if (nested.kind !== "reading") throw new Error("expected reading");
+    expect(nested.items).toHaveLength(1);
+    const travelItem = nested.items[0];
+    expect(travelItem?.startedAt).toBe("2026-11-01T17:30:00+05:30");
+    expect(Date.parse(travelItem?.startedAt ?? "")).toBe(travelMs);
+
+    // Partial day: real noon reading outranks daily summary start_ms and never shows tomorrow's midnight.
+    // Summary-only connection: daily summary uses covered day start_ms, never tomorrow's midnight end_ms.
+    store.db.exec(`
+      INSERT INTO device_sources(id,person_id,system,name,created_at,last_sync_at,reporting_zone) VALUES
+        ('partial-day','asha','apple_health','Partial Watch','2026-10-01T00:00:00Z','2026-10-02T10:00:00Z','Asia/Kolkata'),
+        ('summary-only','asha','apple_health','Summary Watch','2026-10-01T00:00:00Z','2026-10-02T10:00:00Z','Asia/Kolkata');
+      INSERT INTO device_summaries(person_id,source_id,metric,grain,start_ms,end_ms,local_date,sum) VALUES
+        ('asha','partial-day','steps','day',${String(DAY_0)},${String(DAY_0 + 86_400_000)},'${date}',4200),
+        ('asha','summary-only','steps','day',${String(DAY_0)},${String(DAY_0 + 86_400_000)},'${date}',4200);
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,utc_offset,value,producer_id,producer_name) VALUES
+        ('asha','partial-day','apple_health','wt-noon','weight',${String(noonMs)},${String(noonMs)},330,64.2,'scale','Scale');
+    `);
+    const hub = (await (await app.request(path)).json()) as DeviceOverview;
+    const summaryOnlySrc = hub.sources.find((s) => s.id === "summary-only");
+    expect(summaryOnlySrc?.latestReadingAt).toBe(new Date(DAY_0).toISOString());
+    const partialDaySrc = hub.sources.find((s) => s.id === "partial-day");
+    expect(partialDaySrc?.latestReadingAt).toBe(new Date(noonMs).toISOString());
+
+    // Fall-back DST: both 01:15 occurrences in America/New_York carry distinct -04:00 and -05:00 offsets.
+    store.db.exec(`
+      UPDATE device_sources SET reporting_zone = 'America/New_York' WHERE id = 'new';
+    `);
+    const first0115 = Date.parse("2026-11-01T05:15:00.000Z"); // 01:15 EDT (-04:00)
+    const second0115 = Date.parse("2026-11-01T06:15:00.000Z"); // 01:15 EST (-05:00)
+    store.db.exec(`
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,utc_offset,value,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','bg-dst-1','blood_glucose',${String(first0115)},${String(first0115)},-240,95,'cgm','CGM'),
+        ('asha','new','apple_health','bg-dst-2','blood_glucose',${String(second0115)},${String(second0115)},-300,102,'cgm','CGM');
+    `);
+    const dst = (await (
+      await app.request(`${path}/blood_glucose?source=new`)
+    ).json()) as DeviceDetail;
+    expect(dst.kind).toBe("reading");
+    if (dst.kind !== "reading") throw new Error("expected reading");
+    expect(dst.items.map((r) => r.startedAt)).toEqual([
+      "2026-11-01T01:15:00-05:00",
+      "2026-11-01T01:15:00-04:00",
+    ]);
+    expect(dst.items.map((r) => Date.parse(r.startedAt))).toEqual([
+      second0115,
+      first0115,
+    ]);
+  });
 });

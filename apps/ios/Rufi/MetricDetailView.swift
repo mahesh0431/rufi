@@ -516,7 +516,7 @@ struct MetricDetailView: View {
 
     @ViewBuilder
     private var nativeChart: some View {
-        let points = ChartSlot.points(in: slots)
+        let points = ChartSlot.points(in: slots).filter { SignalMetricDetailView.isPlottableValue($0.value) }
         let nonNilValues = points.map(\.value)
         let yDomain = yAxisDomain(values: nonNilValues)
         let xTicks = xAxisTickIndices()
@@ -645,6 +645,7 @@ struct MetricDetailView: View {
     /// Fixed bar widths in points for quantitative `Int` x-axes where `.ratio(_:)`
     /// collapses to 0pt in Swift Charts.
     static func barMarkWidthPoints(slotCount: Int) -> CGFloat {
+        if slotCount >= 60 { return 2.5 }
         if slotCount >= 20 { return 8 }
         if slotCount >= 12 { return 14 }
         if slotCount >= 7 { return 24 }
@@ -656,7 +657,8 @@ struct MetricDetailView: View {
     }
 
     static func barMarkCornerRadius(slotCount: Int) -> CGFloat {
-        slotCount >= 20 ? 3 : 6
+        if slotCount >= 60 { return 1.5 }
+        return slotCount >= 20 ? 3 : 6
     }
 
     private var barMarkWidth: MarkDimension {
@@ -685,34 +687,31 @@ struct MetricDetailView: View {
     }
 
     private func yAxisDomain(values: [Double]) -> ClosedRange<Double> {
-        guard let lo = values.min(), let hi = values.max() else {
-            return 0...10
-        }
-        if metric.usesLineChart {
-            let lower = max(0, floor(lo - 4))
-            let upper = ceil(max(hi + 4, lower + 10))
-            return lower...upper
-        }
-        let upper = max(1, hi * 1.15)
-        return 0...upper
+        SignalMetricDetailView.safeYAxisDomain(
+            values: values,
+            usesLine: metric.usesLineChart,
+            minSpan: 10,
+            linePad: 4
+        )
     }
 
     private func formatYAxisValue(_ val: Double) -> String {
         switch metric {
         case .sleep:
-            return "\(Int(val.rounded()))h"
+            return SignalCatalogItem.formatWhole(val).map { "\($0)h" } ?? "–"
         case .restingHR:
-            return "\(Int(val.rounded()))"
+            return SignalCatalogItem.formatWhole(val) ?? "–"
         case .steps:
-            if val >= 1000 {
+            if val.isFinite, val >= 1000 {
                 let k = val / 1000.0
-                return k.truncatingRemainder(dividingBy: 1) == 0
-                    ? "\(Int(k))k"
-                    : String(format: "%.1fk", k)
+                if k.truncatingRemainder(dividingBy: 1) == 0, let whole = SignalCatalogItem.formatWhole(k) {
+                    return "\(whole)k"
+                }
+                return SignalCatalogItem.formatDecimal(k).map { "\($0)k" } ?? "–"
             }
-            return "\(Int(val.rounded()))"
+            return SignalCatalogItem.formatWhole(val) ?? "–"
         case .activeEnergy:
-            return "\(Int(val.rounded()))"
+            return SignalCatalogItem.formatWhole(val) ?? "–"
         }
     }
 
@@ -879,7 +878,7 @@ struct DeviceSourcesSheet: View {
                                     }
                                     if let latest = src.latestReadingAt {
                                         VStack(alignment: .leading, spacing: 1) {
-                                            Text("Latest reading")
+                                            Text("Latest data")
                                                 .font(.caption2)
                                                 .foregroundStyle(theme.muted)
                                             Text(formatInstant(latest))
@@ -933,7 +932,7 @@ struct DeviceSourcesSheet: View {
                                                     let item = SignalCatalogItem.byKey(mKey)
                                                     Button {
                                                         dismiss()
-                                                        onSelectMetric(mKey, nil, prod.id)
+                                                        onSelectMetric(mKey, src.id, prod.id)
                                                     } label: {
                                                         Text(item?.shortTitle ?? mKey)
                                                             .font(.caption2.weight(.semibold))
@@ -1013,6 +1012,96 @@ struct DeviceSourcesSheet: View {
 
 // MARK: - Universal Native Signal Detail View (All 24 Metrics + Workouts)
 
+/// Tracks a signal detail query's displayed payload, pagination cursor, and errors
+/// against a query identity and monotonic request generation so filter switches,
+/// period changes, refreshes, and in-flight page appends can never misattribute rows.
+nonisolated struct SignalDetailQueryState: Equatable, Sendable {
+    struct AppendToken: Equatable, Sendable {
+        let generation: Int
+        let cursor: String
+    }
+
+    var queryKey = ""
+    var generation = 0
+    var detail: DeviceDetailPayload?
+    var readings: [DeviceReadingItem] = []
+    var workouts: [DeviceWorkoutItem] = []
+    var nextCursor: String?
+    var loading = true
+    var loadingMore = false
+    var problem: String?
+    var appendProblem: String?
+
+    /// Starts a first-page load (on query change or pull-to-refresh).
+    /// Clears incompatible rows/detail/cursor immediately when `queryKey` changes.
+    mutating func beginLoad(queryKey newKey: String) -> Int {
+        generation &+= 1
+        let sameQuery = (queryKey == newKey)
+        queryKey = newKey
+        loading = true
+        loadingMore = false
+        problem = nil
+        appendProblem = nil
+        if !sameQuery {
+            detail = nil
+            readings = []
+            workouts = []
+            nextCursor = nil
+        }
+        return generation
+    }
+
+    mutating func finishLoad(generation gen: Int, detail loaded: DeviceDetailPayload) {
+        guard gen == generation else { return }
+        detail = loaded
+        readings = loaded.readings
+        workouts = loaded.workouts
+        nextCursor = loaded.next
+        loading = false
+        problem = nil
+        appendProblem = nil
+    }
+
+    mutating func failLoad(generation gen: Int, message: String?) {
+        guard gen == generation else { return }
+        loading = false
+        problem = message ?? "Can't reach Rufi"
+    }
+
+    mutating func cancelLoad(generation gen: Int) {
+        guard gen == generation else { return }
+        loading = false
+    }
+
+    /// Starts a next-page append if a cursor exists and no load/append is already running.
+    mutating func beginAppend() -> AppendToken? {
+        guard let cursor = nextCursor, !loadingMore, !loading else { return nil }
+        loadingMore = true
+        appendProblem = nil
+        return AppendToken(generation: generation, cursor: cursor)
+    }
+
+    mutating func finishAppend(token: AppendToken, detail loaded: DeviceDetailPayload) {
+        guard token.generation == generation, nextCursor == token.cursor else { return }
+        readings.append(contentsOf: loaded.readings)
+        workouts.append(contentsOf: loaded.workouts)
+        nextCursor = loaded.next
+        loadingMore = false
+        appendProblem = nil
+    }
+
+    mutating func failAppend(token: AppendToken, message: String?) {
+        guard token.generation == generation, nextCursor == token.cursor else { return }
+        loadingMore = false
+        appendProblem = message ?? "Can't reach Rufi"
+    }
+
+    mutating func cancelAppend(token: AppendToken) {
+        guard token.generation == generation, nextCursor == token.cursor else { return }
+        loadingMore = false
+    }
+}
+
 /// Native detail screen backed by `GET /api/people/:personId/device-data/:metric`:
 /// renders 15-minute intraday / 7-day / 30-day charts for summaries, sleep nights
 /// with naps & stages, paginated readings with source/producer filters, or Workouts.
@@ -1044,16 +1133,11 @@ struct SignalMetricDetailView: View {
     }
 
     @State private var span: DetailSpan = .week7d
-    @State private var anchorDate: String
+    @State private var chosenAnchor: String?
     @State private var selectedSourceId: String?
     @State private var selectedProducerId: String?
-    @State private var detail: DeviceDetailPayload?
-    @State private var accumulatedReadings: [DeviceReadingItem] = []
-    @State private var accumulatedWorkouts: [DeviceWorkoutItem] = []
-    @State private var nextCursor: String?
-    @State private var loading = true
-    @State private var loadingMore = false
-    @State private var problem: String?
+    @State private var queryState = SignalDetailQueryState()
+    @State private var pageTask: Task<Void, Never>?
     @State private var sourcesSheetOpen = false
 
     init(
@@ -1066,9 +1150,7 @@ struct SignalMetricDetailView: View {
         self.metricKey = metricKey
         self.shell = shell
         self.health = health
-        let today = shell.deviceOverview.overview?.today
-            ?? HealthDates.localDate(of: .now, in: .current)
-        _anchorDate = State(initialValue: today)
+        _chosenAnchor = State(initialValue: nil)
         _selectedSourceId = State(initialValue: initialSourceId)
         _selectedProducerId = State(initialValue: initialProducerId)
     }
@@ -1096,8 +1178,10 @@ struct SignalMetricDetailView: View {
         return span
     }
 
+    /// Tracks the overview's reporting-zone today until the user explicitly chooses another date.
     private var effectiveAnchor: String {
-        anchorDate <= todayStr ? anchorDate : todayStr
+        guard let chosenAnchor else { return todayStr }
+        return chosenAnchor <= todayStr ? chosenAnchor : todayStr
     }
 
     private var seriesBounds: (from: String, to: String, grain: String) {
@@ -1114,40 +1198,61 @@ struct SignalMetricDetailView: View {
     private var sourceNames: [String: String] {
         var map: [String: String] = [:]
         for s in overview?.sources ?? [] { map[s.id] = s.name }
-        for c in detail?.coverage ?? [] { map[c.sourceId] = c.name }
+        for c in queryState.detail?.coverage ?? [] { map[c.sourceId] = c.name }
+        return map
+    }
+
+    private var producerNames: [String: String] {
+        var map: [String: String] = [:]
+        for s in overview?.sources ?? [] {
+            for p in s.producers { map[p.id] = p.name }
+        }
         return map
     }
 
     private var filterModeAndChoices: (isProducer: Bool, choices: [FilterChoice]) {
-        guard let entry, let overview else { return (false, []) }
+        guard let entry else { return (false, []) }
+        let sources = overview?.sources ?? []
+        let scopedSources = selectedSourceId.map { id in sources.filter { $0.id == id } } ?? sources
         if entry.kind != "summary" {
             var producers: [String: String] = [:]
-            for s in overview.sources {
+            for s in scopedSources {
                 for p in s.producers where p.metrics.contains(entry.key) {
                     producers[p.id] = p.name
                 }
+            }
+            if let selectedProducerId, producers[selectedProducerId] == nil {
+                producers[selectedProducerId] = producerNames[selectedProducerId] ?? selectedProducerId
             }
             if producers.count > 1 || selectedProducerId != nil {
                 let list = producers.sorted { $0.value < $1.value }.map { FilterChoice(id: $0.key, label: $0.value) }
                 return (true, list)
             }
         }
-        let sources = overview.sources.filter { $0.metrics.contains(entry.key) }
-        if sources.count > 1 || selectedSourceId != nil {
-            return (false, sources.map { FilterChoice(id: $0.id, label: $0.name) })
+        var matchingSources = sources.filter { $0.metrics.contains(entry.key) }
+            .map { FilterChoice(id: $0.id, label: $0.name) }
+        if let selectedSourceId, !matchingSources.contains(where: { $0.id == selectedSourceId }) {
+            matchingSources.append(FilterChoice(id: selectedSourceId, label: sourceNames[selectedSourceId] ?? selectedSourceId))
+        }
+        if matchingSources.count > 1 || selectedSourceId != nil {
+            return (false, matchingSources)
         }
         return (false, [])
     }
 
+    private var queryKey: String {
+        "\(metricKey)|\(effectiveSpan.rawValue)|\(effectiveAnchor)|\(selectedSourceId ?? "")|\(selectedProducerId ?? "")"
+    }
+
     private var reloadTrigger: String {
-        "\(shell.fresh)|\(metricKey)|\(effectiveSpan.rawValue)|\(effectiveAnchor)|\(selectedSourceId ?? "")|\(selectedProducerId ?? "")"
+        "\(shell.fresh)|\(queryKey)"
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let entry {
-                    if !filterModeAndChoices.choices.isEmpty {
+                    if !filterModeAndChoices.choices.isEmpty || selectedSourceId != nil || selectedProducerId != nil {
                         filterPillsBar
                     }
 
@@ -1156,14 +1261,20 @@ struct SignalMetricDetailView: View {
                         periodNavigator
                     }
 
-                    if loading && detail == nil {
+                    if queryState.loading && queryState.detail == nil {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 48)
-                    } else if let problem, detail == nil {
-                        Waiting(shell: shell, problem: problem)
+                    } else if queryState.detail == nil && (shell.away || queryState.problem != nil) {
+                        Waiting(shell: shell, problem: queryState.problem)
                             .frame(height: 180)
-                    } else if let detail {
+                    } else if let detail = queryState.detail {
+                        if let problem = queryState.problem {
+                            inlineProblemBanner(problem) {
+                                Task { await loadFirstPage() }
+                            }
+                        }
+
                         switch detail.kind {
                         case "summary":
                             summaryContent(entry: entry, detail: detail)
@@ -1258,6 +1369,10 @@ struct SignalMetricDetailView: View {
             await shell.deviceOverview.reload(shell)
             await loadFirstPage()
         }
+        .onDisappear {
+            pageTask?.cancel()
+            pageTask = nil
+        }
     }
 
     // MARK: - Filter Pills & Period Controls
@@ -1271,16 +1386,33 @@ struct SignalMetricDetailView: View {
                     selectedSourceId = nil
                     selectedProducerId = nil
                 }
+                if let srcId = selectedSourceId, info.isProducer {
+                    Button {
+                        selectedSourceId = nil
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(sourceNames[srcId] ?? srcId)
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.onAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.accent, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
                 ForEach(info.choices) { choice in
                     let active = info.isProducer
                         ? selectedProducerId == choice.id
                         : selectedSourceId == choice.id
                     filterPill(choice.label, active: active) {
                         if info.isProducer {
-                            selectedProducerId = choice.id
-                            selectedSourceId = nil
+                            // Preserve active connection scope when drilling into a producer.
+                            selectedProducerId = active ? nil : choice.id
                         } else {
-                            selectedSourceId = choice.id
+                            selectedSourceId = active ? nil : choice.id
                             selectedProducerId = nil
                         }
                     }
@@ -1358,7 +1490,7 @@ struct SignalMetricDetailView: View {
 
             if effectiveAnchor < todayStr {
                 Button("Today") {
-                    anchorDate = todayStr
+                    chosenAnchor = nil
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.accentInk)
@@ -1399,12 +1531,19 @@ struct SignalMetricDetailView: View {
         if items.isEmpty {
             emptyState("No \(entry.title.lowercased()) readings for this period.")
         } else {
-            let values = items.compactMap { $0.sum ?? $0.mean }
+            let values = items.compactMap { $0.sum ?? $0.mean }.filter { $0.isFinite }
             let isSum = !entry.usesLineChart
-            let total = isSum ? values.reduce(0, +) : nil
-            let avg = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+            let sum = values.reduce(0, +)
+            let finiteSum = (!values.isEmpty && sum.isFinite) ? sum : nil
+            let total = isSum ? finiteSum : nil
+            let avg = finiteSum.map { $0 / Double(values.count) }
             let headlineVal = (effectiveSpan == .day15m && isSum) ? total : avg
-            let slots = buildSummarySlots(items: items)
+            let slots = buildSummarySlots(items: items, reportingZone: detail.reportingZone)
+            let repeated15mClocks: [String: Int] = effectiveSpan == .day15m
+                ? items.reduce(into: [:]) { counts, b in
+                    counts[SignalCatalogItem.localClockTime(b.startedAt), default: 0] += 1
+                }
+                : [:]
 
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1431,9 +1570,7 @@ struct SignalMetricDetailView: View {
                         if idx > 0 { Divider() }
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(effectiveSpan == .day15m
-                                     ? "\(SignalCatalogItem.localClockTime(bucket.startedAt)) – \(SignalCatalogItem.localClockTime(bucket.endedAt))"
-                                     : Words.printed(bucket.date))
+                                Text(summaryRowLabel(bucket: bucket, repeated15mClocks: repeated15mClocks))
                                     .font(.subheadline.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(theme.ink)
                                 let meta = [
@@ -1461,17 +1598,20 @@ struct SignalMetricDetailView: View {
         }
     }
 
-    private func buildSummarySlots(items: [DeviceBucketItem]) -> [ChartSlot] {
+    private func summaryRowLabel(bucket: DeviceBucketItem, repeated15mClocks: [String: Int]) -> String {
+        guard effectiveSpan == .day15m else { return Words.printed(bucket.date) }
+        let startClock = SignalCatalogItem.localClockTime(bucket.startedAt)
+        let range = "\(startClock) – \(SignalCatalogItem.localClockTime(bucket.endedAt))"
+        if (repeated15mClocks[startClock] ?? 0) > 1 {
+            let offset = SignalCatalogItem.localUtcOffset(bucket.startedAt)
+            return offset.isEmpty ? range : "\(range) \(offset)"
+        }
+        return range
+    }
+
+    private func buildSummarySlots(items: [DeviceBucketItem], reportingZone: String) -> [ChartSlot] {
         if effectiveSpan == .day15m {
-            return items.enumerated().map { idx, b in
-                ChartSlot(
-                    id: b.id,
-                    index: idx,
-                    label: SignalCatalogItem.localClockTime(b.startedAt),
-                    detailLabel: SignalCatalogItem.localClockTime(b.startedAt),
-                    value: b.sum ?? b.mean
-                )
-            }
+            return Self.build15mDaySlots(date: effectiveAnchor, zoneId: reportingZone, items: items)
         }
         let byDate = Dictionary(grouping: items, by: \.date).compactMapValues(\.first)
         var slots: [ChartSlot] = []
@@ -1492,15 +1632,123 @@ struct SignalMetricDetailView: View {
         return slots
     }
 
+    /// Builds an elapsed-time 15-minute slot grid across a local day in `zoneId`
+    /// (92 slots on spring-forward, 96 normally, 100 on fall-back) so sparse data
+    /// leaves gaps and repeated DST clock labels stay disambiguated.
+    nonisolated static func build15mDaySlots(date: String, zoneId: String, items: [DeviceBucketItem]) -> [ChartSlot] {
+        let zone = TimeZone(identifier: zoneId) ?? .current
+        let cal = HealthDates.gregorian(in: zone)
+        guard let dayStart = HealthDates.startOfLocalDate(date, in: zone),
+              let nextDayRaw = cal.date(byAdding: .day, value: 1, to: dayStart)
+        else {
+            return items.enumerated().map { idx, b in
+                ChartSlot(
+                    id: b.id,
+                    index: idx,
+                    label: SignalCatalogItem.localClockTime(b.startedAt),
+                    detailLabel: SignalCatalogItem.localClockTime(b.startedAt),
+                    value: b.sum ?? b.mean
+                )
+            }
+        }
+        let dayEnd = cal.startOfDay(for: nextDayRaw)
+        let stepSeconds: TimeInterval = 15 * 60
+        let totalSlots = Int((dayEnd.timeIntervalSince(dayStart) / stepSeconds).rounded())
+        guard totalSlots > 0, totalSlots <= 110 else {
+            return items.enumerated().map { idx, b in
+                ChartSlot(
+                    id: b.id,
+                    index: idx,
+                    label: SignalCatalogItem.localClockTime(b.startedAt),
+                    detailLabel: SignalCatalogItem.localClockTime(b.startedAt),
+                    value: b.sum ?? b.mean
+                )
+            }
+        }
+
+        var bySlot: [Int: DeviceBucketItem] = [:]
+        for b in items {
+            guard let instant = Words.instant(b.startedAt) else { continue }
+            let idx = Int((instant.timeIntervalSince(dayStart) / stepSeconds).rounded())
+            if idx >= 0, idx < totalSlots {
+                bySlot[idx] = b
+            }
+        }
+
+        var seenClocks: Set<String> = []
+        var slots: [ChartSlot] = []
+        slots.reserveCapacity(totalSlots)
+        for idx in 0..<totalSlots {
+            let slotDate = dayStart.addingTimeInterval(Double(idx) * stepSeconds)
+            let bucket = bySlot[idx]
+            let clock: String
+            if let bucket {
+                clock = SignalCatalogItem.localClockTime(bucket.startedAt)
+            } else {
+                let comps = cal.dateComponents([.hour, .minute], from: slotDate)
+                clock = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+            }
+            let offset = bucket.map { SignalCatalogItem.localUtcOffset($0.startedAt) } ?? ""
+            let label: String
+            if seenClocks.contains(clock) {
+                label = offset.isEmpty ? "\(clock) (2)" : "\(clock) \(offset)"
+            } else {
+                label = clock
+            }
+            seenClocks.insert(clock)
+            slots.append(ChartSlot(
+                id: bucket?.id ?? "\(date)#\(idx)",
+                index: idx,
+                label: label,
+                detailLabel: label,
+                value: bucket.flatMap { $0.sum ?? $0.mean }
+            ))
+        }
+        return slots
+    }
+
+    /// Maximum finite magnitude safely plotted in Swift Charts without overflowing padding or ticks.
+    nonisolated static let maxPlottableMagnitude: Double = 1e12
+
+    nonisolated static func isPlottableValue(_ value: Double) -> Bool {
+        value.isFinite && abs(value) < maxPlottableMagnitude
+    }
+
+    /// Computes a finite, strictly ordered (`lower < upper`) Y-axis domain for Swift Charts,
+    /// handling negative values (e.g. wrist temperature `-10`), empty inputs, NaN, and extreme magnitudes.
+    nonisolated static func safeYAxisDomain(
+        values: [Double],
+        usesLine: Bool,
+        minSpan: Double = 4,
+        linePad: Double = 2
+    ) -> ClosedRange<Double> {
+        let valid = values.filter(isPlottableValue)
+        guard let lo = valid.min(), let hi = valid.max() else {
+            return 0...10
+        }
+        if usesLine {
+            let span = hi - lo
+            let pad = max(linePad, span.isFinite ? span * 0.12 : linePad)
+            let lower = lo >= 0 ? max(0, floor(lo - pad)) : floor(lo - pad)
+            let upper = ceil(max(hi + pad, lower + max(minSpan, 1)))
+            guard lower.isFinite, upper.isFinite, lower < upper else {
+                return 0...10
+            }
+            return lower...upper
+        }
+        let lower = lo < 0 ? floor(lo * 1.15) : 0
+        let upper = max(lower + 1, hi > 0 ? hi * 1.15 : 0)
+        guard lower.isFinite, upper.isFinite, lower < upper else {
+            return 0...10
+        }
+        return lower...upper
+    }
+
     @ViewBuilder
     private func seriesChart(slots: [ChartSlot], usesLine: Bool) -> some View {
-        let points = ChartSlot.points(in: slots)
+        let points = ChartSlot.points(in: slots).filter { Self.isPlottableValue($0.value) }
         let values = points.map(\.value)
-        let lo = values.min() ?? 0
-        let hi = values.max() ?? 10
-        let yDomain: ClosedRange<Double> = usesLine
-            ? max(0, floor(lo - 2))...ceil(max(hi + 2, lo + 4))
-            : 0...max(1, hi * 1.15)
+        let yDomain = Self.safeYAxisDomain(values: values, usesLine: usesLine)
         let ticks = MetricDetailView.xAxisTickIndices(slotCount: slots.count, isDayHourly: effectiveSpan == .day15m)
 
         Chart {
@@ -1557,7 +1805,9 @@ struct SignalMetricDetailView: View {
         if nights.isEmpty {
             emptyState("No sleep sessions for this period.")
         } else {
-            let avgMain = nights.map(\.mainMin).reduce(0, +) / Double(nights.count)
+            let mainValues = nights.map(\.mainMin).filter { $0.isFinite }
+            let mainSum = mainValues.reduce(0, +)
+            let avgMain: Double? = (!mainValues.isEmpty && mainSum.isFinite) ? mainSum / Double(mainValues.count) : nil
             let byDate = Dictionary(grouping: nights, by: \.date).compactMapValues(\.first)
             let slots: [ChartSlot] = {
                 var list: [ChartSlot] = []
@@ -1603,8 +1853,8 @@ struct SignalMetricDetailView: View {
                             Text(SignalCatalogItem.formatValue(key: "sleep", value: night.mainMin))
                                 .font(.subheadline.weight(.bold).monospacedDigit())
                                 .foregroundStyle(theme.ink)
-                            if night.napMin > 0 {
-                                Text("+\(Int(night.napMin.rounded()))m nap")
+                            if night.napMin > 0, let napMins = SignalCatalogItem.safeRoundedInt(night.napMin) {
+                                Text("+\(napMins)m nap")
                                     .font(.caption)
                                     .foregroundStyle(theme.muted)
                             }
@@ -1647,7 +1897,7 @@ struct SignalMetricDetailView: View {
 
     @ViewBuilder
     private func readingsContent(entry: SignalCatalogItem) -> some View {
-        if accumulatedReadings.isEmpty {
+        if queryState.readings.isEmpty {
             emptyState("No \(entry.title.lowercased()) readings recorded yet.")
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -1656,13 +1906,13 @@ struct SignalMetricDetailView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.ink)
                     Spacer()
-                    Text("\(accumulatedReadings.count)\(nextCursor != nil ? "+" : "")")
+                    Text("\(queryState.readings.count)\(queryState.nextCursor != nil ? "+" : "")")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.muted)
                 }
                 .padding(.bottom, 8)
 
-                ForEach(Array(accumulatedReadings.enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(queryState.readings.enumerated()), id: \.element.id) { idx, item in
                     if idx > 0 { Divider() }
                     let tags = SignalCatalogItem.readingContextTags(key: entry.key, reading: item)
                     let origin = [
@@ -1670,6 +1920,8 @@ struct SignalMetricDetailView: View {
                         item.device != item.producer ? item.device : nil,
                         sourceNames[item.sourceId].flatMap { $0 != item.producer ? "via \($0)" : nil },
                     ].compactMap { $0 }.joined(separator: " · ")
+                    let clock = SignalCatalogItem.localClockTime(item.startedAt)
+                    let offset = SignalCatalogItem.localUtcOffset(item.startedAt)
 
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -1690,7 +1942,7 @@ struct SignalMetricDetailView: View {
                             Text(Words.printed(SignalCatalogItem.localDatePart(item.startedAt)))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(theme.ink)
-                            Text("\(SignalCatalogItem.localClockTime(item.startedAt)) \(SignalCatalogItem.formatOffset(item.tzOffsetMin))")
+                            Text(offset.isEmpty ? clock : "\(clock) \(offset)")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(theme.muted)
                         }
@@ -1702,7 +1954,7 @@ struct SignalMetricDetailView: View {
             .background(theme.card, in: .rect(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
 
-            if nextCursor != nil {
+            if queryState.nextCursor != nil {
                 loadMoreButton("Load older readings")
             }
         }
@@ -1712,7 +1964,7 @@ struct SignalMetricDetailView: View {
 
     @ViewBuilder
     private func workoutsContent() -> some View {
-        if accumulatedWorkouts.isEmpty {
+        if queryState.workouts.isEmpty {
             emptyState("No workouts recorded yet.")
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -1721,19 +1973,19 @@ struct SignalMetricDetailView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.ink)
                     Spacer()
-                    Text("\(accumulatedWorkouts.count)\(nextCursor != nil ? "+" : "")")
+                    Text("\(queryState.workouts.count)\(queryState.nextCursor != nil ? "+" : "")")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.muted)
                 }
                 .padding(.bottom, 8)
 
-                ForEach(Array(accumulatedWorkouts.enumerated()), id: \.element.id) { idx, wk in
+                ForEach(Array(queryState.workouts.enumerated()), id: \.element.id) { idx, wk in
                     if idx > 0 { Divider() }
                     let stats: [String] = [
-                        wk.distanceM.flatMap { $0 >= 100 ? String(format: "%.2f km", $0 / 1000.0) : nil },
-                        wk.energyKcal.flatMap { $0 >= 1 ? "\(Int($0.rounded())) kcal" : nil },
-                        wk.hrAvgBpm.map { "Avg \(Int($0.rounded())) bpm" },
-                        wk.hrMaxBpm.map { "Max \(Int($0.rounded())) bpm" },
+                        wk.distanceM.flatMap { $0.isFinite && $0 >= 100 ? SignalCatalogItem.formatDecimal($0 / 1000.0, decimals: 2).map { "\($0) km" } : nil },
+                        wk.energyKcal.flatMap { $0 >= 1 ? SignalCatalogItem.formatWhole($0).map { "\($0) kcal" } : nil },
+                        wk.hrAvgBpm.flatMap { SignalCatalogItem.formatWhole($0).map { "Avg \($0) bpm" } },
+                        wk.hrMaxBpm.flatMap { SignalCatalogItem.formatWhole($0).map { "Max \($0) bpm" } },
                     ].compactMap { $0 }
                     let origin = [
                         wk.producer,
@@ -1782,7 +2034,7 @@ struct SignalMetricDetailView: View {
             .background(theme.card, in: .rect(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
 
-            if nextCursor != nil {
+            if queryState.nextCursor != nil {
                 loadMoreButton("Load older workouts")
             }
         }
@@ -1790,23 +2042,47 @@ struct SignalMetricDetailView: View {
 
     // MARK: - Helpers
 
-    private func loadMoreButton(_ title: String) -> some View {
-        Button {
-            Task { await loadNextPage() }
-        } label: {
-            HStack(spacing: 8) {
-                if loadingMore { ProgressView().controlSize(.small) }
-                Text(loadingMore ? "Loading…" : title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 11)
-            .background(theme.card, in: .rect(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    private func inlineProblemBanner(_ message: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(theme.muted)
+            Spacer(minLength: 8)
+            Button("Retry", action: retry)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+                .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .disabled(loadingMore)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(theme.card, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    private func loadMoreButton(_ title: String) -> some View {
+        VStack(spacing: 8) {
+            if let appendProblem = queryState.appendProblem {
+                inlineProblemBanner(appendProblem) {
+                    startNextPageLoad()
+                }
+            }
+            Button {
+                startNextPageLoad()
+            } label: {
+                HStack(spacing: 8) {
+                    if queryState.loadingMore { ProgressView().controlSize(.small) }
+                    Text(queryState.loadingMore ? "Loading…" : title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(theme.card, in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+            .buttonStyle(.plain)
+            .disabled(queryState.loadingMore || queryState.loading)
+        }
     }
 
     private func coverageCard(_ coverage: [DeviceCoverageItem]) -> some View {
@@ -1853,6 +2129,27 @@ struct SignalMetricDetailView: View {
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
     }
 
+    nonisolated static func askPrompt(
+        title: String,
+        rangeText: String,
+        sourceLabel: String?,
+        producerLabel: String?,
+        reportingZone: String?
+    ) -> String {
+        let filterText: String
+        if let producerLabel, let sourceLabel, sourceLabel != producerLabel {
+            filterText = " from \(producerLabel) via \(sourceLabel)"
+        } else if let producerLabel {
+            filterText = " from \(producerLabel)"
+        } else if let sourceLabel {
+            filterText = " from \(sourceLabel)"
+        } else {
+            filterText = ""
+        }
+        let zoneText = reportingZone.map { " (\($0))" } ?? ""
+        return "Tell me about my \(title.lowercased()) \(rangeText)\(filterText)\(zoneText)."
+    }
+
     private func askAbout(_ entry: SignalCatalogItem) {
         let rangeText: String = if isSeries {
             effectiveSpan == .day15m
@@ -1861,8 +2158,16 @@ struct SignalMetricDetailView: View {
         } else {
             "recent synced history"
         }
-        let zoneText = detail.map { " (\($0.reportingZone))" } ?? ""
-        let question = "Tell me about my \(entry.title.lowercased()) \(rangeText)\(zoneText)."
+        let producerLabel = selectedProducerId.map { producerNames[$0] ?? $0 }
+        let sourceLabel = selectedSourceId.map { sourceNames[$0] ?? $0 }
+        let zone = queryState.detail?.reportingZone ?? overview?.reportingZone
+        let question = Self.askPrompt(
+            title: entry.title,
+            rangeText: rangeText,
+            sourceLabel: sourceLabel,
+            producerLabel: producerLabel,
+            reportingZone: zone
+        )
         Task {
             await shell.ask([], text: question)
             shell.openChat()
@@ -1872,7 +2177,7 @@ struct SignalMetricDetailView: View {
     private func stepAnchor(by direction: Int) {
         let delta = effectiveSpan == .day15m ? 1 : (effectiveSpan == .month30d ? 30 : 7)
         let next = Self.shiftLocalDate(effectiveAnchor, by: direction * delta)
-        anchorDate = next > todayStr ? todayStr : next
+        chosenAnchor = next >= todayStr ? nil : next
     }
 
     private func queryParams(after: String? = nil) -> [String: String] {
@@ -1892,39 +2197,51 @@ struct SignalMetricDetailView: View {
 
     private func loadFirstPage() async {
         guard entry != nil else { return }
-        loading = true
-        problem = nil
-        defer { if !Task.isCancelled { loading = false } }
+        pageTask?.cancel()
+        pageTask = nil
+        let gen = queryState.beginLoad(queryKey: queryKey)
         do throws(Door.Problem) {
             let loaded: DeviceDetailPayload = try await shell.read(
                 "device-data/\(metricKey)",
                 query: queryParams()
             )
-            guard !Task.isCancelled else { return }
-            detail = loaded
-            accumulatedReadings = loaded.readings
-            accumulatedWorkouts = loaded.workouts
-            nextCursor = loaded.next
+            if Task.isCancelled {
+                queryState.cancelLoad(generation: gen)
+                return
+            }
+            queryState.finishLoad(generation: gen, detail: loaded)
         } catch {
-            if !Task.isCancelled { problem = error.shown }
+            if Task.isCancelled {
+                queryState.cancelLoad(generation: gen)
+            } else {
+                queryState.failLoad(generation: gen, message: error.shown)
+            }
         }
     }
 
+    private func startNextPageLoad() {
+        pageTask?.cancel()
+        pageTask = Task { await loadNextPage() }
+    }
+
     private func loadNextPage() async {
-        guard let cursor = nextCursor, !loadingMore else { return }
-        loadingMore = true
-        defer { if !Task.isCancelled { loadingMore = false } }
+        guard let token = queryState.beginAppend() else { return }
         do throws(Door.Problem) {
             let loaded: DeviceDetailPayload = try await shell.read(
                 "device-data/\(metricKey)",
-                query: queryParams(after: cursor)
+                query: queryParams(after: token.cursor)
             )
-            guard !Task.isCancelled else { return }
-            accumulatedReadings.append(contentsOf: loaded.readings)
-            accumulatedWorkouts.append(contentsOf: loaded.workouts)
-            nextCursor = loaded.next
+            if Task.isCancelled {
+                queryState.cancelAppend(token: token)
+                return
+            }
+            queryState.finishAppend(token: token, detail: loaded)
         } catch {
-            if !Task.isCancelled { problem = error.shown }
+            if Task.isCancelled {
+                queryState.cancelAppend(token: token)
+            } else {
+                queryState.failAppend(token: token, message: error.shown)
+            }
         }
     }
 

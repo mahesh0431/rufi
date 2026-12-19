@@ -516,12 +516,25 @@ export function formatSignalNumber(
     }
     return { value: cls !== "" ? cls : "Recorded" };
   }
-  if (
-    key === "irregular_rhythm_alert" ||
-    key === "hypertension_alert" ||
-    key === "high_heart_rate_alert" ||
-    key === "low_heart_rate_alert"
-  ) {
+  if (key === "high_heart_rate_alert" || key === "low_heart_rate_alert") {
+    if (value !== null) {
+      const op = key === "high_heart_rate_alert" ? ">" : "<";
+      return {
+        value: `${op} ${String(Math.round(value))}`,
+        unit: "bpm threshold",
+      };
+    }
+    const text = formatEventLabel(label);
+    return {
+      value:
+        text !== ""
+          ? text
+          : key === "high_heart_rate_alert"
+            ? "High heart rate"
+            : "Low heart rate",
+    };
+  }
+  if (key === "irregular_rhythm_alert" || key === "hypertension_alert") {
     if (value !== null) {
       return { value: String(Math.round(value)), unit: "bpm" };
     }
@@ -594,12 +607,6 @@ export function formatReadingContext(
   if (key === "blood_glucose" && reading.label) {
     tags.push(formatEventLabel(reading.label));
   }
-  if (
-    (key === "high_heart_rate_alert" || key === "low_heart_rate_alert") &&
-    reading.value !== null
-  ) {
-    tags.push(`Threshold ${String(Math.round(reading.value))} bpm`);
-  }
   const symptoms = reading.details?.["symptomsStatus"];
   if (typeof symptoms === "string" && symptoms !== "" && symptoms !== "none") {
     tags.push(`Symptoms: ${formatEventLabel(symptoms)}`);
@@ -621,11 +628,9 @@ export function localDatePart(isoLocal: string): string {
   return isoLocal.slice(0, 10);
 }
 
-/** Formats UTC offset minutes (e.g. 330 -> `+05:30`, -240 -> `-04:00`). */
-export function formatOffset(minutes: number): string {
-  const sign = minutes >= 0 ? "+" : "-";
-  const abs = Math.abs(minutes);
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return `${sign}${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+/** Extracts the UTC offset suffix (e.g. `+05:30`, `-04:00`, or `+00:00` for `Z`) from an ISO local timestamp. */
+export function localUtcOffset(isoLocal: string): string {
+  const match = /([+-]\d{2}:\d{2}|Z)$/.exec(isoLocal);
+  if (!match) return "";
+  return match[1] === "Z" ? "+00:00" : (match[1] ?? "");
 }

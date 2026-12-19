@@ -38,13 +38,13 @@ import {
 } from "./reads.ts";
 import { SettingsLink } from "./settings-link.tsx";
 import {
-  formatOffset,
   formatPreviewDisplay,
   formatReadingContext,
   formatSignalNumber,
   formatSystemLabel,
   localClockTime,
   localDatePart,
+  localUtcOffset,
   SIGNAL_GROUP_LIST,
   signalCatalogFor,
   type SignalCatalogEntry,
@@ -452,7 +452,7 @@ function SourcesDialog({
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-muted">Latest reading</dt>
+                        <dt className="text-muted">Latest data</dt>
                         <dd className="font-medium text-ink">
                           {src.latestReadingAt
                             ? formatInstantShort(src.latestReadingAt)
@@ -521,6 +521,7 @@ function SourcesDialog({
                                         type="button"
                                         onClick={() => {
                                           openFilteredMetric(mKey, {
+                                            source: src.id,
                                             producer: prod.id,
                                           });
                                         }}
@@ -1538,12 +1539,17 @@ export function SignalDetailPage({
   const todayStr = overview?.today ?? fallbackToday;
 
   const [range, setRange] = useState<DetailRange>("7d");
-  const [anchorDate, setAnchorDate] = useState<string>(
-    initialDate && initialDate <= todayStr ? initialDate : todayStr,
+  const [chosenAnchor, setChosenAnchor] = useState<string | null>(
+    initialDate ?? null,
   );
 
-  // When overview resolves with an earlier latest date and no explicit initialDate, keep anchor <= todayStr.
-  const effectiveAnchor = anchorDate <= todayStr ? anchorDate : todayStr;
+  // Track the reporting zone's today until the user explicitly chooses another date.
+  const effectiveAnchor =
+    chosenAnchor !== null
+      ? chosenAnchor <= todayStr
+        ? chosenAnchor
+        : todayStr
+      : todayStr;
   const effectiveRange: DetailRange =
     range === "15m" && !(entry?.supports15m ?? false) ? "7d" : range;
 
@@ -1602,42 +1608,73 @@ export function SignalDetailPage({
     return map;
   }, [overview, seriesQuery.data, pagesQuery.data]);
 
+  const producerNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of overview?.sources ?? []) {
+      for (const p of s.producers) map.set(p.id, p.name);
+    }
+    return map;
+  }, [overview]);
+
   const filterChoices = useMemo(() => {
-    if (!entry || !overview)
+    if (!entry) {
       return {
         mode: "none" as const,
         items: [] as { id: string; label: string }[],
       };
+    }
+    const sources = overview?.sources ?? [];
+    const scopedSources =
+      source !== undefined ? sources.filter((s) => s.id === source) : sources;
     if (entry.kind !== "summary") {
       const producerMap = new Map<string, string>();
-      for (const s of overview.sources) {
+      for (const s of scopedSources) {
         for (const p of s.producers) {
           if (p.metrics.includes(entry.key)) {
             producerMap.set(p.id, p.name);
           }
         }
       }
+      if (producer !== undefined && !producerMap.has(producer)) {
+        producerMap.set(producer, producerNames.get(producer) ?? producer);
+      }
       if (producerMap.size > 1 || producer !== undefined) {
         return {
           mode: "producer" as const,
-          items: Array.from(producerMap, ([id, label]) => ({ id, label })),
+          items: Array.from(producerMap, ([id, label]) => ({
+            id,
+            label,
+          })).toSorted((a, b) => a.label.localeCompare(b.label)),
         };
       }
     }
-    const matchingSources = overview.sources.filter((s) =>
+    const matchingSources = sources.filter((s) =>
       s.metrics.includes(entry.key),
     );
-    if (matchingSources.length > 1 || source !== undefined) {
+    const sourceItems = matchingSources.map((s) => ({
+      id: s.id,
+      label: s.name,
+    }));
+    if (
+      source !== undefined &&
+      !sourceItems.some((item) => item.id === source)
+    ) {
+      sourceItems.push({
+        id: source,
+        label: sourceNames.get(source) ?? source,
+      });
+    }
+    if (sourceItems.length > 1 || source !== undefined) {
       return {
         mode: "source" as const,
-        items: matchingSources.map((s) => ({ id: s.id, label: s.name })),
+        items: sourceItems,
       };
     }
     return {
       mode: "none" as const,
       items: [] as { id: string; label: string }[],
     };
-  }, [entry, overview, producer, source]);
+  }, [entry, overview, producer, producerNames, source, sourceNames]);
 
   if (!entry) {
     return (
@@ -1668,7 +1705,7 @@ export function SignalDetailPage({
     const delta =
       effectiveRange === "15m" ? 1 : effectiveRange === "30d" ? 30 : 7;
     const candidate = shiftDays(effectiveAnchor, direction * delta);
-    setAnchorDate(candidate > todayStr ? todayStr : candidate);
+    setChosenAnchor(candidate >= todayStr ? null : candidate);
   };
 
   const detailCoverage: readonly DeviceCoverage[] =
@@ -1685,12 +1722,20 @@ export function SignalDetailPage({
         : `from ${bounds.from} to ${bounds.to}`
       : "recent synced history";
     const zoneWords = reportingZone ? ` (${reportingZone})` : "";
+    const producerLabel =
+      producer !== undefined ? (producerNames.get(producer) ?? producer) : null;
+    const sourceLabel =
+      source !== undefined ? (sourceNames.get(source) ?? source) : null;
     const filterWords =
-      producer !== undefined
-        ? ` from ${filterChoices.items.find((i) => i.id === producer)?.label ?? producer}`
-        : source !== undefined
-          ? ` from ${sourceNames.get(source) ?? source}`
-          : "";
+      producerLabel !== null &&
+      sourceLabel !== null &&
+      sourceLabel !== producerLabel
+        ? ` from ${producerLabel} via ${sourceLabel}`
+        : producerLabel !== null
+          ? ` from ${producerLabel}`
+          : sourceLabel !== null
+            ? ` from ${sourceLabel}`
+            : "";
     const prompt = `Tell me about my ${entry.label.toLowerCase()} ${rangeWords}${filterWords}${zoneWords}.`;
     if (askRufi(person.id, [], prompt)) {
       openPanel();
@@ -1751,7 +1796,9 @@ export function SignalDetailPage({
       </div>
 
       {/* Source / Producer filter pills */}
-      {filterChoices.mode !== "none" && (
+      {(filterChoices.mode !== "none" ||
+        source !== undefined ||
+        producer !== undefined) && (
         <div
           role="group"
           aria-label="Filter by source"
@@ -1771,6 +1818,19 @@ export function SignalDetailPage({
           >
             All sources
           </button>
+          {source !== undefined && filterChoices.mode !== "source" && (
+            <button
+              type="button"
+              aria-pressed={true}
+              onClick={() => {
+                updateFilter(producer !== undefined ? { producer } : {});
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-accent bg-accent px-2.5 py-1 text-xs font-semibold text-on-accent transition-colors"
+            >
+              <span>{sourceNames.get(source) ?? source}</span>
+              <X size={11} aria-hidden />
+            </button>
+          )}
           {filterChoices.items.map((item) => {
             const active =
               filterChoices.mode === "producer"
@@ -1782,11 +1842,14 @@ export function SignalDetailPage({
                 type="button"
                 aria-pressed={active}
                 onClick={() => {
-                  updateFilter(
-                    filterChoices.mode === "producer"
-                      ? { producer: item.id }
-                      : { source: item.id },
-                  );
+                  if (filterChoices.mode === "producer") {
+                    updateFilter({
+                      ...(source !== undefined ? { source } : {}),
+                      ...(active ? {} : { producer: item.id }),
+                    });
+                  } else {
+                    updateFilter(active ? {} : { source: item.id });
+                  }
                 }}
                 className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
                   active
@@ -1835,7 +1898,7 @@ export function SignalDetailPage({
               <button
                 type="button"
                 onClick={() => {
-                  setAnchorDate(todayStr);
+                  setChosenAnchor(null);
                 }}
                 className="ml-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink hover:bg-side"
               >
@@ -1915,6 +1978,7 @@ export function SignalDetailPage({
           entry={entry}
           metricKey={seriesQuery.data.metric}
           grain={seriesQuery.data.grain}
+          reportingZone={seriesQuery.data.reportingZone}
           from={bounds.from}
           to={bounds.to}
           items={seriesQuery.data.items}
@@ -2008,11 +2072,111 @@ export function SignalDetailPage({
   );
 }
 
+/** Resolves UTC epoch ms for local midnight (`YYYY-MM-DDT00:00:00`) in an IANA zone. */
+function localMidnightUtcMs(isoDate: string, zone: string): number | null {
+  const [y = 0, m = 1, d = 1] = isoDate.split("-").map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return null;
+  }
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const wallUtc = Date.UTC(y, m - 1, d, 0, 0, 0);
+    let guess = wallUtc;
+    for (let i = 0; i < 3; i++) {
+      const parts = fmt.formatToParts(new Date(guess));
+      const num = (t: string) =>
+        Number(parts.find((p) => p.type === t)?.value ?? 0);
+      const localAsUtc = Date.UTC(
+        num("year"),
+        num("month") - 1,
+        num("day"),
+        num("hour") % 24,
+        num("minute"),
+        num("second"),
+      );
+      const diff = localAsUtc - wallUtc;
+      if (diff === 0) break;
+      guess -= diff;
+    }
+    return guess;
+  } catch {
+    return null;
+  }
+}
+
+function build15mDaySlots(
+  isoDate: string,
+  zone: string,
+  items: readonly DeviceBucket[],
+): { key: string; label: string; value: number | null }[] {
+  const dayStart = localMidnightUtcMs(isoDate, zone);
+  const dayEnd = localMidnightUtcMs(shiftDays(isoDate, 1), zone);
+  const stepMs = 15 * 60_000;
+  if (
+    dayStart === null ||
+    dayEnd === null ||
+    dayEnd <= dayStart ||
+    (dayEnd - dayStart) / stepMs > 110
+  ) {
+    return items.map((b) => ({
+      key: b.startedAt,
+      label: localClockTime(b.startedAt),
+      value: b.sum ?? b.mean,
+    }));
+  }
+  const slotCount = Math.round((dayEnd - dayStart) / stepMs);
+  const bySlot = new Map<number, DeviceBucket>();
+  for (const b of items) {
+    const ms = Date.parse(b.startedAt);
+    if (!Number.isFinite(ms)) continue;
+    const idx = Math.round((ms - dayStart) / stepMs);
+    if (idx >= 0 && idx < slotCount) bySlot.set(idx, b);
+  }
+  const timeFmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const seenLabels = new Set<string>();
+  const slots: { key: string; label: string; value: number | null }[] = [];
+  for (let i = 0; i < slotCount; i++) {
+    const ms = dayStart + i * stepMs;
+    const bucket = bySlot.get(i);
+    const rawClock = bucket
+      ? localClockTime(bucket.startedAt)
+      : timeFmt.format(new Date(ms));
+    const offset = bucket ? localUtcOffset(bucket.startedAt) : "";
+    const label = seenLabels.has(rawClock)
+      ? offset !== ""
+        ? `${rawClock} ${offset}`
+        : `${rawClock} (2)`
+      : rawClock;
+    seenLabels.add(rawClock);
+    slots.push({
+      key: bucket?.startedAt ?? String(ms),
+      label,
+      value: bucket ? (bucket.sum ?? bucket.mean) : null,
+    });
+  }
+  return slots;
+}
+
 /** Interactive summary detail: chart (bars or broken line) + stats + dated table. */
 function SummaryDetailBody({
   entry,
   metricKey,
   grain,
+  reportingZone,
   from,
   to,
   items,
@@ -2021,6 +2185,7 @@ function SummaryDetailBody({
   entry: SignalCatalogEntry;
   metricKey: DeviceMetricKey;
   grain: "15m" | "day";
+  reportingZone: string;
   from: string;
   to: string;
   items: readonly DeviceBucket[];
@@ -2044,14 +2209,10 @@ function SummaryDetailBody({
     return v === null ? acc : acc === null ? v : Math.max(acc, v);
   }, null);
 
-  // Build calendar-aligned series for day grain or 96-slot / bucket series for 15m
+  // Build calendar-aligned series for day grain or elapsed-time 15m grid (handles sparse data & DST)
   const chartSlots = useMemo(() => {
     if (grain === "15m") {
-      return items.map((b) => ({
-        key: b.startedAt,
-        label: localClockTime(b.startedAt),
-        value: b.sum ?? b.mean,
-      }));
+      return build15mDaySlots(from, reportingZone, items);
     }
     const byDate = new Map(items.map((b) => [b.date, b]));
     const slots: { key: string; label: string; value: number | null }[] = [];
@@ -2066,7 +2227,17 @@ function SummaryDetailBody({
       cursor = shiftDays(cursor, 1);
     }
     return slots;
-  }, [grain, from, to, items]);
+  }, [grain, from, to, reportingZone, items]);
+
+  const repeated15mClocks = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (grain !== "15m") return counts;
+    for (const b of items) {
+      const clock = localClockTime(b.startedAt);
+      counts.set(clock, (counts.get(clock) ?? 0) + 1);
+    }
+    return counts;
+  }, [grain, items]);
 
   if (items.length === 0) {
     return (
@@ -2170,7 +2341,16 @@ function SummaryDetailBody({
                 <div className="min-w-0">
                   <p className="font-semibold text-ink tabular-nums">
                     {grain === "15m"
-                      ? `${localClockTime(bucket.startedAt)} – ${localClockTime(bucket.endedAt)}`
+                      ? (() => {
+                          const startClock = localClockTime(bucket.startedAt);
+                          const rangeText = `${startClock} – ${localClockTime(bucket.endedAt)}`;
+                          const isRepeated =
+                            (repeated15mClocks.get(startClock) ?? 0) > 1;
+                          const off = isRepeated
+                            ? localUtcOffset(bucket.startedAt)
+                            : "";
+                          return off !== "" ? `${rangeText} ${off}` : rangeText;
+                        })()
                       : formatDayShort(bucket.date)}
                   </p>
                   <p className="text-[0.71875rem] text-muted">
@@ -2587,8 +2767,10 @@ function ReadingsDetailBody({
                     {formatDayShort(localDatePart(item.startedAt))}
                   </p>
                   <p className="text-[0.71875rem] text-muted">
-                    {localClockTime(item.startedAt)}{" "}
-                    {formatOffset(item.tzOffsetMin)}
+                    {localClockTime(item.startedAt)}
+                    {localUtcOffset(item.startedAt) !== ""
+                      ? ` ${localUtcOffset(item.startedAt)}`
+                      : ""}
                   </p>
                 </div>
               </li>

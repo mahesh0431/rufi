@@ -555,6 +555,253 @@ struct HealthHistoryTests {
         let bp = try #require(readingDetail.readings.first)
         #expect(SignalCatalogItem.readingContextTags(key: "blood_pressure", reading: bp) == ["Manual entry"])
         #expect(SignalCatalogItem.localClockTime(bp.startedAt) == "07:30")
+        #expect(SignalCatalogItem.localUtcOffset(bp.startedAt) == "+05:30")
         #expect(SignalCatalogItem.formatOffset(bp.tzOffsetMin) == "+05:30")
+    }
+
+    @Test func safeNumericFormattingHandlesExtremeNonFiniteAndFractionalValues() {
+        // Extreme & non-finite inputs never trap and return an unavailable dash.
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: 1e20) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: .nan) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: .infinity) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: -.infinity) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "steps", value: 1e25) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "sleep", value: 1e20) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "sleep", value: -30) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "blood_pressure", value: 1e20, value2: 80) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "blood_pressure", value: 120, value2: 1e20) == "120 mmHg")
+        #expect(SignalCatalogItem.formatValue(key: "wrist_temperature", value: .nan) == "–")
+        #expect(SignalCatalogItem.formatValue(key: "wrist_temperature", value: 1e30) == "–")
+        #expect(SignalCatalogItem.formatActiveMinutes(1e20) == "–")
+        #expect(SignalCatalogItem.formatActiveMinutes(.nan) == "–")
+
+        // Normal fractional values round consistently without changing stored data.
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: 96.6) == "97 mg/dL")
+        #expect(SignalCatalogItem.formatValue(key: "spo2", value: 98.4) == "98%")
+        #expect(SignalCatalogItem.formatValue(key: "weight", value: 64.25) == "64.2 kg")
+        #expect(SignalCatalogItem.formatValue(key: "wrist_temperature", value: -1.4) == "-1.4 °C")
+        #expect(SignalCatalogItem.formatActiveMinutes(75.4) == "1h 15m")
+    }
+
+    @Test func safeChartYAxisDomainHandlesNegativeEmptyAndExtremeBounds() {
+        // Single negative wrist temperature (-10) must never produce a reversed range (0...-6).
+        let negLine = SignalMetricDetailView.safeYAxisDomain(values: [-10], usesLine: true)
+        #expect(negLine.lowerBound.isFinite && negLine.upperBound.isFinite)
+        #expect(negLine.lowerBound < negLine.upperBound)
+        #expect(negLine.contains(-10))
+
+        let mixedLine = SignalMetricDetailView.safeYAxisDomain(values: [-1.5, 0.8], usesLine: true)
+        #expect(mixedLine.lowerBound < -1.5 && mixedLine.upperBound > 0.8)
+
+        // Non-finite and overflow values fall back cleanly to a finite ordered domain.
+        let extreme = SignalMetricDetailView.safeYAxisDomain(
+            values: [.nan, .infinity, -.infinity, Double.greatestFiniteMagnitude, 1e20],
+            usesLine: true
+        )
+        #expect(extreme == 0...10)
+
+        let negBar = SignalMetricDetailView.safeYAxisDomain(values: [-10], usesLine: false)
+        #expect(negBar.lowerBound < negBar.upperBound)
+        #expect(negBar.contains(-10))
+
+        let zeroBar = SignalMetricDetailView.safeYAxisDomain(values: [0], usesLine: false)
+        #expect(zeroBar.lowerBound == 0 && zeroBar.upperBound >= 1)
+    }
+
+    @Test func alertThresholdsLabelOnceWithAndWithoutValue() throws {
+        #expect(SignalCatalogItem.formatValue(key: "high_heart_rate_alert", value: 120) == "> 120 bpm threshold")
+        #expect(SignalCatalogItem.formatValue(key: "low_heart_rate_alert", value: 45) == "< 45 bpm threshold")
+        #expect(SignalCatalogItem.formatValue(key: "high_heart_rate_alert", value: nil, label: "high_heart_rate") == "High heart rate")
+        #expect(SignalCatalogItem.formatValue(key: "low_heart_rate_alert", value: nil, label: nil) == "Low heart rate")
+        #expect(SignalCatalogItem.formatValue(key: "high_heart_rate_alert", value: 1e20) == "High heart rate")
+
+        let alertJson = """
+        {"id":"a1","startedAt":"2026-11-01T17:30:00+05:30","endedAt":"2026-11-01T17:30:00+05:30",
+         "tzOffsetMin":-300,"sourceId":"s1","producer":"Apple Watch","producerId":"com.apple.watch",
+         "device":null,"details":null,"value":120,"value2":null,"label":"high_heart_rate"}
+        """
+        let alert = try JSONDecoder().decode(DeviceReadingItem.self, from: Data(alertJson.utf8))
+        #expect(SignalCatalogItem.readingContextTags(key: "high_heart_rate_alert", reading: alert).isEmpty)
+    }
+
+    @Test func localTimestampPartsStayConsistentForTravelAndFallBackDST() throws {
+        // Travel: reading at 12:00 UTC shown in Kolkata (+05:30) even when tzOffsetMin was NY (-300).
+        let travel = "2026-11-01T17:30:00+05:30"
+        #expect(SignalCatalogItem.localDatePart(travel) == "2026-11-01")
+        #expect(SignalCatalogItem.localClockTime(travel) == "17:30")
+        #expect(SignalCatalogItem.localUtcOffset(travel) == "+05:30")
+        let expectedTravel = try #require(Words.instant("2026-11-01T12:00:00Z"))
+        let reconstructedTravel = try #require(Words.instant(
+            "\(SignalCatalogItem.localDatePart(travel))T\(SignalCatalogItem.localClockTime(travel)):00\(SignalCatalogItem.localUtcOffset(travel))"
+        ))
+        #expect(reconstructedTravel == expectedTravel)
+
+        // Fall-back hour: two 01:15 readings carry distinct -04:00 and -05:00 offsets (1h apart).
+        let first = "2026-11-01T01:15:00-04:00"
+        let second = "2026-11-01T01:15:00-05:00"
+        #expect(SignalCatalogItem.localUtcOffset(first) == "-04:00")
+        #expect(SignalCatalogItem.localUtcOffset(second) == "-05:00")
+        let d1 = try #require(Words.instant(first))
+        let d2 = try #require(Words.instant(second))
+        #expect(d2.timeIntervalSince(d1) == 3600)
+        #expect(SignalCatalogItem.localUtcOffset("2026-11-01T12:00:00Z") == "+00:00")
+    }
+
+    @Test func signalDetailQueryStatePreventsStaleFiltersAppendRacesAndPreservesRowsOnAppendFailure() throws {
+        func makeDetail(metric: String, kind: String, ids: [String], next: String?) throws -> DeviceDetailPayload {
+            let itemsJson: String
+            if kind == "reading" {
+                itemsJson = ids.map { id in
+                    """
+                    {"id":"\(id)","startedAt":"2026-12-12T07:30:00+05:30","endedAt":"2026-12-12T07:30:00+05:30",
+                     "tzOffsetMin":330,"sourceId":"src-1","producer":"Cuff","producerId":"p",
+                     "device":null,"details":null,"value":120,"value2":78,"label":null}
+                    """
+                }.joined(separator: ",")
+            } else {
+                itemsJson = ids.map { id in
+                    """
+                    {"id":"\(id)","startedAt":"2026-12-12T07:30:00+05:30","endedAt":"2026-12-12T08:00:00+05:30",
+                     "tzOffsetMin":330,"sourceId":"src-1","producer":"Watch","producerId":"p",
+                     "device":null,"details":null,"activity":"running","activeMin":30,
+                     "distanceM":5000,"energyKcal":320,"hrAvgBpm":145,"hrMaxBpm":168,"indoor":false}
+                    """
+                }.joined(separator: ",")
+            }
+            let nextJson = next.map { "\"\($0)\"" } ?? "null"
+            let raw = """
+            {"metric":"\(metric)","kind":"\(kind)","reportingZone":"Asia/Kolkata",
+             "coverage":[],"from":null,"to":null,"unit":null,"next":\(nextJson),"items":[\(itemsJson)]}
+            """
+            return try JSONDecoder().decode(DeviceDetailPayload.self, from: Data(raw.utf8))
+        }
+
+        // 1. Load cuff A, start paging A, switch to cuff B; B finishes first, then A's append completes -> A is rejected.
+        var state = SignalDetailQueryState()
+        let genA = state.beginLoad(queryKey: "blood_pressure|cuffA")
+        let pageA1 = try makeDetail(metric: "blood_pressure", kind: "reading", ids: ["a1"], next: "cur-A2")
+        state.finishLoad(generation: genA, detail: pageA1)
+        #expect(state.readings.map(\.id) == ["a1"])
+        #expect(state.nextCursor == "cur-A2")
+
+        let appendAResult = state.beginAppend()
+        let appendA = try #require(appendAResult)
+        let genB = state.beginLoad(queryKey: "blood_pressure|cuffB")
+        // Switching filter clears cuff A immediately before B resolves.
+        #expect(state.detail == nil)
+        #expect(state.readings.isEmpty)
+        #expect(state.nextCursor == nil)
+
+        let pageB1 = try makeDetail(metric: "blood_pressure", kind: "reading", ids: ["b1"], next: "cur-B2")
+        state.finishLoad(generation: genB, detail: pageB1)
+        #expect(state.readings.map(\.id) == ["b1"])
+        #expect(state.nextCursor == "cur-B2")
+
+        // Stale append from A arriving late must be ignored completely.
+        let pageA2 = try makeDetail(metric: "blood_pressure", kind: "reading", ids: ["a2"], next: "cur-A3")
+        state.finishAppend(token: appendA, detail: pageA2)
+        #expect(state.readings.map(\.id) == ["b1"])
+        #expect(state.nextCursor == "cur-B2")
+
+        // 2. Failed switch to cuff C never retains cuff B's readings.
+        let genC = state.beginLoad(queryKey: "blood_pressure|cuffC")
+        #expect(state.detail == nil && state.readings.isEmpty)
+        state.failLoad(generation: genC, message: "Can't reach Rufi")
+        #expect(state.detail == nil)
+        #expect(state.readings.isEmpty)
+        #expect(state.problem == "Can't reach Rufi")
+
+        // 3. Same-filter refresh keeps rows visible, invalidates old append, and updates cleanly.
+        var wkState = SignalDetailQueryState()
+        let wkGen1 = wkState.beginLoad(queryKey: "workout|all")
+        wkState.finishLoad(generation: wkGen1, detail: try makeDetail(metric: "workout", kind: "workout", ids: ["w1"], next: "cur-w2"))
+        let wkAppend1Result = wkState.beginAppend()
+        let wkAppend1 = try #require(wkAppend1Result)
+        // Failed append surfaces error without wiping loaded workouts or losing nextCursor.
+        wkState.failAppend(token: wkAppend1, message: "Can't reach Rufi")
+        #expect(wkState.workouts.map(\.id) == ["w1"])
+        #expect(wkState.nextCursor == "cur-w2")
+        #expect(wkState.appendProblem == "Can't reach Rufi")
+
+        // Start a retry append, then trigger pull-to-refresh on the same key -> old append is dropped.
+        let wkAppend2Result = wkState.beginAppend()
+        let wkAppend2 = try #require(wkAppend2Result)
+        let wkRefreshGen = wkState.beginLoad(queryKey: "workout|all")
+        #expect(wkState.workouts.map(\.id) == ["w1"])
+        wkState.finishAppend(token: wkAppend2, detail: try makeDetail(metric: "workout", kind: "workout", ids: ["w2"], next: nil))
+        #expect(wkState.workouts.map(\.id) == ["w1"])
+        wkState.finishLoad(generation: wkRefreshGen, detail: try makeDetail(metric: "workout", kind: "workout", ids: ["w0", "w1"], next: "cur-w2"))
+        #expect(wkState.workouts.map(\.id) == ["w0", "w1"])
+    }
+
+    @Test func intraday15mGridPreservesSparseGapsAndDSTSlotCounts() throws {
+        func bucket(_ startedAt: String, _ endedAt: String, _ mean: Double) throws -> DeviceBucketItem {
+            let json = """
+            {"date":"\(String(startedAt.prefix(10)))","startedAt":"\(startedAt)","endedAt":"\(endedAt)",
+             "tzOffsetMin":0,"sourceId":"s1","sum":null,"mean":\(mean),"min":null,"max":null,"sampleCount":1}
+            """
+            return try JSONDecoder().decode(DeviceBucketItem.self, from: Data(json.utf8))
+        }
+
+        // Sparse normal day: 08:00 and 18:00 are separated by nil slots so line charts break.
+        let sparse = try SignalMetricDetailView.build15mDaySlots(
+            date: "2026-10-02",
+            zoneId: "UTC",
+            items: [
+                bucket("2026-10-02T08:00:00+00:00", "2026-10-02T08:15:00+00:00", 62),
+                bucket("2026-10-02T18:00:00+00:00", "2026-10-02T18:15:00+00:00", 78),
+            ]
+        )
+        #expect(sparse.count == 96)
+        #expect(sparse[32].value == 62)
+        #expect(sparse[33].value == nil)
+        #expect(sparse[72].value == 78)
+        let points = ChartSlot.points(in: sparse)
+        #expect(points.count == 2)
+        #expect(points[0].run != points[1].run)
+
+        // Spring-forward 23-hour day (America/New_York 2026-03-08) -> 92 slots.
+        let spring = SignalMetricDetailView.build15mDaySlots(
+            date: "2026-03-08",
+            zoneId: "America/New_York",
+            items: []
+        )
+        #expect(spring.count == 92)
+
+        // Fall-back 25-hour day (America/New_York 2026-11-01) -> 100 slots with disambiguated 01:15.
+        let fallBack = try SignalMetricDetailView.build15mDaySlots(
+            date: "2026-11-01",
+            zoneId: "America/New_York",
+            items: [
+                bucket("2026-11-01T01:15:00-04:00", "2026-11-01T01:30:00-04:00", 58),
+                bucket("2026-11-01T01:15:00-05:00", "2026-11-01T01:30:00-05:00", 64),
+            ]
+        )
+        #expect(fallBack.count == 100)
+        #expect(fallBack[5].value == 58)
+        #expect(fallBack[5].label == "01:15")
+        #expect(fallBack[9].value == 64)
+        #expect(fallBack[9].label == "01:15 -05:00")
+    }
+
+    @Test func askRufiSignalPromptIncludesSourceAndProducerContext() {
+        #expect(
+            SignalMetricDetailView.askPrompt(
+                title: "Blood pressure",
+                rangeText: "recent synced history",
+                sourceLabel: "Asha's iPhone",
+                producerLabel: "Omron Cuff",
+                reportingZone: "Asia/Kolkata"
+            ) == "Tell me about my blood pressure recent synced history from Omron Cuff via Asha's iPhone (Asia/Kolkata)."
+        )
+        #expect(
+            SignalMetricDetailView.askPrompt(
+                title: "Blood pressure",
+                rangeText: "recent synced history",
+                sourceLabel: nil,
+                producerLabel: "Omron Cuff",
+                reportingZone: "Asia/Kolkata"
+            ) == "Tell me about my blood pressure recent synced history from Omron Cuff (Asia/Kolkata)."
+        )
     }
 }
