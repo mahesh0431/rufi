@@ -1,3 +1,4 @@
+import { homeLayouts } from "../core/home/layout.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -57,6 +58,7 @@ function mountPersonStream(transcripts: Transcripts) {
     app,
     {
       transcripts,
+      focus: homeLayouts(store),
       drafts: {} as never,
       chat: { queue: { subscribe: noopSub } } as never,
       overview: () => Promise.resolve({} as never),

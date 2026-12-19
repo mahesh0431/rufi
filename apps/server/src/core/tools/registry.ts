@@ -1,5 +1,6 @@
 // Rufi's tools: plain functions with an Effect Schema, free of any agent's
 // types, so the MCP server (server/mcp.ts) is a thin adapter over the list.
+import type { HomeLayoutProposal } from "@rufi/contracts/home";
 import { Result, Schema, SchemaIssue } from "effect";
 import { errorCode, type Log } from "../../platform/logs.ts";
 import type { BriefInput, Made } from "../briefs/briefs.ts";
@@ -13,6 +14,7 @@ import type { SortAnswer, SortInput } from "../documents/sorting.ts";
 import type { DismissInput, Dismissed } from "../record/items.ts";
 import type { SaveRequest, Saved } from "../record/save.ts";
 import type { Store } from "../store/database.ts";
+import type { ProposalInput } from "./home.ts";
 import type { AskInput } from "./ask.ts";
 import type { LogDoseInput } from "./doses.ts";
 import type {
@@ -68,6 +70,10 @@ export interface ToolContext {
   logDose?:
     | ((input: LogDoseInput, callId: string) => Promise<unknown>)
     | undefined;
+  proposeHome?: (
+    input: ProposalInput,
+    callId: string,
+  ) => Promise<HomeLayoutProposal>;
   /**
    * Asks the person with a question card (ask): only Rufi AI, the chat's
    * own agent, in its chat; never a sub-agent.

@@ -16,13 +16,13 @@ import type {
 } from "@rufi/contracts/instructions";
 import { Option, Schema } from "effect";
 import { SKILLS } from "../skills/skills.ts";
-import { TOOLS } from "../tools/tools.ts";
+import { CHAT_ONLY, TOOLS } from "../tools/tools.ts";
 import { safetyInstructions } from "./safety.ts";
 
 /** The tools the AI can call, by name; ask is Rufi AI's in the chat alone. */
 const toolNames = (asks: boolean) =>
   TOOLS.filter(
-    (tool) => tool.callers !== "ui" && (asks || tool.name !== "ask"),
+    (tool) => tool.callers !== "ui" && (asks || !CHAT_ONLY.includes(tool.name)),
   ).map((tool) => tool.name);
 
 const list = (names: readonly string[]) =>
@@ -138,6 +138,8 @@ Asking the user:
 - A card is not the user's answer. ask returns at once; their answer comes later as their message, quoting the card by its link, rufi:/chat/questions/<id>. Use the card that link names, never one with the same key.
 - Before you save on an answer, read that card and the chat since it (read_chat with its id as question): a later correction, a newer card for the same thing, an earlier answer to it, or a receipt for it means don't save; say what you see, and ask again if you need to. When unsure, don't save. What you save comes from the user's messages and documents, not from the card's words.
 - Ask the user only with ask, never with a question tool of your own.
+- To customize Focus, call get_home then propose_home using only supported blocks and metrics. Explain unsupported requests such as water.
+- When moving Doses, explain that the whole daily schedule moves together. Only Apply changes Focus. Don't ask for a separate yes.
 `;
 
 /** When and how Rufi AI draws a visual (ADR 0034, 0037): Settings › Advanced. */

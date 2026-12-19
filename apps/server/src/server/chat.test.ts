@@ -640,7 +640,7 @@ describe("chat security, auditability, and provider isolation", () => {
     expect(serialized).not.toContain(bytes.toString("base64"));
   });
 
-  it("gives sub-agents and nested sub-agents all parent tools except ask", async () => {
+  it("gives sub-agents and nested sub-agents all parent tools except those reserved for the main chat", async () => {
     await startChat({
       scenario: {
         callsByText: {
@@ -679,9 +679,10 @@ describe("chat security, auditability, and provider isolation", () => {
     const [own, ...below] = agents.map(
       (row) => JSON.parse(row["tools"] as string) as string[],
     );
-    expect(own).toContain("ask");
+    const reserved = ["ask", "get_home", "propose_home"];
+    expect(own).toEqual(expect.arrayContaining(reserved));
     for (const tools of below) {
-      expect(tools).toEqual(own?.filter((name) => name !== "ask"));
+      expect(tools).toEqual(own?.filter((name) => !reserved.includes(name)));
     }
   });
 

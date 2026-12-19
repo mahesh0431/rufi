@@ -1,5 +1,6 @@
 // Read-only health history endpoint & query: daily summaries, sleep episodes,
 // workouts, date-range validation, empty state, and strict cross-person isolation.
+import { homeLayouts } from "../home/layout.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +61,7 @@ function mountApp(now = () => new Date(clock)): App {
     app,
     {
       transcripts: openTranscripts(store, () => now().toISOString()),
+      focus: homeLayouts(store),
       drafts: {} as never,
       chat: { queue: { subscribe: noopSub } } as never,
       overview: () => Promise.resolve({} as never),

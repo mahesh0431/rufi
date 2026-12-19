@@ -22,6 +22,95 @@
       ]
     },
     {
+      "name": "rufi.get_home",
+      "description": "Read the person's Focus revision, ordered blocks (including hidden ones) and supported kinds and signal metrics.",
+      "callers": "model",
+      "readOnly": true,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "examples": [
+        {}
+      ]
+    },
+    {
+      "name": "rufi.propose_home",
+      "description": "Preview a complete ordered Focus layout from get_home. Only signals take metric, size (default compact) and when (default always). Keep unchanged settings. The user applies it.",
+      "callers": "model",
+      "readOnly": false,
+      "destructive": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "metric": {
+                  "type": "string"
+                },
+                "when": {
+                  "type": "string",
+                  "enum": [
+                    "always",
+                    "available"
+                  ]
+                },
+                "size": {
+                  "type": "string",
+                  "enum": [
+                    "compact",
+                    "wide"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Optional short plain-English label (<=60 chars) for the user's Activity line, e.g. 'Checking 2025 creatinine trend'."
+          }
+        },
+        "required": [
+          "base_revision",
+          "blocks"
+        ],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "base_revision": 0,
+          "blocks": [
+            {
+              "kind": "doses"
+            },
+            {
+              "kind": "signal",
+              "metric": "steps",
+              "size": "wide"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "rufi.get_records",
       "description": "Reads the active person's records of one kind as stored, newest first (undated last), including `removed:true` and `replaced_by` items, each with id, version, fields, and sources (message, document page, visit, or entered_in). Date filters (medicine_use by started, symptom by onset, condition by recognised, allergy by reacted, result by measured, visit by date, care_event by date, none_known by asserted, profile by birth_date, follow_up by due) match overlapping partial dates (\"2026\" matches from 2026-03) and exclude undated rows. For `result`: filter by `category`, `report`, or `test`. For `test` (undated): includes `results` count, `latest`, `printed_names`, and `units`. Caps: 200 records / 32 KB; when `complete:false`, pass `next` as `after` with identical filters (or `remaining_ids` as `ids` for exact-id reads). Read only; Rufi chooses the person.",
       "callers": "model",

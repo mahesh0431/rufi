@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cloudflareApi,
@@ -21,11 +21,12 @@ import {
 } from "../../tests/cloudflare-standin.ts";
 import type { Scenario } from "../../tests/fake-codex.ts";
 import { codexAdapter } from "../agent/codex/adapter.ts";
+import { stageHomeProposal } from "../core/home/layout.ts";
 import { databasePath, openWritable } from "../core/store/database.ts";
 import { PROOF_HEADER } from "./api.ts";
 import { agentSetup, startCore, type Core } from "./core.ts";
 import type { Reach } from "./remote.ts";
-import type { Provider } from "@rufi/contracts";
+import { StreamLine, type Provider } from "@rufi/contracts";
 import { codexSignIn, type ProviderSignIn } from "./signin.ts";
 import type { ServeConfig, Tailscale } from "./tailscale.ts";
 
@@ -697,6 +698,98 @@ describe("remote door", () => {
       ["GET", "/help"],
     ] as const) {
       expect((await door(port, method, path, { key })).status).toBe(404);
+    }
+  });
+
+  it("shares Focus across the Mac and paired phone, keeping previews and edits person-scoped", async () => {
+    const store = openWritable(databasePath(home));
+    const layout = {
+      v: 1,
+      blocks: [{ kind: "signal", metric: "weight", size: "wide" }],
+    } as const;
+    const stage = (personId: string, callId: string, baseRevision = 0) =>
+      stageHomeProposal(store, personId, {
+        turnId: personId,
+        callId,
+        layout,
+        baseRevision,
+      });
+    store.db.exec(`
+      INSERT INTO turns (id, person_id, chat_id, model, status, started_at) VALUES
+      ('asha','asha','c-asha','test','completed','2026-11-01'),
+      ('ravi','ravi','c-ravi','test','completed','2026-11-01');
+    `);
+    const own = await stage("asha", "same");
+    const other = await stage("ravi", "same");
+    const api = await settings(await start());
+    const { port, key } = await paired(api);
+    const path = "/api/people/asha/home-layout";
+    const phone = (method: string, suffix = "", body?: unknown) =>
+      door(port, method, path + suffix, { key }, body);
+    const edit = { baseRevision: 0, requestId: "save", layout };
+    const apply = { requestId: "apply" };
+    const undo = { targetRevision: 1, requestId: "undo" };
+    const foreign = "/api/people/ravi/home-layout";
+    for (const [method, suffix, body] of [
+      ["GET", "", undefined],
+      ["PUT", "", edit],
+      ["POST", "/undo", undo],
+      ["POST", `/proposals/${other.id}/apply`, apply],
+      ["POST", `/proposals/${other.id}/cancel`, undefined],
+    ] as const) {
+      expect(
+        (await door(port, method, foreign + suffix, { key }, body)).status,
+      ).toBe(404);
+    }
+    for (const action of ["apply", "cancel"]) {
+      expect(
+        (await phone("POST", `/proposals/${other.id}/${action}`, apply)).status,
+      ).toBe(404);
+    }
+    expect((await api("GET", foreign)).body).toMatchObject({
+      revision: 0,
+      pendingProposal: other,
+    });
+    expect((await phone("GET")).body).toMatchObject({
+      revision: 0,
+      pendingProposal: own,
+    });
+    const live = stream(port, "/api/people/asha/chat/stream", { key });
+    try {
+      await until(() => live.lines.length > 0);
+      const saved = await phone("POST", `/proposals/${own.id}/apply`, apply);
+      expect(saved.body).toMatchObject({ revision: 1, layout });
+      await until(() => live.lines.length > 1);
+      const event: unknown = JSON.parse(String(live.lines[1]));
+      expect(event).toEqual({
+        type: "home_layout",
+        personId: "asha",
+        revision: 1,
+      });
+      expect(Schema.decodeUnknownSync(StreamLine)(event)).toMatchObject({
+        type: "home_layout",
+        revision: 1,
+      });
+      expect((await api("GET", path)).body).toEqual({
+        ...saved.body,
+        pendingProposal: null,
+      });
+      expect(await phone("PUT", "", edit)).toMatchObject({
+        status: 409,
+        body: { latest: saved.body },
+      });
+      const reset = await api("POST", path + "/undo", undo);
+      expect(reset.body).toMatchObject({ revision: 2, isDefault: true });
+      const pending = await stage("asha", "next", 2);
+      expect(
+        (await phone("POST", `/proposals/${pending.id}/cancel`)).body,
+      ).toMatchObject({ state: "cancelled" });
+      expect(
+        (await phone("PUT", "", { ...edit, baseRevision: 2 })).body,
+      ).toMatchObject({ revision: 3, layout });
+    } finally {
+      live.hangUp();
+      store.close();
     }
   });
 

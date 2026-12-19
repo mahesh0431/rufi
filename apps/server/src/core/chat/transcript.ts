@@ -2455,13 +2455,13 @@ export function transcripts(
     withToolCall: async <T>(
       chat: ChatRow,
       call: ToolCall,
-      run: (trx: Transaction<Tables>) => Promise<T>,
+      run: (trx: Transaction<Tables>, turnId: string | undefined) => Promise<T>,
       answer: (result: T) => Answered,
     ): Promise<T> => {
       let result: T | undefined;
       await change(chat.id, async (trx) => {
         const turn = await turnOf(trx, chat.id, call.ref);
-        const done = await run(trx);
+        const done = await run(trx, turn?.id);
         result = done;
         await keepCall(trx, chat, turn, call, answer(done));
         return undefined;
