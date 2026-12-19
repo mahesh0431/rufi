@@ -221,7 +221,23 @@ export function localToUtcMs(local: string, zone: string): number {
   const off1 = formatInZone(wallUtc, zone).utcOffset;
   const t1 = wallUtc - off1 * 60_000;
   const off2 = formatInZone(t1, zone).utcOffset;
-  return wallUtc - off2 * 60_000;
+  const candidate = wallUtc - off2 * 60_000;
+  if (local.includes("T")) return candidate;
+  // Some zones skip or repeat midnight. A day starts at its first instant,
+  // including when the first clock reading is 01:00.
+  if (
+    formatInZone(candidate, zone).date === datePart &&
+    formatInZone(candidate - 1, zone).date < datePart
+  )
+    return candidate;
+  let lo = candidate - 86_400_000;
+  let hi = candidate + 86_400_000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (formatInZone(mid, zone).date < datePart) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 const roundMin = (ms: number) => Math.round((ms / 60_000) * 10) / 10;

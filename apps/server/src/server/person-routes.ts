@@ -68,7 +68,7 @@ export interface PersonDeps {
   chat: Chat;
   /** A person's Overview: Needs you, the tiles and the latest saves. */
   overview: (personId: string) => Promise<Overview>;
-  /** Read-only synced daily health history for the person over `[from, to]`. */
+  /** Synced device readings for the chosen person. */
   deviceOverview: (personId: string) => Promise<DeviceOverview>;
   deviceDetail: (
     personId: string,

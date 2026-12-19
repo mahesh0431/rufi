@@ -203,33 +203,56 @@ async function coverageFor(
   ctx: DeviceContext,
   metric: string,
   sourceId?: string,
+  producer?: string,
 ): Promise<DeviceCoverage[]> {
+  // Coverage belongs to the sender, even if this date range contains no events.
+  let sources = ctx.sources.filter(
+    (s) => sourceId === undefined || s.id === sourceId,
+  );
+  if (producer !== undefined) {
+    const senders =
+      metric === "workout"
+        ? await store.query
+            .selectFrom("device_workouts")
+            .select("source_id")
+            .distinct()
+            .where("person_id", "=", ctx.personId)
+            .where("producer_id", "=", producer)
+            .execute()
+        : await store.query
+            .selectFrom("device_readings")
+            .select("source_id")
+            .distinct()
+            .where("person_id", "=", ctx.personId)
+            .where("producer_id", "=", producer)
+            .where("metric", "=", metric)
+            .execute();
+    sources = sources.filter((s) => senders.some((r) => r.source_id === s.id));
+  }
   const rows = await store.query
     .selectFrom("device_sync")
     .selectAll()
     .where("person_id", "=", ctx.personId)
     .where("metric", "=", metric)
     .execute();
-  return ctx.sources
-    .filter((s) => sourceId === undefined || s.id === sourceId)
-    .map((s) => {
-      const row = rows.find((r) => r.source_id === s.id);
-      return {
-        sourceId: s.id,
-        name: s.name,
-        system: s.system,
-        syncedAt: row?.synced_at ?? null,
-        allowedFrom: row?.allowed_from ?? null,
-        historyFrom: row?.history_from ?? null,
-        backfillDone: row ? row.backfill_done === 1 : null,
-        status:
-          row?.last_status === "empty_guarded"
-            ? "empty_guarded"
-            : row
-              ? "ok"
-              : null,
-      };
-    });
+  return sources.map((s) => {
+    const row = rows.find((r) => r.source_id === s.id);
+    return {
+      sourceId: s.id,
+      name: s.name,
+      system: s.system,
+      syncedAt: row?.synced_at ?? null,
+      allowedFrom: row?.allowed_from ?? null,
+      historyFrom: row?.history_from ?? null,
+      backfillDone: row ? row.backfill_done === 1 : null,
+      status:
+        row?.last_status === "empty_guarded"
+          ? "empty_guarded"
+          : row
+            ? "ok"
+            : null,
+    };
+  });
 }
 
 function eventCursor(token: string, scope: string) {
@@ -283,7 +306,7 @@ export async function deviceDetail(
       ))
   )
     throw new InvalidDeviceQuery();
-  const coverage = await coverageFor(store, ctx, key, sourceId);
+  const coverage = await coverageFor(store, ctx, key, sourceId, producer);
   const base = {
     from,
     to,

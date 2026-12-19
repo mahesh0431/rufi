@@ -3,7 +3,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forAgent } from "../tools/tools.ts";
 import {
   HealthHistory,
   type DeviceOverview,
@@ -14,6 +13,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { transcripts as openTranscripts } from "../chat/transcript.ts";
 import { databasePath, openWritable, type Store } from "../store/database.ts";
+import { forAgent } from "../tools/tools.ts";
 import { HttpError, type App } from "../../server/http.ts";
 import { personRoutes } from "../../server/person-routes.ts";
 import { devices } from "./devices.ts";
@@ -476,6 +476,17 @@ describe("person device data", () => {
     const app = mountApp();
     const hub = (await (await app.request(path)).json()) as DeviceOverview;
     expect(hub.metrics).toHaveLength(24);
+    expect(hub).toMatchObject({
+      reportingZone: "Asia/Kolkata",
+      today: "2026-10-10",
+      lastSyncAt: "2026-10-09",
+    });
+    expect(
+      hub.metrics
+        .filter((m) => m.supports15m)
+        .map((m) => m.key)
+        .sort(),
+    ).toEqual(["active_energy", "heart_rate", "steps"]);
     expect(hub.sources).toMatchObject([
       { id: "new", producers: [{ id: "watch" }] },
       { id: "old", producers: [{ id: "ring" }] },
@@ -505,6 +516,7 @@ describe("person device data", () => {
     });
     expect(await get("/sleep?" + range + "&producer=ring")).toMatchObject({
       items: [{ mainMin: 450, napMin: 0 }],
+      coverage: [{ sourceId: "old" }],
     });
     expect(await get("/steps?" + range)).toMatchObject({
       items: [{ sourceId: "new", sum: 700 }],
@@ -550,6 +562,20 @@ describe("person device data", () => {
         },
       },
     });
+  });
+  it("breaks equal sync times by creation time for each bucket", async () => {
+    store.db.exec(
+      "UPDATE device_sources SET last_sync_at = '2026-10-09' WHERE id = 'old'",
+    );
+    const app = mountApp();
+    for (const grain of ["day", "15m"]) {
+      const response = await app.request(
+        path + "/steps?" + range + "&grain=" + grain,
+      );
+      expect(await response.json()).toMatchObject({
+        items: [{ sourceId: "old", sum: grain === "day" ? 600 : 9 }],
+      });
+    }
   });
   it("checks real dates, bounds, supported grains and empty coverage", async () => {
     const app = mountApp();
@@ -597,6 +623,14 @@ describe("person device data", () => {
           ? { activeMin: 1 }
           : { value: 122, value2: 78 }),
       });
+      const hub = (await (await app.request(path)).json()) as DeviceOverview;
+      if (metric === "workout") {
+        expect(hub.recentWorkouts).toEqual(first.items.slice(0, 2));
+      } else {
+        expect(hub.metrics.find((m) => m.key === metric)?.latest).toMatchObject(
+          { date, value: 122, value2: 78, sourceId: "new", producer: "Watch" },
+        );
+      }
       const after = "&after=" + String(first.next);
       const last: unknown = await (await app.request(url + after)).json();
       expect(last).toMatchObject({ items: [{ id: "event001" }], next: null });
