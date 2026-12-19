@@ -39,7 +39,11 @@ import {
   TestPage,
   Today,
 } from "@rufi/contracts/record";
-import { HomeLayoutProposal, HomeLayoutState } from "@rufi/contracts/home";
+import {
+  HomeLayoutProposal,
+  HomeLayoutState,
+  type HomeLayoutV1,
+} from "@rufi/contracts/home";
 import { Option, Schema } from "effect";
 import {
   focusManager,
@@ -583,6 +587,7 @@ export const homeChanged = (personId: string) =>
   queries.invalidateQueries({ queryKey: homeKey(personId) });
 
 type HomeEdit =
+  | { baseRevision: number; layout: HomeLayoutV1 }
   | { targetRevision: number }
   | { proposal: string; action: "apply" | "cancel" };
 
@@ -602,6 +607,9 @@ export function useHome(personId: string) {
   const edit = useMutation({
     mutationFn: async (change: HomeEdit) => {
       const requestId = crypto.randomUUID();
+      if ("layout" in change) {
+        return read(HomeLayoutState, "PUT", path, { ...change, requestId });
+      }
       if ("proposal" in change) {
         const url = `${path}/proposals/${encodeURIComponent(change.proposal)}/${change.action}`;
         if (change.action === "cancel") {
