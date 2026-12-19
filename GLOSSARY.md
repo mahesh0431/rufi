@@ -327,7 +327,7 @@ _Avoid_: function, plugin
 Rufi's instructions to the AI for one job, such as saving a document or making a visit brief, in a file the AI reads when the job comes up. Rufi's other rules, such as safety, go with every message. On screen, a skill read shows as "Read Rufi's instructions".
 _Avoid_: guide, prompt, plugin
 
-**Focus** is the first page you see. Each person can add cards from **Add to Focus**, remove them, drag them into order or ask Rufi to change their layout. A **Focus layout preview** is a proposed change in chat that waits for **Apply**.
+**Focus** is the first page you see. Each person can add cards from **Add to Focus**, remove them, drag them into order or ask Rufi to change their layout. Selecting a signal card opens its history. A **Focus layout preview** is a proposed change in chat that waits for **Apply**.
 
 **Overview** is the short view of a person's health record that the AI reads through a tool. It includes who the person is, how much is in their record and their current results as printed.
 _Avoid_: dashboard, summary

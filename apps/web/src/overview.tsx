@@ -481,8 +481,8 @@ export function OverviewPage({ person }: { person: Person }) {
             {(block) =>
               block.kind === "signal" ? (
                 <Link
-                  to="/people/$personId/signals"
-                  params={{ personId: person.id }}
+                  to="/people/$personId/signals/$metric"
+                  params={{ personId: person.id, metric: block.metric }}
                   className="block h-full rounded-[14px] hover:opacity-90"
                 >
                   <FocusSignal

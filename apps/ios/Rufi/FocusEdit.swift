@@ -88,6 +88,11 @@ extension HomeLayout {
     }
 }
 
+private func galleryDate(_ date: String, today: String) -> String {
+    if date == today { return "Today" }
+    return Words.printed(date).replacingOccurrences(of: " \(today.prefix(4))", with: "")
+}
+
 struct FocusGallery: View {
     let shell: Shell
     let shown: Overview
@@ -159,10 +164,14 @@ struct FocusGallery: View {
         if let metric = HealthBentoMetric.allCases.first(where: { $0.deviceMetricKey == block.id }),
            let day = history.days.last(where: { $0.value(for: metric) != nil }),
            day.localDate >= (signals?.sample(block.id, preview: true)?.date ?? "") {
+            let today = HealthDates.localDate(of: shell.clock, in: history.zone)
             HealthBentoCardView(display: history.bentoDisplay(for: metric, day: day),
-                                theme: theme, dark: scheme == .dark, previewDate: day.localDate)
+                                theme: theme, dark: scheme == .dark,
+                                previewDate: galleryDate(day.localDate, today: today))
         } else {
-            FocusSignalTile(block: block, signals: signals, theme: theme, preview: true)
+            let zone = shell.device.flatMap { TimeZone(identifier: $0.overview.reportingZone) } ?? history.zone
+            FocusSignalTile(block: block, signals: signals, theme: theme,
+                            previewToday: HealthDates.localDate(of: shell.clock, in: zone))
         }
     }
 
@@ -204,19 +213,20 @@ struct FocusSignalTile: View {
     let block: HomeBlock
     let signals: FocusSignals?
     let theme: Theme
-    var preview = false
+    var previewToday: String?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let item = SignalCatalogItem.byKey(block.id)
         let palette = Theme.chartHex(dark: scheme == .dark)
         let tint = Color(uiColor: UIColor(hex: palette[item?.chartColorIndex ?? 0]) ?? theme.uiAccent)
-        let sample = signals?.sample(block.id, preview: preview)
+        let title = block.id == "sleep" ? block.title : (item?.shortTitle ?? block.title)
+        let sample = signals?.sample(block.id, preview: previewToday != nil)
         let values = signals?.metrics.first { $0.key == block.id }?.days?.map(\.value)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 IconBadge(symbol: item?.symbol ?? "waveform", tint: tint, size: 28)
-                Text(item?.shortTitle ?? block.title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: .semibold))
                     .minimumScaleFactor(0.8)
             }
             Text(sample.map { reading($0) } ?? "—")
@@ -229,7 +239,9 @@ struct FocusSignalTile: View {
                     MiniBarSparkline(values: values, color: tint, highlightIndex: values.lastIndex { $0 != nil }).frame(height: 30)
                 }
             }
-            Text(sample.map { preview ? $0.date : "Today" } ?? (signals == nil ? "Unavailable" : "No data today"))
+            Text(sample.map { reading in
+                previewToday.map { galleryDate(reading.date, today: $0) } ?? "Today"
+            } ?? (signals == nil ? "Unavailable" : "No data today"))
                 .font(.caption).foregroundStyle(theme.muted)
         }
         .frame(maxWidth: .infinity, minHeight: 115, alignment: .leading)

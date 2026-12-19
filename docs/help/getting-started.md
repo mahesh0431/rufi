@@ -86,7 +86,7 @@ A page with nothing on it yet, such as Documents or Follow-ups in a new record, 
 
 Choose **Edit** at the bottom or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see previews of the other cards and your recorded signals. Click a preview to add it. Each change saves immediately. Choose **Done** to finish.
 
-A signal preview shows the latest reading. On Focus, signals show today’s values. Cards such as **Coming up** appear when there’s something to show.
+A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
 
 Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can also start a draft from **Ask Rufi to pin a lab or medicine** in **Add to Focus**. You can ask Rufi to make a signal compact or wide.
 
