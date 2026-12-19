@@ -366,10 +366,16 @@ export function briefTitle(markdown: string): string {
   return "Visit brief";
 }
 
+function briefOrigin(createdAt: string, name: string, upTo: string | null) {
+  // The caveat's spaces don't break, so it stays whole on any line.
+  return `Prepared by Rufi (AI) on ${madeOn(createdAt)} from ${name}'s records${upTo === null ? "" : ` up to ${madeOn(upTo)}`} ·\u00a0not\u00a0medically\u00a0validated`;
+}
+
 /** A person's saved visit briefs, newest first. */
 export async function listBriefs(
   query: Kysely<Tables>,
   personId: string,
+  includeBody = false,
 ): Promise<BriefSummary[]> {
   const [rows, currentVersion] = await Promise.all([
     query
@@ -389,7 +395,25 @@ export async function listBriefs(
     recordVersion(query, personId),
   ]);
 
+  // A record version is the ordinal of a person's save, in seq order.
+  const origin =
+    includeBody && rows.length
+      ? await Promise.all([
+          query
+            .selectFrom("people")
+            .select("display_name")
+            .where("id", "=", personId)
+            .executeTakeFirstOrThrow(),
+          query
+            .selectFrom("operations")
+            .select("created_at")
+            .where("person_id", "=", personId)
+            .orderBy("seq")
+            .execute(),
+        ])
+      : undefined;
   return rows.map((row) => {
+    const charts = parseStoredCharts(row.charts);
     let citedCount = 0;
     try {
       const parsed = JSON.parse(row.cited) as unknown;
@@ -404,7 +428,16 @@ export async function listBriefs(
       recordVersion: row.record_version,
       changedSince: currentVersion > row.record_version,
       citedCount,
-      chartCount: parseStoredCharts(row.charts).length,
+      chartCount: charts.length,
+      ...(origin && {
+        markdown: row.markdown,
+        charts,
+        origin: briefOrigin(
+          row.created_at,
+          origin[0].display_name,
+          origin[1][row.record_version - 1]?.created_at ?? null,
+        ),
+      }),
     };
   });
 }
@@ -465,8 +498,7 @@ export async function readBrief(
   return {
     id: brief.id,
     createdAt: brief.created_at,
-    // The caveat's spaces don't break, so it stays whole on any line.
-    origin: `Prepared by Rufi (AI) on ${madeOn(brief.created_at)} from ${person.display_name}'s records${upTo === null ? "" : ` up to ${madeOn(upTo)}`} ·\u00a0not\u00a0medically\u00a0validated`,
+    origin: briefOrigin(brief.created_at, person.display_name, upTo),
     markdown: brief.markdown,
     changedSince: (await recordVersion(query, personId)) > brief.record_version,
     ...(charts.length > 0 && { charts }),

@@ -339,6 +339,13 @@ describe("visit briefs", () => {
 
     const id = (rows("SELECT id FROM briefs")[0] as { id: string }).id;
     const brief = await readBrief(store.query, "asha", id);
+    const bodies = await listBriefs(store.query, "asha", true);
+    expect(bodies.find((b) => b.id === id)).toMatchObject({
+      charts: brief?.charts,
+      markdown: brief?.markdown,
+      origin: brief?.origin,
+      changedSince: true,
+    });
     expect(brief?.charts).toEqual([
       {
         title: "HbA1c",

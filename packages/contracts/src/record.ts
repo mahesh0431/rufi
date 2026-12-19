@@ -268,23 +268,6 @@ export const LabTest = Schema.Struct({
   count: Schema.Int,
 });
 export type LabTest = typeof LabTest.Type;
-/**
- * Lab results: each of the person's tests that has a current lab result,
- * by section in name order, no section last; a section's tests by name.
- * Its latest is the newest by sample date, undated only when none is dated.
- */
-export const LabResults = Schema.Struct({
-  sections: Schema.Array(
-    Schema.Struct({
-      /** In the AI's words; none for tests with no section. */
-      section: Schema.NullOr(Schema.String),
-      tests: Schema.Array(LabTest),
-    }),
-  ),
-  /** A test's small trend, by its latest's id, as on a results page. */
-  trends: Schema.Record(Schema.String, Schema.Array(ResultRow)),
-});
-export type LabResults = typeof LabResults.Type;
 /** A value on a test's page: a result, and the report it was printed in. */
 export const TestValue = Schema.Struct({
   row: ShownRow,
@@ -324,6 +307,25 @@ export const TestPage = Schema.Struct({
   line: Schema.Array(LineValue),
 });
 export type TestPage = typeof TestPage.Type;
+/**
+ * Lab results: each of the person's tests that has a current lab result,
+ * by section in name order, no section last; a section's tests by name.
+ * Its latest is the newest by sample date, undated only when none is dated.
+ */
+export const LabResults = Schema.Struct({
+  sections: Schema.Array(
+    Schema.Struct({
+      /** In the AI's words; none for tests with no section. */
+      section: Schema.NullOr(Schema.String),
+      tests: Schema.Array(LabTest),
+    }),
+  ),
+  /** Full pages for the catalog, only with include=values. */
+  pages: Schema.optionalKey(Schema.Array(TestPage)),
+  /** A test's small trend, by its latest's id, as on a results page. */
+  trends: Schema.Record(Schema.String, Schema.Array(ResultRow)),
+});
+export type LabResults = typeof LabResults.Type;
 /** Where a record came from. */
 export const RecordSource = Schema.Union([
   Schema.Struct({
