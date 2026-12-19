@@ -327,8 +327,9 @@ _Avoid_: function, plugin
 Rufi's instructions to the AI for one job, such as saving a document or making a visit brief, in a file the AI reads when the job comes up. Rufi's other rules, such as safety, go with every message. On screen, a skill read shows as "Read Rufi's instructions".
 _Avoid_: guide, prompt, plugin
 
-**Overview**:
-A short view of one person's health record. On screen it is the first page you see: **Needs you**, a **tile** for each page of the record, and the recent changes. The AI reads its own short view through a tool: who the person is, how much is in it, and their current results as printed.
+**Focus** is the first page you see. Each person chooses the order of the blocks for today, the signals to show and how much space they take. A **Focus layout preview** is a proposed change in chat that waits for **Apply**.
+
+**Overview** is the short view of a person's health record that the AI reads through a tool. It includes who the person is, how much is in their record and their current results as printed.
 _Avoid_: dashboard, summary
 
 **Help**:

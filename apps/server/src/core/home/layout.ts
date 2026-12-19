@@ -9,7 +9,7 @@ import {
   type UndoHomeLayout,
 } from "@rufi/contracts/home";
 import { Result, Schema } from "effect";
-import type { Kysely } from "kysely";
+import type { Kysely, Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
@@ -18,15 +18,21 @@ type Db = Kysely<Tables>;
 type Save = typeof SaveHomeLayout.Type;
 type Undo = typeof UndoHomeLayout.Type;
 type Listener = (event: HomeLayoutEvent) => void;
+type EditTransaction = <T>(
+  personId: string,
+  run: (query: Transaction<Tables>) => Promise<T>,
+) => Promise<T>;
 type HomeStore = Pick<Store, "query"> & {
+  edit?: EditTransaction;
   changed?: (personId: string, revision: number) => void;
 };
 
 /** One publisher on the writer, shared by the chat and both listeners. */
-export function homeLayouts(store: Store) {
+export function homeLayouts(store: Store, edit?: EditTransaction) {
   const listeners = new Map<string, Set<Listener>>();
   return {
     query: store.query,
+    ...(edit && { edit }),
     changed: (personId: string, revision: number) => {
       for (const listener of listeners.get(personId) ?? []) {
         listener({ type: "home_layout", personId, revision });
@@ -148,7 +154,7 @@ export async function getHomeLayout(store: HomeStore, personId: string) {
   );
 }
 
-function proposal(row: Tables["home_layout_proposals"]) {
+export function proposal(row: Tables["home_layout_proposals"]) {
   return Schema.decodeUnknownSync(HomeLayoutProposal)({
     id: row.id,
     baseRevision: row.base_revision,
@@ -233,14 +239,25 @@ async function owned(db: Db, personId: string, id: string) {
   return proposal(row);
 }
 
+function transaction<T>(
+  store: HomeStore,
+  personId: string,
+  run: (query: Transaction<Tables>) => Promise<T>,
+) {
+  return store.edit
+    ? store.edit(personId, run)
+    : store.query.transaction().execute(run);
+}
+
 export async function cancelHomeProposal(
   store: HomeStore,
   personId: string,
   id: string,
 ) {
-  const { result, fresh } = await store.query
-    .transaction()
-    .execute(async (query) => {
+  const { result, fresh } = await transaction(
+    store,
+    personId,
+    async (query) => {
       const pending = await owned(query, personId, id);
       if (pending.state === "cancelled")
         return { result: pending, fresh: false };
@@ -258,7 +275,8 @@ export async function cancelHomeProposal(
         .returningAll()
         .executeTakeFirstOrThrow();
       return { result: proposal(updated), fresh: true };
-    });
+    },
+  );
   if (fresh) store.changed?.(personId, result.baseRevision);
   return result;
 }
@@ -269,9 +287,10 @@ type Edit =
   | { proposalId: string; requestId: string };
 
 async function append(store: HomeStore, personId: string, edit: Edit) {
-  const { result, fresh } = await store.query
-    .transaction()
-    .execute(async (query) => {
+  const { result, fresh } = await transaction(
+    store,
+    personId,
+    async (query) => {
       const input =
         "proposalId" in edit
           ? await owned(query, personId, edit.proposalId)
@@ -338,7 +357,8 @@ async function append(store: HomeStore, personId: string, edit: Edit) {
           .execute();
       } else await supersede(query, personId, at);
       return { result: state(row), fresh: true };
-    });
+    },
+  );
   if (fresh) store.changed?.(personId, result.revision);
   return result;
 }

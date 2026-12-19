@@ -24,81 +24,210 @@ struct TodayScreen: View {
         overview ?? (shell.kept["overview-data"] as? Overview)
     }
 
-    private var hasHealthHistory: Bool { history.hasAnyData }
+    @State private var editing = false
+    @State private var adding = false
+    @State private var signals: FocusSignals?
+    @State private var signalsUnavailable = false
 
-    private var latestDay: DaySummary? {
-        history.daysByDate[history.todayLocalDate] ?? history.days.last
-    }
-
-    // MARK: - Body
+    private var day: DaySummary? { history.daysByDate[signals?.today ?? history.todayLocalDate] }
 
     var body: some View {
         Group {
-            if let shown = shownOverview {
-                let pendingDocs = shown.needsYou.documents
-                let dueFollowUps = shown.needsYou.followUps.filter { $0.state != "coming_up" }
-                let upcomingFollowUps = shown.needsYou.followUps.filter { $0.state == "coming_up" }
-                let hasDoses = !(shell.today?.doses.isEmpty ?? true)
-                let hasNeedsYou = !pendingDocs.isEmpty || !dueFollowUps.isEmpty
-                let hasComingUp = !upcomingFollowUps.isEmpty
-                let hasRecent = !shown.recent.isEmpty
-                let isEmpty = !hasDoses && !hasNeedsYou && !hasComingUp && !hasHealthHistory && !hasRecent
-
+            if let shown = shownOverview, let home = shell.home {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         header
-
-                        if isEmpty {
-                            emptyFirstRunCard
-                        } else {
-                            if let today = shell.today, !today.doses.isEmpty {
-                                dosesCard(today: today)
-                            }
-                            if hasNeedsYou {
-                                needsYouCard(documents: pendingDocs, followUps: dueFollowUps)
-                            }
-                            if hasComingUp {
-                                comingUpCard(followUps: upcomingFollowUps)
-                            }
-                            if hasHealthHistory, let day = latestDay {
-                                pulseSection(day: day)
-                            }
-                            if hasRecent {
-                                recentCard(shown.recent)
-                            }
-                        }
+                        notice
+                        dashboard(shown, home: home)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 20)
                 }
-                .background(theme.canvas)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                    Waiting(shell: shell, problem: problem)
+                    header.padding(.horizontal, 16).padding(.top, 8)
+                    Waiting(shell: shell, problem: problem ?? shell.homeReadProblem)
                         .themed(theme)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .background(theme.canvas)
             }
         }
+        .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                if let home = shell.home { editor(home) }
+            }
+            .sheet(isPresented: $adding) {
+                NavigationStack {
+                    if let home = shell.home { picker(home) }
+                }
+            }
+        }
         .task(id: shell.fresh) { await reload() }
         .refreshable { await reload() }
         .onChange(of: shell.outbox.logs.count) { old, new in
             if new < old { Task { await loadToday() } }
         }
         .onChange(of: health?.lastSyncAt) { _, _ in
-            Task { await shell.charts.reload(shell) }
+            Task { await loadSignals() }
         }
         .onChange(of: shell.tab) { _, tab in
-            if tab == .focus {
-                Task { await shell.charts.reload(shell) }
+            if tab == .focus { Task { await loadSignals() } }
+        }
+    }
+
+    @ViewBuilder private var notice: some View {
+        if shell.homeNoticeFor == nil, let text = shell.homeNotice {
+            Text(text).font(.footnote).foregroundStyle(theme.muted)
+        }
+    }
+
+    private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
+        switch block.kind {
+        case "doses": !(shell.today?.doses.isEmpty ?? true)
+        case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
+        case "upcoming": shown.needsYou.followUps.contains { $0.state == "coming_up" }
+        case "recent": !shown.recent.isEmpty
+        case "signal": block.when != "available" || signals?.sample(block.id) != nil || bento(block) != nil
+        default: false
+        }
+    }
+
+    @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
+        let rows = HomeBlock.rows(home.layout.blocks.filter { visible($0, in: shown) })
+        if rows.isEmpty {
+            if home.isDefault && !history.hasAnyData && history.lastSyncAt == nil {
+                emptyFirstRunCard
+            } else {
+                Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
+            }
+        } else {
+            ForEach(rows, id: \.self) { row in
+                HStack(alignment: .top, spacing: 11) {
+                    ForEach(row) { block in
+                        card(block, shown: shown)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18))
+                            .contextMenu { actions(block, home: home) }
+                    }
+                    if row.count == 1, row[0].compact {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
             }
         }
+    }
+
+    @ViewBuilder private func card(_ block: HomeBlock, shown: Overview) -> some View {
+        switch block.kind {
+        case "doses":
+            if let today = shell.today { dosesCard(today: today) }
+        case "needs":
+            needsYouCard(documents: shown.needsYou.documents,
+                         followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
+        case "upcoming":
+            comingUpCard(followUps: shown.needsYou.followUps.filter { $0.state == "coming_up" })
+        case "recent": recentCard(shown.recent)
+        case "signal": signalCard(block)
+        default: EmptyView()
+        }
+    }
+
+    private func ask(_ block: HomeBlock? = nil) {
+        editing = false
+        let prompt = block.map { "Update \($0.title) on my Focus layout: " } ?? "Update my Focus layout: "
+        _ = shell.chat.append(prompt, [])
+        shell.openChat(focus: true)
+    }
+
+    @ViewBuilder private func actions(_ block: HomeBlock, home: HomeLayoutState) -> some View {
+        let blocks = home.layout.blocks
+        if let index = blocks.firstIndex(of: block) {
+            Button("Ask Rufi to change…", systemImage: "bubble.left") { ask(block) }
+            Group {
+                if block.kind == "signal" {
+                    Button(block.compact ? "Make wide" : "Make compact", systemImage: "rectangle.expand.horizontal") {
+                        var next = blocks
+                        next[index].size = block.compact ? "wide" : "compact"
+                        shell.saveHome(next, baseRevision: home.revision)
+                    }
+                }
+                Button("Move up", systemImage: "arrow.up") {
+                    var next = blocks
+                    next.swapAt(index, index - 1)
+                    shell.saveHome(next, baseRevision: home.revision)
+                }.disabled(index == 0)
+                Button("Move down", systemImage: "arrow.down") {
+                    var next = blocks
+                    next.swapAt(index, index + 1)
+                    shell.saveHome(next, baseRevision: home.revision)
+                }.disabled(index == blocks.count - 1)
+                Button("Hide", systemImage: "eye.slash") {
+                    shell.saveHome(blocks.filter { $0.id != block.id }, baseRevision: home.revision)
+                }
+            }.disabled(shell.homeBusy)
+        }
+    }
+
+    private func editor(_ home: HomeLayoutState) -> some View {
+        let blocks = home.layout.blocks
+        return List {
+            notice
+            Section {
+                ForEach(blocks) { block in
+                    HStack {
+                        Text(block.title)
+                        Spacer()
+                        if block.kind == "signal" {
+                            Text(block.compact ? "Compact" : "Wide").font(.caption).foregroundStyle(theme.muted)
+                        }
+                        Menu { actions(block, home: home) } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("Customize \(block.title)")
+                    }
+                }
+                .onMove { offsets, destination in
+                    var next = blocks
+                    next.move(fromOffsets: offsets, toOffset: destination)
+                    if next != blocks { shell.saveHome(next, baseRevision: home.revision) }
+                }
+                .moveDisabled(shell.homeBusy)
+            }
+            Section {
+                Button("Add block", systemImage: "plus") { adding = true }
+                    .disabled(blocks.count == HomeBlock.catalog.count)
+                Button("Ask Rufi", systemImage: "bubble.left") { ask() }
+                if home.canUndo {
+                    Button("Undo", systemImage: "arrow.uturn.backward") { shell.undoHome(home.revision) }
+                }
+                Button("Reset to default", systemImage: "arrow.counterclockwise") {
+                    shell.saveHome(HomeBlock.defaults, baseRevision: home.revision)
+                }.disabled(home.isDefault)
+            }
+            .disabled(shell.homeBusy)
+        }
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle("Focus")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done") { editing = false } }
+    }
+
+    private func picker(_ home: HomeLayoutState) -> some View {
+        let hidden = HomeBlock.catalog.filter { item in
+            !home.layout.blocks.contains { $0.id == item.id }
+        }
+        return List(hidden) { block in
+            Button(block.title) {
+                adding = false
+                shell.saveHome(home.layout.blocks + [block], baseRevision: home.revision)
+            }
+        }
+        .navigationTitle("Add block")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Cancel") { adding = false } }
     }
 
     // MARK: - Header
@@ -115,6 +244,9 @@ struct TodayScreen: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            Button("Edit") { editing = true }
+                .font(.subheadline.weight(.medium))
+                .disabled(shell.home == nil)
             ProfileAvatarButton(shell: shell)
         }
         .padding(.horizontal, 2)
@@ -164,53 +296,61 @@ struct TodayScreen: View {
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
     }
 
-    // MARK: - Today's Pulse (Synced Summary Tiles)
+    // MARK: - Today's signals
 
-    private func pulseSection(day: DaySummary) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let orderedMetrics: [HealthBentoMetric] = [.sleep, .steps, .restingHR, .activeEnergy]
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Today's pulse")
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Button {
-                    shell.openSignals()
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("Signals")
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(theme.accentInk)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 2)
-
-            LazyVGrid(columns: columns, spacing: 11) {
-                ForEach(orderedMetrics) { metric in
-                    let display = history.bentoDisplay(for: metric, day: day)
-                    NavigationLink {
-                        MetricDetailView(
-                            metric: metric,
-                            initialGrain: .day,
-                            initialDayLocalDate: day.localDate,
-                            initialWeekId: history.weeks.last?.id ?? "",
-                            initialMonthId: history.months.last?.id ?? "",
-                            health: health,
-                            shell: shell
-                        )
-                    } label: {
-                        HealthBentoCardView(display: display, theme: theme, dark: colorScheme == .dark)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+    private func bento(_ block: HomeBlock) -> HealthBentoMetric? {
+        let metric: HealthBentoMetric
+        switch block.metric {
+        case "sleep": metric = .sleep
+        case "steps": metric = .steps
+        case "resting_heart_rate": metric = .restingHR
+        case "active_energy": metric = .activeEnergy
+        default: return nil
         }
+        return day?.value(for: metric) == nil ? nil : metric
+    }
+
+    @ViewBuilder private func signalCard(_ block: HomeBlock) -> some View {
+        if let metric = bento(block), let day {
+            NavigationLink {
+                MetricDetailView(metric: metric, initialGrain: .day, initialDayLocalDate: day.localDate,
+                                 initialWeekId: history.weeks.last?.id ?? "", initialMonthId: history.months.last?.id ?? "",
+                                 health: health, shell: shell)
+            } label: {
+                HealthBentoCardView(display: history.bentoDisplay(for: metric, day: day),
+                                    theme: theme, dark: colorScheme == .dark)
+            }
+            .buttonStyle(.plain)
+        } else {
+            let sample = signals?.sample(block.id)
+            Button { shell.openSignals() } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(block.title).font(.subheadline.weight(.medium))
+                    Text(reading(sample, for: block)).font(.title3.bold().monospacedDigit())
+                    Text(sample != nil ? "Today" : signalsUnavailable ? "Unavailable" : "No data today")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
+                .frame(maxWidth: .infinity, minHeight: 115, alignment: .leading)
+                .padding(14)
+                .foregroundStyle(theme.ink)
+                .background(theme.card, in: .rect(cornerRadius: 18))
+                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func reading(_ sample: FocusSignals.Sample?, for block: HomeBlock) -> String {
+        guard let sample else { return "—" }
+        guard let value = sample.value else { return sample.label ?? "Recorded" }
+        if block.metric == "sleep" {
+            let minutes = Int(value.rounded())
+            return "\(minutes / 60)h \(minutes % 60)m"
+        }
+        let number = value.formatted(.number.precision(.fractionLength(0...2)))
+        let pair = sample.value2.map { "/" + $0.formatted() } ?? ""
+        let unit = signals?.metrics.first { $0.key == block.metric }?.unitLabel ?? ""
+        return number + pair + (unit.isEmpty ? "" : " " + unit)
     }
 
     // MARK: - Today's Doses Card
@@ -361,8 +501,20 @@ struct TodayScreen: View {
         now = .now
         async let o: Void = loadOverview()
         async let t: Void = loadToday()
-        async let h: Void = shell.charts.reload(shell)
-        _ = await (o, t, h)
+        async let h: Void = loadSignals()
+        async let layout: Void = shell.readHome()
+        _ = await (o, t, h, layout)
+    }
+
+    private func loadSignals() async {
+        async let charts: Void = shell.charts.reload(shell)
+        do {
+            signals = try await shell.read("device-data")
+            signalsUnavailable = false
+        } catch {
+            if !Task.isCancelled { signalsUnavailable = true }
+        }
+        await charts
     }
 
     private func loadOverview() async {

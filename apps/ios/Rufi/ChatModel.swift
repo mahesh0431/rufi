@@ -28,6 +28,7 @@ final class ChatModel {
         case documents
         /// The dose log: Today reads again, and the reminders follow.
         case doses
+        case homeLayout
     }
 
     /// An agent's sheet: which agent, and the name it was opened by.
@@ -409,7 +410,7 @@ final class ChatModel {
             }
         case .ping, .other:
             break
-        case .snapshot, .caughtUp, .queue, .agents, .documents, .doses:
+        case .snapshot, .caughtUp, .queue, .agents, .documents, .doses, .homeLayout:
             flushStreamBuffer()
             take(line, first: false)
         }
@@ -481,6 +482,7 @@ final class ChatModel {
     /// One line of the stream. `first` is true for the opening transcript line
     /// of a new stream connection (after the server has subscribed).
     func take(_ line: StreamLine, first: Bool = false) {
+        if first { changed(.homeLayout) }
         switch line {
         case .snapshot:
             transcript.apply(line)
@@ -557,6 +559,8 @@ final class ChatModel {
             Task { await readAgents() }
         case .documents:
             changed(.documents)
+        case let .homeLayout(personId, _):
+            if personId == person { changed(.homeLayout) }
         case .doses:
             changed(.doses)
         case .ping, .other:

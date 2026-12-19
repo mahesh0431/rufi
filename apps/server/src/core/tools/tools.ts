@@ -343,7 +343,7 @@ export function rufiCaller(
         // Rufi AI's alone: the door names a sub-agent by its title.
         ...(scope.label === undefined && {
           proposeHome: async (input, callId) => {
-            const preview = await transcripts.withToolCall(
+            const preview = await transcripts.homeWithCall(
               chat,
               made,
               (query, turnId) => {

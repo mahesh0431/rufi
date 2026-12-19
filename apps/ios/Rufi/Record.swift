@@ -868,3 +868,114 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         return rem == 0 ? "\(h)h" : "\(h)h \(rem)m"
     }
 }
+
+/// Focus keeps signal settings exactly as received. Omitted size and visibility
+/// mean compact and always, including for newly added signals.
+nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
+    let kind: String
+    var metric: String?
+    var when: String?
+    var size: String?
+
+    var id: String { metric ?? kind }
+    var compact: Bool { kind == "signal" && size != "wide" }
+    var title: String {
+        switch id {
+        case "doses": "Today's doses"
+        case "needs": "Needs you"
+        case "upcoming": "Coming up"
+        case "recent": "Recent saves"
+        case "sleep": "Main sleep"
+        case "resting_heart_rate": "Resting HR"
+        default: HealthMetricKey.displayName(for: id)
+        }
+    }
+
+    static let catalog = ["doses", "needs", "upcoming", "recent"].map { HomeBlock(kind: $0) }
+        + (SummaryMetric.allCases.map(\.rawValue) + ReadingMetric.allCases.map(\.rawValue))
+            .map { HomeBlock(kind: "signal", metric: $0) }
+
+    static let defaults = [HomeBlock(kind: "doses"), HomeBlock(kind: "needs"), HomeBlock(kind: "upcoming"),
+                           HomeBlock(kind: "signal", metric: "sleep", when: "available"),
+                           HomeBlock(kind: "signal", metric: "steps", when: "available"), HomeBlock(kind: "recent")]
+
+    /// Only adjacent compact signals share a row. A wide card never moves
+    /// ahead of a preceding tile to fill a gap.
+    static func rows(_ blocks: [HomeBlock]) -> [[HomeBlock]] {
+        var rows: [[HomeBlock]] = []
+        for block in blocks {
+            if block.compact, let last = rows.last, last.count == 1, last[0].compact {
+                rows[rows.count - 1].append(block)
+            } else {
+                rows.append([block])
+            }
+        }
+        return rows
+    }
+}
+
+nonisolated struct HomeLayout: Codable, Hashable, Sendable {
+    var v = 1
+    var blocks: [HomeBlock]
+}
+
+nonisolated struct HomeLayoutState: Decodable, Equatable, Sendable {
+    let revision: Int
+    let layout: HomeLayout
+    let isDefault: Bool
+    let canUndo: Bool
+}
+
+nonisolated struct HomeLayoutProposal: Codable, Hashable, Sendable {
+    struct Diff: Codable, Hashable, Sendable {
+        let added, removed, moved, resized, visibilityChanged: [HomeBlock]
+
+        func changes(for block: HomeBlock) -> [String] {
+            [("Added", added), ("Removed", removed), ("Moved", moved), ("Resized", resized),
+             ("Visibility", visibilityChanged)].compactMap { label, blocks in
+                blocks.contains { $0.id == block.id } ? label : nil
+            }
+        }
+    }
+
+    let id: String
+    let baseRevision: Int
+    let layout: HomeLayout
+    let diffSummary: Diff
+    let state: String
+    let appliedRevision: Int?
+}
+
+/// The latest reading can be a single 15-minute bucket. For summaries use the daily series.
+nonisolated struct FocusSignals: Decodable, Sendable {
+    struct Sample: Decodable, Sendable {
+        let date: String
+        let value, value2: Double?
+        let label: String?
+    }
+    struct Metric: Decodable, Sendable {
+        let key: String
+        let unit: String?
+        let latest: Sample?
+        let days: [Sample]?
+
+        var unitLabel: String {
+            switch unit {
+            case "/min": key == "respiratory_rate" ? "breaths/min" : "bpm"
+            case "mm[Hg]": "mmHg"
+            case "Cel": "°C"
+            case "{flights}", "{steps}", nil: ""
+            default: unit ?? ""
+            }
+        }
+    }
+
+    let today: String
+    let metrics: [Metric]
+
+    func sample(_ key: String) -> Sample? {
+        guard let metric = metrics.first(where: { $0.key == key }) else { return nil }
+        if let days = metric.days { return days.first { $0.date == today && $0.value != nil } }
+        return metric.latest?.date == today ? metric.latest : nil
+    }
+}

@@ -10,7 +10,7 @@ import { Page, Queue, StreamLine } from "@rufi/contracts";
 import { Schema } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError, read, stream } from "./api.ts";
-import { dosesChanged, queries } from "./reads.ts";
+import { dosesChanged, homeChanged, queries } from "./reads.ts";
 import {
   addOlder,
   apply,
@@ -137,6 +137,7 @@ function open(personId: string): Opened {
   /** Out-of-band notifications aren't tracked by chat revision: refresh on every new connection. */
   const refreshOutOfBand = () => {
     void readQueue();
+    void homeChanged(personId);
     documentsChanged();
     void dosesChanged(personId);
     void queries.invalidateQueries({ queryKey: ["agents", personId] });
@@ -155,6 +156,10 @@ function open(personId: string): Opened {
     }
     if (line.type === "agents") {
       void queries.invalidateQueries({ queryKey: ["agents", personId] });
+      return;
+    }
+    if (line.type === "home_layout") {
+      if (line.personId === personId) void homeChanged(personId);
       return;
     }
     if (line.type === "doses") {

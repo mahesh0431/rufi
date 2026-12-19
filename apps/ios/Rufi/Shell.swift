@@ -80,6 +80,11 @@ final class Shell {
     private(set) var briefCount: Int?
     /// Today's medicine doses, shared across warm `Today` and `Medicines` screens.
     private(set) var today: Today?
+    private(set) var home: HomeLayoutState?
+    private(set) var homeBusy = false
+    private(set) var homeNotice: String?
+    private(set) var homeNoticeFor: String?
+    private(set) var homeReadProblem: String?
     /// Goes up when the pages drawn here should read again: Rufi is back.
     private(set) var fresh = 0
     /// The last read of each page drawn here, by its route, while Rufi is
@@ -146,6 +151,10 @@ final class Shell {
         chat.unpaired = unpaired
         chat.changed = { [weak self] change in
             guard let self else { return }
+            if change == .homeLayout {
+                Task { await self.readHome() }
+                return
+            }
             // The pages drawn here read again; the reminders follow the
             // dose log and the record.
             fresh += 1
@@ -206,6 +215,72 @@ final class Shell {
             if error == .unreachable, !Task.isCancelled { lost() }
             if error == .unpaired { unpaired() }
             throw error
+        }
+    }
+
+    private func adopt(_ next: HomeLayoutState) {
+        if next.revision >= (home?.revision ?? 0) { home = next }
+        homeReadProblem = nil
+    }
+
+    func readHome() async {
+        do {
+            adopt(try await door.readHome(for: pairing.person.id))
+        } catch {
+            guard !Task.isCancelled else { return }
+            if error == .unpaired { unpaired() }
+            if error == .unreachable { lost() }
+            if home == nil { homeReadProblem = error.shown }
+        }
+    }
+
+    func saveHome(_ blocks: [HomeBlock], baseRevision: Int) {
+        editHome { [door, pairing] in
+            try await door.saveHome(blocks, baseRevision: baseRevision, for: pairing.person.id)
+        }
+    }
+
+    func undoHome(_ revision: Int, proposal: String? = nil) {
+        editHome(proposal: proposal, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
+            try await door.undoHome(revision, for: pairing.person.id)
+        }
+    }
+
+    func applyHomeProposal(_ id: String) {
+        editHome(proposal: id) { [door, pairing] in try await door.applyHomeProposal(id, for: pairing.person.id) }
+    }
+
+    func cancelHomeProposal(_ id: String) {
+        editHome(proposal: id) { [door, pairing] in try await door.cancelHomeProposal(id, for: pairing.person.id) }
+    }
+
+    private func editHome(
+        proposal: String? = nil,
+        conflictNotice: String? = nil,
+        _ write: @escaping () async throws -> Door.HomeResult
+    ) {
+        guard !homeBusy else { return }
+        homeBusy = true
+        homeNotice = nil
+        homeNoticeFor = proposal
+        Task {
+            defer { homeBusy = false }
+            do {
+                switch try await write() {
+                case let .saved(next): adopt(next)
+                case .cancelled: break
+                case let .conflict(latest):
+                    adopt(latest)
+                    homeNotice = conflictNotice
+                        ?? (proposal == nil ? "Focus updated elsewhere" : "Focus changed — ask Rufi again")
+                }
+            } catch {
+                if let problem = error as? Door.Problem {
+                    if problem == .unpaired { unpaired() }
+                    if problem == .unreachable { lost() }
+                }
+                homeNotice = "Couldn’t update Focus"
+            }
         }
     }
 
