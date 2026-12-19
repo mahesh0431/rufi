@@ -1,1 +1,13 @@
-{"briefs":[{"id":"brief-a1","title":"Summary","createdAt":"2026-10-02T12:00:00Z","recordVersion":1,"changedSince":true,"citedCount":7,"chartCount":0}]}
+{
+  "briefs": [
+    {
+      "id": "brief-a1",
+      "title": "Summary",
+      "createdAt": "2026-10-02T12:00:00Z",
+      "recordVersion": 1,
+      "changedSince": true,
+      "citedCount": 7,
+      "chartCount": 0
+    }
+  ]
+}

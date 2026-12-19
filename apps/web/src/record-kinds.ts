@@ -2,8 +2,8 @@ import type { PageKind, RecordRow } from "@rufi/contracts/record";
 
 /** The pages, in the sidebar's order, by their title: results have two. */
 export const KIND_TITLES: Record<PageKind, string> = {
-  lab_result: "Lab results",
-  measurement: "Measurements",
+  lab_result: "Labs",
+  measurement: "Vitals",
   medicine_use: "Medicines",
   visit: "Visits",
   condition: "Conditions",

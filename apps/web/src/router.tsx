@@ -22,8 +22,14 @@ import { buttonLook, ICON, Problem } from "./ui.tsx";
 const BriefPage = lazy(() =>
   import("./brief.tsx").then((m) => ({ default: m.BriefPage })),
 );
-const BrowsePage = lazy(() =>
-  import("./browse.tsx").then((m) => ({ default: m.BrowsePage })),
+const BriefsListPage = lazy(() =>
+  import("./brief.tsx").then((m) => ({ default: m.BriefsListPage })),
+);
+const MyHealthPage = lazy(() =>
+  import("./my-health.tsx").then((m) => ({ default: m.MyHealthPage })),
+);
+const SignalsPage = lazy(() =>
+  import("./signals.tsx").then((m) => ({ default: m.SignalsPage })),
 );
 const DocumentPage = lazy(() =>
   import("./document-page.tsx").then((m) => ({ default: m.DocumentPage })),
@@ -101,11 +107,11 @@ const chat = createRoute({
   },
 });
 
-const browse = createRoute({
+const myHealth = createRoute({
   getParentRoute: () => root,
-  path: "/people/$personId/browse",
-  component: function Browse() {
-    const { personId } = browse.useParams();
+  path: "/people/$personId/health",
+  component: function MyHealth() {
+    const { personId } = myHealth.useParams();
     const people = usePeople();
     if (people.data === undefined) {
       return people.error ? (
@@ -118,7 +124,42 @@ const browse = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return <BrowsePage key={personId} person={person} />;
+    return <MyHealthPage key={personId} person={person} />;
+  },
+});
+
+// Legacy Browse path redirects cleanly to My Health.
+const browse = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/browse",
+  beforeLoad: ({ params }) => {
+    redirect({
+      to: "/people/$personId/health",
+      params: { personId: params.personId },
+      replace: true,
+      throw: true,
+    });
+  },
+});
+
+const signals = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/signals",
+  component: function Signals() {
+    const { personId } = signals.useParams();
+    const people = usePeople();
+    if (people.data === undefined) {
+      return people.error ? (
+        <div className="px-6 py-8">
+          <Problem error={people.error} retry={() => void people.refetch()} />
+        </div>
+      ) : null;
+    }
+    const person = people.data.find((p) => p.id === personId);
+    if (!person) {
+      return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    return <SignalsPage key={personId} person={person} />;
   },
 });
 
@@ -374,6 +415,27 @@ const followUps = createRoute({
   },
 });
 
+const briefsList = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/briefs",
+  component: function BriefsList() {
+    const { personId } = briefsList.useParams();
+    const people = usePeople();
+    if (people.data === undefined) {
+      return people.error ? (
+        <div className="px-6 py-8">
+          <Problem error={people.error} retry={() => void people.refetch()} />
+        </div>
+      ) : null;
+    }
+    const person = people.data.find((p) => p.id === personId);
+    if (!person) {
+      return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    return <BriefsListPage key={personId} person={person} />;
+  },
+});
+
 const brief = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId/briefs/$briefId",
@@ -471,13 +533,16 @@ export const router = createRouter({
   routeTree: root.addChildren([
     home,
     chat,
+    myHealth,
     browse,
+    signals,
     documents,
     document,
     record,
     visit,
     test,
     followUps,
+    briefsList,
     brief,
     conversation,
     settings,
@@ -498,7 +563,7 @@ export const router = createRouter({
       There is no page here.{" "}
       <Link to="/" className={buttonLook({ look: "quiet" })}>
         <House size={ICON} aria-hidden />
-        Go to Today
+        Go to Focus
       </Link>
     </div>
   ),

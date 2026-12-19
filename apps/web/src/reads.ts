@@ -9,8 +9,12 @@ import {
   Settings,
   Status,
 } from "@rufi/contracts";
-import { BriefPage } from "@rufi/contracts/briefs";
-import { DeviceData, HealthHistory } from "@rufi/contracts/devices";
+import { BriefList, BriefPage } from "@rufi/contracts/briefs";
+import {
+  DeviceData,
+  DeviceOverviewSchema,
+  HealthHistory,
+} from "@rufi/contracts/devices";
 import { PairedApps } from "@rufi/contracts/remote";
 import {
   type InstructionPartId,
@@ -238,6 +242,19 @@ export const useHealthHistory = (
   });
 };
 
+/**
+ * The person's synced device overview (`GET /api/people/:personId/device-data`),
+ * read-only: latest previews and recent workouts across synced sources.
+ */
+export const useDeviceOverview = (personId: string) =>
+  useQuery({
+    queryKey: ["device-overview", personId],
+    refetchOnWindowFocus: true,
+    refetchInterval: CLOCK_MS,
+    queryFn: () =>
+      read(DeviceOverviewSchema, "GET", `${personPath(personId)}/device-data`),
+  });
+
 /** Person-scoped search across active health records and live documents. */
 export const useSearch = (personId: string, query: string, enabled = true) => {
   const trimmed = query.trim();
@@ -455,6 +472,14 @@ export const useDocumentItems = (personId: string, documentId: string) =>
         `${personPath(personId)}/documents/${encodeURIComponent(documentId)}/items`,
       ),
     gcTime: 0,
+  });
+
+/** A person's saved visit briefs, newest first. */
+export const useBriefs = (personId: string) =>
+  useQuery({
+    queryKey: ["briefs", personId],
+    queryFn: async () =>
+      (await read(BriefList, "GET", `${personPath(personId)}/briefs`)).briefs,
   });
 
 /** A visit brief of the person's, with its Sources as Rufi built them. */

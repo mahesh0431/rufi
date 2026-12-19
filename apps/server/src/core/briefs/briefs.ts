@@ -358,7 +358,9 @@ function briefTitle(markdown: string): string {
       (heading ?? line).replace(/^[-*+]\s+/, "").replace(/[*_`~]+/g, ""),
     );
     if (cleaned !== "") {
-      return cleaned.length > 90 ? `${cleaned.slice(0, 89).trimEnd()}…` : cleaned;
+      return cleaned.length > 90
+        ? `${cleaned.slice(0, 89).trimEnd()}…`
+        : cleaned;
     }
   }
   return "Visit brief";
@@ -372,7 +374,14 @@ export async function listBriefs(
   const [rows, currentVersion] = await Promise.all([
     query
       .selectFrom("briefs")
-      .select(["id", "markdown", "record_version", "cited", "charts", "created_at"])
+      .select([
+        "id",
+        "markdown",
+        "record_version",
+        "cited",
+        "charts",
+        "created_at",
+      ])
       .where("person_id", "=", personId)
       .orderBy("created_at", "desc")
       .orderBy(sql`rowid`, "desc")
