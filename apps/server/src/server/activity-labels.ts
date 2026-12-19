@@ -116,6 +116,16 @@ export const TOOL_LABELS: Readonly<Record<string, StepPhrases>> = {
     "Queried health data",
     "Couldn't query health data",
   ),
+  get_home: phrases(
+    "Checking Focus layout",
+    "Checked Focus layout",
+    "Couldn't check Focus layout",
+  ),
+  propose_home: phrases(
+    "Drafting Focus layout",
+    "Drafted Focus layout",
+    "Couldn't draft Focus layout",
+  ),
   show_face: phrases(
     "Showing expression",
     "Showed expression",
