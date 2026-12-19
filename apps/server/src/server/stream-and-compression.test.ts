@@ -65,6 +65,7 @@ function mountPersonStream(transcripts: Transcripts) {
       healthHistory: () => Promise.resolve({} as never),
       record: {} as never,
       profile: {} as never,
+      briefs: () => Promise.resolve([]),
       brief: () => Promise.resolve(undefined),
       briefPdf: () => Promise.resolve(undefined),
       documents: {} as never,
