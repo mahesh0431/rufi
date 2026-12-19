@@ -161,15 +161,19 @@ nonisolated struct OfflineStore: Sendable {
 }
 
 extension OfflineStore {
-    /// One most recently opened first page per signal, separate from the
-    /// four latest-day graphs. Never use a matching metric alone as a hit.
+    /// Keep the starting week and year separate from each other and from
+    /// the last custom query. Each slot still requires an exact path and query.
     @concurrent func opened<T: Sendable>(_ door: Door, person: String, metric: String,
                                          query: [String: String], online: Bool, graph: Bool,
-                                         decode: @Sendable (Data) throws -> T) async throws -> T {
+                                         initial: Bool = false, decode: @Sendable (Data) throws -> T) async throws -> T {
         guard SignalCatalogItem.byKey(metric) != nil else { throw Door.Problem.mismatch }
         let path = "device-data/\(metric)"
-        let url = folder.appending(component: (graph ? "day-" : "signal-") + metric + ".plist")
-        let old = (try? Data(contentsOf: url)).flatMap { try? PropertyListDecoder().decode(Door.Payload.self, from: $0) }
+        let prefix = initial ? (query["year"] == nil ? "week-" : "year-") : (graph ? "day-" : "signal-")
+        let url = folder.appending(component: prefix + metric + ".plist")
+        // An earlier build may have saved the starting query as its last opened page.
+        let source = initial && !online && !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+            ? folder.appending(component: "signal-" + metric + ".plist") : url
+        let old = (try? Data(contentsOf: source)).flatMap { try? PropertyListDecoder().decode(Door.Payload.self, from: $0) }
         let cached = old.flatMap {
             $0.query == query && $0.path == "/api/people/\(person)/\(path)" ? try? decode($0.data) : nil
         }

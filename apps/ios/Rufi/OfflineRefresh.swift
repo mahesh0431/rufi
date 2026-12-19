@@ -90,8 +90,10 @@ extension Shell {
                 if waitingPages.contains(.history) {
                     waitingPages.formUnion(HealthBentoMetric.allCases.map(\.graphPage))
                 }
+                let refreshingDevice = waitingPages.contains(.device)
                 await wave(OfflinePage.priority)
-                await wave(OfflinePage.allCases.filter { !OfflinePage.priority.contains($0) })
+                await wave(OfflinePage.allCases.filter { !OfflinePage.priority.contains($0) },
+                           signals: refreshingDevice ? device?.overview : nil)
             }
         }
     }
@@ -102,7 +104,7 @@ extension Shell {
         await syncTask?.value
     }
 
-    private func wave(_ order: [OfflinePage]) async {
+    private func wave(_ order: [OfflinePage], signals: DeviceOverviewPayload? = nil) async {
         await withTaskGroup(of: Void.self) { group in
             var active = 0
             for page in order where waitingPages.contains(page) {
@@ -111,6 +113,29 @@ extension Shell {
                 waitingPages.remove(page)
                 group.addTask { await self.update(page) }
             }
+            guard let signals else { return }
+            let core = HealthBentoMetric.allCases.map(\.deviceMetricKey)
+            for metric in signals.recordedKeys.subtracting(core) {
+                for query in signals.initialQueries(metric) {
+                    if active == 4 { await group.next() } else { active += 1 }
+                    guard !ended, !away, compatible, !Task.isCancelled else { return }
+                    group.addTask { await self.warmSignal(metric, query: query) }
+                }
+            }
+        }
+    }
+
+    private func warmSignal(_ metric: String, query: [String: String]) async {
+        do {
+            _ = try await offline.opened(door, person: pairing.person.id, metric: metric,
+                                         query: query, online: true, graph: false, initial: true) {
+                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
+            }
+        } catch Door.Problem.unpaired {
+            if !ended { unpaired() }
+        } catch {
+            // Optional detail failures leave the saved page or overview preview available.
+            return
         }
     }
 
@@ -255,7 +280,9 @@ extension Shell {
         let online = compatible && !away
         do {
             let answer = try await offline.opened(door, person: pairing.person.id, metric: metric,
-                                                  query: query, online: online, graph: graph, decode: decode)
+                                                  query: query, online: online, graph: graph,
+                                                  initial: !graph && device?.overview.initialQueries(metric).contains(query) == true,
+                                                  decode: decode)
             guard !ended else { throw Door.Problem.unpaired }
             return answer
         } catch {
@@ -264,5 +291,11 @@ extension Shell {
             if reason == .unreachable, online, !Task.isCancelled { lost() }
             throw reason
         }
+    }
+}
+
+private extension DeviceOverviewPayload {
+    func initialQueries(_ metric: String) -> [[String: String]] {
+        SignalMetricDetailView.Start(metric: metric, overview: self).queries(today: today)
     }
 }

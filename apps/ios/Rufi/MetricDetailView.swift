@@ -1209,6 +1209,37 @@ struct SignalMetricDetailView: View {
         let to: String
         let grain: String?
         let year: Int?
+
+        func query(summary: Bool) -> [String: String] {
+            if let year { return ["year": "\(year)"] }
+            var params = ["from": from, "to": to]
+            if summary { params["grain"] = grain }
+            return params
+        }
+    }
+
+    /// The first unfiltered screen follows the latest observation, even in a past year.
+    nonisolated struct Start {
+        let period: HealthPeriod
+        let anchor: String?
+
+        init(metric: String, overview: DeviceOverviewPayload?) {
+            let kind = SignalCatalogItem.byKey(metric)?.kind
+            let period: HealthPeriod = kind == "reading" || kind == "workout" ? .year : .week
+            self.period = period
+            guard let overview else { anchor = nil; return }
+            let latest = metric == "workout"
+                ? overview.recentWorkouts.first.map { SignalCatalogItem.localDatePart($0.startedAt) }
+                : overview.metrics.first { $0.key == metric }?.latest?.date
+            let bounds = periodBounds(period: period, anchor: overview.today, supports15m: false)
+            anchor = latest.flatMap { $0 < bounds.from ? $0 : nil }
+        }
+
+        func queries(today: String) -> [[String: String]] {
+            (period == .year ? [.year] : [HealthPeriod.week, .year]).map {
+                periodBounds(period: $0, anchor: anchor ?? today, supports15m: false).query(summary: true)
+            }
+        }
     }
 
     @State private var period: HealthPeriod
@@ -1227,18 +1258,10 @@ struct SignalMetricDetailView: View {
     ) {
         self.metricKey = metricKey
         self.shell = shell
-        let item = SignalCatalogItem.byKey(metricKey)
-        let isEventList = item?.kind == "reading" || item?.kind == "workout"
-        _period = State(initialValue: isEventList ? .year : .week)
-        var anchor: String?
-        if initialSourceId == nil, initialProducerId == nil, let overview = shell.device?.overview {
-            let latest = metricKey == "workout"
-                ? overview.recentWorkouts.first.map { SignalCatalogItem.localDatePart($0.startedAt) }
-                : overview.metrics.first { $0.key == metricKey }?.latest?.date
-            let bounds = Self.periodBounds(period: isEventList ? .year : .week, anchor: overview.today, supports15m: false)
-            if let latest, latest < bounds.from { anchor = latest }
-        }
-        _chosenAnchor = State(initialValue: anchor)
+        let start = Start(metric: metricKey, overview: initialSourceId == nil && initialProducerId == nil
+                          ? shell.device?.overview : nil)
+        _period = State(initialValue: start.period)
+        _chosenAnchor = State(initialValue: start.anchor)
         selectedSourceId = initialSourceId
         selectedProducerId = initialProducerId
     }
@@ -2507,16 +2530,7 @@ struct SignalMetricDetailView: View {
     }
 
     private func queryParams(after: String? = nil) -> [String: String] {
-        var params: [String: String] = [:]
-        if let year = periodSpec.year {
-            params["year"] = "\(year)"
-        } else {
-            params["from"] = periodSpec.from
-            params["to"] = periodSpec.to
-            if entry?.kind == "summary", let grain = periodSpec.grain {
-                params["grain"] = grain
-            }
-        }
+        var params = periodSpec.query(summary: entry?.kind == "summary")
         if let selectedSourceId { params["sourceId"] = selectedSourceId }
         if entry?.kind != "summary", let selectedProducerId { params["producer"] = selectedProducerId }
         if let after { params["after"] = after }
