@@ -1005,6 +1005,16 @@ struct ChatTests {
         #expect(NativePage.of(Navigator.myHealthPath("asha"), person: "asha") == .browse)
         #expect(NativePage.of(Navigator.browsePath("asha"), person: "asha") == .browse)
         #expect(NativePage.of(Navigator.signalsPath("asha"), person: "asha") == .signals)
+        #expect(
+            NativePage.of(Navigator.signalPath("asha", metric: "blood_pressure", producer: "com.omron"), person: "asha")
+                == .signalDetail("blood_pressure", sourceId: nil, producerId: "com.omron")
+        )
+        #expect(
+            NativePage.of(Navigator.signalPath("asha", metric: "workout", source: "src-1"), person: "asha")
+                == .signalDetail("workout", sourceId: "src-1", producerId: nil)
+        )
+        #expect(NativePage.of("/people/asha/signals/not_a_metric", person: "asha") == nil)
+        #expect(NativePage.of(Navigator.signalPath("ravi", metric: "blood_pressure"), person: "asha") == nil)
         #expect(NativePage.of(Navigator.briefsPath("asha"), person: "asha") == .briefs)
         #expect(NativePage.of(Navigator.healthPath("asha"), person: "asha") == .health)
         #expect(NativePage.of(Navigator.profilePath("asha"), person: "asha") == .profile)

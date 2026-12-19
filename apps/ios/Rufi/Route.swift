@@ -147,6 +147,27 @@ struct Navigator {
         return "/people/\(encoded)/signals"
     }
 
+    static func signalPath(
+        _ person: String,
+        metric: String,
+        source: String? = nil,
+        producer: String? = nil
+    ) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        let encodedMetric = metric.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? metric
+        var components = URLComponents()
+        components.path = "/people/\(encoded)/signals/\(encodedMetric)"
+        var queryItems: [URLQueryItem] = []
+        if let source, !source.isEmpty {
+            queryItems.append(URLQueryItem(name: "source", value: source))
+        }
+        if let producer, !producer.isEmpty {
+            queryItems.append(URLQueryItem(name: "producer", value: producer))
+        }
+        if !queryItems.isEmpty { components.queryItems = queryItems }
+        return components.string ?? "/people/\(encoded)/signals/\(encodedMetric)"
+    }
+
     static func briefsPath(_ person: String) -> String {
         let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
         return "/people/\(encoded)/briefs"
@@ -276,6 +297,14 @@ struct Navigator {
     private func titleFor(_ path: String) -> String {
         if path == Self.healthPath(person) { return "Apple Health" }
         if path == Self.signalsPath(person) { return "Signals" }
+        let signalPrefix = Self.signalsPath(person) + "/"
+        if path.hasPrefix(signalPrefix) {
+            let tail = String(path.dropFirst(signalPrefix.count))
+            let metricKey = tail.split(separator: "?", maxSplits: 1).first.map(String.init) ?? tail
+            if let item = SignalCatalogItem.byKey(metricKey) {
+                return item.title
+            }
+        }
         if path == Self.briefsPath(person) { return "Visit briefs" }
         if path == Self.profilePath(person) { return "This iPhone" }
         if let place = Place.allCases.first(where: { $0.path(person) == path }) {

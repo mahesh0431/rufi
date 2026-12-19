@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { ASKS } from "./ask.tsx";
 import { askRufi, openPanel } from "./panel.ts";
 import {
   useDeviceDetail,
@@ -392,7 +393,6 @@ function SourcesDialog({
         />
         <Dialog.Popup
           data-over-chat
-          aria-label="Signal sources"
           className="fixed top-0 right-0 z-50 flex h-full w-[min(92vw,440px)] flex-col border-l border-line bg-page shadow-menu outline-none"
         >
           <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3">
@@ -1740,8 +1740,9 @@ export function SignalDetailPage({
           </button>
           <button
             type="button"
+            {...ASKS}
             onClick={askAboutSignal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent hover:text-on-accent"
+            className={buttonLook({ look: "main" })}
           >
             <MessageCircle size={13} aria-hidden />
             Ask Rufi

@@ -451,4 +451,110 @@ struct HealthHistoryTests {
         #expect(MetricDetailView.xAxisTickIndices(slotCount: 25, isDayHourly: true) == [0, 6, 12, 18, 24])
         #expect(MetricDetailView.xAxisTickIndices(slotCount: 7, isDayHourly: false) == [0, 1, 2, 3, 4, 5, 6])
     }
+
+    @Test func signalCatalogCoversAll24MetricsIn6GroupsPlusWorkouts() {
+        let grouped = SignalGroupKind.allCases.flatMap(\.metricKeys)
+        #expect(SignalGroupKind.allCases.count == 6)
+        #expect(grouped.count == 24)
+        #expect(Set(grouped).count == 24)
+        #expect(SignalCatalogItem.all.count == 25)
+        for key in grouped {
+            #expect(SignalCatalogItem.byKey(key) != nil)
+        }
+        #expect(SignalCatalogItem.byKey("workout")?.kind == "workout")
+        #expect(SignalCatalogItem.formatValue(key: "blood_pressure", value: 122, value2: 78) == "122/78 mmHg")
+        #expect(SignalCatalogItem.formatValue(key: "spo2", value: 98) == "98%")
+        #expect(SignalCatalogItem.formatValue(key: "blood_glucose", value: 96) == "96 mg/dL")
+        #expect(SignalCatalogItem.formatValue(key: "ecg", value: 64, label: "sinus_rhythm") == "Sinus rhythm · 64 bpm")
+    }
+
+    @Test func decodesDeviceOverviewSourcesAndAllDetailShapes() throws {
+        let overviewJson = """
+        {
+          "reportingZone": "Asia/Kolkata",
+          "today": "2026-12-12",
+          "lastSyncAt": "2026-12-12T08:00:00.000Z",
+          "sources": [
+            {
+              "id": "src-1",
+              "name": "Asha's iPhone",
+              "system": "apple_health",
+              "reportingZone": "Asia/Kolkata",
+              "lastSyncAt": "2026-12-12T08:00:00.000Z",
+              "latestReadingAt": "2026-12-12T07:30:00.000Z",
+              "metrics": ["blood_pressure", "steps", "workout"],
+              "producers": [
+                {
+                  "id": "com.omron",
+                  "name": "Omron Cuff",
+                  "metrics": ["blood_pressure"],
+                  "latestAt": "2026-12-12T07:30:00.000Z"
+                }
+              ]
+            }
+          ],
+          "metrics": [
+            {
+              "key": "blood_pressure",
+              "kind": "reading",
+              "unit": "mm[Hg]",
+              "supports15m": false,
+              "latest": {
+                "date": "2026-12-12",
+                "observedAt": "2026-12-12T07:30:00+05:30",
+                "value": 122,
+                "value2": 78,
+                "sourceId": "src-1",
+                "producer": "Omron Cuff",
+                "producerId": "com.omron"
+              }
+            }
+          ],
+          "recentWorkouts": []
+        }
+        """
+        let overview = try JSONDecoder().decode(DeviceOverviewPayload.self, from: Data(overviewJson.utf8))
+        #expect(overview.sources.count == 1)
+        #expect(overview.sources[0].metrics == ["blood_pressure", "steps", "workout"])
+        #expect(overview.sources[0].producers.first?.name == "Omron Cuff")
+        #expect(overview.metrics.first?.latest?.value == 122)
+        #expect(overview.metrics.first?.latest?.value2 == 78)
+
+        let readingJson = """
+        {
+          "metric": "blood_pressure",
+          "kind": "reading",
+          "reportingZone": "Asia/Kolkata",
+          "coverage": [{"sourceId": "src-1", "name": "Asha's iPhone", "system": "apple_health", "syncedAt": "2026-12-12T08:00:00.000Z", "allowedFrom": null, "historyFrom": null, "backfillDone": true, "status": "ok"}],
+          "from": null,
+          "to": null,
+          "unit": "mm[Hg]",
+          "next": "cursor-2",
+          "items": [
+            {
+              "id": "bp-1",
+              "startedAt": "2026-12-12T07:30:00+05:30",
+              "endedAt": "2026-12-12T07:30:00+05:30",
+              "tzOffsetMin": 330,
+              "sourceId": "src-1",
+              "producer": "Omron Cuff",
+              "producerId": "com.omron",
+              "device": "HEM-7361T",
+              "details": {"userEntered": true},
+              "value": 122,
+              "value2": 78,
+              "label": null
+            }
+          ]
+        }
+        """
+        let readingDetail = try JSONDecoder().decode(DeviceDetailPayload.self, from: Data(readingJson.utf8))
+        #expect(readingDetail.kind == "reading")
+        #expect(readingDetail.next == "cursor-2")
+        #expect(readingDetail.readings.count == 1)
+        let bp = try #require(readingDetail.readings.first)
+        #expect(SignalCatalogItem.readingContextTags(key: "blood_pressure", reading: bp) == ["Manual entry"])
+        #expect(SignalCatalogItem.localClockTime(bp.startedAt) == "07:30")
+        #expect(SignalCatalogItem.formatOffset(bp.tzOffsetMin) == "+05:30")
+    }
 }

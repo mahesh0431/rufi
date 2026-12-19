@@ -366,3 +366,453 @@ nonisolated indirect enum JSONValue: Decodable, Equatable, Sendable {
         }
     }
 }
+
+// MARK: - Synced Device Data Contracts (`/api/people/:personId/device-data`)
+
+nonisolated struct DeviceOverviewProducer: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let metrics: [String]
+    let latestAt: String?
+
+    init(id: String, name: String, metrics: [String] = [], latestAt: String? = nil) {
+        self.id = id
+        self.name = name
+        self.metrics = metrics
+        self.latestAt = latestAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, metrics, latestAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        metrics = try c.decodeIfPresent([String].self, forKey: .metrics) ?? []
+        latestAt = try c.decodeIfPresent(String.self, forKey: .latestAt)
+    }
+}
+
+nonisolated struct DeviceOverviewSource: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let system: String
+    let reportingZone: String?
+    let lastSyncAt: String
+    let latestReadingAt: String?
+    let metrics: [String]
+    let producers: [DeviceOverviewProducer]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, system, reportingZone, lastSyncAt, latestReadingAt, metrics, producers
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        system = try c.decode(String.self, forKey: .system)
+        reportingZone = try c.decodeIfPresent(String.self, forKey: .reportingZone)
+        lastSyncAt = try c.decode(String.self, forKey: .lastSyncAt)
+        latestReadingAt = try c.decodeIfPresent(String.self, forKey: .latestReadingAt)
+        metrics = try c.decodeIfPresent([String].self, forKey: .metrics) ?? []
+        producers = try c.decodeIfPresent([DeviceOverviewProducer].self, forKey: .producers) ?? []
+    }
+}
+
+nonisolated struct DevicePreviewItem: Decodable, Equatable, Sendable {
+    let date: String
+    let observedAt: String?
+    let value: Double?
+    let value2: Double?
+    let label: String?
+    let napMin: Double?
+    let sourceId: String?
+    let producer: String?
+    let producerId: String?
+}
+
+nonisolated struct DeviceOverviewDay: Decodable, Equatable, Sendable {
+    let date: String
+    let value: Double?
+}
+
+nonisolated struct DeviceMetricOverview: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { key }
+    let key: String
+    let kind: String
+    let unit: String?
+    let supports15m: Bool
+    let latest: DevicePreviewItem?
+    let days: [DeviceOverviewDay]?
+}
+
+nonisolated struct DeviceWorkoutItem: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let startedAt: String
+    let endedAt: String
+    let tzOffsetMin: Int
+    let sourceId: String
+    let producer: String
+    let producerId: String
+    let device: String?
+    let activity: String
+    let activeMin: Double
+    let distanceM: Double?
+    let energyKcal: Double?
+    let hrAvgBpm: Double?
+    let hrMaxBpm: Double?
+    let indoor: Bool?
+}
+
+nonisolated struct DeviceOverviewPayload: Decodable, Equatable, Sendable {
+    let reportingZone: String
+    let today: String
+    let lastSyncAt: String?
+    let sources: [DeviceOverviewSource]
+    let metrics: [DeviceMetricOverview]
+    let recentWorkouts: [DeviceWorkoutItem]
+}
+
+nonisolated struct DeviceCoverageItem: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { sourceId }
+    let sourceId: String
+    let name: String
+    let system: String
+    let syncedAt: String?
+    let allowedFrom: String?
+    let historyFrom: String?
+    let backfillDone: Bool?
+    let status: String?
+}
+
+nonisolated struct DeviceBucketItem: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { "\(startedAt):\(sourceId)" }
+    let date: String
+    let sourceId: String
+    let startedAt: String
+    let endedAt: String
+    let tzOffsetMin: Int
+    let sum: Double?
+    let mean: Double?
+    let min: Double?
+    let max: Double?
+    let sampleCount: Int?
+}
+
+nonisolated struct DeviceSleepEpisodeItem: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { "\(kind):\(startedAt):\(producerId)" }
+    let kind: String
+    let startedAt: String
+    let endedAt: String
+    let producer: String
+    let producerId: String
+    let sourceId: String?
+    let asleepMin: Double
+    let deepMin: Double?
+    let coreMin: Double?
+    let remMin: Double?
+    let awakeMin: Double
+    let unspecifiedMin: Double
+}
+
+nonisolated struct DeviceNightItem: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { date }
+    let date: String
+    let mainMin: Double
+    let napMin: Double
+    let totalMin: Double
+    let episodes: [DeviceSleepEpisodeItem]
+}
+
+nonisolated struct DeviceReadingItem: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let startedAt: String
+    let endedAt: String
+    let tzOffsetMin: Int
+    let sourceId: String
+    let producer: String
+    let producerId: String
+    let device: String?
+    let details: [String: JSONValue]?
+    let value: Double?
+    let value2: Double?
+    let label: String?
+}
+
+nonisolated struct DeviceDetailPayload: Decodable, Equatable, Sendable {
+    let metric: String
+    let kind: String
+    let grain: String?
+    let reportingZone: String
+    let coverage: [DeviceCoverageItem]
+    let from: String?
+    let to: String?
+    let unit: String?
+    let next: String?
+    let buckets: [DeviceBucketItem]
+    let nights: [DeviceNightItem]
+    let readings: [DeviceReadingItem]
+    let workouts: [DeviceWorkoutItem]
+
+    private enum CodingKeys: String, CodingKey {
+        case metric, kind, grain, reportingZone, coverage, from, to, unit, next, items
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        metric = try c.decode(String.self, forKey: .metric)
+        kind = try c.decode(String.self, forKey: .kind)
+        grain = try c.decodeIfPresent(String.self, forKey: .grain)
+        reportingZone = try c.decode(String.self, forKey: .reportingZone)
+        coverage = try c.decodeIfPresent([DeviceCoverageItem].self, forKey: .coverage) ?? []
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+        to = try c.decodeIfPresent(String.self, forKey: .to)
+        unit = try c.decodeIfPresent(String.self, forKey: .unit)
+        next = try c.decodeIfPresent(String.self, forKey: .next)
+        switch kind {
+        case "summary":
+            buckets = try c.decode([DeviceBucketItem].self, forKey: .items)
+            nights = []
+            readings = []
+            workouts = []
+        case "sleep":
+            buckets = []
+            nights = try c.decode([DeviceNightItem].self, forKey: .items)
+            readings = []
+            workouts = []
+        case "reading":
+            buckets = []
+            nights = []
+            readings = try c.decode([DeviceReadingItem].self, forKey: .items)
+            workouts = []
+        case "workout":
+            buckets = []
+            nights = []
+            readings = []
+            workouts = try c.decode([DeviceWorkoutItem].self, forKey: .items)
+        default:
+            buckets = []
+            nights = []
+            readings = []
+            workouts = []
+        }
+    }
+}
+
+// MARK: - 24 Signals Catalog & 6 Calm Groups
+
+nonisolated enum SignalGroupKind: String, CaseIterable, Identifiable, Sendable {
+    case sleep
+    case activity
+    case heart
+    case vitalsBreathing = "vitals_breathing"
+    case body
+    case metabolic
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sleep: "Sleep"
+        case .activity: "Activity"
+        case .heart: "Heart"
+        case .vitalsBreathing: "Vitals & Breathing"
+        case .body: "Body"
+        case .metabolic: "Metabolic"
+        }
+    }
+
+    var metricKeys: [String] {
+        switch self {
+        case .sleep: ["sleep", "wrist_temperature"]
+        case .activity: ["steps", "active_energy", "exercise_minutes", "distance_walking_running", "flights_climbed", "vo2_max"]
+        case .heart: ["resting_heart_rate", "heart_rate", "walking_heart_rate_average", "hrv_sdnn", "ecg", "afib_burden", "high_heart_rate_alert", "low_heart_rate_alert", "irregular_rhythm_alert"]
+        case .vitalsBreathing: ["blood_pressure", "spo2", "respiratory_rate", "hypertension_alert"]
+        case .body: ["weight", "body_fat"]
+        case .metabolic: ["blood_glucose"]
+        }
+    }
+}
+
+nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
+    var id: String { key }
+    let key: String
+    let title: String
+    let shortTitle: String
+    let subtitle: String
+    let group: SignalGroupKind?
+    let kind: String // "summary" | "sleep" | "reading" | "workout"
+    let supports15m: Bool
+    let usesLineChart: Bool
+    let symbol: String
+    let chartColorIndex: Int
+    let keywords: [String]
+
+    static let all: [SignalCatalogItem] = [
+        // 1. Sleep (2)
+        SignalCatalogItem(key: "sleep", title: "Sleep", shortTitle: "Sleep", subtitle: "Main sleep, naps & stages", group: .sleep, kind: "sleep", supports15m: false, usesLineChart: false, symbol: "moon.fill", chartColorIndex: 0, keywords: ["sleep", "nap", "rem", "deep", "core"]),
+        SignalCatalogItem(key: "wrist_temperature", title: "Sleeping wrist temperature", shortTitle: "Wrist temp", subtitle: "Overnight wrist temperature", group: .sleep, kind: "summary", supports15m: false, usesLineChart: true, symbol: "thermometer.medium", chartColorIndex: 0, keywords: ["wrist temperature", "temperature", "temp"]),
+        // 2. Activity (6)
+        SignalCatalogItem(key: "steps", title: "Steps", shortTitle: "Steps", subtitle: "Daily & 15-minute totals", group: .activity, kind: "summary", supports15m: true, usesLineChart: false, symbol: "figure.walk", chartColorIndex: 1, keywords: ["steps", "walking", "pedometer"]),
+        SignalCatalogItem(key: "active_energy", title: "Active energy", shortTitle: "Active Energy", subtitle: "Active calories & 15-minute totals", group: .activity, kind: "summary", supports15m: true, usesLineChart: false, symbol: "flame.fill", chartColorIndex: 4, keywords: ["active energy", "calories", "kcal", "burn"]),
+        SignalCatalogItem(key: "exercise_minutes", title: "Exercise minutes", shortTitle: "Exercise", subtitle: "Daily exercise minutes", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.run.circle.fill", chartColorIndex: 1, keywords: ["exercise", "exercise minutes", "activity"]),
+        SignalCatalogItem(key: "distance_walking_running", title: "Walking & running distance", shortTitle: "Distance", subtitle: "Daily walking & running distance", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "map.fill", chartColorIndex: 1, keywords: ["distance", "walking", "running", "km"]),
+        SignalCatalogItem(key: "flights_climbed", title: "Flights climbed", shortTitle: "Flights", subtitle: "Daily flights of stairs", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.stairs", chartColorIndex: 1, keywords: ["flights", "stairs", "climbed"]),
+        SignalCatalogItem(key: "vo2_max", title: "Cardio fitness (VO₂ max)", shortTitle: "VO₂ max", subtitle: "Estimated aerobic fitness", group: .activity, kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 3, keywords: ["vo2", "vo2 max", "cardio fitness", "aerobic"]),
+        // 3. Heart (9)
+        SignalCatalogItem(key: "resting_heart_rate", title: "Resting heart rate", shortTitle: "Resting HR", subtitle: "Daily resting heart rate", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "heart.fill", chartColorIndex: 2, keywords: ["resting hr", "resting heart rate", "rhr", "pulse"]),
+        SignalCatalogItem(key: "heart_rate", title: "Heart rate", shortTitle: "Heart rate", subtitle: "Daily & 15-minute intervals", group: .heart, kind: "summary", supports15m: true, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["heart rate", "hr", "pulse", "bpm"]),
+        SignalCatalogItem(key: "walking_heart_rate_average", title: "Walking heart rate average", shortTitle: "Walking HR", subtitle: "Average heart rate while walking", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "figure.walk.motion", chartColorIndex: 2, keywords: ["walking hr", "walking heart rate"]),
+        SignalCatalogItem(key: "hrv_sdnn", title: "Heart rate variability", shortTitle: "HRV", subtitle: "Daily HRV (SDNN) average", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg.rectangle", chartColorIndex: 3, keywords: ["hrv", "sdnn", "heart rate variability"]),
+        SignalCatalogItem(key: "ecg", title: "ECG", shortTitle: "ECG", subtitle: "Recorded ECG classifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["ecg", "ekg", "electrocardiogram", "sinus rhythm"]),
+        SignalCatalogItem(key: "afib_burden", title: "AFib burden", shortTitle: "AFib burden", subtitle: "Atrial fibrillation history", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "heart.text.square.fill", chartColorIndex: 2, keywords: ["afib", "afib burden", "atrial fibrillation"]),
+        SignalCatalogItem(key: "high_heart_rate_alert", title: "High heart rate alerts", shortTitle: "High HR alerts", subtitle: "High heart rate notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 2, keywords: ["high hr", "high heart rate", "alert"]),
+        SignalCatalogItem(key: "low_heart_rate_alert", title: "Low heart rate alerts", shortTitle: "Low HR alerts", subtitle: "Low heart rate notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.fill", chartColorIndex: 2, keywords: ["low hr", "low heart rate", "alert"]),
+        SignalCatalogItem(key: "irregular_rhythm_alert", title: "Irregular rhythm alerts", shortTitle: "Irregular rhythm", subtitle: "Irregular rhythm notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "exclamationmark.triangle.fill", chartColorIndex: 2, keywords: ["irregular rhythm", "rhythm alert", "arrhythmia"]),
+        // 4. Vitals & Breathing (4)
+        SignalCatalogItem(key: "blood_pressure", title: "Blood pressure", shortTitle: "Blood pressure", subtitle: "Synced systolic & diastolic readings", group: .vitalsBreathing, kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.circle.fill", chartColorIndex: 5, keywords: ["blood pressure", "bp", "systolic", "diastolic", "cuff"]),
+        SignalCatalogItem(key: "spo2", title: "Blood oxygen", shortTitle: "Blood oxygen", subtitle: "Daily SpO₂ average", group: .vitalsBreathing, kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 0, keywords: ["spo2", "blood oxygen", "oxygen", "o2", "saturation"]),
+        SignalCatalogItem(key: "respiratory_rate", title: "Respiratory rate", shortTitle: "Respiratory rate", subtitle: "Breaths per minute", group: .vitalsBreathing, kind: "summary", supports15m: false, usesLineChart: true, symbol: "wind", chartColorIndex: 0, keywords: ["respiratory", "respiratory rate", "breathing", "breaths"]),
+        SignalCatalogItem(key: "hypertension_alert", title: "Hypertension alerts", shortTitle: "Hypertension alerts", subtitle: "Hypertension notifications", group: .vitalsBreathing, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 5, keywords: ["hypertension", "blood pressure alert", "high bp"]),
+        // 5. Body (2)
+        SignalCatalogItem(key: "weight", title: "Body weight", shortTitle: "Weight", subtitle: "Synced weight readings", group: .body, kind: "reading", supports15m: false, usesLineChart: true, symbol: "scalemass.fill", chartColorIndex: 3, keywords: ["weight", "body weight", "scale", "kg"]),
+        SignalCatalogItem(key: "body_fat", title: "Body fat", shortTitle: "Body fat", subtitle: "Synced body fat percentage", group: .body, kind: "reading", supports15m: false, usesLineChart: true, symbol: "figure.stand", chartColorIndex: 3, keywords: ["body fat", "fat percentage"]),
+        // 6. Metabolic (1)
+        SignalCatalogItem(key: "blood_glucose", title: "Blood glucose", shortTitle: "Blood glucose", subtitle: "Synced glucose & meal context", group: .metabolic, kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.fill", chartColorIndex: 4, keywords: ["glucose", "blood glucose", "blood sugar", "cgm", "sugar"]),
+        // Workouts
+        SignalCatalogItem(key: "workout", title: "Workouts", shortTitle: "Workouts", subtitle: "Synced exercise sessions", group: nil, kind: "workout", supports15m: false, usesLineChart: false, symbol: "figure.run", chartColorIndex: 3, keywords: ["workout", "workouts", "running", "cycling", "swimming", "strength", "yoga"]),
+    ]
+
+    static let byKeyMap: [String: SignalCatalogItem] = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
+
+    static func byKey(_ key: String) -> SignalCatalogItem? {
+        byKeyMap[key]
+    }
+
+    static func formatSystem(_ system: String) -> String {
+        switch system {
+        case "apple_health": "Apple Health"
+        default: system.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func formatEventLabel(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "" }
+        switch raw {
+        case "sinus_rhythm": return "Sinus rhythm"
+        case "atrial_fibrillation": return "Atrial fibrillation"
+        case "inconclusive_low_hr": return "Inconclusive (low HR)"
+        case "inconclusive_high_hr": return "Inconclusive (high HR)"
+        case "inconclusive_poor_reading": return "Poor reading"
+        case "inconclusive_other": return "Inconclusive"
+        case "preprandial": return "Before meal"
+        case "postprandial": return "After meal"
+        case "fasting": return "Fasting"
+        case "high_heart_rate": return "High heart rate"
+        case "low_heart_rate": return "Low heart rate"
+        case "irregular_rhythm": return "Irregular rhythm"
+        case "hypertension": return "Hypertension"
+        default: return raw.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func formatWorkoutActivity(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    static func formatValue(key: String, value: Double?, value2: Double? = nil, label: String? = nil) -> String {
+        if key == "sleep" {
+            guard let value else { return "–" }
+            let rounded = Int(value.rounded())
+            return String(format: "%dh %02dm", rounded / 60, rounded % 60)
+        }
+        if key == "blood_pressure" {
+            guard let value else { return "–" }
+            let sys = Int(value.rounded())
+            if let value2 {
+                return "\(sys)/\(Int(value2.rounded())) mmHg"
+            }
+            return "\(sys) mmHg"
+        }
+        if key == "ecg" {
+            let cls = formatEventLabel(label)
+            if let value {
+                let bpm = "\(Int(value.rounded())) bpm"
+                return cls.isEmpty ? bpm : "\(cls) · \(bpm)"
+            }
+            return cls.isEmpty ? "Recorded" : cls
+        }
+        if key == "irregular_rhythm_alert" || key == "hypertension_alert"
+            || key == "high_heart_rate_alert" || key == "low_heart_rate_alert" {
+            if let value { return "\(Int(value.rounded())) bpm" }
+            let text = formatEventLabel(label)
+            return text.isEmpty ? "Recorded" : text
+        }
+        guard let value else { return "–" }
+        switch key {
+        case "steps": return Int(value.rounded()).formatted()
+        case "active_energy": return "\(Int(value.rounded()).formatted()) kcal"
+        case "exercise_minutes": return "\(Int(value.rounded())) min"
+        case "flights_climbed":
+            let n = Int(value.rounded())
+            return "\(n) \(n == 1 ? "flight" : "flights")"
+        case "distance_walking_running":
+            return value >= 1000 ? String(format: "%.2f km", value / 1000.0) : "\(Int(value.rounded())) m"
+        case "heart_rate", "resting_heart_rate", "walking_heart_rate_average":
+            return "\(Int(value.rounded())) bpm"
+        case "hrv_sdnn": return "\(Int(value.rounded())) ms"
+        case "spo2": return "\(Int(value.rounded()))%"
+        case "respiratory_rate": return String(format: "%.1f /min", value)
+        case "vo2_max": return String(format: "%.1f mL/kg/min", value)
+        case "wrist_temperature": return String(format: "%.1f °C", value)
+        case "weight": return String(format: "%.1f kg", value)
+        case "body_fat", "afib_burden": return String(format: "%.1f%%", value)
+        case "blood_glucose": return "\(Int(value.rounded())) mg/dL"
+        default: return String(format: "%.1f", value)
+        }
+    }
+
+    static func readingContextTags(key: String, reading: DeviceReadingItem) -> [String] {
+        var tags: [String] = []
+        if key == "blood_glucose", let label = reading.label, !label.isEmpty {
+            tags.append(formatEventLabel(label))
+        }
+        if (key == "high_heart_rate_alert" || key == "low_heart_rate_alert"), let v = reading.value {
+            tags.append("Threshold \(Int(v.rounded())) bpm")
+        }
+        if case let .string(sym) = reading.details?["symptomsStatus"], !sym.isEmpty, sym != "none" {
+            tags.append("Symptoms: \(formatEventLabel(sym))")
+        }
+        if case .bool(true) = reading.details?["userEntered"] {
+            tags.append("Manual entry")
+        }
+        return tags
+    }
+
+    static func localClockTime(_ isoLocal: String) -> String {
+        guard let tIdx = isoLocal.firstIndex(of: "T") else { return isoLocal }
+        let afterT = isoLocal[isoLocal.index(after: tIdx)...]
+        return String(afterT.prefix(5))
+    }
+
+    static func localDatePart(_ isoLocal: String) -> String {
+        String(isoLocal.prefix(10))
+    }
+
+    static func formatOffset(_ minutes: Int) -> String {
+        let sign = minutes >= 0 ? "+" : "-"
+        let absMin = abs(minutes)
+        return String(format: "%@%02d:%02d", sign, absMin / 60, absMin % 60)
+    }
+
+    static func formatActiveMinutes(_ minutes: Double) -> String {
+        let mins = max(1, Int(minutes.rounded()))
+        if mins < 60 { return "\(mins)m" }
+        let h = mins / 60
+        let rem = mins % 60
+        return rem == 0 ? "\(h)h" : "\(h)h \(rem)m"
+    }
+}

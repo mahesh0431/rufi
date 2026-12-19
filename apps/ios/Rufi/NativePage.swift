@@ -11,6 +11,8 @@ nonisolated enum NativePage: Equatable, Sendable {
     case browse
     /// Synced device signals history & workouts.
     case signals
+    /// One synced signal or Workouts detail page (`/people/:personId/signals/:metric`).
+    case signalDetail(String, sourceId: String?, producerId: String?)
     /// Apple Health sync & status page.
     case health
     /// This iPhone / Profile view (legacy route & sheet content).
@@ -58,6 +60,11 @@ nonisolated enum NativePage: Equatable, Sendable {
             return .browse
         case ("signals", 1):
             return .signals
+        case ("signals", 2) where SignalCatalogItem.byKey(rest[1]) != nil:
+            let sourceFilter = query("source").flatMap { $0.isEmpty ? nil : $0 }
+                ?? query("sourceId").flatMap { $0.isEmpty ? nil : $0 }
+            let producerFilter = query("producer").flatMap { $0.isEmpty ? nil : $0 }
+            return .signalDetail(rest[1], sourceId: sourceFilter, producerId: producerFilter)
         case ("apple-health", 1):
             return .health
         case ("profile", 1):

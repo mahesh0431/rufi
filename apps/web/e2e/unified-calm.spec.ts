@@ -389,3 +389,143 @@ test("header notifications render nothing at rest when nothing needs attention",
     toolbar.getByRole("button", { name: /notification/i }),
   ).toHaveCount(0);
 });
+
+test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer filter, Workouts detail, Ask Rufi, and ⌘K signal search", async ({
+  page,
+  rufi,
+}) => {
+  const now = new Date();
+  const today = localIsoDate(now);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const todayStartMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    0,
+    0,
+    0,
+  ).getTime();
+  const todayEndMs = todayStartMs + 86_400_000;
+  // Align a 15-minute bucket on a 900_000 ms UTC boundary inside today
+  const bucketStartMs =
+    Math.ceil((todayStartMs + 8 * 3_600_000) / 900_000) * 900_000;
+  const bucketEndMs = bucketStartMs + 900_000;
+  const bp1Ms = todayStartMs + 7 * 3_600_000;
+  const bp2Ms = todayStartMs + 9 * 3_600_000;
+  const wkStartMs = todayStartMs + 6 * 3_600_000;
+  const wkEndMs = wkStartMs + 2400_000;
+
+  await rufi.family(`
+    INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone) VALUES
+      ('src-new', 'asha', 'apple_health', 'Asha''s iPhone', '2026-10-01T00:00:00.000Z', '${now.toISOString()}', '${zone}'),
+      ('src-old', 'asha', 'apple_health', 'Spare Phone', '2026-09-01T00:00:00.000Z', '2026-10-02T08:00:00.000Z', '${zone}');
+    INSERT INTO device_summaries (person_id, source_id, metric, grain, start_ms, end_ms, local_date, sum, avg) VALUES
+      ('asha', 'src-new', 'steps', 'day', ${String(todayStartMs)}, ${String(todayEndMs)}, '${today}', 7250, NULL),
+      ('asha', 'src-new', 'steps', '15m', ${String(bucketStartMs)}, ${String(bucketEndMs)}, NULL, 415, NULL),
+      ('asha', 'src-new', 'spo2', 'day', ${String(todayStartMs)}, ${String(todayEndMs)}, '${today}', NULL, 98);
+    INSERT INTO device_readings (person_id, system, external_id, source_id, metric, start_ms, end_ms, value, value2, label, producer_id, producer_name, device) VALUES
+      ('asha', 'apple_health', 'bp-cuff', 'src-new', 'blood_pressure', ${String(bp2Ms)}, ${String(bp2Ms)}, 122, 78, NULL, 'com.omron', 'Omron Cuff', 'HEM-7361T'),
+      ('asha', 'apple_health', 'bp-manual', 'src-old', 'blood_pressure', ${String(bp1Ms)}, ${String(bp1Ms)}, 118, 74, NULL, 'com.apple.health', 'Apple Health', NULL),
+      ('asha', 'apple_health', 'wt-1', 'src-new', 'weight', ${String(bp1Ms)}, ${String(bp1Ms)}, 64.2, NULL, NULL, 'com.withings', 'Withings Scale', NULL);
+    INSERT INTO device_workouts (person_id, system, external_id, source_id, activity, start_ms, end_ms, duration_s, distance_m, active_energy_kcal, avg_hr, max_hr, indoor, producer_id, producer_name) VALUES
+      ('asha', 'apple_health', 'wk-run', 'src-new', 'running', ${String(wkStartMs)}, ${String(wkEndMs)}, 2400, 6200, 390, 148, 171, 0, 'com.apple.watch', 'Apple Watch');
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Signals", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals$/);
+
+  // Synced groups show prominently with latest values and source/producer badges
+  await expect(
+    page.getByRole("heading", { name: "Vitals & Breathing", level: 2 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Body", level: 2 }),
+  ).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("122/78");
+  await expect(page.getByRole("main")).toContainText("Omron Cuff");
+  await expect(page.getByRole("main")).toContainText("64.2");
+  await expect(page.getByRole("main")).toContainText("Withings Scale");
+
+  // Unrecorded metrics are tucked behind the collapsible disclosure
+  const moreSignals = page.getByRole("button", { name: /More signals/ });
+  await expect(moreSignals).toHaveAttribute("aria-expanded", "false");
+  await moreSignals.click();
+  await expect(moreSignals).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("link", { name: "Blood glucose" })).toBeVisible();
+
+  // Sources drawer lists connections, producers, and sync settings link
+  await page.getByRole("button", { name: /Sources/ }).click();
+  const sourcesDialog = page.getByRole("dialog", { name: "Sources" });
+  await expect(sourcesDialog).toBeVisible();
+  await expect(sourcesDialog).toContainText("Asha's iPhone");
+  await expect(sourcesDialog).toContainText("Spare Phone");
+  await expect(sourcesDialog).toContainText("Omron Cuff");
+  await expect(sourcesDialog).toContainText("Withings Scale");
+  await sourcesDialog.getByRole("button", { name: "Close sources" }).click();
+  await expect(sourcesDialog).toHaveCount(0);
+
+  // Open Blood pressure detail, verify both readings and producer filter pills
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /Blood pressure/ })
+    .click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/blood_pressure/);
+  await expect(
+    page.getByRole("heading", { name: "Blood pressure", level: 1 }),
+  ).toBeVisible();
+  const readings = page.getByRole("region", { name: "Readings" });
+  await expect(readings).toContainText("122/78");
+  await expect(readings).toContainText("118/74");
+
+  const filterGroup = page.getByRole("group", { name: "Filter by source" });
+  await filterGroup.getByRole("button", { name: "Omron Cuff" }).click();
+  await expect(readings).toContainText("122/78");
+  await expect(readings).not.toContainText("118/74");
+
+  // Ask Rufi puts an editable draft in the ChatDock without auto-sending
+  await page.getByRole("button", { name: "Ask Rufi", exact: true }).click();
+  const chatRegion = page.getByRole("region", { name: "Chat" });
+  const chatBox = chatRegion.getByRole("textbox", { name: "Message to Rufi" });
+  await expect(chatBox).toBeVisible();
+  await expect(chatBox).toHaveValue(/blood pressure/i);
+  await page.keyboard.press("Control+j");
+  await expect(
+    chatRegion.getByRole("button", { name: /Open the chat/ }),
+  ).toBeVisible();
+
+  const { violations: bpViolations } = await new AxeBuilder({ page }).analyze();
+  expect(bpViolations.map((v) => v.id)).toEqual([]);
+
+  // ⌘K jumps straight to Steps and shows 15-minute intraday buckets
+  await page.keyboard.press("Control+k");
+  const searchDialog = page.getByRole("dialog", {
+    name: "Search health record",
+  });
+  await searchDialog
+    .getByRole("searchbox", { name: "Search health record" })
+    .fill("Steps");
+  await searchDialog.getByRole("button", { name: /^Steps/ }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/steps$/);
+  await page.getByRole("button", { name: "Day (15m)" }).click();
+  await expect(
+    page.getByRole("region", { name: "15-minute intervals" }),
+  ).toContainText("415");
+
+  // ⌘K jumps straight to Workouts detail with full session stats
+  await page.keyboard.press("Control+k");
+  await searchDialog
+    .getByRole("searchbox", { name: "Search health record" })
+    .fill("Workouts");
+  await searchDialog.getByRole("button", { name: /^Workouts/ }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/workout$/);
+  const sessions = page.getByRole("region", { name: "Workout sessions" });
+  await expect(sessions).toContainText("Running");
+  await expect(sessions).toContainText("6.20 km");
+  await expect(sessions).toContainText("Avg 148 bpm");
+  await expect(sessions).toContainText("Max 171 bpm");
+});

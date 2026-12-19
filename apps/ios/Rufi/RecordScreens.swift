@@ -19,6 +19,14 @@ struct NativePageView: View {
             case .overview: TodayScreen(shell: shell, health: app.health)
             case .browse: BrowseScreen(shell: shell, health: app.health)
             case .signals: SignalsScreen(shell: shell, health: app.health)
+            case let .signalDetail(metric, sourceId, producerId):
+                SignalMetricDetailView(
+                    metricKey: metric,
+                    initialSourceId: sourceId,
+                    initialProducerId: producerId,
+                    shell: shell,
+                    health: app.health
+                )
             case .health:
                 if let health = app.health {
                     HealthView(health: health, person: shell.pairing.person.name)
