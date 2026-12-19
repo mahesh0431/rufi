@@ -197,6 +197,12 @@ final class Shell {
         }
     }
 
+    func saveHome(_ layout: HomeLayout, baseRevision: Int) {
+        editHome(proposal: nil, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
+            try await door.saveHome(layout, baseRevision: baseRevision, for: pairing.person.id)
+        }
+    }
+
     func undoHome(_ revision: Int, proposal: String) {
         editHome(proposal: proposal, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.undoHome(revision, for: pairing.person.id)
@@ -212,7 +218,7 @@ final class Shell {
     }
 
     private func editHome(
-        proposal: String,
+        proposal: String?,
         conflictNotice: String = "Focus changed — ask Rufi again",
         _ write: @escaping () async throws -> Door.HomeResult
     ) {

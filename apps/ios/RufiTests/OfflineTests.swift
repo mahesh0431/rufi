@@ -208,6 +208,34 @@ struct OfflineTests {
         #expect(!next.localSearch("Sunrise").contains { $0.kind == "document" })
     }
 
+    @Test func reorderKeepsHiddenCardsAndAdoptsTheMacOrderOnConflict() async throws {
+        defer { clean() }
+        let home = try JSONDecoder().decode(HomeLayoutState.self, from: Data(Self.fixture("home-layout").utf8))
+        let blocks = home.layout.blocks
+        let reordered = home.layout.reordering([blocks[4], blocks[0], blocks[1]])
+        #expect(reordered.blocks == [blocks[4], blocks[0], blocks[2], blocks[3], blocks[1]])
+        StandInDoor.register(host: host) { request in
+            struct Save: Decodable { let layout: HomeLayout; let baseRevision: Int; let requestId: String }
+            #expect(request.httpMethod == "PUT")
+            #expect(request.url?.path() == "/api/people/asha/home-layout")
+            let body = StandInDoor.body(of: request).flatMap { try? JSONDecoder().decode(Save.self, from: $0) }
+            #expect(body?.baseRevision == home.revision)
+            #expect(body?.requestId.isEmpty == false)
+            #expect(body?.layout == reordered)
+            return (409, #"{"latest":{"revision":3,"layout":{"v":1,"blocks":[{"kind":"needs"}]},"isDefault":false,"canUndo":true}}"#)
+        }
+        let live = shell()
+        await live.adopt(home)
+        live.saveHome(reordered, baseRevision: home.revision)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(live.homeNotice != nil)
+        #expect(live.home?.revision == 3)
+        let cold = shell()
+        await cold.hydrate()
+        #expect(cold.home?.layout.blocks == [HomeBlock(kind: "needs")])
+    }
+
     @Test func firstSyncSavesWorkoutsAndBloodOxygenBeyondTheirPreviews() async throws {
         defer { clean() }
         let calls = Mutex<[URL]>([])
