@@ -38,14 +38,20 @@ import {
   TestPage,
   Today,
 } from "@rufi/contracts/record";
-import { Schema } from "effect";
+import {
+  HomeLayoutProposal,
+  HomeLayoutState,
+  type HomeLayoutV1,
+} from "@rufi/contracts/home";
+import { Option, Schema } from "effect";
 import {
   focusManager,
   QueryClient,
   useInfiniteQuery,
+  useMutation,
   useQuery,
 } from "@tanstack/react-query";
-import { read, request } from "./api.ts";
+import { ApiError, read, request } from "./api.ts";
 
 export const queries = new QueryClient({
   defaultOptions: {
@@ -495,3 +501,72 @@ export const useBrief = (personId: string, briefId: string) =>
         )
       ).brief,
   });
+
+const homePath = (personId: string) => `${personPath(personId)}/home-layout`;
+const homeKey = (personId: string) => ["home", personId];
+
+export const homeChanged = (personId: string) =>
+  queries.invalidateQueries({ queryKey: homeKey(personId) });
+
+type HomeEdit =
+  | { layout: HomeLayoutV1; baseRevision: number }
+  | { targetRevision: number }
+  | { proposal: string; action: "apply" | "cancel" };
+
+export function useHome(personId: string) {
+  const path = homePath(personId);
+  const queryKey = homeKey(personId);
+  const home = useQuery({
+    queryKey,
+    queryFn: () => read(HomeLayoutState, "GET", path),
+    staleTime: Infinity,
+  });
+  const accept = (next: HomeLayoutState) => {
+    queries.setQueryData<HomeLayoutState>(queryKey, (current) =>
+      current && current.revision > next.revision ? current : next,
+    );
+  };
+  const edit = useMutation({
+    mutationFn: async (change: HomeEdit) => {
+      const requestId = crypto.randomUUID();
+      if ("proposal" in change) {
+        const url = `${path}/proposals/${encodeURIComponent(change.proposal)}/${change.action}`;
+        if (change.action === "cancel") {
+          await read(HomeLayoutProposal, "POST", url);
+          return;
+        }
+        return read(HomeLayoutState, "POST", url, { requestId });
+      }
+      return "targetRevision" in change
+        ? read(HomeLayoutState, "POST", path + "/undo", {
+            ...change,
+            requestId,
+          })
+        : read(HomeLayoutState, "PUT", path, { ...change, requestId });
+    },
+    onSuccess: (next) => {
+      if (next) accept(next);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        const conflict = Schema.decodeUnknownOption(
+          Schema.Struct({ latest: HomeLayoutState }),
+        )(error.body);
+        if (Option.isSome(conflict)) accept(conflict.value.latest);
+      }
+    },
+    onSettled: () => homeChanged(personId),
+  });
+  const optimistic =
+    edit.isPending &&
+    "layout" in edit.variables &&
+    edit.variables.baseRevision === home.data?.revision
+      ? edit.variables.layout
+      : undefined;
+  return {
+    home,
+    edit,
+    blocks: optimistic?.blocks ?? home.data?.layout.blocks ?? [],
+    conflict: edit.error instanceof ApiError && edit.error.status === 409,
+  };
+}

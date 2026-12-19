@@ -1,0 +1,18 @@
+{
+  "revision": 0,
+  "layout": {
+    "v": 1,
+    "blocks": [
+      { "kind": "doses" },
+      { "kind": "needs" },
+      { "kind": "upcoming" },
+      { "kind": "signal", "metric": "sleep", "when": "available" },
+      { "kind": "signal", "metric": "steps", "when": "available" },
+      { "kind": "recent" }
+    ]
+  },
+  "isDefault": true,
+  "canUndo": false,
+  "updatedAt": null,
+  "pendingProposal": null
+}

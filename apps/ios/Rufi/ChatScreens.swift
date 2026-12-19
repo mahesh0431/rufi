@@ -674,6 +674,7 @@ struct ChatView: View {
             hasher.combine(from.title)
             hasher.combine(from.about)
         }
+        hasher.combine(entry.proposal)
         if let receipt = entry.receipt {
             hasher.combine(receipt)
         }
@@ -1025,6 +1026,12 @@ private struct EntryView: View {
         switch entry.kind {
         case "message", "steer":
             MessageBubble(text: entry.text, chips: entry.refs ?? [], caption: nil).equatable()
+        case "home_proposal":
+            if let proposal = entry.proposal {
+                FocusPreview(shell: shell, proposal: proposal)
+            } else {
+                Text(entry.text)
+            }
         case "receipt":
             ReceiptView(
                 text: entry.text,
@@ -1821,6 +1828,94 @@ nonisolated enum JSON: Decodable, Sendable {
         case let .string(value): value
         case let .array(values): values.map { $0.any ?? NSNull() }
         case let .object(values): values.mapValues { $0.any ?? NSNull() }
+        }
+    }
+}
+
+private struct FocusPreview: View {
+    let shell: Shell
+    let proposal: HomeLayoutProposal
+
+    private var theme: Theme { shell.theme }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Focus layout preview", systemImage: "rectangle.grid.2x2")
+                .font(.headline)
+            ForEach(proposal.layout.blocks + proposal.diffSummary.removed) { block in
+                Divider()
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(block.title).font(.subheadline.weight(.medium))
+                        Spacer(minLength: 4)
+                        if block.kind == "signal" {
+                            chip(block.compact ? "Compact" : "Wide")
+                        }
+                    }
+                    let changes = proposal.diffSummary.changes(for: block)
+                    if !changes.isEmpty || block.when == "available" {
+                        ViewThatFits(in: .horizontal) {
+                            HStack { badges(block, changes: changes) }
+                            VStack(alignment: .leading) { badges(block, changes: changes) }
+                        }
+                    }
+                }
+            }
+            Divider()
+            if shell.homeNoticeFor == proposal.id,
+               proposal.state == "pending" || proposal.state == "applied",
+               let notice = shell.homeNotice {
+                Text(notice).font(.footnote).foregroundStyle(theme.muted)
+            }
+            actions.disabled(shell.homeBusy)
+        }
+        .padding(14)
+        .foregroundStyle(theme.ink)
+        .background(theme.card, in: .rect(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    @ViewBuilder private func badges(_ block: HomeBlock, changes: [String]) -> some View {
+        if block.when == "available" { chip("If available") }
+        ForEach(changes, id: \.self) { chip($0, change: true) }
+    }
+
+    private func chip(_ text: String, change: Bool = false) -> some View {
+        Text(text).font(.caption.weight(.medium))
+            .foregroundStyle(change ? theme.accentInk : theme.muted)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(change ? theme.accent.opacity(0.1) : theme.canvas, in: Capsule())
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch proposal.state {
+        case "pending":
+            if let home = shell.home, home.revision != proposal.baseRevision {
+                if shell.homeNoticeFor != proposal.id || shell.homeNotice == nil {
+                    Text("Focus changed — ask Rufi again").font(.footnote)
+                }
+            } else {
+                HStack {
+                    Button("Apply") { shell.applyHomeProposal(proposal.id) }
+                        .buttonStyle(.borderedProminent).tint(theme.accent)
+                    Button("Cancel") { shell.cancelHomeProposal(proposal.id) }
+                        .buttonStyle(.bordered)
+                }
+            }
+        case "applied":
+            HStack {
+                chip("Applied", change: true)
+                if let revision = proposal.appliedRevision, let home = shell.home,
+                   home.canUndo, revision == home.revision {
+                    Button("Undo", systemImage: "arrow.uturn.backward") {
+                        shell.undoHome(revision, proposal: proposal.id)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        default:
+            Text(proposal.state == "cancelled" ? "Cancelled" : "Superseded")
+                .font(.footnote).foregroundStyle(theme.muted)
         }
     }
 }

@@ -226,10 +226,11 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
     var answer: CardAnswer?
     /// A save receipt's structured payload; nil on older Macs or non-structured receipts.
     var receipt: ReceiptData? = nil
+    var proposal: HomeLayoutProposal?
 
     private enum CodingKeys: String, CodingKey {
         case id, seq, turnId, kind, text, activity, detail, status
-        case createdAt, updatedAt, refs, link, agent, from, card, answer, receipt
+        case createdAt, updatedAt, refs, link, agent, from, card, answer, receipt, proposal
     }
 
     init(
@@ -288,8 +289,8 @@ nonisolated struct Entry: Codable, Equatable, Identifiable, Sendable {
         from = try c.decodeIfPresent(From.self, forKey: .from)
         card = try c.decodeIfPresent(CardWords.self, forKey: .card)
         answer = try c.decodeIfPresent(CardAnswer.self, forKey: .answer)
-        // Decode structured receipts tolerantly so a malformed or newer-schema
-        // receipt falls back to Markdown `text` instead of failing the whole page.
+        // A newer card format can fall back to the entry text without losing the page.
+        proposal = try? c.decodeIfPresent(HomeLayoutProposal.self, forKey: .proposal)
         receipt = (try? c.decodeIfPresent(ReceiptData.self, forKey: .receipt)) ?? nil
     }
 
@@ -361,11 +362,12 @@ nonisolated enum StreamLine: Decodable, Equatable, Sendable {
     case caughtUp(revision: Int)
     /// The queue, the documents, the sub-agents or the dose log changed.
     case queue, documents, agents, doses, ping
+    case homeLayout(personId: String, revision: Int)
     /// A line this app doesn't know: a newer Mac's.
     case other
 
     private enum Keys: String, CodingKey {
-        case type, revision, entries, turns, chat, entryId, text, updatedAt, status
+        case type, revision, entries, turns, chat, entryId, text, updatedAt, status, personId
     }
 
     init(from decoder: any Decoder) throws {
@@ -388,6 +390,9 @@ nonisolated enum StreamLine: Decodable, Equatable, Sendable {
         case "queue": self = .queue
         case "documents": self = .documents
         case "agents": self = .agents
+        case "home_layout":
+            self = .homeLayout(personId: try container.decode(String.self, forKey: .personId),
+                               revision: try container.decode(Int.self, forKey: .revision))
         case "doses": self = .doses
         case "ping": self = .ping
         default: self = .other

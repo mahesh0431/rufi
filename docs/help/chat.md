@@ -2,9 +2,15 @@
 
 The chat is where you talk with Rufi's AI about your health record. You have one chat with Rufi, and you can see it in three sizes: the chat bar, the chat panel and the chat page. Rufi keeps the whole chat, and what you typed but didn't send. To talk about something new, just say so.
 
+## Change Focus in chat
+
+Ask Rufi to change your layout, for example to move steps to the top and make it wide. The **Focus layout preview** shows the proposed order and marks what would change. Choose **Apply** to use it or **Cancel** to keep your layout. You can **Undo** from the preview while that change is still the latest one.
+
+A newer proposal or a direct edit replaces a pending preview. If Focus changed on another screen, ask Rufi again from the current layout.
+
 ## The chat bar
 
-The chat bar is the box at the bottom right of the pages where you read your health: Overview, each page of your health record, Follow-ups, Documents, a document's page and a visit brief. It says "Ask or tell Rufi about" and your name, and shows the model and effort that answer, such as "GPT-6-Astra Medium". It is your chat, the same as the panel and the page, and the same in every browser tab. These pages leave room at their bottom for the bar, so it never covers a row or a button. Help has no chat bar: to talk to Rufi from there, click **Chat with Rufi** in the sidebar. Settings opens over the page you are on, and closing it brings you back to that page, its bar or open panel as you left them. The chat page has its own box.
+The chat bar is the box at the bottom right of the pages where you read your health: Focus, each page of your health record, Follow-ups, Documents, a document's page and a visit brief. It says "Ask or tell Rufi about" and your name, and shows the model and effort that answer, such as "GPT-6-Astra Medium". It is your chat, the same as the panel and the page, and the same in every browser tab. These pages leave room at their bottom for the bar, so it never covers a row or a button. Help has no chat bar: to talk to Rufi from there, click **Chat with Rufi** in the sidebar. Settings opens over the page you are on, and closing it brings you back to that page, its bar or open panel as you left them. The chat page has its own box.
 
 The bar is always the same size: one line. When you add something to your message with **Ask Rufi** (see [Adding to a message](#adding-to-a-message)), the bar shows the first one's name and how many more, such as "CRP <5 mg/L · 12 Aug 2026 +2", and lights up for a moment. After that, it shows the start of what you typed. When Rufi has something to tell you, such as why it couldn't add something, the bar shows that for the moment, in grey. Click the bar to see it all in the panel, and to write your message.
 

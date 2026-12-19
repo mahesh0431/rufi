@@ -182,8 +182,32 @@ it("stages a supported full preview from the main chat and supersedes it only on
     "next",
   );
   const view = await readHomeLayout(store, person);
+  const cards = async () =>
+    (await tx.page(chat)).entries
+      .filter((e) => e.kind === "home_proposal")
+      .map((e) => e.proposal);
+  expect(await cards()).toMatchObject([
+    { state: "superseded" },
+    view.pendingProposal,
+  ]);
+  const live = homeLayouts(store, tx.editHome);
+  if (!view.pendingProposal) throw new Error("Missing preview");
+  const id = view.pendingProposal.id;
+  const changes: unknown[] = [];
+  const stop = tx.subscribe(chat.id, (change) =>
+    changes.push(...change.entries),
+  );
+  await applyHomeProposal(live, person, id, { requestId: "accept" });
+  stop();
+  expect(changes).toMatchObject([
+    {
+      kind: "home_proposal",
+      proposal: { id, state: "applied", appliedRevision: 1 },
+    },
+  ]);
+  expect((await cards()).at(-1)?.state).toBe("applied");
   expect(view.revision).toBe(0);
-  expect(view.pendingProposal?.diffSummary).toMatchObject({
+  expect(view.pendingProposal.diffSummary).toMatchObject({
     added: [blocks[2]],
     removed: expect.arrayContaining([{ kind: "recent" }]) as unknown,
     moved: [steps, { kind: "doses" }],
@@ -191,10 +215,10 @@ it("stages a supported full preview from the main chat and supersedes it only on
   });
   expect(JSON.parse(next.text)).toMatchObject({
     result: {
-      proposal_id: view.pendingProposal?.id,
+      proposal_id: view.pendingProposal.id,
       base_revision: 0,
       blocks,
-      diff_summary: view.pendingProposal?.diffSummary,
+      diff_summary: view.pendingProposal.diffSummary,
     },
   });
   expect((await stageHomeProposal(store, person, stage)).state).toBe(

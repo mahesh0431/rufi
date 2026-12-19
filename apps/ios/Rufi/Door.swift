@@ -137,6 +137,62 @@ nonisolated struct Door: Sendable {
         try await Self.call(origin: origin, key: key, method: "POST", path: "\(Self.people)/\(person)/\(path)", body: body)
     }
 
+    enum HomeResult: Sendable {
+        case saved(HomeLayoutState)
+        case cancelled
+        case conflict(HomeLayoutState)
+    }
+
+    func readHome(for person: String) async throws(Problem) -> HomeLayoutState {
+        try await read("home-layout", for: person)
+    }
+
+    func saveHome(_ blocks: [HomeBlock], baseRevision: Int, for person: String) async throws(Problem) -> HomeResult {
+        struct Save: Encodable {
+            let baseRevision: Int
+            let layout: HomeLayout
+            let requestId = UUID().uuidString
+        }
+        return try await editHome(person, method: "PUT", path: "",
+                                  body: Save(baseRevision: baseRevision, layout: HomeLayout(blocks: blocks)))
+    }
+
+    func undoHome(_ revision: Int, for person: String) async throws(Problem) -> HomeResult {
+        struct Undo: Encodable {
+            let targetRevision: Int
+            let requestId = UUID().uuidString
+        }
+        return try await editHome(person, path: "/undo", body: Undo(targetRevision: revision))
+    }
+
+    func applyHomeProposal(_ id: String, for person: String) async throws(Problem) -> HomeResult {
+        try await editHome(person, path: "/proposals/\(id)/apply", body: ["requestId": UUID().uuidString])
+    }
+
+    func cancelHomeProposal(_ id: String, for person: String) async throws(Problem) -> HomeResult {
+        try await editHome(person, path: "/proposals/\(id)/cancel", body: nil)
+    }
+
+    private func editHome(_ person: String, method: String = "POST", path: String,
+                          body: (any Encodable & Sendable)?) async throws(Problem) -> HomeResult {
+        let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: method,
+            path: "\(Self.people)/\(person)/home-layout\(path)", query: [:], body: body, wait: nil)
+        return try Self.homeResult(data, response)
+    }
+
+    static func homeResult(_ data: Data, _ response: URLResponse) throws(Problem) -> HomeResult {
+        struct Conflict: Decodable { let latest: HomeLayoutState }
+        let decoder = JSONDecoder()
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let conflict = try? decoder.decode(Conflict.self, from: data) {
+            return .conflict(conflict.latest)
+        }
+        let accepted = try taken(data, response)
+        if let saved = try? decoder.decode(HomeLayoutState.self, from: accepted) { return .saved(saved) }
+        if (try? decoder.decode(HomeLayoutProposal.self, from: accepted))?.state == "cancelled" { return .cancelled }
+        throw .mismatch
+    }
+
     /// The person's reminder setting: what a notice shows, where it rings.
     struct Setting: Codable, Equatable, Sendable {
         var show: ReminderPlan.Show
@@ -597,6 +653,18 @@ nonisolated struct Door: Sendable {
         origin: URL, key: String?, method: String, path: String, query: [String: String] = [:],
         body: (any Encodable & Sendable)?, wait: TimeInterval? = nil
     ) async throws(Problem) -> Answer {
+        let (data, response) = try await sendRequest(origin: origin, key: key, method: method, path: path,
+                                                      query: query, body: body, wait: wait)
+        // A refusal says why; only an answer the app can't read is a mismatch.
+        let accepted = try taken(data, response)
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: accepted) else { throw .mismatch }
+        return answer
+    }
+
+    private static func sendRequest(
+        origin: URL, key: String?, method: String, path: String, query: [String: String],
+        body: (any Encodable & Sendable)?, wait: TimeInterval?
+    ) async throws(Problem) -> (Data, URLResponse) {
         var url = origin.appending(path: path)
         if !query.isEmpty {
             url.append(queryItems: query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) })
@@ -616,10 +684,7 @@ nonisolated struct Door: Sendable {
         } catch {
             throw .unreachable
         }
-        // A refusal says why; only an answer the app can't read is a mismatch.
-        let accepted = try taken(data, response)
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: accepted) else { throw .mismatch }
-        return answer
+        return (data, response)
     }
 
     /// A file to add: its name, its type and its bytes.

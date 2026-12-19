@@ -70,6 +70,7 @@ import type { StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/shallow";
 import { StepDetails, took } from "./activity.tsx";
+import { FocusPreview } from "./focus.tsx";
 import { boxFor } from "./boxes.ts";
 import { ChipView } from "./chips.tsx";
 import { fileIn, NativePicture, Picture } from "./files.tsx";
@@ -1357,6 +1358,7 @@ function MessageView({
 }
 
 function EntryView({ live, id }: { live: StoreApi<Live>; id: string }) {
+  const personId = use(Whose);
   const entry = useStore(live, (state) => state.entries[id]);
   const turn = useStore(live, (state) => state.turns[entry?.turnId ?? ""]);
   // A reply the AI gave whole is judged as finished, though its turn runs.
@@ -1367,6 +1369,8 @@ function EntryView({ live, id }: { live: StoreApi<Live>; id: string }) {
   const card = cardOf(entry);
   return entry.kind === "message" || entry.kind === "steer" ? (
     <MessageView id={id} text={entry.text} refs={entry.refs} />
+  ) : entry.kind === "home_proposal" && entry.proposal ? (
+    <FocusPreview personId={personId} proposal={entry.proposal} />
   ) : entry.kind === "receipt" ? (
     <ReceiptEntry
       id={id}
