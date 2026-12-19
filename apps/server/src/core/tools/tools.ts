@@ -22,6 +22,8 @@ import {
 import { getDocuments, saveReading, sortDocuments } from "./documents.ts";
 import { logDose, logDoseFor, readDoses } from "./doses.ts";
 import { showFace } from "./face.ts";
+import { getHome, proposeHome, proposalResult } from "./home.ts";
+import { stageHomeProposal } from "../home/layout.ts";
 import { getOverview } from "./overview.ts";
 import {
   dismissedResult,
@@ -62,6 +64,8 @@ import type { Tables } from "../store/tables.ts";
 
 export const TOOLS: readonly Tool[] = [
   getOverview,
+  getHome,
+  proposeHome,
   getRecords,
   getDocuments,
   readChat,
@@ -88,13 +92,14 @@ export const TOOLS: readonly Tool[] = [
   usage,
 ];
 
-/**
- * Rufi's tools for the chat alone: ask draws a card in Rufi's chat, so the
- * default list, the terminal's AI's, leaves it out.
- */
-const CHAT_ONLY: readonly string[] = [ask.name];
+/** Only the main chat can preview or ask for a decision on screen. */
+export const CHAT_ONLY: readonly string[] = [
+  ask.name,
+  getHome.name,
+  proposeHome.name,
+];
 
-/** Every tool the chat's agents can be given, by name (sub-agents.ts drops ask). */
+/** Every tool the chat's agents can be given, by name (sub-agents.ts drops CHAT_ONLY). */
 export const CHAT_TOOLS = TOOLS.filter((tool) => tool.callers !== "ui").map(
   (tool) => tool.name,
 );
@@ -197,6 +202,7 @@ export function rufiCaller(
   },
   /** The dose log, which log_dose adds to. */
   doses?: Pick<DoseLog, "add">,
+  focusChanged?: (personId: string, revision: number) => void,
 ) {
   return (scope: TurnScope) => {
     const { chat, ref } = scope;
@@ -336,6 +342,27 @@ export function rufiCaller(
         },
         // Rufi AI's alone: the door names a sub-agent by its title.
         ...(scope.label === undefined && {
+          proposeHome: async (input, callId) => {
+            const preview = await transcripts.withToolCall(
+              chat,
+              made,
+              (query, turnId) => {
+                if (!turnId)
+                  throw new Refusal("Focus needs an active chat turn.");
+                return stageHomeProposal({ query }, chat.personId, {
+                  turnId,
+                  callId,
+                  baseRevision: input.base_revision,
+                  layout: { v: 1, blocks: input.blocks },
+                });
+              },
+              (done) => answerOf(proposalResult(done)),
+            );
+            kept();
+            if (preview.state === "pending")
+              focusChanged?.(chat.personId, preview.baseRevision);
+            return preview;
+          },
           ask: async (input) => {
             const asked = await transcripts.askWithCard(
               chat,

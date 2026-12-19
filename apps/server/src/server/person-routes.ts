@@ -20,6 +20,11 @@ import type {
   DeviceOverview,
   HealthHistory,
 } from "@rufi/contracts/devices";
+import {
+  ApplyHomeProposal,
+  SaveHomeLayout,
+  UndoHomeLayout,
+} from "@rufi/contracts/home";
 import { DeleteDocument, FixItem } from "@rufi/contracts/documents";
 import {
   LogDose,
@@ -49,6 +54,17 @@ import { IdTaken, NoSuchMedicine, type DoseLog } from "../core/doses/log.ts";
 import { StaleFix, type DraftItems } from "../core/documents/items.ts";
 import type { Pages } from "../core/documents/pages.ts";
 import type { Readings } from "../core/documents/reading.ts";
+import {
+  applyHomeProposal,
+  cancelHomeProposal,
+  commitHomeLayout,
+  InvalidLayout,
+  LayoutConflict,
+  MissingProposal,
+  readHomeLayout,
+  undoHomeLayout,
+  type homeLayouts,
+} from "../core/home/layout.ts";
 import { SaveRefused, type FormOrigin } from "../core/record/save.ts";
 import {
   BadCursor,
@@ -63,6 +79,7 @@ import { body, HttpError, type App } from "./http.ts";
 
 /** What a person's routes use. */
 export interface PersonDeps {
+  focus: ReturnType<typeof homeLayouts>;
   transcripts: Transcripts;
   drafts: Drafts;
   chat: Chat;
@@ -223,6 +240,60 @@ export function personRoutes(
       throw answerOf(error);
     }
   };
+
+  const focusPath = "/api/people/:personId/home-layout";
+  const proposalPath = `${focusPath}/proposals/:proposalId`;
+  const focus = deps.focus;
+  const editFocus = async <T>(action: Promise<T>) => {
+    try {
+      return await action;
+    } catch (error) {
+      if (error instanceof InvalidLayout)
+        throw new HttpError(400, error.message);
+      if (error instanceof MissingProposal)
+        throw new HttpError(404, "Not found.");
+      if (error instanceof LayoutConflict)
+        throw new HttpError(409, error.message, { latest: error.latest });
+      throw error;
+    }
+  };
+  app.get(focusPath, async (c) =>
+    c.json(await readHomeLayout(focus, (await person(c)).id)),
+  );
+  app.put(focusPath, async (c) => {
+    const { id } = await person(c);
+    const input = await body(c, SaveHomeLayout);
+    return c.json(
+      await editFocus(
+        commitHomeLayout(focus, id, { ...input, origin: asking(c) }),
+      ),
+    );
+  });
+  app.post(`${focusPath}/undo`, async (c) => {
+    const { id } = await person(c);
+    return c.json(
+      await editFocus(undoHomeLayout(focus, id, await body(c, UndoHomeLayout))),
+    );
+  });
+  app.post(`${proposalPath}/apply`, async (c) => {
+    const { id } = await person(c);
+    return c.json(
+      await editFocus(
+        applyHomeProposal(
+          focus,
+          id,
+          c.req.param("proposalId"),
+          await body(c, ApplyHomeProposal),
+        ),
+      ),
+    );
+  });
+  app.post(`${proposalPath}/cancel`, async (c) => {
+    const { id } = await person(c);
+    return c.json(
+      await editFocus(cancelHomeProposal(focus, id, c.req.param("proposalId"))),
+    );
+  });
 
   app.get("/api/people/:personId/overview", async (c) =>
     c.json({ overview: await deps.overview((await person(c)).id) }),
@@ -786,10 +857,13 @@ export function personRoutes(
     const connection = c.env.outgoing;
     c.header("Content-Type", "application/x-ndjson; charset=utf-8");
     return stream(c, async (out) => {
-      const waiting: Array<{ line: StreamLine; ephemeral?: true }> = [];
+      const waiting: Array<{
+        line: typeof StreamLine.Encoded;
+        ephemeral?: true;
+      }> = [];
       let wake: (() => void) | undefined;
       const state = { open: true };
-      const push = (line: StreamLine, ephemeral?: true) => {
+      const push = (line: typeof StreamLine.Encoded, ephemeral?: true) => {
         if (!state.open) return;
         waiting.push(ephemeral ? { line, ephemeral } : { line });
         if (waiting.length > (deps.behindMax ?? BEHIND_MAX)) {
@@ -841,6 +915,7 @@ export function personRoutes(
       const unagents = deps.agents.subscribe(found.id, () => {
         push({ type: "agents" });
       });
+      const unfocus = focus.subscribe(found.personId, push);
       const undoses = deps.doses.subscribe(found.personId, () => {
         push({ type: "doses" });
       });
@@ -910,6 +985,7 @@ export function personRoutes(
         unwatch();
         unread();
         unagents();
+        unfocus();
         undoses();
       }
     });

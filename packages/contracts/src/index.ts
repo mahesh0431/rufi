@@ -1,6 +1,7 @@
 // What Rufi's local API takes and gives, shared by the server and the screens.
 // Requests are decoded with these schemas; responses are built to their types.
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import { HomeLayoutEvent } from "./home.ts";
 import { KeepValues } from "./devices.ts";
 import { BirthDate, ProfileValues, SexForRanges } from "./record.ts";
 
@@ -515,6 +516,12 @@ export const Queue = Schema.Struct({
 });
 export type Queue = typeof Queue.Type;
 
+// Readers without a Focus handler inspect entries and turns on new events.
+// No transcript changes accompany a layout update. Keep the lists off the wire.
+const noChanges = Schema.Tuple([]).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed([] as const)),
+);
+
 /**
  * One line of the chat's live stream (NDJSON). It starts with the latest
  * page; each update replaces entries and turns by id. A screen that falls
@@ -554,6 +561,11 @@ export const StreamLine = Schema.Union([
   Schema.Struct({ type: Schema.Literal("agents") }),
   /** The person's dose log changed; read Today and their doses again. */
   Schema.Struct({ type: Schema.Literal("doses") }),
+  Schema.Struct({
+    ...HomeLayoutEvent.fields,
+    entries: noChanges,
+    turns: noChanges,
+  }),
   /** Nothing happened for a while; the stream is still open. */
   Schema.Struct({ type: Schema.Literal("ping") }),
 ]);

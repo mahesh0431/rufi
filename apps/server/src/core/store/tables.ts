@@ -276,6 +276,27 @@ export interface Tables {
     linked_id: string | null;
     removed: number;
   };
+  home_layout_proposals: {
+    id: string;
+    person_id: string;
+    turn_id: string;
+    call_id: string;
+    base_revision: number;
+    layout: string;
+    summary: string;
+    state: string;
+    applied_revision: number | null;
+    created_at: string;
+    resolved_at: string | null;
+  };
+  home_layouts: {
+    person_id: string;
+    revision: number;
+    request_id: string;
+    layout: string;
+    origin: string;
+    created_at: string;
+  };
   jobs: {
     id: string;
     person_id: string;

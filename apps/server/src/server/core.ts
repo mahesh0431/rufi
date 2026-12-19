@@ -46,6 +46,7 @@ import type { FolderSource } from "../core/store/data-folder.ts";
 import { openRecord } from "../core/store/install.ts";
 import { claimNotices } from "../core/record/notices.ts";
 import { recordViews, waiting } from "../core/record/views.ts";
+import { homeLayouts } from "../core/home/layout.ts";
 import { doseLog } from "../core/doses/log.ts";
 import { reminderPlan } from "../core/reminders/plan.ts";
 import { remindersOf, saveReminders } from "../core/reminders/setting.ts";
@@ -430,6 +431,7 @@ export const startCore = (options: CoreOptions) =>
       options.now === undefined ? new Date() : new Date(options.now());
     // What the person said happened to their doses: Today, Rufi AI.
     const doses = doseLog(writer, clock);
+    const focus = homeLayouts(writer);
     const chat = yield* Effect.acquireRelease(
       Effect.sync(() =>
         openChat({
@@ -488,6 +490,7 @@ export const startCore = (options: CoreOptions) =>
                 },
               },
               doses,
+              focus.changed,
             ),
           },
           log,
@@ -517,6 +520,7 @@ export const startCore = (options: CoreOptions) =>
     );
     // A person's routes, on both listeners.
     const person: PersonDeps = {
+      focus,
       doses,
       transcripts,
       drafts,
