@@ -172,17 +172,6 @@ final class Shell {
     /// The chat's own page is on top.
     var onChat: Bool { tab == .rufi && native(navigator.top) == .chat }
 
-    /// Whether `tab` should show the floating `Ask Rufi…` bar and reserve bottom
-    /// space for it: Focus and My Health root screens only (never Rufi, Settings,
-    /// pushed destinations, or while the keyboard is raised).
-    func showsFloatingAskBar(for tab: Tab, keyboardRaised: Bool = false) -> Bool {
-        !keyboardRaised && (tab == .focus || tab == .myHealth) && navigator.stack(for: tab).isEmpty
-    }
-
-    var showsFloatingAskBar: Bool {
-        showsFloatingAskBar(for: tab)
-    }
-
     /// A page drawn here named itself: the title shows it.
     func titled(_ screen: Screen, _ title: String) {
         guard let page = navigator.page(screen), page.title != title else { return }
@@ -720,41 +709,30 @@ extension EnvironmentValues {
     @Entry var chatKeyboardRaised = false
 }
 
-/// The tab bar, its reserved space and the expanded composer change together
-/// when the keyboard takes space. Focus can arrive a layout pass earlier.
-struct ShellTabLayout<Content: View>: View {
+/// Measure keyboard occlusion outside the tabs so the bar itself
+/// never expands the composer.
+struct ShellTabLayout<Page: View>: View {
     let shell: Shell
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder let page: (Screen) -> Page
 
     var body: some View {
         GeometryReader { viewport in
-            let raised = viewport.safeAreaInsets.bottom > shell.indicator
-            ZStack(alignment: .bottom) {
-                content()
-                    .environment(\.chatKeyboardRaised, raised)
-                if !shell.onChat || !raised {
-                    let showAsk = shell.showsFloatingAskBar(for: shell.tab, keyboardRaised: raised)
-                    VStack(spacing: 8) {
-                        if showAsk {
-                            FloatingAskRufiBar(theme: shell.theme) {
-                                shell.openChat(focus: true)
-                            }
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        }
-                        BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
-                    }
-                    .background(alignment: .bottom) {
-                        if !shell.onChat {
-                            BottomBlurVeil(
-                                pageColor: shell.theme.canvas,
-                                indicator: shell.indicator,
-                                mode: .tabBar(extraHeight: showAsk ? FloatingAskRufiBar.height + 12 : 0)
-                            )
+            TabView(selection: Binding(get: { shell.tab }, set: shell.select)) {
+                ForEach(Tab.allCases) { tab in
+                    SwiftUI.Tab(tab.title, systemImage: tab.symbol(selected: shell.tab == tab), value: tab) {
+                        NavigationStack(path: stack(for: tab)) {
+                            page(shell.navigator.root(for: tab))
+                                .navigationBarTitleDisplayMode(.large)
+                                .navigationDestination(for: Screen.self) { screen in
+                                    page(screen)
+                                        .navigationBarTitleDisplayMode(.inline)
+                                        .toolbar(.hidden, for: .tabBar)
+                                }
                         }
                     }
-                    .transition(.opacity)
                 }
             }
+            .environment(\.chatKeyboardRaised, viewport.safeAreaInsets.bottom > shell.indicator)
         }
         .background {
             Color.clear
@@ -763,6 +741,14 @@ struct ShellTabLayout<Content: View>: View {
                     if shell.topInset != insets.top { shell.topInset = insets.top }
                 }
                 .ignoresSafeArea(.keyboard)
+        }
+    }
+
+    private func stack(for tab: Tab) -> Binding<[Screen]> {
+        Binding {
+            shell.navigator.stack(for: tab)
+        } set: { screens in
+            shell.popped(tab, to: screens)
         }
     }
 }
@@ -794,10 +780,7 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
             } else {
-                ShellTabLayout(shell: shell) {
-                    ShellTabStacks(shell: shell, stack: stack, page: page)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                ShellTabLayout(shell: shell, page: page)
             }
         }
         .sheet(isPresented: $shell.profileSheetOpen) {
@@ -861,19 +844,10 @@ struct ShellView: View {
         Binding { shell.originalProblem != nil } set: { if !$0 { shell.originalProblem = nil } }
     }
 
-    private func stack(for tab: Tab) -> Binding<[Screen]> {
-        Binding {
-            shell.navigator.stack(for: tab)
-        } set: { screens in
-            shell.popped(tab, to: screens)
-        }
-    }
-
     @ViewBuilder
-    private func page(_ screen: Screen, tab: Tab) -> some View {
+    private func page(_ screen: Screen) -> some View {
         let native = shell.native(screen)
         ScreenView(app: app, shell: shell, screen: screen)
-            // On the page itself, so its last row scrolls cleanly above the floating bar.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if native != .chat, shell.away || shell.reach == .back {
                     ReachPill(shell: shell)
@@ -881,7 +855,6 @@ struct ShellView: View {
                 }
             }
             .navigationTitle(native == .chat ? "" : shell.title(screen))
-            .navigationBarTitleDisplayMode(native == .profile ? .large : .inline)
             .toolbar(native == .chat ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if native == .list("medicine_use") {
@@ -890,46 +863,6 @@ struct ShellView: View {
                     }
                 }
             }
-    }
-}
-
-/// Renders all four persistent tab stacks while sharing `Shell.showsFloatingAskBar(for:keyboardRaised:)`
-/// with `ShellTabLayout` so floating bar visibility and reserved bottom spacing never diverge.
-private struct ShellTabStacks<PageView: View>: View {
-    let shell: Shell
-    let stack: (Tab) -> Binding<[Screen]>
-    @ViewBuilder let page: (Screen, Tab) -> PageView
-    @Environment(\.chatKeyboardRaised) private var keyboardRaised
-
-    var body: some View {
-        ZStack {
-            ForEach(Tab.allCases) { tab in
-                let active = shell.tab == tab
-                let extraAskHeight: CGFloat = shell.showsFloatingAskBar(
-                    for: tab,
-                    keyboardRaised: keyboardRaised
-                )
-                    ? FloatingAskRufiBar.height + 14
-                    : 0
-                NavigationStack(path: stack(tab)) {
-                    page(shell.navigator.root(for: tab), tab)
-                        .navigationDestination(for: Screen.self) { screen in
-                            page(screen, tab)
-                        }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !(tab == .rufi && shell.onChat) {
-                        Color.clear
-                            .frame(height: BottomTabBar.height + extraAskHeight)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .opacity(active ? 1 : 0)
-                .allowsHitTesting(active)
-                .accessibilityHidden(!active)
-                .zIndex(active ? 1 : 0)
-            }
-        }
     }
 }
 

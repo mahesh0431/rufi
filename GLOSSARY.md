@@ -161,7 +161,7 @@ Each person's one conversation with Rufi's AI, kept by Rufi and made with the pe
 _Avoid_: conversation, thread, session
 
 **Chat bar**:
-On the Mac, the box at the bottom right of the pages where you read your health (Overview, the record's pages, Follow-ups, Documents, a document's page, a visit brief), a pill with the model and effort and Send: the person's chat, the same in every browser tab. The pages leave room for it, so it covers nothing. It is one line, always the same size: what **Ask Rufi** added (the first chip's name and how many more), then the start of the draft, or a reason for the moment; a click opens the chat panel. While a reply runs, it shows a turning circle, with Stop. Help and Settings reach the chat with **Chat with Rufi** in the sidebar. On the iPhone, the chat box lives on the **Chat** tab; **Ask Rufi**, **Save in chat**, and **Retry** on other tabs put a chip in the box and switch to **Chat**.
+On the Mac, the box at the bottom right of the pages where you read your health (Overview, the record's pages, Follow-ups, Documents, a document's page, a visit brief), a pill with the model and effort and Send: the person's chat, the same in every browser tab. The pages leave room for it, so it covers nothing. It is one line, always the same size: what **Ask Rufi** added (the first chip's name and how many more), then the start of the draft, or a reason for the moment; a click opens the chat panel. While a reply runs, it shows a turning circle, with Stop. Help and Settings reach the chat with **Chat with Rufi** in the sidebar. On the iPhone, the chat box lives on the **Rufi** tab. **Ask Rufi**, **Save in chat**, and **Retry** on other tabs put a chip in the box and switch to **Rufi**.
 _Avoid_: composer, input
 
 **Chat panel**:

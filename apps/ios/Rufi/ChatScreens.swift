@@ -94,9 +94,9 @@ struct ChatView: View {
             replyFlow: chat.replyFlow
         )
         let topInset = sheet ? scrollInsets.top : max(shell.topInset, scrollInsets.top)
-        let fallbackBottom = shell.indicator + (sheet ? 0 : BottomTabBar.height) + 64
-        let bottomInset = scrollInsets.bottom > 0 ? scrollInsets.bottom : fallbackBottom
 
+        // Keep the tab bar in layout under the keyboard. Toggling its
+        // visibility restores its inset a second time during dismissal.
         ZStack {
             ChatCollectionView(
                 shell: shell,
@@ -108,7 +108,7 @@ struct ChatView: View {
                 composerMessageID: chat.composerMessageID,
                 canLoadOlder: canLoadOlder,
                 topInset: topInset,
-                bottomInset: bottomInset,
+                bottomInset: scrollInsets.bottom,
                 dark: colorScheme == .dark,
                 fontSize: fontSize,
                 contentSizeCategory: UIContentSizeCategory(dynamicTypeSize),
@@ -178,13 +178,8 @@ struct ChatView: View {
                 }
             }
             .padding(.top, 4)
-            .padding(.bottom, showTabBar ? BottomTabBar.height : 0)
             .background(alignment: .bottom) {
-                BottomBlurVeil(
-                    pageColor: shell.theme.page,
-                    indicator: shell.indicator,
-                    mode: .chat(withTabBar: showTabBar)
-                )
+                ComposerBlur(pageColor: shell.theme.page, withTabBar: showTabBar)
             }
         }
         .environment(\.openURL, OpenURLAction { url in
@@ -1909,5 +1904,50 @@ private struct FocusPreview: View {
             Text(proposal.state == "cancelled" ? "Cancelled" : "Superseded")
                 .font(.footnote).foregroundStyle(theme.muted)
         }
+    }
+}
+
+/// Soften the transcript behind the composer without reserving any space.
+private struct ComposerBlur: View {
+    let pageColor: Color
+    let withTabBar: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Rectangle()
+                .fill(withTabBar ? Material.regularMaterial : Material.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black.opacity(0.55), location: 0.32),
+                            .init(color: .black.opacity(0.92), location: 0.68),
+                            .init(color: .black, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            LinearGradient(
+                stops: withTabBar
+                    ? [
+                        .init(color: .clear, location: 0),
+                        .init(color: pageColor.opacity(0.35), location: 0.28),
+                        .init(color: pageColor.opacity(0.85), location: 0.58),
+                        .init(color: pageColor.opacity(0.97), location: 0.88),
+                        .init(color: pageColor, location: 1),
+                    ]
+                    : [
+                        .init(color: .clear, location: 0),
+                        .init(color: pageColor.opacity(0.22), location: 0.38),
+                        .init(color: pageColor.opacity(0.75), location: 1),
+                    ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 }

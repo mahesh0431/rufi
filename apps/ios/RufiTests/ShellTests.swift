@@ -189,13 +189,13 @@ struct ShellTests {
         #expect(nav.stack(for: .rufi).isEmpty)
     }
 
-    @Test func floatingAskBarAndSignalsJumpFollowFourTabRules() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-askbar-test-\(UUID())")
+    @Test func signalsJumpAndMetricReselectionPreserveOtherStacks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-signals-test-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let pairing = Pairing(
-            origin: URL(string: "https://shell-askbar.test")!,
-            app: "app-askbar-test",
+            origin: URL(string: "https://shell-signals.test")!,
+            app: "app-signals-test",
             person: .init(id: "asha", name: "Asha Fictional"),
             mac: "Mac",
             folder: "folder-1"
@@ -213,23 +213,10 @@ struct ShellTests {
         )
         defer { shell.chat.end() }
 
-        // Floating Ask Rufi bar is reserved and shown ONLY on Focus and My Health roots, never keyboard-raised.
-        #expect(shell.showsFloatingAskBar(for: .focus))
-        #expect(!shell.showsFloatingAskBar(for: .focus, keyboardRaised: true))
-        #expect(shell.showsFloatingAskBar(for: .myHealth))
-        #expect(!shell.showsFloatingAskBar(for: .rufi))
-        #expect(!shell.showsFloatingAskBar(for: .settings))
-
-        // Pushing onto Focus hides Ask Rufi for Focus while leaving My Health root unaffected.
         await shell.go("/people/asha/documents/doc-1")
-        #expect(!shell.showsFloatingAskBar(for: .focus))
-        #expect(!shell.showsFloatingAskBar)
-        #expect(shell.showsFloatingAskBar(for: .myHealth))
-
-        // Settings tab never shows Ask Rufi.
+        let document = shell.navigator.top
         shell.select(.settings)
         #expect(shell.tab == .settings)
-        #expect(!shell.showsFloatingAskBar)
 
         // Jumping to Signals switches to My Health root and bumps signalsJump for ScrollViewReader.
         let beforeJump = shell.signalsJump
@@ -237,16 +224,15 @@ struct ShellTests {
         #expect(shell.tab == .myHealth)
         #expect(shell.navigator.stack(for: .myHealth).isEmpty)
         #expect(shell.signalsJump == beforeJump + 1)
-        #expect(shell.showsFloatingAskBar)
 
-        // Opening a metric detail pushes onto the bound stack, hides Ask Rufi, and tab reselection restores root.
+        // Opening a metric detail pushes onto the bound stack and tab reselection restores root.
         shell.openMetric(.sleep, grain: .week, day: "2026-10-06", week: "2026-10-05", month: "2026-10")
         #expect(shell.navigator.stack(for: .myHealth).count == 1)
         #expect(shell.native(shell.navigator.top) == .metricDetail(.sleep, grain: .week, day: "2026-10-06", week: "2026-10-05", month: "2026-10"))
-        #expect(!shell.showsFloatingAskBar)
         shell.select(.myHealth)
         #expect(shell.navigator.stack(for: .myHealth).isEmpty)
-        #expect(shell.showsFloatingAskBar)
+        shell.select(.focus)
+        #expect(shell.navigator.top == document)
     }
 
     /// Two overlapping `Today` reads (as when warm Today and Medicines tabs both

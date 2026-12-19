@@ -36,7 +36,6 @@ struct TodayScreen: View {
             if let shown = shownOverview, let home = shell.home {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        header
                         notice
                         dashboard(shown, home: home)
                     }
@@ -46,7 +45,6 @@ struct TodayScreen: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    header.padding(.horizontal, 16).padding(.top, 8)
                     Waiting(shell: shell, problem: problem ?? shell.homeReadProblem)
                         .themed(theme)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,7 +52,13 @@ struct TodayScreen: View {
             }
         }
         .background(theme.canvas)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationSubtitle(headerSubtitle)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") { editing = true }
+                    .disabled(shell.home == nil)
+            }
+        }
         .sheet(isPresented: $editing) {
             NavigationStack {
                 if let home = shell.home { editor(home) }
@@ -243,25 +247,6 @@ struct TodayScreen: View {
     }
 
     // MARK: - Header
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Focus")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                Text(headerSubtitle)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(theme.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Button("Edit") { editing = true }
-                .font(.subheadline.weight(.medium))
-                .disabled(shell.home == nil)
-        }
-        .padding(.horizontal, 2)
-    }
 
     private var headerSubtitle: String {
         let dayText = Words.shortToday(now)

@@ -60,7 +60,6 @@ final class Theme {
         let accentInkUI: UIColor
         let onAccentUI: UIColor
         let hairlineUI: UIColor
-        let tabPillUI: UIColor
 
         let page: Color
         let side: Color
@@ -73,7 +72,6 @@ final class Theme {
         let accentInk: Color
         let onAccent: Color
         let hairline: Color
-        let tabPill: Color
 
         static let shared = ResolvedPalette()
 
@@ -101,11 +99,6 @@ final class Theme {
                     ? UIColor.white.withAlphaComponent(0.09)
                     : UIColor.black.withAlphaComponent(0.06)
             }
-            tabPillUI = UIColor { @Sendable traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor.white.withAlphaComponent(0.12)
-                    : UIColor.black.withAlphaComponent(0.07)
-            }
             page = Color(uiColor: pageUI)
             side = Color(uiColor: sideUI)
             surface = Color(uiColor: surfaceUI)
@@ -117,7 +110,6 @@ final class Theme {
             accentInk = Color(uiColor: accentInkUI)
             onAccent = Color(uiColor: onAccentUI)
             hairline = Color(uiColor: hairlineUI)
-            tabPill = Color(uiColor: tabPillUI)
         }
     }
 
@@ -132,8 +124,6 @@ final class Theme {
     var card: Color { ResolvedPalette.shared.surface }
     /// Crisp subtle border around cards and visual frames.
     var hairline: Color { ResolvedPalette.shared.hairline }
-    /// Soft translucent capsule behind the active bottom-bar icon.
-    var tabPill: Color { ResolvedPalette.shared.tabPill }
     var accent: Color { ResolvedPalette.shared.accent }
     var accentSoft: Color { ResolvedPalette.shared.accentSoft }
     var accentInk: Color { ResolvedPalette.shared.accentInk }

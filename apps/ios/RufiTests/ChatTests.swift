@@ -32,8 +32,8 @@ struct ChatTests {
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: ShellTabLayout(shell: shell) {
-            NavigationStack {
+        window.rootViewController = UIHostingController(rootView: ShellTabLayout(shell: shell) { screen in
+            if shell.native(screen) == .chat {
                 ChatView(shell: shell, chat: chat).toolbar(.hidden, for: .navigationBar)
             }
         }.environment(shell.theme))
@@ -59,6 +59,11 @@ struct ChatTests {
             let keyboard = UIInputView(frame: CGRect(x: 0, y: 0, width: 390, height: 310), inputViewStyle: .keyboard)
             (field as? UITextView)?.inputView = keyboard
             (field as? UITextField)?.inputView = keyboard
+            func fieldY() -> CGFloat {
+                let layer = field.layer.presentation() ?? field.layer
+                return layer.convert(layer.bounds, to: nil).minY
+            }
+            let restY = fieldY()
             for pinned in [true, false] {
                 if !pinned {
                     coordinator.scrollViewWillBeginDragging(collection)
@@ -74,6 +79,7 @@ struct ChatTests {
                     let cell = try #require(collection.cellForItem(at: path))
                     var offsets = [start]
                     var bottomEdges = [cell.frame.maxY - start]
+                    var positions = [fieldY()]
                     if opening {
                         #expect(field.becomeFirstResponder())
                     } else {
@@ -85,6 +91,7 @@ struct ChatTests {
                         try await Task.sleep(for: .milliseconds(8))
                         let moved = opening ? collection.contentInset.bottom > inset : collection.contentInset.bottom < inset
                         if let y = collection.layer.presentation()?.bounds.minY {
+                            positions.append(fieldY())
                             offsets.append(y)
                             bottomEdges.append(cell.frame.maxY - y)
                             if moved,
@@ -97,6 +104,8 @@ struct ChatTests {
                         }
                     }
                     let change = collection.contentInset.bottom - inset
+                    #expect(zip(positions, positions.dropFirst()).allSatisfy { opening ? $1 <= $0 : $1 >= $0 })
+                    if !opening { #expect(abs(fieldY() - restY) < 0.5) }
                     #expect(opening ? change > 0 : change < 0)
                     #expect(shell.composerFocused == opening)
                     let expected = start + (opening || pinned ? change : 0)

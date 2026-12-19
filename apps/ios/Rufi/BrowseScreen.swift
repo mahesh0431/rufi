@@ -50,7 +50,6 @@ struct BrowseScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    header
                     searchField
 
                     if trimmedQuery.isEmpty {
@@ -83,7 +82,6 @@ struct BrowseScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(theme.canvas)
-            .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
             .task(id: shell.fresh) {
                 async let c: Void = shell.count()
@@ -138,18 +136,6 @@ struct BrowseScreen: View {
                 proxy.scrollTo(Self.signalsSectionID, anchor: .top)
             }
         }
-    }
-
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text("My Health")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(theme.ink)
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, 2)
     }
 
     // MARK: - Records (4 Calm Groups Using One Generic Tile Primitive)
