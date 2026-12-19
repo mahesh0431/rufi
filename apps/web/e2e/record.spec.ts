@@ -75,10 +75,6 @@ test("Lab results render by section, a Test page shows its trend and values, and
   });
   await page.keyboard.press("Escape");
 
-  await expect(
-    page.getByRole("region", { name: "Recent saves" }),
-  ).toContainText("Removed result CRP");
-
   await sidebar(page)
     .getByRole("link", { name: "My Health", exact: true })
     .click();

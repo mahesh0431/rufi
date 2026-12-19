@@ -2,8 +2,8 @@
 // pulse linking to Signals), Signals (Day/Week/Month + Month Calendar + Apple
 // Health metrics + honest empty state), My Health (grouped Health Record +
 // Signals previews + Visit briefs + legacy /browse redirect + instant search),
-// collapsible Health Record sidebar disclosure, ⌘K search dialog, ChatDock,
-// and 4-tab Settings.
+// flat MY HEALTH › sidebar sections with active subpage highlighting, ⌘K search
+// dialog, ChatDock, and 4-tab Settings.
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "./rufi.ts";
 
@@ -159,7 +159,7 @@ test("Focus stays calm without devices, and Signals shows Connect Apple Health w
   ).toHaveCount(0);
 });
 
-test("My Health, Visit briefs, collapsible sidebar shortcuts, ⌘K search, ChatDock, and Settings work cleanly", async ({
+test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and Settings work cleanly", async ({
   page,
   rufi,
 }) => {
@@ -188,19 +188,32 @@ test("My Health, Visit briefs, collapsible sidebar shortcuts, ⌘K search, ChatD
     chatRegion.getByRole("button", { name: "Open the chat" }),
   ).toBeVisible();
 
-  // Collapsible Health Record sidebar shortcuts start collapsed and toggle cleanly
+  // Sidebar shows one clickable MY HEALTH › heading, all 8 clinical categories + Signals,
+  // and Documents / Visit briefs / Follow-ups below a divider with no collapse disclosure.
   const sidebar = page.getByRole("complementary");
-  const expandRecord = sidebar.getByRole("button", {
-    name: "Expand Health Record shortcuts",
-  });
-  await expect(expandRecord).toBeVisible();
-  await expandRecord.click();
   await expect(
-    sidebar.getByRole("link", { name: /^Visit briefs/ }),
+    sidebar.getByRole("button", { name: /Health Record/ }),
+  ).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("link", { name: "My Health", exact: true }),
   ).toBeVisible();
-  await sidebar
-    .getByRole("button", { name: "Collapse Health Record shortcuts" })
-    .click();
+  for (const label of [
+    /^Labs/,
+    /^Vitals/,
+    /^Medicines/,
+    /^Visits/,
+    /^Conditions/,
+    /^Allergies/,
+    /^Symptoms/,
+    /^Care events/,
+    /^Signals$/,
+    /^Documents/,
+    /^Visit briefs/,
+    /^Follow-ups/,
+  ]) {
+    await expect(sidebar.getByRole("link", { name: label })).toBeVisible();
+  }
+  await expect(sidebar.locator("hr")).toHaveCount(1);
 
   // Legacy /browse redirects cleanly to /health
   const origin = new URL(page.url()).origin;
@@ -232,9 +245,15 @@ test("My Health, Visit briefs, collapsible sidebar shortcuts, ⌘K search, ChatD
   ).toBeVisible();
   await page.getByRole("link", { name: /Endocrinology visit prep/ }).click();
   await expect(page).toHaveURL(/\/people\/asha\/briefs\/brief-check-1$/);
+  await expect(
+    sidebar.getByRole("link", { name: /^Visit briefs/ }),
+  ).toHaveAttribute("aria-current", "page");
 
-  // Navigate back to My Health and use instant search
+  // Navigate back to My Health via the MY HEALTH › heading and use instant search
   await sidebar.getByRole("link", { name: "My Health", exact: true }).click();
+  await expect(
+    sidebar.getByRole("link", { name: "My Health", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   const healthSearch = page.getByRole("searchbox", {
     name: "Search health records",
   });
@@ -259,6 +278,11 @@ test("My Health, Visit briefs, collapsible sidebar shortcuts, ⌘K search, ChatD
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/people\/asha\/tests\//);
   await expect(searchDialog).toHaveCount(0);
+  // Active row highlighting stays on Labs for a test detail subpage.
+  await expect(sidebar.getByRole("link", { name: /^Labs/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 
   // Open 4-tab vertical Mac Settings dialog
   await sidebar.getByRole("link", { name: "Settings" }).click();
@@ -275,7 +299,7 @@ test("My Health, Visit briefs, collapsible sidebar shortcuts, ⌘K search, ChatD
   ).toBeVisible();
   await expect(settings.getByText("Text size")).toHaveCount(0);
   await expect(settings.getByText("Rufi's replies")).toHaveCount(0);
-  await expect(settings.getByText("Profile history")).toBeVisible();
+  await expect(settings.getByText("Profile history")).toHaveCount(0);
 
   const { violations: settingsViolations } = await new AxeBuilder({
     page,

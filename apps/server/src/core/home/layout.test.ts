@@ -96,7 +96,6 @@ it("orders edits, replays the original result and undoes only the current revisi
         { kind: "upcoming" },
         { kind: "signal", metric: "sleep", when: "available" },
         { kind: "signal", metric: "steps", when: "available" },
-        { kind: "recent" },
       ],
     },
   });
@@ -209,7 +208,11 @@ it("stages a supported full preview from the main chat and supersedes it only on
   expect(view.revision).toBe(0);
   expect(view.pendingProposal.diffSummary).toMatchObject({
     added: [blocks[2]],
-    removed: expect.arrayContaining([{ kind: "recent" }]) as unknown,
+    removed: expect.arrayContaining([
+      { kind: "needs" },
+      { kind: "upcoming" },
+      { kind: "signal", metric: "sleep", when: "available" },
+    ]) as unknown,
     moved: [steps, { kind: "doses" }],
     resized: [steps],
   });

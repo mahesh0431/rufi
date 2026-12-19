@@ -1,8 +1,8 @@
 import Foundation
 
-/// The three bottom-bar destinations, each keeping its own warm navigation stack.
+/// The four bottom-bar destinations, each keeping its own warm navigation stack.
 nonisolated enum Tab: String, CaseIterable, Hashable, Identifiable, Sendable {
-    case focus, rufi, myHealth
+    case focus, rufi, myHealth, settings
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ nonisolated enum Tab: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .focus: "Focus"
         case .rufi: "Rufi"
         case .myHealth: "My Health"
+        case .settings: "Settings"
         }
     }
 
@@ -19,6 +20,7 @@ nonisolated enum Tab: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .focus: selected ? "sun.horizon.fill" : "sun.horizon"
         case .rufi: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
         case .myHealth: selected ? "heart.text.clipboard.fill" : "heart.text.clipboard"
+        case .settings: selected ? "gearshape.fill" : "gearshape"
         }
     }
 }
@@ -100,7 +102,7 @@ struct Screen: Hashable, Identifiable {
     let id = UUID()
 }
 
-/// Where the person is across all three warm tabs: each tab keeps its own root
+/// Where the person is across all four warm tabs: each tab keeps its own root
 /// screen and pushed stack so switching tabs is instant and preserves state.
 struct Navigator {
     struct Page: Equatable {
@@ -183,11 +185,17 @@ struct Navigator {
         return "/people/\(encoded)/profile"
     }
 
+    static func remindersPath(_ person: String) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        return "/people/\(encoded)/reminders"
+    }
+
     private static func rootPage(for tab: Tab, person: String) -> Page {
         switch tab {
         case .focus: Page(path: Place.overview.path(person), title: "Focus")
         case .rufi: Page(path: Place.chat.path(person), title: "Rufi")
         case .myHealth: Page(path: myHealthPath(person), title: "My Health")
+        case .settings: Page(path: profilePath(person), title: "Settings")
         }
     }
 
@@ -244,6 +252,11 @@ struct Navigator {
             tab = .myHealth
             popped(.myHealth, to: [])
             return root(for: .myHealth)
+        }
+        if path == Self.profilePath(person) {
+            tab = .settings
+            popped(.settings, to: [])
+            return root(for: .settings)
         }
 
         let destination = targetTab ?? tab
@@ -306,7 +319,8 @@ struct Navigator {
             }
         }
         if path == Self.briefsPath(person) { return "Visit briefs" }
-        if path == Self.profilePath(person) { return "This iPhone" }
+        if path == Self.profilePath(person) { return "Settings" }
+        if path == Self.remindersPath(person) { return "Reminders" }
         if let place = Place.allCases.first(where: { $0.path(person) == path }) {
             return place.title
         }

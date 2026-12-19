@@ -94,7 +94,6 @@ struct ChatView: View {
             replyFlow: chat.replyFlow
         )
         let topInset = sheet ? scrollInsets.top : max(shell.topInset, scrollInsets.top)
-        let avatarInset: CGFloat = sheet ? 0 : 48
         let fallbackBottom = shell.indicator + (sheet ? 0 : BottomTabBar.height) + 64
         let bottomInset = scrollInsets.bottom > 0 ? scrollInsets.bottom : fallbackBottom
 
@@ -108,7 +107,7 @@ struct ChatView: View {
                 sends: chat.sends,
                 composerMessageID: chat.composerMessageID,
                 canLoadOlder: canLoadOlder,
-                topInset: topInset + avatarInset,
+                topInset: topInset,
                 bottomInset: bottomInset,
                 dark: colorScheme == .dark,
                 fontSize: fontSize,
@@ -138,13 +137,6 @@ struct ChatView: View {
         .overlay(alignment: .top) {
             if !sheet {
                 TopBlurVeil(pageColor: shell.theme.page, topInset: topInset)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if !sheet {
-                ProfileAvatarButton(shell: shell, floating: true)
-                    .padding(.top, 2)
-                    .padding(.trailing, 10)
             }
         }
         .overlay {

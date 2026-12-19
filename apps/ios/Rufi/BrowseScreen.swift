@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// My Health (Tab 3): unified search across records, documents, visit briefs, and
-/// device signals; a persistent `Records | Signals` segmented switcher; 4 calm
-/// Health Record groups rendered with one generic responsive tile primitive; and
-/// the full Day/Week/Month synced Signals history & Workouts view.
+/// device signals; 4 calm Health Record groups (`Results`, `Care`, `Health history`,
+/// `Files`) followed directly by the full synced `Signals` section on one scrollable page.
 struct BrowseScreen: View {
+    private static let signalsSectionID = "my-health-signals"
+
     @Bindable var shell: Shell
     let health: HealthSync?
 
@@ -15,6 +16,8 @@ struct BrowseScreen: View {
     @State private var searching = false
     @State private var searchFailed = false
     @State private var matchTapHaptic = 0
+    @State private var lastHandledSignalsJump = 0
+    @State private var pendingScrollToSignals = false
     @FocusState private var searchFocused: Bool
 
     private var person: String { shell.pairing.person.id }
@@ -44,68 +47,100 @@ struct BrowseScreen: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                header
-                searchField
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                    searchField
 
-                if trimmedQuery.isEmpty {
-                    sectionSwitcher
-                    if shell.myHealthSection == .records {
+                    if trimmedQuery.isEmpty {
                         recordsContent
+
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        SignalsHistorySection(
+                            shell: shell,
+                            health: health,
+                            showSectionHeader: true
+                        )
+                        .id(Self.signalsSectionID)
+                        .onAppear {
+                            if pendingScrollToSignals {
+                                pendingScrollToSignals = false
+                                withAnimation(.snappy(duration: 0.3)) {
+                                    proxy.scrollTo(Self.signalsSectionID, anchor: .top)
+                                }
+                            }
+                        }
                     } else {
-                        SignalsHistorySection(shell: shell, health: health)
+                        searchResultsContent
                     }
-                } else {
-                    searchResultsContent
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .background(theme.canvas)
-        .toolbar(.hidden, for: .navigationBar)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
-        .task(id: shell.fresh) {
-            async let c: Void = shell.count()
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (c, h, d)
-        }
-        .onChange(of: shell.signalsJump) { _, _ in
-            searchGeneration += 1
-            query = ""
-            results = []
-            resultsQuery = ""
-            searching = false
-            searchFailed = false
-            searchFocused = false
-        }
-        .onChange(of: trimmedQuery) { _, next in
-            searchGeneration += 1
-            results = []
-            resultsQuery = ""
-            searchFailed = false
-            searching = !next.isEmpty
-        }
-        .task(id: trimmedQuery) {
-            await runSearch(for: trimmedQuery)
-        }
-        .refreshable {
-            async let c: Void = shell.count()
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (c, h, d)
-            let current = trimmedQuery
-            if !current.isEmpty {
-                await runSearch(for: current, debounce: false)
+            .scrollDismissesKeyboard(.interactively)
+            .background(theme.canvas)
+            .toolbar(.hidden, for: .navigationBar)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
+            .task(id: shell.fresh) {
+                async let c: Void = shell.count()
+                async let h: Void = shell.charts.reload(shell)
+                async let d: Void = shell.deviceOverview.reload(shell)
+                _ = await (c, h, d)
+            }
+            .onAppear {
+                handlePendingSignalsJump(using: proxy)
+            }
+            .onChange(of: shell.signalsJump) { _, _ in
+                handlePendingSignalsJump(using: proxy)
+            }
+            .onChange(of: trimmedQuery) { _, next in
+                searchGeneration += 1
+                results = []
+                resultsQuery = ""
+                searchFailed = false
+                searching = !next.isEmpty
+            }
+            .task(id: trimmedQuery) {
+                await runSearch(for: trimmedQuery)
+            }
+            .refreshable {
+                async let c: Void = shell.count()
+                async let h: Void = shell.charts.reload(shell)
+                async let d: Void = shell.deviceOverview.reload(shell)
+                _ = await (c, h, d)
+                let current = trimmedQuery
+                if !current.isEmpty {
+                    await runSearch(for: current, debounce: false)
+                }
             }
         }
     }
 
-    // MARK: - Header & Switcher
+    private func handlePendingSignalsJump(using proxy: ScrollViewProxy) {
+        guard shell.signalsJump != lastHandledSignalsJump else { return }
+        lastHandledSignalsJump = shell.signalsJump
+        let wasSearching = !trimmedQuery.isEmpty
+        searchGeneration += 1
+        query = ""
+        results = []
+        resultsQuery = ""
+        searching = false
+        searchFailed = false
+        searchFocused = false
+        if wasSearching {
+            pendingScrollToSignals = true
+        } else {
+            withAnimation(.snappy(duration: 0.3)) {
+                proxy.scrollTo(Self.signalsSectionID, anchor: .top)
+            }
+        }
+    }
+
+    // MARK: - Header
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -113,19 +148,8 @@ struct BrowseScreen: View {
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(theme.ink)
             Spacer(minLength: 8)
-            ProfileAvatarButton(shell: shell)
         }
         .padding(.horizontal, 2)
-    }
-
-    private var sectionSwitcher: some View {
-        Picker("My Health view", selection: $shell.myHealthSection) {
-            ForEach(Shell.MyHealthSection.allCases) { section in
-                Text(section.title).tag(section)
-            }
-        }
-        .pickerStyle(.segmented)
-        .sensoryFeedback(.selection, trigger: shell.myHealthSection)
     }
 
     // MARK: - Records (4 Calm Groups Using One Generic Tile Primitive)
@@ -133,44 +157,17 @@ struct BrowseScreen: View {
     private var recordsContent: some View {
         let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
         return VStack(alignment: .leading, spacing: 16) {
-            recordGroup("Results", items: resultsItems, columns: columns) {
-                if shell.charts.history.hasAnyData {
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            shell.myHealthSection = .signals
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "waveform.path.ecg")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(theme.accent)
-                            Text("From Signals · View synced trends & readings")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(theme.muted)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(theme.card, in: .rect(cornerRadius: 12))
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(theme.hairline, lineWidth: 0.75) }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            recordGroup("Results", items: resultsItems, columns: columns)
             recordGroup("Care", items: careItems, columns: columns)
             recordGroup("Health history", items: historyItems, columns: columns)
             recordGroup("Files", items: filesItems, columns: columns)
         }
     }
 
-    private func recordGroup<Footer: View>(
+    private func recordGroup(
         _ title: String,
         items: [TileItem],
-        columns: [GridItem],
-        @ViewBuilder footer: () -> Footer = { EmptyView() }
+        columns: [GridItem]
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader(title)
@@ -189,7 +186,6 @@ struct BrowseScreen: View {
                     }
                 }
             }
-            footer()
         }
     }
 
@@ -297,7 +293,6 @@ struct BrowseScreen: View {
                     searchFocused = false
                     matchTapHaptic += 1
                     query = ""
-                    shell.myHealthSection = .signals
                     Task { await shell.go(Navigator.signalPath(person, metric: hit.metricKey)) }
                 } label: {
                     HStack(spacing: 12) {
@@ -734,6 +729,7 @@ struct SignalsScreen: View {
 struct SignalsHistorySection: View {
     let shell: Shell
     let health: HealthSync?
+    var showSectionHeader = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -869,45 +865,45 @@ struct SignalsHistorySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if hasHealthHistory {
-                    PeriodSegmentedPicker(selection: $grain, theme: theme)
-                        .sensoryFeedback(.selection, trigger: grain)
-                } else {
-                    Text("Synced signals")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                    Spacer()
+            if showSectionHeader {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Signals")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(theme.ink)
+                    Spacer(minLength: 8)
+                    sourcesButton
                 }
-                if hasHealthHistory && !isViewingLatest {
-                    Button {
-                        jumpToToday()
-                    } label: {
-                        Text("Today")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(theme.accentInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(theme.accentSoft, in: .capsule)
+                .padding(.horizontal, 2)
+            }
+
+            if hasHealthHistory || !showSectionHeader {
+                HStack(spacing: 8) {
+                    if hasHealthHistory {
+                        PeriodSegmentedPicker(selection: $grain, theme: theme)
+                            .sensoryFeedback(.selection, trigger: grain)
+                    } else {
+                        Text("Synced signals")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.muted)
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    sourcesSheetOpen = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.caption.weight(.semibold))
-                        Text(sourceCount > 0 ? "Sources · \(sourceCount)" : "Sources")
-                            .font(.footnote.weight(.semibold).monospacedDigit())
+                    if hasHealthHistory && !isViewingLatest {
+                        Button {
+                            jumpToToday()
+                        } label: {
+                            Text("Today")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(theme.accentInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(theme.accentSoft, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .foregroundStyle(theme.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(theme.card, in: .capsule)
-                    .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                    if !showSectionHeader {
+                        sourcesButton
+                    }
                 }
-                .buttonStyle(.plain)
             }
 
             if hasHealthHistory {
@@ -977,6 +973,25 @@ struct SignalsHistorySection: View {
                 await shell.deviceOverview.reload(shell)
             }
         }
+    }
+
+    private var sourcesButton: some View {
+        Button {
+            sourcesSheetOpen = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.caption.weight(.semibold))
+                Text(sourceCount > 0 ? "Sources · \(sourceCount)" : "Sources")
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+            }
+            .foregroundStyle(theme.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(theme.card, in: .capsule)
+            .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - All 24 Signals (6 Calm Groups) & Expandable Unrecorded Section
@@ -1283,15 +1298,13 @@ struct SignalsHistorySection: View {
         return LazyVGrid(columns: columns, spacing: 11) {
             ForEach(HealthBentoMetric.allCases) { metric in
                 if let display = bentoDisplay(for: metric) {
-                    NavigationLink {
-                        MetricDetailView(
-                            metric: metric,
-                            initialGrain: grain,
-                            initialDayLocalDate: selectedDay?.localDate ?? history.todayLocalDate,
-                            initialWeekId: selectedWeek?.id ?? history.weeks.last?.id ?? "",
-                            initialMonthId: selectedMonth?.id ?? history.months.last?.id ?? "",
-                            health: health,
-                            shell: shell
+                    Button {
+                        shell.openMetric(
+                            metric,
+                            grain: grain,
+                            day: selectedDay?.localDate ?? history.todayLocalDate,
+                            week: selectedWeek?.id ?? history.weeks.last?.id ?? "",
+                            month: selectedMonth?.id ?? history.months.last?.id ?? ""
                         )
                     } label: {
                         HealthBentoCardView(display: display, theme: theme, dark: colorScheme == .dark)

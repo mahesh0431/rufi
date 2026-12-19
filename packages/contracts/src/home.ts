@@ -44,7 +44,6 @@ export const DEFAULT_HOME_LAYOUT: HomeLayoutV1 = {
     { kind: "upcoming" },
     { kind: "signal", metric: "sleep", when: "available" },
     { kind: "signal", metric: "steps", when: "available" },
-    { kind: "recent" },
   ],
 };
 

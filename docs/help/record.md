@@ -65,14 +65,14 @@ Your health record keeps a short profile of you: your name, your birth date, you
 - **Blood group** is A+, A−, B+, B−, AB+, AB−, O+ or O−.
 - **Height** is a number and its unit, cm or in, as you give it. It is your profile's own value: a height on a report or in your measurements stays a measurement, and changes nothing here.
 
-Click your name at the top of the sidebar to open your profile in [Settings › Profile](rufi:/settings/profile). **About you** has its fields, and **History** each change, newest first, with when it was made, what changed (old → new) and where: **in the chat**, **in the welcome** or **in Settings**.
+Click your name at the top of the sidebar to open your profile in [Settings › General](rufi:/settings/general). **About you** has its fields.
 
 You can change your profile in two places:
 
-- **In Settings › Profile › About you.**
+- **In Settings › General › About you.**
 - **In the chat:** tell the AI, for example "I was born in March 1990" or "my blood group is B+". As for every change, it asks first, and the chat shows a receipt.
 
-In Settings, a field saves on its own once it is complete: a choice when you choose it, a birth date or a height when you leave it, or when you close Settings. Only that field is saved. Empty a birth date, a blood group or a height to clear it. If a change can't be saved, what you entered or chose stays, with why and **Retry**, and Settings stays open at it. A change made there has no receipt in the chat: it is in your profile's history and in Overview's **Recent changes**. The AI sees it too, so "undo my last profile change" in the chat puts the earlier value back, after your yes. Your profile is never removed.
+In Settings, a field saves on its own once it is complete: a choice when you choose it, a birth date or a height when you leave it, or when you close Settings. Only that field is saved. Empty a birth date, a blood group or a height to clear it. If a change can't be saved, what you entered or chose stays, with why and **Retry**, and Settings stays open at it. A change made there is kept in Rufi's save log without posting a chat receipt (and shows in **Recent saves** if you add that block to Focus). The AI sees it too, so "undo my last profile change" in the chat puts the earlier value back, after your yes. Your profile is never removed.
 
 The AI reads your profile with your health record, and uses your age and sex to choose a range when a report prints none (see [Asking about your health record](chat.md#asking-about-your-health-record)).
 

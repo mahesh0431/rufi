@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Crisp 3-destination bottom navigation bar (`Focus · Rufi · My Health`)
+/// Crisp 4-destination bottom navigation bar (`Focus · Rufi · My Health · Settings`)
 /// with visible labels that fit cleanly across narrow iPhones and scale safely
 /// with Dynamic Type and Large Content Viewer.
 struct BottomTabBar: View {
@@ -11,7 +11,7 @@ struct BottomTabBar: View {
     let choose: (Tab) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(Tab.allCases) { tab in
                 let isSelected = tab == selected
                 Button {
@@ -27,14 +27,14 @@ struct BottomTabBar: View {
                             .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(isSelected ? theme.ink : theme.muted)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background {
                         if isSelected {
                             Capsule()
                                 .fill(theme.tabPill)
-                                .padding(.horizontal, 6)
+                                .padding(.horizontal, 2)
                                 .padding(.vertical, 2)
                         }
                     }
@@ -48,7 +48,7 @@ struct BottomTabBar: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.top, 2)
         .frame(minHeight: Self.height)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

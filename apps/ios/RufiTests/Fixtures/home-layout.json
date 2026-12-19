@@ -7,8 +7,7 @@
       { "kind": "needs" },
       { "kind": "upcoming" },
       { "kind": "signal", "metric": "sleep", "when": "available" },
-      { "kind": "signal", "metric": "steps", "when": "available" },
-      { "kind": "recent" }
+      { "kind": "signal", "metric": "steps", "when": "available" }
     ]
   },
   "isDefault": true,
