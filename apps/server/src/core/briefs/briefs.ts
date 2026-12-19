@@ -349,7 +349,7 @@ export interface Brief {
 }
 
 /** Extracts a short readable title from a brief's Markdown body. */
-function briefTitle(markdown: string): string {
+export function briefTitle(markdown: string): string {
   for (const rawLine of markdown.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line === "") continue;

@@ -128,10 +128,21 @@ final class ChatModel {
     private(set) var asked = 0
     /// Goes up when a visual asks to focus the chat composer.
     private(set) var focusComposer = 0
+    /// Keeps an `Ask Rufi` focus request alive until the composer becomes editable.
+    private(set) var pendingComposerFocus = false
 
     /// Requests keyboard focus on the chat composer after switching into Rufi.
     func requestComposerFocus() {
+        pendingComposerFocus = true
         focusComposer += 1
+    }
+
+    func consumeComposerFocus() {
+        pendingComposerFocus = false
+    }
+
+    func clearPendingComposerFocus() {
+        pendingComposerFocus = false
     }
     /// The draft as the Mac last kept it.
     @ObservationIgnored private var kept: Draft?
@@ -442,7 +453,7 @@ final class ChatModel {
         for line in lines {
             next.apply(line)
             if case let .update(_, entries, turns, _) = line {
-                if entries.contains(where: { $0.kind == "receipt" }) {
+                if entries.contains(where: { $0.kind == "receipt" || $0.kind == "brief" }) {
                     hasSavedReceipt = true
                 }
                 for turn in turns {
@@ -524,7 +535,7 @@ final class ChatModel {
                 Task { await readQueue() }
                 Task { await readAgents() }
             }
-            if entries.contains(where: { $0.kind == "receipt" }) || (first && wasSynced) {
+            if entries.contains(where: { $0.kind == "receipt" || $0.kind == "brief" }) || (first && wasSynced) {
                 changed(.saved)
             }
             if (wasOpening || first), failed { save() }

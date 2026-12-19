@@ -127,15 +127,25 @@ struct ChatTests {
             chat.typed("First message")
             chat.send()
             let id = try #require(chat.composerMessageID)
-            try await Task.sleep(for: .milliseconds(60))
-            let sent = try bubble(.outgoing(id))
-            let visible = try #require(sent.layer.presentation())
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            var sent: UICollectionViewCell?
+            var presentation: CALayer?
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+                if let cell = try? bubble(.outgoing(id)), let layer = cell.layer.presentation() {
+                    sent = cell
+                    presentation = layer
+                    break
+                }
+            }
+            let sentCell = try #require(sent)
+            let visible = try #require(presentation)
             #expect(visible.transform.m42 > 0)
             #expect(visible.transform.m11 < 1)
             #expect(visible.opacity < 1)
             #expect(collection.contentOffset.y > start)
             #expect(collection.layer.animation(forKey: "bounds.origin") != nil)
-            let spring = try #require(sent.layer.animation(forKey: "transform"))
+            let spring = try #require(sentCell.layer.animation(forKey: "transform"))
             let echo = Self.entry(id: id, seq: 41, kind: "message", text: "First message")
             chat.take(.update(revision: 2, entries: [echo], turns: [], chat: nil))
             try await Task.sleep(for: .milliseconds(50))

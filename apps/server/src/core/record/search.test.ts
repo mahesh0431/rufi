@@ -219,4 +219,34 @@ describe("person-scoped record search", () => {
       }),
     );
   });
+
+  it("matches saved visit brief titles and isolates them per person", async () => {
+    store.db.exec(`
+      INSERT INTO transcript_entries (id, person_id, chat_id, seq, turn_id, kind, text, revision, created_at, updated_at)
+      VALUES
+        ('brf-asha-1', 'asha', 'c-asha', 10, NULL, 'brief', 'Visit brief', 10, '2026-10-10T09:00:00Z', '2026-10-10T09:00:00Z'),
+        ('brf-ravi-1', 'ravi', 'c-ravi', 10, NULL, 'brief', 'Visit brief', 10, '2026-10-11T09:00:00Z', '2026-10-11T09:00:00Z');
+      INSERT INTO briefs (id, person_id, chat_id, turn_id, call_id, record_version, markdown, cited, created_at)
+      VALUES
+        ('brf-asha-1', 'asha', 'c-asha', NULL, 'call-brf-a1', 3, '# Cardiology Visit Brief\n\nSummary for Asha.', '[]', '2026-10-10T09:00:00Z'),
+        ('brf-ravi-1', 'ravi', 'c-ravi', NULL, 'call-brf-r1', 2, '# Lipid Follow-Up Brief\n\nSummary for Ravi.', '[]', '2026-10-11T09:00:00Z');
+    `);
+
+    const ashaHit = await searchRecord(store.query, "asha", "Cardiology");
+    expect(ashaHit.items).toContainEqual(
+      expect.objectContaining({
+        id: "brf-asha-1",
+        kind: "brief",
+        title: "Cardiology Visit Brief",
+        path: "/people/asha/briefs/brf-asha-1",
+      }),
+    );
+
+    const crossPerson = await searchRecord(
+      store.query,
+      "asha",
+      "Lipid Follow-Up",
+    );
+    expect(crossPerson.items).toEqual([]);
+  });
 });

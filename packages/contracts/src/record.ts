@@ -748,6 +748,7 @@ export const SearchKind = Schema.Literals([
   "care_event",
   "follow_up",
   "document",
+  "brief",
 ]);
 export type SearchKind = typeof SearchKind.Type;
 

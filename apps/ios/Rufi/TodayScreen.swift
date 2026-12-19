@@ -74,8 +74,15 @@ struct TodayScreen: View {
                 }
                 .background(theme.canvas)
             } else {
-                Waiting(shell: shell, problem: problem)
-                    .themed(theme)
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                    Waiting(shell: shell, problem: problem)
+                        .themed(theme)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .background(theme.canvas)
             }
         }
         .toolbar(.hidden, for: .navigationBar)

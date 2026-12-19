@@ -72,6 +72,15 @@ struct BrowseScreen: View {
             async let h: Void = shell.charts.reload(shell)
             _ = await (c, h)
         }
+        .onChange(of: shell.signalsJump) { _, _ in
+            searchGeneration += 1
+            query = ""
+            results = []
+            resultsQuery = ""
+            searching = false
+            searchFailed = false
+            searchFocused = false
+        }
         .onChange(of: trimmedQuery) { _, next in
             searchGeneration += 1
             results = []
@@ -455,6 +464,7 @@ struct BrowseScreen: View {
         let order = [
             "Medicines", "Labs", "Vitals", "Conditions", "Allergies",
             "Visits", "Symptoms", "Care events", "Follow-ups", "Documents",
+            "Visit briefs",
         ]
         var buckets: [String: [Door.SearchItem]] = [:]
         for item in results {
@@ -570,14 +580,10 @@ struct BrowseScreen: View {
 
     private static let signalCatalog: [SignalCatalogHit] = [
         SignalCatalogHit(id: "sig-sleep", title: "Sleep", subtitle: "Main sleep & naps in Signals", symbol: "moon.fill", tint: .teal, keywords: ["sleep", "nap", "rem", "deep"]),
-        SignalCatalogHit(id: "sig-steps", title: "Steps", subtitle: "Daily totals in Signals", symbol: "figure.walk", tint: .indigo, keywords: ["steps", "walking", "distance", "flights"]),
-        SignalCatalogHit(id: "sig-rhr", title: "Resting HR & HRV", subtitle: "Heart rate trends in Signals", symbol: "heart.fill", tint: .pink, keywords: ["resting hr", "heart rate", "rhr", "hrv", "pulse"]),
-        SignalCatalogHit(id: "sig-energy", title: "Active Energy", subtitle: "Calories & exercise in Signals", symbol: "flame.fill", tint: .orange, keywords: ["active energy", "calories", "kcal", "exercise"]),
+        SignalCatalogHit(id: "sig-steps", title: "Steps", subtitle: "Daily totals in Signals", symbol: "figure.walk", tint: .indigo, keywords: ["steps", "walking"]),
+        SignalCatalogHit(id: "sig-rhr", title: "Resting HR", subtitle: "Heart rate trends in Signals", symbol: "heart.fill", tint: .pink, keywords: ["resting hr", "heart rate", "rhr", "pulse"]),
+        SignalCatalogHit(id: "sig-energy", title: "Active Energy", subtitle: "Daily active calories in Signals", symbol: "flame.fill", tint: .orange, keywords: ["active energy", "calories", "kcal"]),
         SignalCatalogHit(id: "sig-workouts", title: "Workouts", subtitle: "Synced sessions in Signals", symbol: "figure.run", tint: .green, keywords: ["workout", "workouts", "running", "cycling", "swimming"]),
-        SignalCatalogHit(id: "sig-bp", title: "Blood pressure", subtitle: "Synced cuff readings in Signals", symbol: "waveform.path.ecg", tint: .red, keywords: ["bp", "blood pressure", "hypertension", "cuff"]),
-        SignalCatalogHit(id: "sig-ecg", title: "ECG & rhythm alerts", subtitle: "Heart rhythm events in Signals", symbol: "waveform.path.ecg.rectangle", tint: .pink, keywords: ["ecg", "ekg", "afib", "irregular rhythm"]),
-        SignalCatalogHit(id: "sig-spo2", title: "Blood oxygen & breathing", subtitle: "SpO2 & respiratory rate in Signals", symbol: "lungs.fill", tint: .blue, keywords: ["spo2", "blood oxygen", "respiratory", "wrist temp"]),
-        SignalCatalogHit(id: "sig-body", title: "Weight & blood glucose", subtitle: "Body & fitness readings in Signals", symbol: "scalemass.fill", tint: .purple, keywords: ["weight", "body fat", "glucose", "vo2", "cardio"]),
     ]
 
     private func matchingSignals(for term: String) -> [SignalCatalogHit] {
@@ -603,6 +609,7 @@ struct BrowseScreen: View {
         case "care_event": "Care events"
         case "follow_up": "Follow-ups"
         case "document": "Documents"
+        case "brief": "Visit briefs"
         default: "Records"
         }
     }
@@ -619,6 +626,7 @@ struct BrowseScreen: View {
         case "care_event": ("syringe.fill", .mint)
         case "follow_up": ("clock.fill", .green)
         case "document": ("doc.text.fill", .blue)
+        case "brief": ("doc.richtext.fill", .teal)
         default: ("doc.text", .secondary)
         }
     }

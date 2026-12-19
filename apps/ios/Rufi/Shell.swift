@@ -68,6 +68,8 @@ final class Shell {
     private(set) var navigator: Navigator
     /// Selected segment inside `My Health`, remembered across navigation.
     var myHealthSection: MyHealthSection = .records
+    /// Increments when jumping directly to `My Health › Signals` so active search clears.
+    private(set) var signalsJump = 0
     /// Presents `ThisIPhoneView` sheet from any root screen's initials button.
     var profileSheetOpen = false
     /// Record and follow-up counts, as last read.
@@ -583,6 +585,9 @@ final class Shell {
     func select(_ next: Tab) {
         if next != tab {
             clearComposerFocus()
+            if next != .rufi {
+                chat.clearPendingComposerFocus()
+            }
         }
         navigator.select(next)
         if next == .myHealth, counts == nil {
@@ -593,7 +598,9 @@ final class Shell {
     /// Opens My Health directly on the Signals branch.
     func openSignals() {
         clearComposerFocus()
+        chat.clearPendingComposerFocus()
         myHealthSection = .signals
+        signalsJump += 1
         navigator.go(Navigator.myHealthPath(pairing.person.id))
     }
 

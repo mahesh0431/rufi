@@ -21,6 +21,7 @@ const SEARCH_KIND_LABELS: Record<SearchKind, string> = {
   care_event: "Care event",
   follow_up: "Follow-up",
   document: "Document",
+  brief: "Visit brief",
 };
 
 const SEARCH_KIND_DOT: Record<SearchKind, string> = {
@@ -35,6 +36,7 @@ const SEARCH_KIND_DOT: Record<SearchKind, string> = {
   care_event: "bg-chart-5",
   follow_up: "bg-chart-2",
   document: "bg-chart-1",
+  brief: "bg-chart-4",
 };
 
 /** Debounces a search string so rapid typing doesn't spam requests. */
@@ -199,7 +201,7 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       dot: "bg-chart-1",
       keywords: ["documents", "files", "pdf", "reports", "scans"],
     },
-    // Synced signal metrics & common aliases
+    // Synced signal views currently available in Signals
     {
       id: "sig:sleep",
       title: "Sleep",
@@ -207,7 +209,7 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       badge: "Signal",
       path: `${base}/signals`,
       dot: "bg-chart-1",
-      keywords: ["sleep", "nap", "rem", "deep sleep"],
+      keywords: ["sleep", "nap"],
     },
     {
       id: "sig:steps",
@@ -216,25 +218,25 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       badge: "Signal",
       path: `${base}/signals`,
       dot: "bg-chart-2",
-      keywords: ["steps", "walking", "distance", "flights"],
+      keywords: ["steps", "walking"],
     },
     {
       id: "sig:resting-hr",
       title: "Resting heart rate",
-      subtitle: "Synced heart rate in Signals",
+      subtitle: "Synced resting heart rate in Signals",
       badge: "Signal",
       path: `${base}/signals`,
       dot: "bg-chart-3",
-      keywords: ["resting hr", "heart rate", "rhr", "hrv", "pulse"],
+      keywords: ["resting hr", "heart rate", "rhr", "pulse"],
     },
     {
       id: "sig:active-energy",
       title: "Active Energy",
-      subtitle: "Calories burned and exercise in Signals",
+      subtitle: "Active calories burned in Signals",
       badge: "Signal",
       path: `${base}/signals`,
       dot: "bg-chart-5",
-      keywords: ["active energy", "calories", "kcal", "exercise"],
+      keywords: ["active energy", "calories", "kcal"],
     },
     {
       id: "sig:workouts",
@@ -244,42 +246,6 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       path: `${base}/signals`,
       dot: "bg-chart-4",
       keywords: ["workouts", "running", "cycling", "swimming", "training"],
-    },
-    {
-      id: "sig:bp",
-      title: "Blood pressure (Signals)",
-      subtitle: "Synced device readings in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-3",
-      keywords: ["blood pressure", "bp", "hypertension", "cuff"],
-    },
-    {
-      id: "sig:ecg",
-      title: "ECG & rhythm alerts",
-      subtitle: "Heart rhythm events in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-3",
-      keywords: ["ecg", "ekg", "afib", "irregular rhythm"],
-    },
-    {
-      id: "sig:spo2",
-      title: "Blood oxygen & breathing",
-      subtitle: "SpO2 and respiratory rate in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-1",
-      keywords: ["spo2", "blood oxygen", "respiratory rate", "wrist temp"],
-    },
-    {
-      id: "sig:body",
-      title: "Weight & glucose (Signals)",
-      subtitle: "Synced body metrics in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-2",
-      keywords: ["weight", "body fat", "blood glucose", "vo2", "cardio"],
     },
   ];
 }
