@@ -1,11 +1,13 @@
 import SwiftUI
 import UserNotifications
 
-/// This iPhone sheet: whose record and paired Mac connection state, Apple Health &
-/// Reminders links, Appearance, AI provider status, and Unpair.
+/// Settings tab root (and recovery sheet when connection/mismatch errors replace the tabs):
+/// whose record and paired Mac connection state, Apple Health & Reminders links, Appearance,
+/// Chat options, AI provider status, and Unpair.
 struct ThisIPhoneView: View {
     let app: AppModel
     let shell: Shell
+    var inSheet = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(Theme.self) private var theme
     @State private var unpairing = false
@@ -16,6 +18,9 @@ struct ThisIPhoneView: View {
     @State private var notifications: UNAuthorizationStatus?
 
     private var pairing: Pairing { shell.pairing }
+    /// Only read notifications and provider status while Settings is actually visible
+    /// so the always-mounted hidden Settings tab never fires duplicate reads on launch or reconnect.
+    private var visible: Bool { inSheet || shell.tab == .settings }
 
     private var statusGreen: Color {
         let hex = Theme.chartHex(dark: colorScheme == .dark)[3]
@@ -40,21 +45,34 @@ struct ThisIPhoneView: View {
 
                 Section {
                     if let health = app.health {
-                        NavigationLink {
-                            HealthView(health: health, person: pairing.person.name)
-                        } label: {
-                            LabeledContent("Apple Health", value: health.compactStatusText)
+                        if inSheet {
+                            NavigationLink {
+                                HealthView(health: health, person: pairing.person.name)
+                            } label: {
+                                LabeledContent("Apple Health", value: health.compactStatusText)
+                            }
+                        } else {
+                            Button {
+                                Task { await shell.go(Navigator.healthPath(pairing.person.id)) }
+                            } label: {
+                                settingsNavRow(title: "Apple Health", value: health.compactStatusText)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    NavigationLink {
-                        ProfileRemindersDetailView(
-                            app: app,
-                            pairing: pairing,
-                            notifications: $notifications,
-                            readNotifications: readNotifications
-                        )
-                    } label: {
-                        LabeledContent("Reminders", value: remindersStatusSummary)
+                    if inSheet {
+                        NavigationLink {
+                            ProfileRemindersScreen(app: app, pairing: pairing)
+                        } label: {
+                            LabeledContent("Reminders", value: remindersStatusSummary)
+                        }
+                    } else {
+                        Button {
+                            Task { await shell.go(Navigator.remindersPath(pairing.person.id)) }
+                        } label: {
+                            settingsNavRow(title: "Reminders", value: remindersStatusSummary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -92,23 +110,37 @@ struct ThisIPhoneView: View {
             .listRowBackground(theme.surface)
         }
         .themed(theme)
-        .task {
+        .task(id: visible) {
+            guard visible else { return }
             await readNotifications()
             await readAI()
         }
         .onChange(of: app.active) { _, active in
-            if active { Task { await readNotifications() } }
+            if active, visible { Task { await readNotifications() } }
         }
         .onChange(of: shell.away) { _, away in
-            if !away { Task { await readAI() } }
+            if !away, visible { Task { await readAI() } }
+        }
+        .onChange(of: shell.navigator.stack(for: .settings).isEmpty) { _, isRoot in
+            if isRoot, visible { Task { await readNotifications() } }
         }
         .sheet(isPresented: $signingIn) {
             SignInSheet(shell: shell) {
                 Task { await shell.chat.readStatus(confirmed: ["codex"]) }
             }
         }
-        .navigationTitle("This iPhone")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(inSheet ? .inline : .large)
+    }
+
+    private func settingsNavRow(title: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            LabeledContent(title, value: value)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .contentShape(.rect)
     }
 
     private var connectionLine: some View {
@@ -216,13 +248,12 @@ struct ThisIPhoneView: View {
     }
 }
 
-/// Pushed from Profile › Reminders: notification permission controls, schedule status,
+/// Pushed from Settings › Reminders: notification permission controls, schedule status,
 /// and any unsent dose logs waiting for the Mac.
-private struct ProfileRemindersDetailView: View {
+struct ProfileRemindersScreen: View {
     let app: AppModel
     let pairing: Pairing
-    @Binding var notifications: UNAuthorizationStatus?
-    let readNotifications: () async -> Void
+    @State private var notifications: UNAuthorizationStatus?
     @Environment(\.openURL) private var openURL
     @Environment(Theme.self) private var theme
 
@@ -270,6 +301,13 @@ private struct ProfileRemindersDetailView: View {
         .task {
             await readNotifications()
         }
+        .onChange(of: app.active) { _, active in
+            if active { Task { await readNotifications() } }
+        }
+    }
+
+    private func readNotifications() async {
+        notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }
 

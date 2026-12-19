@@ -30,11 +30,41 @@ test("editing includes conditional tiles and keeps the saved order, size and und
   await button("Undo").click();
   await expect(row).toBeVisible();
   await expect(row.locator("xpath=following-sibling::li[1]")).toContainText(
-    "Recent saves",
+    "Steps",
   );
+  // Recent saves stays optional under Add block even though it is not in defaults.
+  await button("Add block").click();
+  await expect(
+    page.getByRole("menuitem", { name: "Recent saves", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   await button("Reset to default").click();
   await expect(row).toHaveCount(0);
   await expect(button("Reset to default")).toBeDisabled();
+});
+
+test("Focus shows a calm empty line instead of onboarding when clinical records exist and nothing is waiting today", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(`
+    UPDATE follow_ups SET status = 'done' WHERE person_id = 'asha';
+    UPDATE medicine_uses SET status = 'stopped', times = NULL WHERE person_id = 'asha';
+    UPDATE documents SET deleted_at = '2026-10-05T00:00:00Z' WHERE person_id = 'asha';
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+
+  await expect(
+    page.getByRole("heading", { name: "Focus", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Nothing waiting today")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Get started" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("region", { name: "Recent saves" })).toHaveCount(
+    0,
+  );
 });
 
 test("a native proposal can be cancelled, applied and undone while another Focus is open", async ({

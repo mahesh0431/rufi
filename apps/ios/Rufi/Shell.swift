@@ -2,7 +2,7 @@ import QuickLook
 import SwiftUI
 import UIKit
 
-/// The app's navigation shell across three persistent warm tabs (`Focus`, `Rufi`, `My Health`),
+/// The app's navigation shell across four persistent warm tabs (`Focus`, `Rufi`, `My Health`, `Settings`),
 /// reachability state, outbox logging, document scanning/upload, and Quick Look previews.
 @Observable
 final class Shell {
@@ -10,20 +10,6 @@ final class Shell {
     /// and "Connected" for a moment when it can again.
     enum Reach: Equatable {
         case reachable, away, back
-    }
-
-    /// Which branch is selected inside `My Health`, preserved while navigating.
-    enum MyHealthSection: String, CaseIterable, Identifiable, Sendable {
-        case records, signals
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .records: "Records"
-            case .signals: "Signals"
-            }
-        }
     }
 
     let pairing: Pairing
@@ -64,13 +50,11 @@ final class Shell {
     @ObservationIgnored private var recheck = false
     /// Whether the app's scene is active; live chat only runs while active.
     @ObservationIgnored private var isActive = true
-    /// Persistent three-tab navigator.
+    /// Persistent four-tab navigator.
     private(set) var navigator: Navigator
-    /// Selected segment inside `My Health`, remembered across navigation.
-    var myHealthSection: MyHealthSection = .records
-    /// Increments when jumping directly to `My Health › Signals` so active search clears.
+    /// Increments when jumping directly to `My Health › Signals` so active search clears and scrolls.
     private(set) var signalsJump = 0
-    /// Presents `ThisIPhoneView` sheet from any root screen's initials button.
+    /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
     var profileSheetOpen = false
     /// Record and follow-up counts, as last read.
     private(set) var counts: Door.Counts?
@@ -188,10 +172,15 @@ final class Shell {
     /// The chat's own page is on top.
     var onChat: Bool { tab == .rufi && native(navigator.top) == .chat }
 
-    /// Whether the slim floating `Ask Rufi…` bar sits above the bottom tab bar:
-    /// shown on Focus and My Health root screens so Rufi is always one tap away.
+    /// Whether `tab` should show the floating `Ask Rufi…` bar and reserve bottom
+    /// space for it: Focus and My Health root screens only (never Rufi, Settings,
+    /// pushed destinations, or while the keyboard is raised).
+    func showsFloatingAskBar(for tab: Tab, keyboardRaised: Bool = false) -> Bool {
+        !keyboardRaised && (tab == .focus || tab == .myHealth) && navigator.stack(for: tab).isEmpty
+    }
+
     var showsFloatingAskBar: Bool {
-        (tab == .focus || tab == .myHealth) && navigator.stack(for: tab).isEmpty
+        showsFloatingAskBar(for: tab)
     }
 
     /// A page drawn here named itself: the title shows it.
@@ -670,11 +659,10 @@ final class Shell {
         }
     }
 
-    /// Opens My Health directly on the Signals branch.
+    /// Opens My Health and scrolls smoothly to its Signals section.
     func openSignals() {
         clearComposerFocus()
         chat.clearPendingComposerFocus()
-        myHealthSection = .signals
         signalsJump += 1
         navigator.go(Navigator.myHealthPath(pairing.person.id))
     }
@@ -729,7 +717,7 @@ struct ShellTabLayout<Content: View>: View {
                 content()
                     .environment(\.chatKeyboardRaised, raised)
                 if !shell.onChat || !raised {
-                    let showAsk = shell.showsFloatingAskBar && !raised
+                    let showAsk = shell.showsFloatingAskBar(for: shell.tab, keyboardRaised: raised)
                     VStack(spacing: 8) {
                         if showAsk {
                             FloatingAskRufiBar(theme: shell.theme) {
@@ -763,7 +751,7 @@ struct ShellTabLayout<Content: View>: View {
     }
 }
 
-/// Three persistent warm tab stacks above the labeled 3-tab bottom bar.
+/// Four persistent warm tab stacks above the labeled 4-tab bottom bar.
 struct ShellView: View {
     @Bindable var shell: Shell
     @State private var reminding = false
@@ -782,7 +770,7 @@ struct ShellView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(shell.checking)
-                    Button("This iPhone") {
+                    Button("Settings") {
                         shell.profileSheetOpen = true
                     }
                     .buttonStyle(.bordered)
@@ -791,38 +779,14 @@ struct ShellView: View {
                 .background(shell.theme.page)
             } else {
                 ShellTabLayout(shell: shell) {
-                    ZStack {
-                        ForEach(Tab.allCases) { tab in
-                            let active = shell.tab == tab
-                            let extraAskHeight: CGFloat = (tab == .focus || tab == .myHealth) && shell.navigator.stack(for: tab).isEmpty
-                                ? FloatingAskRufiBar.height + 14
-                                : 0
-                            NavigationStack(path: stack(for: tab)) {
-                                page(shell.navigator.root(for: tab), tab: tab)
-                                    .navigationDestination(for: Screen.self) { screen in
-                                        page(screen, tab: tab)
-                                    }
-                            }
-                            .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if !(tab == .rufi && shell.onChat) {
-                                    Color.clear
-                                        .frame(height: BottomTabBar.height + extraAskHeight)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            .opacity(active ? 1 : 0)
-                            .allowsHitTesting(active)
-                            .accessibilityHidden(!active)
-                            .zIndex(active ? 1 : 0)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ShellTabStacks(shell: shell, stack: stack, page: page)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .sheet(isPresented: $shell.profileSheetOpen) {
             NavigationStack {
-                ThisIPhoneView(app: app, shell: shell)
+                ThisIPhoneView(app: app, shell: shell, inSheet: true)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("Done") { shell.profileSheetOpen = false }
@@ -901,7 +865,7 @@ struct ShellView: View {
                 }
             }
             .navigationTitle(native == .chat ? "" : shell.title(screen))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(native == .profile ? .large : .inline)
             .toolbar(native == .chat ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if native == .list("medicine_use") {
@@ -913,29 +877,43 @@ struct ShellView: View {
     }
 }
 
-/// Top-right person initials avatar button on every root screen presenting `ThisIPhoneView`.
-struct ProfileAvatarButton: View {
+/// Renders all four persistent tab stacks while sharing `Shell.showsFloatingAskBar(for:keyboardRaised:)`
+/// with `ShellTabLayout` so floating bar visibility and reserved bottom spacing never diverge.
+private struct ShellTabStacks<PageView: View>: View {
     let shell: Shell
-    var floating = false
+    let stack: (Tab) -> Binding<[Screen]>
+    @ViewBuilder let page: (Screen, Tab) -> PageView
+    @Environment(\.chatKeyboardRaised) private var keyboardRaised
 
     var body: some View {
-        Button {
-            shell.dismissKeyboard()
-            shell.profileSheetOpen = true
-        } label: {
-            Initials(name: shell.pairing.person.name, size: 32)
-                .padding(floating ? 3 : 0)
-                .background {
-                    if floating {
-                        Circle().fill(.clear).glassEffect(.regular.interactive(), in: .circle)
+        ZStack {
+            ForEach(Tab.allCases) { tab in
+                let active = shell.tab == tab
+                let extraAskHeight: CGFloat = shell.showsFloatingAskBar(
+                    for: tab,
+                    keyboardRaised: keyboardRaised
+                )
+                    ? FloatingAskRufiBar.height + 14
+                    : 0
+                NavigationStack(path: stack(tab)) {
+                    page(shell.navigator.root(for: tab), tab)
+                        .navigationDestination(for: Screen.self) { screen in
+                            page(screen, tab)
+                        }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !(tab == .rufi && shell.onChat) {
+                        Color.clear
+                            .frame(height: BottomTabBar.height + extraAskHeight)
+                            .allowsHitTesting(false)
                     }
                 }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.circle)
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .zIndex(active ? 1 : 0)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(shell.pairing.person.name), This iPhone")
-        .accessibilityHint("Opens profile and settings")
     }
 }
 

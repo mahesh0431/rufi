@@ -36,6 +36,7 @@ struct NativePageView: View {
                     }
                 }
             case .profile: ThisIPhoneView(app: app, shell: shell)
+            case .reminders: ProfileRemindersScreen(app: app, pairing: shell.pairing)
             case let .list(kind): RecordListView(shell: shell, kind: kind)
             case .labResults: LabResultsView(shell: shell)
             case let .test(id): TestView(shell: shell, screen: screen, id: id)

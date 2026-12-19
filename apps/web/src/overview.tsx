@@ -82,6 +82,13 @@ export function OverviewPage({ person }: { person: Person }) {
   const hasNeedsYou = pendingDocuments.length > 0 || dueFollowUps.length > 0;
   const hasComingUp = upcomingFollowUps.length > 0;
   const hasRecent = (data?.recent.length ?? 0) > 0;
+  const hasClinicalRecords =
+    (data?.tiles.some(
+      (tile) => tile.count > 0 || tile.noneKnown !== undefined,
+    ) ??
+      false) ||
+    (data?.openFollowUps ?? 0) > 0 ||
+    (dosesDay?.upcoming ?? false);
 
   const state = home.data;
   const save = (next: readonly HomeBlock[]) => {
@@ -502,7 +509,8 @@ export function OverviewPage({ person }: { person: Person }) {
               ))}
             </ol>
           </>
-        ) : visible.length === 0 && (!state.isDefault || synced) ? (
+        ) : visible.length === 0 &&
+          (!state.isDefault || synced || hasClinicalRecords) ? (
           data &&
           !todayDoses.isPending &&
           !devices.isPending && (
@@ -732,7 +740,7 @@ function summaryOf(receipt: string): string {
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** When a save was: "Today 01:45", "Yesterday 18:02", else "18:31 on 3 Sep 2026". */
-export function savedAt(iso: string, now: Date): string {
+function savedAt(iso: string, now: Date): string {
   const day = dayLine(iso, now);
   if (day !== "Today" && day !== "Yesterday") {
     return printedTime(iso).replace(/^at /, "");

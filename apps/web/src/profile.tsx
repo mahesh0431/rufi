@@ -1,18 +1,11 @@
-// Your profile, in Settings › Profile (your name in the sidebar opens it):
-// its form and its history. The form saves each field once it is complete,
-// through the record's one save, with where it was entered as its source; a
-// field that fails keeps what you entered, with one line on what to do.
+// Your profile, in Settings › General (your name in the sidebar opens it):
+// saves each field once it is complete, through the record's one save, with
+// where it was entered as its source; a field that fails keeps what you
+// entered, with one line on what to do.
 import type { Person } from "@rufi/contracts";
-import type {
-  MadeIn,
-  ProfileChange,
-  ProfileField,
-  ProfileValues,
-} from "@rufi/contracts/record";
+import type { ProfileField, ProfileValues } from "@rufi/contracts/record";
 import { useMutation } from "@tanstack/react-query";
 import { type FocusEvent, useId, useRef, useState } from "react";
-import { printedDate } from "./dates.ts";
-import { savedAt } from "./overview.tsx";
 import { saveProfile, useProfile } from "./reads.ts";
 import { useSavedOnClose } from "./settings-link.tsx";
 import { Problem, Section } from "./ui.tsx";
@@ -45,48 +38,6 @@ const BLOOD_GROUPS = [
 
 /** A blood group as printed: a minus sign, not a hyphen. */
 const bloodGroup = (group: string) => group.replace("-", "−");
-
-/** Each field's name on the screen. */
-const FIELD_NAMES: Record<ProfileField, string> = {
-  name: "Name",
-  birth_date: "Birth date",
-  sex_for_ranges: "Sex for lab ranges",
-  blood_group: "Blood group",
-  height: "Height",
-};
-
-/** A field's value as the page shows it; "Not set" when it has none. */
-function shownValue<K extends ProfileField>(
-  field: K,
-  value: ProfileValues[K],
-): string {
-  if (value === null) return "Not set";
-  switch (field) {
-    case "name":
-      return value as string;
-    case "birth_date":
-      return printedDate(
-        (value as NonNullable<ProfileValues["birth_date"]>).date,
-      );
-    case "sex_for_ranges":
-      return value === "female" ? "Female" : "Male";
-    case "blood_group":
-      return bloodGroup(value as string);
-    case "height": {
-      const height = value as NonNullable<ProfileValues["height"]>;
-      return `${String(height.value)} ${height.unit}`;
-    }
-  }
-  return "";
-}
-
-/** Where a change was made, as its history says it. */
-const MADE_IN: Record<MadeIn, string> = {
-  chat: "in the chat",
-  welcome: "in the welcome",
-  profile: "on the profile page",
-  settings: "in Settings",
-};
 
 /** Says what keeps a typed field from being saved, or undefined once nothing does. */
 type Report = (field: ProfileField, problem: string | undefined) => void;
@@ -645,46 +596,10 @@ export function ProfileSection({ person }: { person: Person }) {
           <SavedFields personId={person.id} values={profile.data.values} />
         )}
         <p className="text-muted">
-          A change saves at once, and goes in your profile's history. The AI
-          reads your profile with your health record.
+          A change saves at once. The AI reads your profile with your health
+          record.
         </p>
       </div>
     </Section>
-  );
-}
-
-/** Settings › Profile › History: each change, newest first, and where it was made. */
-export function ProfileHistory({ person }: { person: Person }) {
-  const history = useProfile(person.id).data?.history;
-  const [now] = useState(() => new Date());
-  if (history === undefined) return null;
-  return (
-    <Section title="History">
-      {history.length === 0 ? (
-        <p className="text-muted">No changes yet.</p>
-      ) : (
-        <ol>
-          {history.toReversed().map((change) => (
-            <ChangeLine key={change.save} change={change} now={now} />
-          ))}
-        </ol>
-      )}
-    </Section>
-  );
-}
-
-/** One line of the history: when, what changed, and where. */
-function ChangeLine({ change, now }: { change: ProfileChange; now: Date }) {
-  return (
-    <li className="py-0.5">
-      <span className="text-muted">{savedAt(change.at, now)}</span> ·{" "}
-      {change.fields
-        .map(
-          (field) =>
-            `${FIELD_NAMES[field.field]} ${shownValue(field.field, field.before)} → ${shownValue(field.field, field.after)}`,
-        )
-        .join("; ")}{" "}
-      · <span className="text-muted">{MADE_IN[change.madeIn]}</span>
-    </li>
   );
 }

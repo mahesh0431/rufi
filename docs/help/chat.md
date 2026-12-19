@@ -218,7 +218,7 @@ You change your health record by telling the AI in the chat. Nothing changes unt
    > - Changed medicine use **Creatine 5 g**: status _current_ → _stopped_
    > - Added symptom **Stomach upset**
 
-   A detail that had no value says _Not set_, as in your profile's history: "height _Not set_ → _162 cm_". When a detail is long, its line shows the part around the change. Rufi writes the receipt itself, from what it saved, not from the AI's words. If the receipt is different from what the AI told you, trust the receipt and tell the AI. When one yes covers more than one save, such as marking a follow-up done and saving its result, each save shows its own receipt.
+   A detail that had no value says _Not set_, for example: "height _Not set_ → _162 cm_". When a detail is long, its line shows the part around the change. Rufi writes the receipt itself, from what it saved, not from the AI's words. If the receipt is different from what the AI told you, trust the receipt and tell the AI. When one yes covers more than one save, such as marking a follow-up done and saving its result, each save shows its own receipt.
 
 The AI can save medicines you take, visits to a doctor (with what the doctor wrote or said), symptoms, conditions, allergies, lab results, measurements such as your weight or blood pressure, procedures and immunisations, "no known allergies", follow-ups, and your profile: your name, your birth date, sex for lab ranges, blood group and height (see [Your profile](record.md#your-profile)). When you mention one of these about yourself, the AI may offer to save it.
 

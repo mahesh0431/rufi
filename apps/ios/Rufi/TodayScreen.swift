@@ -95,10 +95,22 @@ struct TodayScreen: View {
         }
     }
 
+    private func hasSavedClinicalRecords(in shown: Overview) -> Bool {
+        shown.tiles.contains { $0.count > 0 || $0.noneKnown != nil }
+            || shown.openFollowUps > 0
+            || (shell.today?.upcoming ?? false)
+    }
+
+    private var hasSyncedSignals: Bool {
+        history.hasAnyData
+            || history.lastSyncAt != nil
+            || (signals?.metrics.contains { $0.latest != nil } ?? false)
+    }
+
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
         let rows = HomeBlock.rows(home.layout.blocks.filter { visible($0, in: shown) })
         if rows.isEmpty {
-            if home.isDefault && !history.hasAnyData && history.lastSyncAt == nil {
+            if home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
                 emptyFirstRunCard
             } else {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
@@ -247,7 +259,6 @@ struct TodayScreen: View {
             Button("Edit") { editing = true }
                 .font(.subheadline.weight(.medium))
                 .disabled(shell.home == nil)
-            ProfileAvatarButton(shell: shell)
         }
         .padding(.horizontal, 2)
     }

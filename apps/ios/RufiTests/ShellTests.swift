@@ -111,7 +111,12 @@ struct ShellTests {
         #expect(afterPaths.contains("/api/people/asha/chat/messages"))
     }
 
-    @Test func threeTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
+    @Test func fourTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
+        #expect(Tab.allCases == [.focus, .rufi, .myHealth, .settings])
+        #expect(Tab.settings.title == "Settings")
+        #expect(Tab.settings.symbol(selected: false) == "gearshape")
+        #expect(Tab.settings.symbol(selected: true) == "gearshape.fill")
+
         var nav = Navigator(person: "asha")
         #expect(nav.tab == .focus)
         #expect(nav.stack(for: .focus).isEmpty)
@@ -148,6 +153,25 @@ struct ShellTests {
         #expect(nav.stack(for: .focus) == [doc])
         #expect(nav.stack(for: .rufi) == [test])
 
+        // Legacy /profile routes cleanly to the Settings tab root, and Apple Health / Reminders
+        // push onto Settings and pop back to root on reselect.
+        let settingsRoot = nav.go(Navigator.profilePath("asha"))
+        #expect(nav.tab == .settings)
+        #expect(settingsRoot == nav.root(for: .settings))
+        #expect(nav.page(settingsRoot)?.title == "Settings")
+        let appleHealth = nav.go(Navigator.healthPath("asha"))
+        #expect(nav.stack(for: .settings) == [appleHealth])
+        #expect(nav.page(appleHealth)?.title == "Apple Health")
+        let reminders = nav.go(Navigator.remindersPath("asha"))
+        #expect(nav.stack(for: .settings) == [appleHealth, reminders])
+        #expect(nav.page(reminders)?.title == "Reminders")
+        #expect(NativePage.of(Navigator.remindersPath("asha"), person: "asha") == .reminders)
+        nav.select(.settings)
+        #expect(nav.tab == .settings)
+        #expect(nav.stack(for: .settings).isEmpty)
+        #expect(nav.page(appleHealth) == nil)
+        #expect(nav.page(reminders) == nil)
+
         // Visit briefs, Signals, and metric detail routes push onto the active stack with clean titles.
         let briefs = nav.go(Navigator.briefsPath("asha"))
         #expect(nav.page(briefs)?.title == "Visit briefs")
@@ -163,6 +187,57 @@ struct ShellTests {
         #expect(nav.tab == .rufi)
         #expect(rufiRoot == nav.root(for: .rufi))
         #expect(nav.stack(for: .rufi).isEmpty)
+    }
+
+    @Test func floatingAskBarAndSignalsJumpFollowFourTabRules() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shell-askbar-test-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let pairing = Pairing(
+            origin: URL(string: "https://shell-askbar.test")!,
+            app: "app-askbar-test",
+            person: .init(id: "asha", name: "Asha Fictional"),
+            mac: "Mac",
+            folder: "folder-1"
+        )
+        let shell = Shell(
+            pairing: pairing,
+            key: "secret-key",
+            theme: Theme(),
+            pending: Pending(file: folder.appending(path: "pending.json")),
+            outbox: Outbox(file: folder.appending(path: "outbox.json")),
+            cache: nil,
+            seen: { true },
+            refresh: {},
+            unpaired: {}
+        )
+        defer { shell.chat.end() }
+
+        // Floating Ask Rufi bar is reserved and shown ONLY on Focus and My Health roots, never keyboard-raised.
+        #expect(shell.showsFloatingAskBar(for: .focus))
+        #expect(!shell.showsFloatingAskBar(for: .focus, keyboardRaised: true))
+        #expect(shell.showsFloatingAskBar(for: .myHealth))
+        #expect(!shell.showsFloatingAskBar(for: .rufi))
+        #expect(!shell.showsFloatingAskBar(for: .settings))
+
+        // Pushing onto Focus hides Ask Rufi for Focus while leaving My Health root unaffected.
+        await shell.go("/people/asha/documents/doc-1")
+        #expect(!shell.showsFloatingAskBar(for: .focus))
+        #expect(!shell.showsFloatingAskBar)
+        #expect(shell.showsFloatingAskBar(for: .myHealth))
+
+        // Settings tab never shows Ask Rufi.
+        shell.select(.settings)
+        #expect(shell.tab == .settings)
+        #expect(!shell.showsFloatingAskBar)
+
+        // Jumping to Signals switches to My Health root and bumps signalsJump for ScrollViewReader.
+        let beforeJump = shell.signalsJump
+        shell.openSignals()
+        #expect(shell.tab == .myHealth)
+        #expect(shell.navigator.stack(for: .myHealth).isEmpty)
+        #expect(shell.signalsJump == beforeJump + 1)
+        #expect(shell.showsFloatingAskBar)
     }
 
     /// Two overlapping `Today` reads (as when warm Today and Medicines tabs both

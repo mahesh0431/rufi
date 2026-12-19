@@ -33,7 +33,7 @@ import { RadioChoice, SettingChoice } from "./choice.tsx";
 import { printedTime } from "./dates.ts";
 import { DeviceDataSection } from "./devices.tsx";
 import { IPhoneSection } from "./iphone.tsx";
-import { ProfileHistory, ProfileSection } from "./profile.tsx";
+import { ProfileSection } from "./profile.tsx";
 import {
   queries,
   saveSettings,
@@ -41,7 +41,6 @@ import {
   useDataFolder,
   useInstructions,
   usePeople,
-  useProfile,
   useSettings,
   useStatus,
 } from "./reads.ts";
@@ -270,8 +269,6 @@ function GroupOptions({ group }: { group: Group }) {
           <GroupCard>
             <EmergencyRow />
           </GroupCard>
-
-          {person && <ProfileHistoryDisclosure person={person} />}
         </>
       );
 
@@ -421,25 +418,6 @@ function ChatWidthChoice({ labelledBy }: { labelledBy: string }) {
         { value: "full", label: "Full" },
       ]}
     />
-  );
-}
-
-function ProfileHistoryDisclosure({
-  person,
-}: {
-  person: { id: string; displayName: string };
-}) {
-  const count = useProfile(person.id).data?.history.length;
-  const summary =
-    count === undefined
-      ? undefined
-      : count === 0
-        ? "No changes yet"
-        : `${String(count)} ${count === 1 ? "change" : "changes"}`;
-  return (
-    <Disclosure title="Profile history" summary={summary}>
-      <ProfileHistory person={person} />
-    </Disclosure>
   );
 }
 

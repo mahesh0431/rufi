@@ -15,8 +15,10 @@ nonisolated enum NativePage: Equatable, Sendable {
     case signalDetail(String, sourceId: String?, producerId: String?)
     /// Apple Health sync & status page.
     case health
-    /// This iPhone / Profile view (legacy route & sheet content).
+    /// Settings / This iPhone root view (and legacy `/profile` route).
     case profile
+    /// Reminders permissions & unsent dose log status pushed under Settings.
+    case reminders
     /// A record page: its kind's rows.
     case list(String)
     /// Lab results: each test once, by section.
@@ -69,6 +71,8 @@ nonisolated enum NativePage: Equatable, Sendable {
             return .health
         case ("profile", 1):
             return .profile
+        case ("reminders", 1):
+            return .reminders
         case ("conversations", 2) where !rest[1].isEmpty:
             return .chat
         case ("briefs", 1):

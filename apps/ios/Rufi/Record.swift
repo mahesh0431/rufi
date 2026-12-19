@@ -897,7 +897,7 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
 
     static let defaults = [HomeBlock(kind: "doses"), HomeBlock(kind: "needs"), HomeBlock(kind: "upcoming"),
                            HomeBlock(kind: "signal", metric: "sleep", when: "available"),
-                           HomeBlock(kind: "signal", metric: "steps", when: "available"), HomeBlock(kind: "recent")]
+                           HomeBlock(kind: "signal", metric: "steps", when: "available")]
 
     /// Only adjacent compact signals share a row. A wide card never moves
     /// ahead of a preceding tile to fill a gap.
