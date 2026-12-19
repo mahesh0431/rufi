@@ -804,4 +804,74 @@ struct HealthHistoryTests {
             ) == "Tell me about my blood pressure recent synced history from Omron Cuff (Asia/Kolkata)."
         )
     }
+
+    @Test func yearViewPeriodsMonthlyBucketsAndStatsAggregateAccurately() throws {
+        #expect(HealthPeriod.allCases == [.day, .week, .month, .year])
+        #expect(HealthHistory.askPrompt(metric: .steps, grain: .year, periodLabel: "2026") == "How did my steps trend in 2026?")
+        #expect(MetricDetailView.xAxisTickIndices(slotCount: 12, isDayHourly: false, isYearMonthly: true) == Array(0..<12))
+
+        // Period bounds and stepping for Day / Week / Month / Year
+        #expect(
+            SignalMetricDetailView.periodBounds(period: .day, anchor: "2026-10-10", supports15m: true)
+                == .init(from: "2026-10-10", to: "2026-10-10", grain: "15m", year: nil)
+        )
+        #expect(
+            SignalMetricDetailView.periodBounds(period: .day, anchor: "2026-10-10", supports15m: false)
+                == .init(from: "2026-10-10", to: "2026-10-10", grain: "day", year: nil)
+        )
+        #expect(
+            SignalMetricDetailView.periodBounds(period: .month, anchor: "2024-02-15", supports15m: false)
+                == .init(from: "2024-02-01", to: "2024-02-29", grain: "day", year: nil)
+        )
+        #expect(
+            SignalMetricDetailView.periodBounds(period: .year, anchor: "2026-10-10", supports15m: true)
+                == .init(from: "2026-01-01", to: "2026-12-31", grain: nil, year: 2026)
+        )
+        #expect(SignalMetricDetailView.stepPeriodAnchor(period: .year, anchor: "2026-10-10", today: "2026-10-10", direction: -1) == "2025-01-01")
+        #expect(SignalMetricDetailView.stepPeriodAnchor(period: .year, anchor: "2025-01-01", today: "2026-10-10", direction: 1) == nil)
+        #expect(SignalMetricDetailView.isAtLatestPeriod(period: .year, anchor: "2026-01-01", today: "2026-10-10"))
+        #expect(!SignalMetricDetailView.isAtLatestPeriod(period: .year, anchor: "2025-12-31", today: "2026-10-10"))
+
+        // Decode monthly payload and verify 12-month chart slots & weighted Average / Min / Max
+        let yearJson = """
+        {
+          "metric": "steps",
+          "kind": "summary",
+          "grain": "day",
+          "reportingZone": "UTC",
+          "coverage": [],
+          "from": "2026-01-01",
+          "to": "2026-12-31",
+          "unit": "count",
+          "next": null,
+          "items": [],
+          "monthly": [
+            {"month": "2026-01", "count": 1, "sum": 6000, "mean": 6000, "mean2": null, "min": 6000, "max": 6000},
+            {"month": "2026-02", "count": 0, "sum": null, "mean": null, "mean2": null, "min": null, "max": null},
+            {"month": "2026-03", "count": 3, "sum": 30000, "mean": 10000, "mean2": null, "min": 8000, "max": 12000}
+          ]
+        }
+        """
+        let detail = try JSONDecoder().decode(DeviceDetailPayload.self, from: Data(yearJson.utf8))
+        #expect(detail.monthly.count == 3)
+        let stats = SignalMetricDetailView.summarizeYearMonths(detail.monthly)
+        #expect(stats.recordedMonths == 2)
+        #expect(stats.totalCount == 4)
+        #expect(stats.totalSum == 36000)
+        #expect(stats.average == 9000)
+        #expect(stats.min == 6000)
+        #expect(stats.max == 12000)
+
+        let slots = SignalMetricDetailView.buildYearChartSlots(
+            months: detail.monthly,
+            isWorkout: false,
+            isSleep: false,
+            isEventOnly: false
+        )
+        #expect(slots.map(\.label) == ["J", "F", "M"])
+        #expect(slots[0].value == 6000)
+        #expect(slots[1].value == nil)
+        #expect(slots[2].value == 10000)
+        #expect(slots[2].detailLabel == "March 2026")
+    }
 }

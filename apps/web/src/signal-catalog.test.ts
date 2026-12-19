@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   formatReadingContext,
   formatSignalNumber,
+  isAtLatestSignalPeriod,
   localClockTime,
   localDatePart,
   localUtcOffset,
+  signalPeriodQuery,
+  stepSignalPeriodAnchor,
+  summarizeYearMonths,
 } from "./signal-catalog.ts";
 
 describe("signal-catalog formatting", () => {
@@ -63,5 +67,98 @@ describe("signal-catalog formatting", () => {
     expect(localUtcOffset(second)).toBe("-05:00");
     expect(Date.parse(second) - Date.parse(first)).toBe(3_600_000);
     expect(localUtcOffset("2026-11-01T12:00:00Z")).toBe("+00:00");
+  });
+
+  it("computes Day/Week/Month/Year period bounds, stepping, and year Average/Min/Max rollups", () => {
+    expect(signalPeriodQuery("day", "2026-10-10", true)).toEqual({
+      kind: "range",
+      from: "2026-10-10",
+      to: "2026-10-10",
+      grain: "15m",
+    });
+    expect(signalPeriodQuery("day", "2026-10-10", false)).toEqual({
+      kind: "range",
+      from: "2026-10-10",
+      to: "2026-10-10",
+      grain: "day",
+    });
+    expect(signalPeriodQuery("week", "2026-10-10", true)).toEqual({
+      kind: "range",
+      from: "2026-10-04",
+      to: "2026-10-10",
+      grain: "day",
+    });
+    expect(signalPeriodQuery("month", "2024-02-15", false)).toEqual({
+      kind: "range",
+      from: "2024-02-01",
+      to: "2024-02-29",
+      grain: "day",
+    });
+    expect(signalPeriodQuery("year", "2026-10-10", true)).toEqual({
+      kind: "year",
+      year: 2026,
+      from: "2026-01-01",
+      to: "2026-12-31",
+    });
+
+    // Stepping backward/forward clamps cleanly to latest (null)
+    expect(stepSignalPeriodAnchor("year", "2026-10-10", "2026-10-10", -1)).toBe(
+      "2025-01-01",
+    );
+    expect(stepSignalPeriodAnchor("year", "2025-01-01", "2026-10-10", 1)).toBe(
+      null,
+    );
+    expect(isAtLatestSignalPeriod("year", "2026-01-01", "2026-10-10")).toBe(
+      true,
+    );
+    expect(isAtLatestSignalPeriod("year", "2025-12-31", "2026-10-10")).toBe(
+      false,
+    );
+    expect(
+      stepSignalPeriodAnchor("month", "2026-01-15", "2026-02-10", -1),
+    ).toBe("2025-12-01");
+    expect(isAtLatestSignalPeriod("month", "2026-02-01", "2026-02-10")).toBe(
+      true,
+    );
+
+    // Weighted year average across uneven months, ignoring empty months
+    const summary = summarizeYearMonths([
+      {
+        month: "2026-01",
+        count: 1,
+        sum: 6000,
+        mean: 6000,
+        mean2: null,
+        min: 6000,
+        max: 6000,
+      },
+      {
+        month: "2026-02",
+        count: 0,
+        sum: null,
+        mean: null,
+        mean2: null,
+        min: null,
+        max: null,
+      },
+      {
+        month: "2026-03",
+        count: 3,
+        sum: 30000,
+        mean: 10000,
+        mean2: null,
+        min: 8000,
+        max: 12000,
+      },
+    ]);
+    expect(summary).toEqual({
+      recordedMonths: 2,
+      totalCount: 4,
+      totalSum: 36000,
+      average: 9000,
+      average2: null,
+      min: 6000,
+      max: 12000,
+    });
   });
 });

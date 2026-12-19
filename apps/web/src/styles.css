@@ -433,7 +433,7 @@ body {
 }
 [data-app] [data-sidebar] > *,
 [data-app]
-  [data-toolbar]
+  :is([data-toolbar], [data-floating-notifications])
   :is(a, button, input, select, textarea, [data-no-drag]) {
   -webkit-app-region: no-drag;
 }

@@ -524,6 +524,17 @@ nonisolated struct DeviceBucketItem: Decodable, Equatable, Identifiable, Sendabl
     let sampleCount: Int?
 }
 
+nonisolated struct DeviceMonthBucketItem: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { month }
+    let month: String
+    let count: Int
+    let sum: Double?
+    let mean: Double?
+    let mean2: Double?
+    let min: Double?
+    let max: Double?
+}
+
 nonisolated struct DeviceSleepEpisodeItem: Decodable, Equatable, Identifiable, Sendable {
     var id: String { "\(kind):\(startedAt):\(producerId)" }
     let kind: String
@@ -578,9 +589,10 @@ nonisolated struct DeviceDetailPayload: Decodable, Equatable, Sendable {
     let nights: [DeviceNightItem]
     let readings: [DeviceReadingItem]
     let workouts: [DeviceWorkoutItem]
+    let monthly: [DeviceMonthBucketItem]
 
     private enum CodingKeys: String, CodingKey {
-        case metric, kind, grain, reportingZone, coverage, from, to, unit, next, items
+        case metric, kind, grain, reportingZone, coverage, from, to, unit, next, items, monthly
     }
 
     init(from decoder: any Decoder) throws {
@@ -594,6 +606,7 @@ nonisolated struct DeviceDetailPayload: Decodable, Equatable, Sendable {
         to = try c.decodeIfPresent(String.self, forKey: .to)
         unit = try c.decodeIfPresent(String.self, forKey: .unit)
         next = try c.decodeIfPresent(String.self, forKey: .next)
+        monthly = try c.decodeIfPresent([DeviceMonthBucketItem].self, forKey: .monthly) ?? []
         switch kind {
         case "summary":
             buckets = try c.decode([DeviceBucketItem].self, forKey: .items)

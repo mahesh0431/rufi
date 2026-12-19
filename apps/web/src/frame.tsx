@@ -245,7 +245,6 @@ export function Frame() {
   const showTopTitle = !ownsTitle(pathname);
   const showReminders =
     kind === "medicine_use" && pagePerson && connection !== "ended";
-  const chat = isChatPage(pathname);
   const offline = connection === "offline";
 
   return (
@@ -342,32 +341,45 @@ export function Frame() {
         data-pane=""
         className="relative flex min-w-0 flex-1 flex-col bg-page"
       >
-        <header
-          data-toolbar=""
-          className="absolute top-0 right-2 left-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 pr-3 pl-5"
-        >
-          {showTopTitle && (
+        {showTopTitle ? (
+          <header
+            data-toolbar=""
+            className="absolute top-0 right-2 left-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 pr-3 pl-5"
+          >
             <h1 className="truncate text-[0.875rem] font-semibold">
               {titleOf(pathname)}
             </h1>
-          )}
-          <div className="ml-auto flex items-center gap-1.5">
-            {showReminders && <RemindersMenu personId={pagePerson.id} />}
-            {connection !== "ended" && (
-              <NotificationsMenu
-                connection={connection}
-                personId={person?.id}
-              />
-            )}
-          </div>
-        </header>
-        <Offline shown={offline} inFrame />
+            <div className="ml-auto flex items-center gap-1.5">
+              {showReminders && <RemindersMenu personId={pagePerson.id} />}
+              {connection !== "ended" && (
+                <NotificationsMenu
+                  connection={connection}
+                  personId={person?.id}
+                />
+              )}
+            </div>
+          </header>
+        ) : (
+          connection !== "ended" && (
+            <div
+              data-floating-notifications=""
+              className="pointer-events-none absolute top-2.5 right-3.5 z-10 flex items-center gap-1.5"
+            >
+              <div className="pointer-events-auto">
+                <NotificationsMenu
+                  connection={connection}
+                  personId={person?.id}
+                />
+              </div>
+            </div>
+          )
+        )}
+        <Offline shown={offline} inFrame={showTopTitle} />
         {/* With the bar, the page ends above the room it floats in, so it
-            never covers a row or a button. Standard pages pad below the
-            frosted header; Chat scrolls right underneath it via its inner
-            transcript padding. */}
+            never covers a row or a button. Sub-pages pad below the frosted
+            title header; pages that own their own <h1> start cleanly at the top. */}
         <main
-          className={`min-h-0 flex-1 overflow-auto ${!chat && !offline ? "scroll-pt-[56px] pt-[48px]" : ""} ${bar ? "pb-[76px]" : ""}`}
+          className={`min-h-0 flex-1 overflow-auto ${showTopTitle && !offline ? "scroll-pt-[56px] pt-[48px]" : ""} ${bar ? "pb-[76px]" : ""}`}
         >
           {connection === "ended" ? (
             <Ended alone={false} />

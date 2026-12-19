@@ -814,4 +814,171 @@ describe("person device data", () => {
       first0115,
     ]);
   });
+
+  it("aggregates calendar year queries into 12 monthly buckets across summary, sleep, reading, and workout metrics with strict person isolation", async () => {
+    const app = mountApp();
+    const jan15Ms = Date.parse("2026-01-15T06:00:00.000Z");
+    const mar10Ms = Date.parse("2026-03-10T06:00:00.000Z");
+    const mar11Ms = Date.parse("2026-03-11T06:00:00.000Z");
+    const dec2025Ms = Date.parse("2025-12-31T06:00:00.000Z");
+
+    store.db.exec(`
+      INSERT INTO device_summaries(person_id,source_id,metric,grain,start_ms,end_ms,local_date,sum,avg,min,max) VALUES
+        ('asha','new','steps','day',${String(jan15Ms)},${String(jan15Ms + 86_400_000)},'2026-01-15',6000,NULL,NULL,NULL),
+        ('asha','new','steps','day',${String(mar10Ms)},${String(mar10Ms + 86_400_000)},'2026-03-10',8000,NULL,NULL,NULL),
+        ('asha','new','steps','day',${String(mar11Ms)},${String(mar11Ms + 86_400_000)},'2026-03-11',12000,NULL,NULL,NULL),
+        ('asha','new','steps','day',${String(dec2025Ms)},${String(dec2025Ms + 86_400_000)},'2025-12-31',9999,NULL,NULL,NULL),
+        ('asha','new','resting_heart_rate','day',${String(jan15Ms)},${String(jan15Ms + 86_400_000)},'2026-01-15',NULL,60,57,63),
+        ('asha','new','resting_heart_rate','day',${String(mar10Ms)},${String(mar10Ms + 86_400_000)},'2026-03-10',NULL,56,54,58),
+        ('ravi','other','steps','day',${String(jan15Ms)},${String(jan15Ms + 86_400_000)},'2026-01-15',50000,NULL,NULL,NULL);
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,value,value2,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','bp-jan','blood_pressure',${String(jan15Ms)},${String(jan15Ms)},120,80,'omron','Omron Cuff'),
+        ('asha','new','apple_health','bp-mar-1','blood_pressure',${String(mar10Ms)},${String(mar10Ms)},124,82,'omron','Omron Cuff'),
+        ('asha','new','apple_health','bp-mar-2','blood_pressure',${String(mar11Ms)},${String(mar11Ms)},116,78,'omron','Omron Cuff'),
+        ('ravi','other','apple_health','bp-ravi-jan','blood_pressure',${String(jan15Ms)},${String(jan15Ms)},160,100,'omron','Omron Cuff');
+      INSERT INTO device_workouts(person_id,source_id,system,external_id,activity,start_ms,end_ms,duration_s,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','wk-jan','running',${String(jan15Ms)},${String(jan15Ms + 1800_000)},1800,'watch','Watch'),
+        ('asha','new','apple_health','wk-mar-1','walking',${String(mar10Ms)},${String(mar10Ms + 1200_000)},1200,'watch','Watch'),
+        ('asha','new','apple_health','wk-mar-2','cycling',${String(mar11Ms)},${String(mar11Ms + 3600_000)},3600,'watch','Watch'),
+        ('ravi','other','apple_health','wk-ravi','running',${String(jan15Ms)},${String(jan15Ms + 7200_000)},7200,'watch','Watch');
+    `);
+
+    // Summary cumulative (steps): 12 monthly buckets, excludes 2025 & Ravi's data
+    const stepsRes = await app.request(`${path}/steps?year=2026`);
+    expect(stepsRes.status).toBe(200);
+    const steps = (await stepsRes.json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(steps)).toEqual(steps);
+    expect(steps.from).toBe("2026-01-01");
+    expect(steps.to).toBe("2026-12-31");
+    expect(steps.monthly).toHaveLength(12);
+    expect(steps.monthly?.[0]).toEqual({
+      month: "2026-01",
+      count: 1,
+      sum: 6000,
+      mean: 6000,
+      mean2: null,
+      min: 6000,
+      max: 6000,
+    });
+    expect(steps.monthly?.[1]?.count).toBe(0);
+    expect(steps.monthly?.[1]?.mean).toBeNull();
+    expect(steps.monthly?.[2]).toEqual({
+      month: "2026-03",
+      count: 2,
+      sum: 20000,
+      mean: 10000,
+      mean2: null,
+      min: 8000,
+      max: 12000,
+    });
+    // October has beforeEach fixtures: 2026-10-02 (700) + 2026-10-04 (0) -> mean 350
+    expect(steps.monthly?.[9]).toMatchObject({
+      month: "2026-10",
+      count: 2,
+      sum: 700,
+      mean: 350,
+      min: 0,
+      max: 700,
+    });
+
+    // Summary gauge/rate (resting_heart_rate): sum is null, preserves min/max
+    const rhr = (await (
+      await app.request(`${path}/resting_heart_rate?year=2026`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(rhr)).toEqual(rhr);
+    expect(rhr.monthly?.[0]).toEqual({
+      month: "2026-01",
+      count: 1,
+      sum: null,
+      mean: 60,
+      mean2: null,
+      min: 57,
+      max: 63,
+    });
+
+    // Sleep: 12 monthly buckets with main sleep minutes
+    const sleep = (await (
+      await app.request(`${path}/sleep?year=2026`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(sleep)).toEqual(sleep);
+    expect(sleep.monthly).toHaveLength(12);
+    expect(sleep.monthly?.[9]).toEqual({
+      month: "2026-10",
+      count: 1,
+      sum: 420,
+      mean: 420,
+      mean2: null,
+      min: 420,
+      max: 420,
+    });
+
+    // Reading (blood_pressure): averages both systolic (mean) and diastolic (mean2), excludes Ravi
+    const bp = (await (
+      await app.request(`${path}/blood_pressure?year=2026`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(bp)).toEqual(bp);
+    expect(bp.monthly).toHaveLength(12);
+    expect(bp.monthly?.[0]).toEqual({
+      month: "2026-01",
+      count: 1,
+      sum: null,
+      mean: 120,
+      mean2: 80,
+      min: 120,
+      max: 120,
+    });
+    expect(bp.monthly?.[2]).toEqual({
+      month: "2026-03",
+      count: 2,
+      sum: null,
+      mean: 120,
+      mean2: 80,
+      min: 116,
+      max: 124,
+    });
+
+    // Workout: sums active minutes and counts sessions per month, excludes Ravi
+    const wk = (await (
+      await app.request(`${path}/workout?year=2026`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(wk)).toEqual(wk);
+    expect(wk.monthly).toHaveLength(12);
+    expect(wk.monthly?.[0]).toEqual({
+      month: "2026-01",
+      count: 1,
+      sum: 30,
+      mean: 30,
+      mean2: null,
+      min: 30,
+      max: 30,
+    });
+    expect(wk.monthly?.[2]).toEqual({
+      month: "2026-03",
+      count: 2,
+      sum: 80,
+      mean: 40,
+      mean2: null,
+      min: 20,
+      max: 60,
+    });
+
+    // Leap year works cleanly (366 days)
+    const leapRes = await app.request(`${path}/steps?year=2024`);
+    expect(leapRes.status).toBe(200);
+    const leap = (await leapRes.json()) as DeviceDetail;
+    expect(leap.from).toBe("2024-01-01");
+    expect(leap.to).toBe("2024-12-31");
+    expect(leap.monthly).toHaveLength(12);
+
+    // Invalid year parameters and conflicting combinations return 400
+    for (const bad of [
+      "steps?year=abc",
+      "steps?year=1800",
+      "steps?year=2026&from=2026-01-01",
+      "steps?year=2026&to=2026-12-31",
+      "steps?year=2026&grain=15m",
+    ]) {
+      expect((await app.request(`${path}/${bad}`)).status, bad).toBe(400);
+    }
+  });
 });

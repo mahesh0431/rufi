@@ -182,8 +182,7 @@ struct ChatView: View {
             .background(alignment: .bottom) {
                 BottomBlurVeil(
                     pageColor: shell.theme.page,
-                    indicator: shell.indicator,
-                    mode: .chat(withTabBar: showTabBar)
+                    withTabBar: showTabBar
                 )
             }
         }

@@ -2,6 +2,7 @@ import type {
   DeviceBucket,
   DeviceCoverage,
   DeviceDetail,
+  DeviceMonthBucket,
   DeviceNight,
   DeviceOverview,
   DeviceReading,
@@ -360,6 +361,220 @@ function eventCursor(token: string, scope: string) {
   return { s: cursor.s, y: cursor.y, e: cursor.e };
 }
 
+function parseCalendarYear(raw: string): number | undefined {
+  if (!/^\d{4}$/.test(raw)) return undefined;
+  const num = Number(raw);
+  return Number.isInteger(num) && num >= 1970 && num <= 2100 ? num : undefined;
+}
+
+function emptyYearMonths(year: number): DeviceMonthBucket[] {
+  return Array.from({ length: 12 }, (_, idx) => ({
+    month: `${String(year)}-${String(idx + 1).padStart(2, "0")}`,
+    count: 0,
+    sum: null,
+    mean: null,
+    mean2: null,
+    min: null,
+    max: null,
+  }));
+}
+
+function summarizeSummaryYear(
+  year: number,
+  items: readonly DeviceBucket[],
+): DeviceMonthBucket[] {
+  const buckets = emptyYearMonths(year);
+  const byMonth = new Map<string, DeviceBucket[]>();
+  for (const item of items) {
+    const key = item.date.slice(0, 7);
+    const list = byMonth.get(key) ?? [];
+    list.push(item);
+    byMonth.set(key, list);
+  }
+  return buckets.map((empty) => {
+    const list = byMonth.get(empty.month);
+    if (!list || list.length === 0) return empty;
+    const vals: number[] = [];
+    let sumTotal = 0;
+    let hasSum = false;
+    let lo: number | null = null;
+    let hi: number | null = null;
+    for (const item of list) {
+      const val = item.sum ?? item.mean;
+      if (val === null || !Number.isFinite(val)) continue;
+      vals.push(val);
+      if (item.sum !== null && Number.isFinite(item.sum)) {
+        hasSum = true;
+        sumTotal += item.sum;
+      }
+      const lowCandidate = item.min ?? val;
+      const highCandidate = item.max ?? val;
+      if (Number.isFinite(lowCandidate)) {
+        lo = lo === null ? lowCandidate : Math.min(lo, lowCandidate);
+      }
+      if (Number.isFinite(highCandidate)) {
+        hi = hi === null ? highCandidate : Math.max(hi, highCandidate);
+      }
+    }
+    if (vals.length === 0) return empty;
+    const total = vals.reduce((acc, v) => acc + v, 0);
+    return {
+      month: empty.month,
+      count: vals.length,
+      sum: hasSum ? sumTotal : null,
+      mean: total / vals.length,
+      mean2: null,
+      min: lo,
+      max: hi,
+    };
+  });
+}
+
+function summarizeSleepYear(
+  year: number,
+  items: readonly DeviceNight[],
+): DeviceMonthBucket[] {
+  const buckets = emptyYearMonths(year);
+  const byMonth = new Map<string, number[]>();
+  for (const night of items) {
+    if (!Number.isFinite(night.mainMin)) continue;
+    const key = night.date.slice(0, 7);
+    const list = byMonth.get(key) ?? [];
+    list.push(night.mainMin);
+    byMonth.set(key, list);
+  }
+  return buckets.map((empty) => {
+    const list = byMonth.get(empty.month);
+    if (!list || list.length === 0) return empty;
+    const total = list.reduce((acc, v) => acc + v, 0);
+    return {
+      month: empty.month,
+      count: list.length,
+      sum: total,
+      mean: total / list.length,
+      mean2: null,
+      min: Math.min(...list),
+      max: Math.max(...list),
+    };
+  });
+}
+
+async function summarizeReadingYear(
+  store: Store,
+  personId: string,
+  metric: string,
+  year: number,
+  reportingZone: string,
+  filters: {
+    sourceId?: string;
+    producer?: string;
+    fromMs: number;
+    toMs: number;
+  },
+): Promise<DeviceMonthBucket[]> {
+  let q = store.query
+    .selectFrom("device_readings")
+    .select(["start_ms", "value", "value2"])
+    .where("person_id", "=", personId)
+    .where("metric", "=", metric)
+    .where("start_ms", ">=", filters.fromMs)
+    .where("start_ms", "<", filters.toMs);
+  if (filters.sourceId !== undefined)
+    q = q.where("source_id", "=", filters.sourceId);
+  if (filters.producer !== undefined)
+    q = q.where("producer_id", "=", filters.producer);
+  const rows = await q.execute();
+
+  const buckets = emptyYearMonths(year);
+  const byMonth = new Map<
+    string,
+    { count: number; v1: number[]; v2: number[] }
+  >();
+  for (const row of rows) {
+    const month = formatInZone(row.start_ms, reportingZone).date.slice(0, 7);
+    const entry = byMonth.get(month) ?? { count: 0, v1: [], v2: [] };
+    entry.count += 1;
+    if (row.value !== null && Number.isFinite(row.value)) {
+      entry.v1.push(row.value);
+    }
+    if (row.value2 !== null && Number.isFinite(row.value2)) {
+      entry.v2.push(row.value2);
+    }
+    byMonth.set(month, entry);
+  }
+  return buckets.map((empty) => {
+    const entry = byMonth.get(empty.month);
+    if (!entry || entry.count === 0) return empty;
+    const mean =
+      entry.v1.length > 0
+        ? entry.v1.reduce((acc, v) => acc + v, 0) / entry.v1.length
+        : null;
+    const mean2 =
+      entry.v2.length > 0
+        ? entry.v2.reduce((acc, v) => acc + v, 0) / entry.v2.length
+        : null;
+    return {
+      month: empty.month,
+      count: entry.count,
+      sum: null,
+      mean,
+      mean2,
+      min: entry.v1.length > 0 ? Math.min(...entry.v1) : null,
+      max: entry.v1.length > 0 ? Math.max(...entry.v1) : null,
+    };
+  });
+}
+
+async function summarizeWorkoutYear(
+  store: Store,
+  personId: string,
+  year: number,
+  reportingZone: string,
+  filters: {
+    sourceId?: string;
+    producer?: string;
+    fromMs: number;
+    toMs: number;
+  },
+): Promise<DeviceMonthBucket[]> {
+  let q = store.query
+    .selectFrom("device_workouts")
+    .select(["start_ms", "duration_s"])
+    .where("person_id", "=", personId)
+    .where("start_ms", ">=", filters.fromMs)
+    .where("start_ms", "<", filters.toMs);
+  if (filters.sourceId !== undefined)
+    q = q.where("source_id", "=", filters.sourceId);
+  if (filters.producer !== undefined)
+    q = q.where("producer_id", "=", filters.producer);
+  const rows = await q.execute();
+
+  const buckets = emptyYearMonths(year);
+  const byMonth = new Map<string, number[]>();
+  for (const row of rows) {
+    const mins = row.duration_s / 60;
+    if (!Number.isFinite(mins)) continue;
+    const month = formatInZone(row.start_ms, reportingZone).date.slice(0, 7);
+    const list = byMonth.get(month) ?? [];
+    list.push(mins);
+    byMonth.set(month, list);
+  }
+  return buckets.map((empty) => {
+    const list = byMonth.get(empty.month);
+    if (!list || list.length === 0) return empty;
+    const total = list.reduce((acc, v) => acc + v, 0);
+    return {
+      month: empty.month,
+      count: list.length,
+      sum: total,
+      mean: total / list.length,
+      mean2: null,
+      min: Math.min(...list),
+      max: Math.max(...list),
+    };
+  });
+}
+
 export async function deviceDetail(
   store: Store,
   personId: string,
@@ -382,12 +597,25 @@ export async function deviceDetail(
   }
   const sourceId = query.sourceId ?? query.source;
   const grain = query.grain ?? "day";
+  let parsedYear: number | undefined;
+  if (query.year !== undefined) {
+    if (query.from !== undefined || query.to !== undefined) {
+      throw new InvalidDeviceQuery();
+    }
+    parsedYear = parseCalendarYear(query.year);
+    if (parsedYear === undefined) throw new InvalidDeviceQuery();
+  }
   const to =
-    query.to ??
-    (series ? formatInZone(now.getTime(), reportingZone).date : null);
+    parsedYear !== undefined
+      ? `${String(parsedYear)}-12-31`
+      : (query.to ??
+        (series ? formatInZone(now.getTime(), reportingZone).date : null));
   if (to !== null && parseDayUtcMs(to) === undefined)
     throw new InvalidDeviceQuery();
-  const from = query.from ?? (series && to ? addDays(to, -6) : null);
+  const from =
+    parsedYear !== undefined
+      ? `${String(parsedYear)}-01-01`
+      : (query.from ?? (series && to ? addDays(to, -6) : null));
   if (
     (from !== null && parseDayUtcMs(from) === undefined) ||
     (from && to && from > to) ||
@@ -465,7 +693,16 @@ export async function deviceDetail(
           sampleCount: r.sample_count,
         };
       });
-      return { ...base, kind: "summary", metric, grain, items };
+      return {
+        ...base,
+        kind: "summary",
+        metric,
+        grain,
+        items,
+        ...(parsedYear !== undefined && {
+          monthly: summarizeSummaryYear(parsedYear, items),
+        }),
+      };
     }
     const rows = await sleepRows(store, personId, filters);
     const episodes = sleepHypnogram(rows, {
@@ -511,6 +748,9 @@ export async function deviceDetail(
       kind: "sleep",
       items,
       rawIntervals,
+      ...(parsedYear !== undefined && {
+        monthly: summarizeSleepYear(parsedYear, items),
+      }),
     };
   }
   const scope = JSON.stringify([
@@ -540,6 +780,24 @@ export async function deviceDetail(
   }
   if (spec.storage === "workout") {
     const rows = await workoutPage(store, personId, page);
+    const monthly =
+      parsedYear !== undefined &&
+      filters.fromMs !== undefined &&
+      filters.toMs !== undefined &&
+      after === undefined
+        ? await summarizeWorkoutYear(
+            store,
+            personId,
+            parsedYear,
+            reportingZone,
+            {
+              ...(sourceId !== undefined && { sourceId }),
+              ...(producer !== undefined && { producer }),
+              fromMs: filters.fromMs,
+              toMs: filters.toMs,
+            },
+          )
+        : undefined;
     return {
       ...base,
       metric: "workout",
@@ -548,14 +806,35 @@ export async function deviceDetail(
       items: rows
         .slice(0, EVENT_PAGE_SIZE)
         .map((r) => workout(r, reportingZone)),
+      ...(monthly !== undefined && { monthly }),
     };
   }
   const rows = await readingPage(store, personId, page, spec.key);
+  const monthly =
+    parsedYear !== undefined &&
+    filters.fromMs !== undefined &&
+    filters.toMs !== undefined &&
+    after === undefined
+      ? await summarizeReadingYear(
+          store,
+          personId,
+          spec.key,
+          parsedYear,
+          reportingZone,
+          {
+            ...(sourceId !== undefined && { sourceId }),
+            ...(producer !== undefined && { producer }),
+            fromMs: filters.fromMs,
+            toMs: filters.toMs,
+          },
+        )
+      : undefined;
   return {
     ...base,
     metric: spec.key,
     kind: "reading",
     next: next(rows),
     items: rows.slice(0, EVENT_PAGE_SIZE).map((r) => reading(r, reportingZone)),
+    ...(monthly !== undefined && { monthly }),
   };
 }

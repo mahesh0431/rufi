@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// My Health (Tab 3): unified search across records, documents, visit briefs, and
-/// device signals; 4 calm Health Record groups (`Results`, `Care`, `Health history`,
-/// `Files`) followed directly by the full synced `Signals` section on one scrollable page.
+/// device signals; 4 calm Health Record tile groups (`Results`, `Care`, `Health history`,
+/// `Files`) followed by a uniform 2-column `Signals` tile grid on one clean scrollable page.
 struct BrowseScreen: View {
+    private static let topAnchorID = "my-health-top"
     private static let signalsSectionID = "my-health-signals"
 
     @Bindable var shell: Shell
@@ -50,16 +51,13 @@ struct BrowseScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    header
+                    header.id(Self.topAnchorID)
                     searchField
 
                     if trimmedQuery.isEmpty {
                         recordsContent
 
-                        Divider()
-                            .padding(.vertical, 4)
-
-                        SignalsHistorySection(
+                        SignalsTilesSection(
                             shell: shell,
                             health: health,
                             showSectionHeader: true
@@ -90,6 +88,11 @@ struct BrowseScreen: View {
             }
             .onChange(of: shell.signalsJump) { _, _ in
                 handlePendingSignalsJump(using: proxy)
+            }
+            .onChange(of: shell.scrollToTop[.myHealth]) { _, _ in
+                withAnimation(.snappy(duration: 0.3)) {
+                    proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                }
             }
             .onChange(of: trimmedQuery) { _, next in
                 searchGeneration += 1
@@ -690,9 +693,13 @@ struct SignalsScreen: View {
     let shell: Shell
     let health: HealthSync?
 
+    @State private var sourcesSheetOpen = false
+
+    private var sourceCount: Int { shell.device?.overview.sources.count ?? 0 }
+
     var body: some View {
         ScrollView {
-            SignalsHistorySection(shell: shell, health: health)
+            SignalsTilesSection(shell: shell, health: health, showSectionHeader: false)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 20)
@@ -700,55 +707,67 @@ struct SignalsScreen: View {
         .background(shell.theme.canvas)
         .navigationTitle("Signals")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await shell.refreshPages([.history, .device]) }
+        .toolbar {
+            if sourceCount > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        sourcesSheetOpen = true
+                    } label: {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(shell.theme.ink)
+                    }
+                    .accessibilityLabel("Sources")
+                }
+            }
+        }
+        .sheet(isPresented: $sourcesSheetOpen) {
+            DeviceSourcesSheet(shell: shell, health: health) { metric, srcId, prodId in
+                Task {
+                    await shell.go(
+                        Navigator.signalPath(
+                            shell.pairing.person.id,
+                            metric: metric,
+                            source: srcId,
+                            producer: prodId
+                        )
+                    )
+                }
+            }
+        }
+        .refreshable { await shell.refreshPages([.device]) }
     }
 }
 
-// MARK: - Signals History Section (Moved Intact from Old Today)
+// MARK: - Simplified Tile-Only Signals Section (My Health & Signals Route)
 
-/// Day · Week · Month synced history strip, interactive Month calendar, 2×2
-/// synced metric cards with MetricDetailView drill-down, Workouts summary, and
-/// Apple Health connection link.
-struct SignalsHistorySection: View {
+/// Clean 2-column uniform signal tiles for every recorded metric plus Workouts,
+/// with unrecorded signals tucked into one collapsed `More signals` disclosure.
+struct SignalsTilesSection: View {
     let shell: Shell
     let health: HealthSync?
-    var showSectionHeader = false
+    var showSectionHeader = true
 
     @Environment(\.colorScheme) private var colorScheme
-
-    @State private var grain: HealthPeriod = .day
-    @State private var selectedDayLocalDate: String = HealthDates.localDate(of: .now, in: .current)
-    @State private var selectedWeekId = ""
-    @State private var selectedMonthId = ""
-    @State private var stripHaptic = 0
-    @State private var sourcesSheetOpen = false
     @State private var showUnrecordedSignals = false
 
-    private var history: HealthHistory { shell.history }
     private var deviceOverview: DeviceOverviewPayload? { shell.device?.overview }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
-    private var hasHealthHistory: Bool { history.hasAnyData }
     private var sourceCount: Int { deviceOverview?.sources.count ?? 0 }
-
-    private var sourceNames: [String: String] {
-        Dictionary(uniqueKeysWithValues: (deviceOverview?.sources ?? []).map { ($0.id, $0.name) })
-    }
 
     private var overviewByKey: [String: DeviceMetricOverview] {
         Dictionary(uniqueKeysWithValues: (deviceOverview?.metrics ?? []).map { ($0.key, $0) })
     }
 
-    private struct PopulatedSignalEntry: Identifiable {
-        var id: String { item.id }
-        let item: SignalCatalogItem
-        let data: DeviceMetricOverview
-    }
-
-    private struct PopulatedSignalGroup: Identifiable {
-        var id: String { group.id }
-        let group: SignalGroupKind
-        let items: [PopulatedSignalEntry]
+    private struct RecordedSignalTile: Identifiable {
+        let id: String
+        let metricKey: String
+        let title: String
+        let value: String
+        let context: String
+        let symbol: String
+        let tint: Color
     }
 
     private struct UnrecordedSignalGroup: Identifiable {
@@ -757,23 +776,58 @@ struct SignalsHistorySection: View {
         let items: [SignalCatalogItem]
     }
 
-    private var populatedSignalGroups: [PopulatedSignalGroup] {
+    private var recordedTiles: [RecordedSignalTile] {
         let lookup = overviewByKey
-        var result: [PopulatedSignalGroup] = []
+        let zone = deviceOverview.flatMap { TimeZone(identifier: $0.reportingZone) } ?? shell.history.zone
+        let todayDate = deviceOverview?.today ?? HealthDates.localDate(of: shell.clock, in: zone)
+        let dark = colorScheme == .dark
+
+        var tiles: [RecordedSignalTile] = []
         for group in SignalGroupKind.allCases {
-            var entries: [PopulatedSignalEntry] = []
             for key in group.metricKeys {
-                if let item = SignalCatalogItem.byKey(key),
-                   let data = lookup[key],
-                   data.latest != nil {
-                    entries.append(PopulatedSignalEntry(item: item, data: data))
-                }
-            }
-            if !entries.isEmpty {
-                result.append(PopulatedSignalGroup(group: group, items: entries))
+                guard let item = SignalCatalogItem.byKey(key),
+                      let latest = lookup[key]?.latest
+                else { continue }
+                let value = SignalCatalogItem.formatValue(
+                    key: item.key,
+                    value: latest.value,
+                    value2: latest.value2,
+                    label: latest.label
+                )
+                let dateText = latest.date == todayDate ? "Today" : Words.printed(latest.date)
+                tiles.append(RecordedSignalTile(
+                    id: item.key,
+                    metricKey: item.key,
+                    title: item.shortTitle,
+                    value: value,
+                    context: dateText,
+                    symbol: item.symbol,
+                    tint: item.tintColor(dark: dark)
+                ))
             }
         }
-        return result
+
+        if let latestWorkout = deviceOverview?.recentWorkouts.first,
+           let workoutItem = SignalCatalogItem.byKey("workout") {
+            let workoutDate = SignalCatalogItem.localDatePart(latestWorkout.startedAt)
+            let dateText = workoutDate == todayDate ? "Today" : Words.printed(workoutDate)
+            let activity = SignalCatalogItem.formatWorkoutActivity(latestWorkout.activity)
+            tiles.append(RecordedSignalTile(
+                id: "workout",
+                metricKey: "workout",
+                title: workoutItem.shortTitle,
+                value: SignalCatalogItem.formatActiveMinutes(latestWorkout.activeMin),
+                context: "\(dateText) · \(activity)",
+                symbol: workoutItem.symbol,
+                tint: workoutItem.tintColor(dark: dark)
+            ))
+        }
+
+        return tiles
+    }
+
+    private var hasWorkouts: Bool {
+        !(deviceOverview?.recentWorkouts.isEmpty ?? true)
     }
 
     private var unrecordedSignalGroups: [UnrecordedSignalGroup] {
@@ -794,285 +848,52 @@ struct SignalsHistorySection: View {
     }
 
     private var unrecordedSignalCount: Int {
-        unrecordedSignalGroups.reduce(0) { $0 + $1.items.count }
-    }
-
-    private var selectedDay: DaySummary? {
-        history.daysByDate[selectedDayLocalDate] ?? history.days.last
-    }
-
-    private var selectedWeek: WeekSummary? {
-        history.weeks.first(where: { $0.id == selectedWeekId }) ?? history.weeks.last
-    }
-
-    private var selectedMonthIndex: Int? {
-        guard !history.months.isEmpty else { return nil }
-        return history.months.firstIndex(where: { $0.id == selectedMonthId }) ?? (history.months.count - 1)
-    }
-
-    private var selectedMonth: MonthSummary? {
-        selectedMonthIndex.map { history.months[$0] }
-    }
-
-    private var previousMonth: MonthSummary? {
-        guard let idx = selectedMonthIndex, idx > 0 else { return nil }
-        return history.months[idx - 1]
-    }
-
-    private var isViewingLatest: Bool {
-        switch grain {
-        case .day: selectedDay?.localDate == history.todayLocalDate
-        case .week: selectedWeek?.id == history.weeks.last?.id
-        case .month: selectedMonth?.id == history.months.last?.id
-        }
-    }
-
-    private var activeRangeCaption: String {
-        switch grain {
-        case .day:
-            selectedDay.map { history.dayCaption(for: $0) } ?? Words.shortToday(.now)
-        case .week:
-            selectedWeek.map { "Week · \($0.label)" } ?? "This week"
-        case .month:
-            selectedMonth?.fullLabel ?? ""
-        }
-    }
-
-    private var activeWorkouts: [WorkoutSummary] {
-        switch grain {
-        case .day: selectedDay?.workouts ?? []
-        case .week: selectedWeek?.workouts ?? []
-        case .month: selectedMonth?.workouts ?? []
-        }
+        unrecordedSignalGroups.reduce(0) { $0 + $1.items.count } + (hasWorkouts ? 0 : 1)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
+        let recorded = recordedTiles
+
+        VStack(alignment: .leading, spacing: 10) {
             if showSectionHeader {
-                HStack(alignment: .center, spacing: 8) {
-                    Text("Signals")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(theme.ink)
-                    Spacer(minLength: 8)
-                    sourcesButton
-                }
-                .padding(.horizontal, 2)
+                Text("Signals")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
             }
 
-            if hasHealthHistory || !showSectionHeader {
-                HStack(spacing: 8) {
-                    if hasHealthHistory {
-                        PeriodSegmentedPicker(selection: $grain, theme: theme)
-                            .sensoryFeedback(.selection, trigger: grain)
-                    } else {
-                        Text("Synced signals")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.muted)
-                        Spacer()
-                    }
-                    if hasHealthHistory && !isViewingLatest {
-                        Button {
-                            jumpToToday()
-                        } label: {
-                            Text(history.todayLocalDate == HealthDates.localDate(of: shell.clock, in: history.zone) ? "Today" : "Latest")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(theme.accentInk)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(theme.accentSoft, in: .capsule)
+            if !recorded.isEmpty {
+                LazyVGrid(columns: columns, spacing: 11) {
+                    ForEach(recorded) { tile in
+                        MyHealthTile(
+                            title: tile.title,
+                            value: tile.value,
+                            context: tile.context,
+                            symbol: tile.symbol,
+                            tint: tile.tint,
+                            theme: theme
+                        ) {
+                            Task { await shell.go(Navigator.signalPath(person, metric: tile.metricKey)) }
                         }
-                        .buttonStyle(.plain)
-                    }
-                    if !showSectionHeader {
-                        sourcesButton
                     }
                 }
+            } else if deviceOverview == nil, (shell.away || shell.pageProblems[.device] != nil) {
+                Waiting(shell: shell, problem: shell.pageProblems[.device])
+                    .frame(height: 160)
             }
 
-            if hasHealthHistory {
-                periodStrip
-
-                HStack {
-                    Text(activeRangeCaption)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                    Spacer()
-                    if let synced = history.lastSyncAt {
-                        Text("Synced \(synced.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption)
-                            .foregroundStyle(theme.muted)
-                    }
-                }
-                .padding(.horizontal, 2)
-
-                livingBentoGrid
-
-                if grain == .month, let month = selectedMonth {
-                    monthCalendarCard(month)
-                }
-
-                if !activeWorkouts.isEmpty {
-                    workoutsCard(activeWorkouts)
-                }
-            } else if populatedSignalGroups.isEmpty, (shell.away || shell.pageProblems[.history] != nil) {
-                Waiting(shell: shell, problem: shell.pageProblems[.history])
-                    .frame(height: 180)
-            }
-
-            if !populatedSignalGroups.isEmpty {
-                allSignalsCatalogSection
-            }
-
-            if activeWorkouts.isEmpty, let recent = deviceOverview?.recentWorkouts, !recent.isEmpty {
-                recentWorkoutsPreviewCard(recent)
-            }
-
-            if deviceOverview != nil, unrecordedSignalCount > 0, (hasHealthHistory || !populatedSignalGroups.isEmpty) {
+            if deviceOverview != nil, unrecordedSignalCount > 0, !recorded.isEmpty {
                 unrecordedSignalsDisclosure
             }
 
-            if let health, sourceCount == 0 && !hasHealthHistory && populatedSignalGroups.isEmpty {
+            if let health, sourceCount == 0 && recorded.isEmpty {
                 appleHealthConnectionRow(health: health)
             }
         }
-        .sheet(isPresented: $sourcesSheetOpen) {
-            DeviceSourcesSheet(shell: shell, health: health) { metric, srcId, prodId in
-                Task {
-                    await shell.go(
-                        Navigator.signalPath(person, metric: metric, source: srcId, producer: prodId)
-                    )
-                }
-            }
-        }
-        .onAppear {
-            syncSelectionToLatestIfNeeded()
-        }
-        .onChange(of: history.todayLocalDate) { _, _ in
-            syncSelectionToLatestIfNeeded()
-        }
-    }
-
-    private var sourcesButton: some View {
-        Button {
-            sourcesSheetOpen = true
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.caption.weight(.semibold))
-                Text(sourceCount > 0 ? "Sources · \(sourceCount)" : "Sources")
-                    .font(.footnote.weight(.semibold).monospacedDigit())
-            }
-            .foregroundStyle(theme.ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(theme.card, in: .capsule)
-            .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - All 24 Signals (6 Calm Groups) & Expandable Unrecorded Section
-
-    private var allSignalsCatalogSection: some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let zone = deviceOverview.flatMap { TimeZone(identifier: $0.reportingZone) } ?? history.zone
-        let todayDate = HealthDates.localDate(of: shell.clock, in: zone)
-        return VStack(alignment: .leading, spacing: 14) {
-            ForEach(populatedSignalGroups) { section in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(section.group.title)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .padding(.horizontal, 4)
-
-                    LazyVGrid(columns: columns, spacing: 11) {
-                        ForEach(section.items) { entry in
-                            let item = entry.item
-                            let latest = entry.data.latest
-                            let val = SignalCatalogItem.formatValue(
-                                key: item.key,
-                                value: latest?.value,
-                                value2: latest?.value2,
-                                label: latest?.label
-                            )
-                            let dateText: String = {
-                                guard let d = latest?.date else { return "No data" }
-                                return d == todayDate ? "Today" : Words.printed(d)
-                            }()
-                            let origin = latest?.producer ?? latest?.sourceId.flatMap { sourceNames[$0] }
-                            let context = [dateText, origin].compactMap { $0 }.joined(separator: " · ")
-
-                            MyHealthTile(
-                                title: item.shortTitle,
-                                value: val,
-                                context: context,
-                                symbol: item.symbol,
-                                tint: item.tintColor(dark: colorScheme == .dark),
-                                theme: theme
-                            ) {
-                                Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    private func recentWorkoutsPreviewCard(_ workouts: [DeviceWorkoutItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Workouts")
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Button {
-                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("All")
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                }
-                .buttonStyle(.plain)
-            }
-
-            ForEach(Array(workouts.enumerated()), id: \.element.id) { idx, wk in
-                if idx > 0 { Divider() }
-                Button {
-                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
-                } label: {
-                    HStack(spacing: 10) {
-                        IconBadge(symbol: "figure.run", tint: .green, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(SignalCatalogItem.formatWorkoutActivity(wk.activity))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.ink)
-                            Text([
-                                Words.printed(SignalCatalogItem.localDatePart(wk.startedAt)),
-                                wk.producer,
-                            ].joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(theme.muted)
-                        }
-                        Spacer()
-                        Text(SignalCatalogItem.formatActiveMinutes(wk.activeMin))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
     }
 
     private var unrecordedSignalsDisclosure: some View {
@@ -1109,27 +930,17 @@ struct SignalsHistorySection: View {
                                 .foregroundStyle(.secondary)
                                 .textCase(.uppercase)
                             ForEach(section.items) { item in
-                                Button {
-                                    Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: item.symbol)
-                                            .font(.footnote)
-                                            .foregroundStyle(theme.muted)
-                                            .frame(width: 20)
-                                        Text(item.title)
-                                            .font(.subheadline)
-                                            .foregroundStyle(theme.ink)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .padding(.vertical, 6)
-                                    .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
+                                unrecordedRow(item)
                             }
+                        }
+                    }
+                    if !hasWorkouts, let workoutItem = SignalCatalogItem.byKey("workout") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Workouts")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            unrecordedRow(workoutItem)
                         }
                     }
                 }
@@ -1140,323 +951,27 @@ struct SignalsHistorySection: View {
         }
     }
 
-    private var periodStrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    switch grain {
-                    case .day:
-                        let stripDays = history.dayStrip(including: selectedDayLocalDate)
-                        ForEach(stripDays) { day in
-                            dayChip(day, active: day.localDate == selectedDay?.localDate)
-                                .id(day.localDate)
-                        }
-                    case .week:
-                        ForEach(history.weeks) { week in
-                            periodChip(
-                                primary: week.label,
-                                secondary: week.shortSublabel,
-                                active: week.id == selectedWeek?.id
-                            ) {
-                                selectWeek(week.id)
-                            }
-                            .id(week.id)
-                        }
-                    case .month:
-                        ForEach(history.months) { month in
-                            periodChip(
-                                primary: month.shortLabel,
-                                secondary: month.yearLabel,
-                                active: month.id == selectedMonth?.id
-                            ) {
-                                selectMonth(month.id)
-                            }
-                            .id(month.id)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .sensoryFeedback(.selection, trigger: stripHaptic)
-            .onAppear { scrollActiveChip(using: proxy, animated: false) }
-            .onChange(of: grain) { _, _ in scrollActiveChip(using: proxy, animated: false) }
-            .onChange(of: selectedDayLocalDate) { _, _ in
-                if grain == .day { scrollActiveChip(using: proxy, animated: true) }
-            }
-            .onChange(of: selectedWeekId) { _, _ in
-                if grain == .week { scrollActiveChip(using: proxy, animated: true) }
-            }
-            .onChange(of: selectedMonthId) { _, _ in
-                if grain == .month { scrollActiveChip(using: proxy, animated: true) }
-            }
-        }
-    }
-
-    private var activeChipId: String? {
-        switch grain {
-        case .day: selectedDay?.localDate
-        case .week: selectedWeek?.id
-        case .month: selectedMonth?.id
-        }
-    }
-
-    private func scrollActiveChip(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let target = activeChipId else { return }
-        DispatchQueue.main.async {
-            if animated {
-                withAnimation(.snappy(duration: 0.25)) {
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            } else {
-                proxy.scrollTo(target, anchor: .center)
-            }
-        }
-    }
-
-    private func dayChip(_ day: DaySummary, active: Bool) -> some View {
+    private func unrecordedRow(_ item: SignalCatalogItem) -> some View {
         Button {
-            selectDay(day.localDate)
+            Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
         } label: {
-            VStack(spacing: 3) {
-                Text(day.weekdayShort.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.3)
-                    .foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
-
-                Text("\(day.dayNumber)")
-                    .font(.system(size: 15, weight: .bold).monospacedDigit())
-                    .foregroundStyle(active ? theme.onAccent : theme.ink)
-
-                Circle()
-                    .fill(
-                        day.hasAnyData
-                            ? (active ? theme.onAccent : theme.accent.opacity(0.55))
-                            : .clear
-                    )
-                    .frame(width: 5, height: 5)
-            }
-            .frame(width: 48)
-            .padding(.vertical, 7)
-            .background(active ? theme.accent : theme.card, in: .rect(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 0.75)
-            }
-            .shadow(color: active ? theme.accent.opacity(0.24) : .clear, radius: 6, y: 3)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func periodChip(primary: String, secondary: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Text(primary)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(active ? theme.onAccent : theme.ink)
-                    .lineLimit(1)
-                Text(secondary)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(active ? theme.onAccent.opacity(0.84) : theme.muted)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .background(active ? theme.accent : theme.card, in: .rect(cornerRadius: 13))
-            .overlay {
-                RoundedRectangle(cornerRadius: 13)
-                    .strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 0.75)
-            }
-            .shadow(color: active ? theme.accent.opacity(0.22) : .clear, radius: 6, y: 3)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var livingBentoGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        return LazyVGrid(columns: columns, spacing: 11) {
-            ForEach(HealthBentoMetric.allCases) { metric in
-                if let display = bentoDisplay(for: metric) {
-                    Button {
-                        shell.openMetric(
-                            metric,
-                            grain: grain,
-                            day: selectedDay?.localDate ?? history.todayLocalDate,
-                            week: selectedWeek?.id ?? history.weeks.last?.id ?? "",
-                            month: selectedMonth?.id ?? history.months.last?.id ?? ""
-                        )
-                    } label: {
-                        HealthBentoCardView(display: display, theme: theme, dark: colorScheme == .dark)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func bentoDisplay(for metric: HealthBentoMetric) -> BentoCardDisplay? {
-        switch grain {
-        case .day:
-            selectedDay.map { history.bentoDisplay(for: metric, day: $0) }
-        case .week:
-            selectedWeek.map { history.bentoDisplay(for: metric, week: $0) }
-        case .month:
-            selectedMonth.map { history.bentoDisplay(for: metric, month: $0, previousMonth: previousMonth) }
-        }
-    }
-
-    private func monthCalendarCard(_ month: MonthSummary) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
-        let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
-        let tealDot = HealthBentoMetric.sleep.color(dark: colorScheme == .dark)
-        let indigoDot = HealthBentoMetric.steps.color(dark: colorScheme == .dark)
-        let today = HealthDates.localDate(of: shell.clock, in: history.zone)
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(month.fullLabel)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Text("Tap any day")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-            }
-
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, letter in
-                    Text(letter)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(month.calendarCells) { cell in
-                    if let dayNum = cell.dayNumber, let localDate = cell.localDate {
-                        Button {
-                            withAnimation(.snappy(duration: 0.24)) {
-                                selectedDayLocalDate = localDate
-                                grain = .day
-                            }
-                            stripHaptic += 1
-                        } label: {
-                            VStack(spacing: 3) {
-                                Text("\(dayNum)")
-                                    .font(.system(size: 13, weight: localDate == today ? .bold : .semibold).monospacedDigit())
-                                    .foregroundStyle(localDate == today ? theme.onAccent : theme.ink)
-                                Circle()
-                                    .fill(
-                                        cell.hasData
-                                            ? (localDate == today ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
-                                            : .clear
-                                    )
-                                    .frame(width: 5, height: 5)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 40)
-                            .background {
-                                if localDate == today {
-                                    RoundedRectangle(cornerRadius: 10).fill(theme.accent)
-                                }
-                            }
-                            .opacity(cell.isFuture ? 0.25 : 1)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(cell.isFuture)
-                    } else {
-                        Color.clear.frame(height: 40)
-                    }
-                }
-            }
-        }
-        .padding(15)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    private func workoutsCard(_ workouts: [WorkoutSummary]) -> some View {
-        let shown = Array(workouts.prefix(4))
-        let totalMinutes = workouts.reduce(0) { $0 + $1.durationMinutes }
-        let title = grain == .day ? "Workouts" : "Workouts · \(activeRangeCaption)"
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Spacer()
-                Text(HealthHistory.formatCompactDuration(minutes: totalMinutes))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(theme.accentSoft, in: .capsule)
-                Button {
-                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
-                } label: {
-                    HStack(spacing: 2) {
-                        Text("All")
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                }
-                .buttonStyle(.plain)
-            }
-
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, workout in
-                if index > 0 { Divider() }
-                HStack(spacing: 10) {
-                    IconBadge(
-                        symbol: "figure.run",
-                        tint: HealthBentoMetric.activeEnergy.color(dark: colorScheme == .dark),
-                        size: 30
-                    )
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workout.displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                        Text(workoutDetailLine(workout))
-                            .font(.caption)
-                            .foregroundStyle(theme.muted)
-                    }
-                    Spacer()
-                    Text(HealthHistory.formatCompactDuration(minutes: workout.durationMinutes))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.ink)
-                }
-            }
-
-            if workouts.count > shown.count {
-                Text("+\(workouts.count - shown.count) more in this period")
-                    .font(.caption)
+            HStack(spacing: 10) {
+                Image(systemName: item.symbol)
+                    .font(.footnote)
                     .foregroundStyle(theme.muted)
+                    .frame(width: 20)
+                Text(item.title)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
+            .padding(.vertical, 6)
+            .contentShape(.rect)
         }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    private func workoutDetailLine(_ workout: WorkoutSummary) -> String {
-        var parts: [String] = []
-        if grain != .day {
-            parts.append(HealthHistory.formatDayMonth(workout.startDate, zone: history.zone))
-        }
-        if let kcal = workout.activeEnergyKcal, kcal >= 1, let text = SignalCatalogItem.formatWhole(kcal) {
-            parts.append("\(text) kcal")
-        }
-        if let meters = workout.distanceMeters, meters >= 100 {
-            parts.append(HealthHistory.formatKilometers(meters))
-        }
-        if parts.isEmpty {
-            return workout.startDate.formatted(date: .omitted, time: .shortened)
-        }
-        return parts.joined(separator: " · ")
+        .buttonStyle(.plain)
     }
 
     private func appleHealthConnectionRow(health: HealthSync) -> some View {
@@ -1489,44 +1004,5 @@ struct SignalsHistorySection: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-    }
-
-    private func selectDay(_ localDate: String) {
-        guard localDate != selectedDayLocalDate else { return }
-        withAnimation(.snappy(duration: 0.2)) { selectedDayLocalDate = localDate }
-        stripHaptic += 1
-    }
-
-    private func selectWeek(_ id: String) {
-        guard id != selectedWeekId else { return }
-        withAnimation(.snappy(duration: 0.2)) { selectedWeekId = id }
-        stripHaptic += 1
-    }
-
-    private func selectMonth(_ id: String) {
-        guard id != selectedMonthId else { return }
-        withAnimation(.snappy(duration: 0.2)) { selectedMonthId = id }
-        stripHaptic += 1
-    }
-
-    private func jumpToToday() {
-        withAnimation(.snappy(duration: 0.24)) {
-            selectedDayLocalDate = history.todayLocalDate
-            selectedWeekId = history.weeks.last?.id ?? ""
-            selectedMonthId = history.months.last?.id ?? ""
-        }
-        stripHaptic += 1
-    }
-
-    private func syncSelectionToLatestIfNeeded() {
-        if selectedDayLocalDate.isEmpty || history.daysByDate[selectedDayLocalDate] == nil {
-            selectedDayLocalDate = history.todayLocalDate
-        }
-        if selectedWeekId.isEmpty || !history.weeks.contains(where: { $0.id == selectedWeekId }) {
-            selectedWeekId = history.weeks.last?.id ?? ""
-        }
-        if selectedMonthId.isEmpty || !history.months.contains(where: { $0.id == selectedMonthId }) {
-            selectedMonthId = history.months.last?.id ?? ""
-        }
     }
 }

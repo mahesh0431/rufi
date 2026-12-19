@@ -27,18 +27,27 @@ struct TodayScreen: View {
     private var signalsUnavailable: Bool { signals == nil }
     private var day: DaySummary? { history.daysByDate[HealthDates.localDate(of: now, in: history.zone)] }
 
+    private static let topAnchorID = "focus-top"
+
     var body: some View {
         Group {
             if let shown = shell.overview, let home = shell.home {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        header
-                        notice
-                        dashboard(shown, home: home)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            header.id(Self.topAnchorID)
+                            notice
+                            dashboard(shown, home: home)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 20)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 20)
+                    .onChange(of: shell.scrollToTop[.focus]) { _, _ in
+                        withAnimation(.snappy(duration: 0.3)) {
+                            proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                        }
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -320,7 +329,13 @@ struct TodayScreen: View {
             .buttonStyle(.plain)
         } else {
             let sample = signals?.sample(block.id)
-            Button { shell.openSignals() } label: {
+            Button {
+                if let metricKey = block.metric, SignalCatalogItem.byKey(metricKey) != nil {
+                    go(Navigator.signalPath(person, metric: metricKey))
+                } else {
+                    shell.openSignals()
+                }
+            } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(block.title).font(.subheadline.weight(.medium))
                     Text(reading(sample, for: block)).font(.title3.bold().monospacedDigit())

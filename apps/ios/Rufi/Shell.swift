@@ -52,6 +52,8 @@ final class Shell {
     @ObservationIgnored private var isActive = true
     /// Persistent four-tab navigator.
     private(set) var navigator: Navigator
+    /// Increments when tapping an already-active tab while at its root, so root screens scroll smoothly to top.
+    private(set) var scrollToTop: [Tab: Int] = [:]
     /// Increments when jumping directly to `My Health › Signals` so active search clears and scrolls.
     private(set) var signalsJump = 0
     /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
@@ -169,17 +171,6 @@ final class Shell {
 
     /// The chat's own page is on top.
     var onChat: Bool { tab == .rufi && native(navigator.top) == .chat }
-
-    /// Whether `tab` should show the floating `Ask Rufi…` bar and reserve bottom
-    /// space for it: Focus and My Health root screens only (never Rufi, Settings,
-    /// pushed destinations, or while the keyboard is raised).
-    func showsFloatingAskBar(for tab: Tab, keyboardRaised: Bool = false) -> Bool {
-        !keyboardRaised && (tab == .focus || tab == .myHealth) && navigator.stack(for: tab).isEmpty
-    }
-
-    var showsFloatingAskBar: Bool {
-        showsFloatingAskBar(for: tab)
-    }
 
     /// A page drawn here named itself: the title shows it.
     func titled(_ screen: Screen, _ title: String) {
@@ -615,15 +606,20 @@ final class Shell {
         composerFocused = false
     }
 
-    /// Selects a tab in the bottom bar (or pops that tab to root if already active).
+    /// Selects a tab in the bottom bar: switches tabs, pops a pushed stack straight
+    /// back to root, or scrolls to top when already at that tab's root.
     func select(_ next: Tab) {
         if next != tab {
             clearComposerFocus()
             if next != .rufi {
                 chat.clearPendingComposerFocus()
             }
+            navigator.select(next)
+        } else if navigator.stack(for: next).isEmpty {
+            scrollToTop[next, default: 0] += 1
+        } else {
+            navigator.select(next)
         }
-        navigator.select(next)
     }
 
     /// Opens My Health and scrolls smoothly to its Signals section.
@@ -687,7 +683,7 @@ extension EnvironmentValues {
     @Entry var chatKeyboardRaised = false
 }
 
-/// The tab bar, its reserved space and the expanded composer change together
+/// The ultra-thin bottom icon bar and the expanded chat composer change together
 /// when the keyboard takes space. Focus can arrive a layout pass earlier.
 struct ShellTabLayout<Content: View>: View {
     let shell: Shell
@@ -699,27 +695,15 @@ struct ShellTabLayout<Content: View>: View {
             ZStack(alignment: .bottom) {
                 content()
                     .environment(\.chatKeyboardRaised, raised)
-                if !shell.onChat || !raised {
-                    let showAsk = shell.showsFloatingAskBar(for: shell.tab, keyboardRaised: raised)
-                    VStack(spacing: 8) {
-                        if showAsk {
-                            FloatingAskRufiBar(theme: shell.theme) {
-                                shell.openChat(focus: true)
+                if !raised {
+                    BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
+                        .background {
+                            if !shell.onChat {
+                                shell.theme.canvas
+                                    .ignoresSafeArea(edges: .bottom)
                             }
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
-                        BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
-                    }
-                    .background(alignment: .bottom) {
-                        if !shell.onChat {
-                            BottomBlurVeil(
-                                pageColor: shell.theme.canvas,
-                                indicator: shell.indicator,
-                                mode: .tabBar(extraHeight: showAsk ? FloatingAskRufiBar.height + 12 : 0)
-                            )
-                        }
-                    }
-                    .transition(.opacity)
+                        .transition(.opacity)
                 }
             }
         }
@@ -852,17 +836,26 @@ struct ShellView: View {
     @ViewBuilder
     private func page(_ screen: Screen, tab: Tab) -> some View {
         let native = shell.native(screen)
+        let hideNavBar = native == .chat || native == .overview || native == .browse || native == .profile
         ScreenView(app: app, shell: shell, screen: screen)
-            // On the page itself, so its last row scrolls cleanly above the floating bar.
+            // Directly on each page inside NavigationStack so every ScrollView,
+            // List, Form, and scroll indicator clears the 44 pt icon bar completely.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if native != .chat, native != .overview, native != .browse, shell.away || shell.reach == .back {
-                    ReachPill(shell: shell)
-                        .padding(.bottom, 8)
+                if native != .chat {
+                    VStack(spacing: 0) {
+                        if native != .overview, native != .browse, shell.away || shell.reach == .back {
+                            ReachPill(shell: shell)
+                                .padding(.bottom, 8)
+                        }
+                        Color.clear
+                            .frame(height: BottomTabBar.height)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .navigationTitle(native == .chat ? "" : shell.title(screen))
-            .navigationBarTitleDisplayMode(native == .profile ? .large : .inline)
-            .toolbar(native == .chat ? .hidden : .visible, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(hideNavBar ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if native == .list("medicine_use") {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -873,36 +866,22 @@ struct ShellView: View {
     }
 }
 
-/// Renders all four persistent tab stacks while sharing `Shell.showsFloatingAskBar(for:keyboardRaised:)`
-/// with `ShellTabLayout` so floating bar visibility and reserved bottom spacing never diverge.
+/// Renders all four persistent warm tab stacks. Bottom bar clearance lives inside
+/// each `NavigationStack` page so root and pushed screens never clip bottom rows.
 private struct ShellTabStacks<PageView: View>: View {
     let shell: Shell
     let stack: (Tab) -> Binding<[Screen]>
     @ViewBuilder let page: (Screen, Tab) -> PageView
-    @Environment(\.chatKeyboardRaised) private var keyboardRaised
 
     var body: some View {
         ZStack {
             ForEach(Tab.allCases) { tab in
                 let active = shell.tab == tab
-                let extraAskHeight: CGFloat = shell.showsFloatingAskBar(
-                    for: tab,
-                    keyboardRaised: keyboardRaised
-                )
-                    ? FloatingAskRufiBar.height + 14
-                    : 0
                 NavigationStack(path: stack(tab)) {
                     page(shell.navigator.root(for: tab), tab)
                         .navigationDestination(for: Screen.self) { screen in
                             page(screen, tab)
                         }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !(tab == .rufi && shell.onChat) {
-                        Color.clear
-                            .frame(height: BottomTabBar.height + extraAskHeight)
-                            .allowsHitTesting(false)
-                    }
                 }
                 .opacity(active ? 1 : 0)
                 .allowsHitTesting(active)

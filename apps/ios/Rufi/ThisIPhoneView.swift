@@ -27,21 +27,37 @@ struct ThisIPhoneView: View {
         return Color(uiColor: UIColor(hex: hex) ?? .systemGreen)
     }
 
+    private static let topAnchorID = "settings-top"
+
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    HStack(spacing: 13) {
-                        Initials(name: pairing.person.name, size: 48)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(pairing.person.name)
-                                .font(.headline)
-                                .foregroundStyle(theme.ink)
-                            connectionLine
-                        }
+        ScrollViewReader { proxy in
+            Form {
+                if !inSheet {
+                    Section {
+                        Text("Settings")
+                            .font(.system(size: 32, weight: .bold))
+                            .foregroundStyle(theme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 2, bottom: 0, trailing: 2))
                     }
-                    .padding(.vertical, 2)
+                    .id(Self.topAnchorID)
                 }
+
+                Group {
+                    Section {
+                        HStack(spacing: 13) {
+                            Initials(name: pairing.person.name, size: 48)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pairing.person.name)
+                                    .font(.headline)
+                                    .foregroundStyle(theme.ink)
+                                connectionLine
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .id(inSheet ? Self.topAnchorID : "settings-person")
 
                 Section {
                     if let health = app.health {
@@ -108,8 +124,14 @@ struct ThisIPhoneView: View {
                 }
             }
             .listRowBackground(theme.surface)
+            }
+            .themed(theme)
+            .onChange(of: shell.scrollToTop[.settings]) { _, _ in
+                withAnimation(.snappy(duration: 0.3)) {
+                    proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                }
+            }
         }
-        .themed(theme)
         .task(id: visible) {
             guard visible else { return }
             await readNotifications()
@@ -130,7 +152,8 @@ struct ThisIPhoneView: View {
             }
         }
         .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(inSheet ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(inSheet ? .visible : .hidden, for: .navigationBar)
     }
 
     private func settingsNavRow(title: String, value: String) -> some View {

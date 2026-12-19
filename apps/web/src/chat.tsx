@@ -244,8 +244,8 @@ export function ChatPage({ person }: { person: Person }) {
           live={live}
           personId={person.id}
           onOlder={() => void loadOlder(person.id)}
-          className="flex-1 scroll-pt-[56px] overflow-auto"
-          inner={`mx-auto w-full ${widthClass} px-gutter pt-[72px] pb-6`}
+          className="flex-1 scroll-pt-6 overflow-auto"
+          inner={`mx-auto w-full ${widthClass} px-gutter pt-6 pb-6`}
           room={room}
         />
         <div className={`mx-auto w-full ${widthClass} px-gutter pb-2`}>

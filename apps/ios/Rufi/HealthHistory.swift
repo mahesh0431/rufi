@@ -1,11 +1,12 @@
 import Foundation
 import SwiftUI
 
-/// Time grain for Living Today and Metric Detail charts.
+/// Time grain for Metric Detail and Signal Detail charts (`Day | Week | Month | Year`).
 nonisolated enum HealthPeriod: String, CaseIterable, Hashable, Identifiable, Sendable {
     case day
     case week
     case month
+    case year
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ nonisolated enum HealthPeriod: String, CaseIterable, Hashable, Identifiable, Sen
         case .day: "Day"
         case .week: "Week"
         case .month: "Month"
+        case .year: "Year"
         }
     }
 
@@ -73,6 +75,15 @@ nonisolated enum HealthBentoMetric: String, CaseIterable, Hashable, Identifiable
         case .steps: 1        // Indigo #4f46e5 / #818cf8
         case .restingHR: 2    // Coral #c24a32 / #f08a73
         case .activeEnergy: 4 // Ochre #a66810 / #eab354
+        }
+    }
+
+    var deviceMetricKey: String {
+        switch self {
+        case .sleep: "sleep"
+        case .restingHR: "resting_heart_rate"
+        case .steps: "steps"
+        case .activeEnergy: "active_energy"
         }
     }
 
@@ -820,7 +831,7 @@ nonisolated struct HealthHistory: Equatable, Sendable {
             "How does my \(metric.promptName) look on \(periodLabel)?"
         case .week:
             "How did my \(metric.promptName) trend during \(periodLabel)?"
-        case .month:
+        case .month, .year:
             "How did my \(metric.promptName) trend in \(periodLabel)?"
         }
     }
@@ -1156,6 +1167,7 @@ nonisolated struct HealthHistory: Equatable, Sendable {
 
     private static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     private static let shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let initialMonths = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"]
     private static let fullMonths = [
         "January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December",
@@ -1169,6 +1181,11 @@ nonisolated struct HealthHistory: Equatable, Sendable {
     static func monthShortName(_ month: Int) -> String {
         let idx = max(1, min(12, month)) - 1
         return shortMonths[idx]
+    }
+
+    static func monthInitial(_ month: Int) -> String {
+        let idx = max(1, min(12, month)) - 1
+        return initialMonths[idx]
     }
 
     static func monthFullName(_ month: Int) -> String {

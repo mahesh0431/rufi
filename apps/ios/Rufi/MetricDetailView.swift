@@ -1,8 +1,8 @@
 import Charts
 import SwiftUI
 
-/// Native Swift Charts drill-down for a Living Today health metric (Sleep, Resting HR,
-/// Steps, or Active Energy) across Day, Week, and Month views with live touch scrubbing.
+/// Native Swift Charts drill-down for a Focus health metric (Sleep, Resting HR,
+/// Steps, or Active Energy) across Day, Week, Month, and Year views with live touch scrubbing.
 struct MetricDetailView: View {
     let metric: HealthBentoMetric
     private var history: HealthHistory { shell.history }
@@ -15,15 +15,22 @@ struct MetricDetailView: View {
     @State private var dayIndex: Int
     @State private var weekIndex: Int
     @State private var monthIndex: Int
+    @State private var selectedYear: Int
     @State private var selectedSlotIndex: Int?
     @State private var selectedSleepDate: Date?
     @State private var detail: DayIntradayData?
     @State private var detailProblem: String?
     @State private var loadingIntraday = false
+    @State private var yearDetail: DeviceDetailPayload?
+    @State private var yearProblem: String?
+    @State private var loadingYear = false
     @State private var stepHaptic = 0
 
     private var theme: Theme { shell.theme }
     private var metricColor: Color { metric.color(dark: colorScheme == .dark) }
+    private var currentCalendarYear: Int {
+        Int(history.todayLocalDate.prefix(4)) ?? Calendar.current.component(.year, from: .now)
+    }
 
     init(
         metric: HealthBentoMetric,
@@ -45,11 +52,14 @@ struct MetricDetailView: View {
             ?? max(0, history.weeks.count - 1)
         let resolvedMonth = history.months.firstIndex(where: { $0.id == initialMonthId })
             ?? max(0, history.months.count - 1)
+        let resolvedYear = Int(history.todayLocalDate.prefix(4))
+            ?? Calendar.current.component(.year, from: .now)
 
         _grain = State(initialValue: initialGrain)
         _dayIndex = State(initialValue: resolvedDay)
         _weekIndex = State(initialValue: resolvedWeek)
         _monthIndex = State(initialValue: resolvedMonth)
+        _selectedYear = State(initialValue: resolvedYear)
     }
 
     // MARK: - Active Period Resolution
@@ -80,6 +90,7 @@ struct MetricDetailView: View {
         case .day: dayIndex > 0
         case .week: weekIndex > 0
         case .month: monthIndex > 0
+        case .year: selectedYear > 1970
         }
     }
 
@@ -88,6 +99,7 @@ struct MetricDetailView: View {
         case .day: dayIndex < history.days.count - 1
         case .week: weekIndex < history.weeks.count - 1
         case .month: monthIndex < history.months.count - 1
+        case .year: selectedYear < currentCalendarYear
         }
     }
 
@@ -99,7 +111,18 @@ struct MetricDetailView: View {
             currentWeek?.label ?? "This week"
         case .month:
             currentMonth?.fullLabel ?? "This month"
+        case .year:
+            "\(selectedYear)"
         }
+    }
+
+    private var currentYearMonths: [DeviceMonthBucketItem] {
+        guard let yearDetail, yearDetail.from == "\(selectedYear)-01-01" else { return [] }
+        return yearDetail.monthly
+    }
+
+    private var yearSummary: SignalMetricDetailView.YearSummaryStats {
+        SignalMetricDetailView.summarizeYearMonths(currentYearMonths)
     }
 
     private var slots: [ChartSlot] {
@@ -115,6 +138,13 @@ struct MetricDetailView: View {
             currentWeek.map { history.weekChartSlots(for: metric, week: $0) } ?? []
         case .month:
             currentMonth.map { history.monthChartSlots(for: metric, month: $0) } ?? []
+        case .year:
+            SignalMetricDetailView.buildYearChartSlots(
+                months: currentYearMonths,
+                isWorkout: false,
+                isSleep: metric == .sleep,
+                isEventOnly: false
+            )
         }
     }
 
@@ -164,6 +194,10 @@ struct MetricDetailView: View {
             case .activeEnergy: month.avgActiveEnergyKcal
             }
             return val.map { HealthHistory.formatMetricValue($0, metric: metric, includeUnit: true) } ?? "–"
+        case .year:
+            guard let avg = yearSummary.average else { return "–" }
+            let scaled = metric == .sleep ? avg / 60.0 : avg
+            return HealthHistory.formatMetricValue(scaled, metric: metric, includeUnit: true)
         }
     }
 
@@ -186,6 +220,13 @@ struct MetricDetailView: View {
             return "Week · \(periodLabel)"
         case .month:
             return periodLabel
+        case .year:
+            let count = yearSummary.totalCount
+            if count > 0 {
+                let unit = metric == .sleep ? Words.plural(count, "night", "nights") : Words.plural(count, "day", "days")
+                return "\(selectedYear) · \(unit)"
+            }
+            return "\(selectedYear)"
         }
     }
 
@@ -237,6 +278,16 @@ struct MetricDetailView: View {
             return HealthHistory.periodStats(for: metric, days: currentWeek?.days ?? [])
         case .month:
             return HealthHistory.periodStats(for: metric, days: currentMonth?.days ?? [])
+        case .year:
+            let scale: (Double) -> Double = { metric == .sleep ? $0 / 60.0 : $0 }
+            let avg = yearSummary.average.map { HealthHistory.formatMetricValue(scale($0), metric: metric, includeUnit: true) } ?? "–"
+            let lo = yearSummary.min.map { HealthHistory.formatMetricValue(scale($0), metric: metric, includeUnit: true) } ?? "–"
+            let hi = yearSummary.max.map { HealthHistory.formatMetricValue(scale($0), metric: metric, includeUnit: true) } ?? "–"
+            return [
+                MetricStatItem(title: "Average", value: avg),
+                MetricStatItem(title: "Min", value: lo),
+                MetricStatItem(title: "Max", value: hi),
+            ]
         }
     }
 
@@ -244,7 +295,7 @@ struct MetricDetailView: View {
         let rangeForPrompt: String = switch grain {
         case .day:
             currentDay.map { HealthHistory.formatDayMonth($0.date, zone: history.zone) } ?? periodLabel
-        case .week, .month:
+        case .week, .month, .year:
             periodLabel
         }
         return HealthHistory.askPrompt(metric: metric, grain: grain, periodLabel: rangeForPrompt)
@@ -319,8 +370,17 @@ struct MetricDetailView: View {
         .onChange(of: monthIndex) { _, _ in
             selectedSlotIndex = nil
         }
+        .onChange(of: selectedYear) { _, _ in
+            selectedSlotIndex = nil
+        }
         .task(id: grain == .day ? currentDay?.localDate : nil) { await loadDetail() }
-        .onChange(of: shell.fresh) { _, _ in Task { await loadDetail() } }
+        .task(id: grain == .year ? selectedYear : nil) { await loadYear() }
+        .onChange(of: shell.fresh) { _, _ in
+            Task {
+                await loadDetail()
+                await loadYear()
+            }
+        }
         .refreshable { await refresh() }
     }
 
@@ -392,12 +452,15 @@ struct MetricDetailView: View {
 
     private var chartCard: some View {
         VStack(spacing: 8) {
-            if grain == .day && loadingIntraday && !hasPlottableData {
+            if (grain == .day && loadingIntraday && !hasPlottableData)
+                || (grain == .year && loadingYear && !hasPlottableData) {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .frame(height: 210)
             } else if grain == .day && !hasPlottableData && (shell.away || detailProblem != nil) {
                 Waiting(shell: shell, problem: detailProblem).frame(height: 210)
+            } else if grain == .year && !hasPlottableData && (shell.away || yearProblem != nil) {
+                Waiting(shell: shell, problem: yearProblem).frame(height: 210)
             } else if let timeline = activeSleepTimeline {
                 sleepTimelineChart(timeline)
                     .frame(height: 210)
@@ -664,8 +727,11 @@ struct MetricDetailView: View {
         Self.barMarkWidth(slotCount: slots.count)
     }
 
-    static func xAxisTickIndices(slotCount: Int, isDayHourly: Bool) -> [Int] {
+    static func xAxisTickIndices(slotCount: Int, isDayHourly: Bool, isYearMonthly: Bool = false) -> [Int] {
         guard slotCount > 0 else { return [] }
+        if isYearMonthly {
+            return Array(0..<slotCount)
+        }
         if isDayHourly {
             if slotCount == 24 {
                 return [0, 6, 12, 18, 23]
@@ -682,7 +748,7 @@ struct MetricDetailView: View {
     }
 
     private func xAxisTickIndices() -> [Int] {
-        Self.xAxisTickIndices(slotCount: slots.count, isDayHourly: grain == .day)
+        Self.xAxisTickIndices(slotCount: slots.count, isDayHourly: grain == .day, isYearMonthly: grain == .year)
     }
 
     private func yAxisDomain(values: [Double]) -> ClosedRange<Double> {
@@ -730,6 +796,10 @@ struct MetricDetailView: View {
             let next = max(0, min(history.months.count - 1, monthIndex + delta))
             guard next != monthIndex else { return }
             monthIndex = next
+        case .year:
+            let next = max(1970, min(currentCalendarYear, selectedYear + delta))
+            guard next != selectedYear else { return }
+            selectedYear = next
         }
         stepHaptic += 1
     }
@@ -737,6 +807,26 @@ struct MetricDetailView: View {
     private func refresh() async {
         await shell.refreshPages([.history])
         await loadDetail()
+        await loadYear()
+    }
+
+    private func loadYear() async {
+        guard grain == .year else { return }
+        let targetYear = selectedYear
+        loadingYear = true
+        yearProblem = nil
+        defer { if !Task.isCancelled { loadingYear = false } }
+        do throws(Door.Problem) {
+            let loaded: DeviceDetailPayload = try await shell.read(
+                "device-data/\(metric.deviceMetricKey)",
+                query: ["year": "\(targetYear)"]
+            )
+            if !Task.isCancelled, selectedYear == targetYear {
+                yearDetail = loaded
+            }
+        } catch {
+            if !Task.isCancelled { yearProblem = error.shown }
+        }
     }
 
     private func loadDetail() async {
@@ -762,7 +852,7 @@ struct MetricDetailView: View {
     }
 }
 
-/// Calm 3-way `Day · Week · Month` segmented switcher shared by `TodayScreen` and `MetricDetailView`.
+/// Calm 4-way `Day · Week · Month · Year` segmented switcher shared by `MetricDetailView` and `SignalMetricDetailView`.
 struct PeriodSegmentedPicker: View {
     @Binding var selection: HealthPeriod
     let theme: Theme
@@ -1099,8 +1189,9 @@ nonisolated struct SignalDetailQueryState: Equatable, Sendable {
 }
 
 /// Native detail screen backed by `GET /api/people/:personId/device-data/:metric`:
-/// renders 15-minute intraday / 7-day / 30-day charts for summaries, sleep nights
-/// with naps & stages, paginated readings with source/producer filters, or Workouts.
+/// renders Day / Week / Month / Year views across all 24 synced metrics + Workouts
+/// with 15-minute intraday buckets, sleep nights & stages, 12-month Year charts,
+/// Average / Min / Max summary cards, paginated readings/sessions, and multi-source filters.
 struct SignalMetricDetailView: View {
     let metricKey: String
     let shell: Shell
@@ -1108,19 +1199,21 @@ struct SignalMetricDetailView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private enum DetailSpan: String, CaseIterable, Identifiable {
-        case day15m = "15m"
-        case week7d = "7d"
-        case month30d = "30d"
+    nonisolated struct YearSummaryStats: Equatable, Sendable {
+        let recordedMonths: Int
+        let totalCount: Int
+        let totalSum: Double?
+        let average: Double?
+        let average2: Double?
+        let min: Double?
+        let max: Double?
+    }
 
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .day15m: "Day (15m)"
-            case .week7d: "7 days"
-            case .month30d: "30 days"
-            }
-        }
+    nonisolated struct PeriodSpec: Equatable, Sendable {
+        let from: String
+        let to: String
+        let grain: String?
+        let year: Int?
     }
 
     private struct FilterChoice: Identifiable, Equatable {
@@ -1128,10 +1221,11 @@ struct SignalMetricDetailView: View {
         let label: String
     }
 
-    @State private var span: DetailSpan = .week7d
+    @State private var period: HealthPeriod
     @State private var chosenAnchor: String?
     @State private var selectedSourceId: String?
     @State private var selectedProducerId: String?
+    @State private var selectedYearSlotIndex: Int?
     @State private var queryState = SignalDetailQueryState()
     @State private var pageTask: Task<Void, Never>?
     @State private var sourcesSheetOpen = false
@@ -1146,6 +1240,9 @@ struct SignalMetricDetailView: View {
         self.metricKey = metricKey
         self.shell = shell
         self.health = health
+        let item = SignalCatalogItem.byKey(metricKey)
+        let isEventList = item?.kind == "reading" || item?.kind == "workout"
+        _period = State(initialValue: isEventList ? .year : .week)
         _chosenAnchor = State(initialValue: nil)
         _selectedSourceId = State(initialValue: initialSourceId)
         _selectedProducerId = State(initialValue: initialProducerId)
@@ -1165,30 +1262,26 @@ struct SignalMetricDetailView: View {
         entry?.kind == "summary" || entry?.kind == "sleep"
     }
 
-    private var availableSpans: [DetailSpan] {
-        entry?.supports15m == true ? [.day15m, .week7d, .month30d] : [.week7d, .month30d]
-    }
-
-    private var effectiveSpan: DetailSpan {
-        if span == .day15m, entry?.supports15m != true { return .week7d }
-        return span
-    }
-
     /// Tracks the overview's reporting-zone today until the user explicitly chooses another date.
     private var effectiveAnchor: String {
         guard let chosenAnchor else { return todayStr }
         return chosenAnchor <= todayStr ? chosenAnchor : todayStr
     }
 
-    private var seriesBounds: (from: String, to: String, grain: String) {
-        switch effectiveSpan {
-        case .day15m:
-            return (effectiveAnchor, effectiveAnchor, "15m")
-        case .week7d:
-            return (Self.shiftLocalDate(effectiveAnchor, by: -6), effectiveAnchor, "day")
-        case .month30d:
-            return (Self.shiftLocalDate(effectiveAnchor, by: -29), effectiveAnchor, "day")
-        }
+    private var periodSpec: PeriodSpec {
+        Self.periodBounds(
+            period: period,
+            anchor: effectiveAnchor,
+            supports15m: entry?.supports15m == true
+        )
+    }
+
+    private var is15mDay: Bool {
+        period == .day && entry?.supports15m == true
+    }
+
+    private var atLatestPeriod: Bool {
+        Self.isAtLatestPeriod(period: period, anchor: effectiveAnchor, today: todayStr)
     }
 
     private var sourceNames: [String: String] {
@@ -1236,8 +1329,20 @@ struct SignalMetricDetailView: View {
         return (false, [])
     }
 
+    private var showSourcesButton: Bool {
+        (overview?.sources.count ?? 0) > 1
+            || (queryState.detail?.coverage.count ?? 0) > 1
+            || selectedSourceId != nil
+            || selectedProducerId != nil
+    }
+
+    private func shouldShowCoverage(_ coverage: [DeviceCoverageItem]) -> Bool {
+        coverage.count > 1 || coverage.contains { $0.status == "empty_guarded" || $0.allowedFrom != nil }
+    }
+
     private var queryKey: String {
-        "\(metricKey)|\(effectiveSpan.rawValue)|\(effectiveAnchor)|\(selectedSourceId ?? "")|\(selectedProducerId ?? "")"
+        let rangeKey = periodSpec.year.map { "y\($0)" } ?? "\(periodSpec.from)|\(periodSpec.to)|\(periodSpec.grain ?? "")"
+        return "\(metricKey)|\(period.rawValue)|\(rangeKey)|\(selectedSourceId ?? "")|\(selectedProducerId ?? "")"
     }
 
     private var reloadTrigger: String {
@@ -1252,10 +1357,10 @@ struct SignalMetricDetailView: View {
                         filterPillsBar
                     }
 
-                    if isSeries {
-                        spanSwitcher
-                        periodNavigator
-                    }
+                    PeriodSegmentedPicker(selection: $period, theme: theme)
+                        .sensoryFeedback(.selection, trigger: period)
+
+                    periodNavigator
 
                     if queryState.loading && queryState.detail == nil {
                         ProgressView()
@@ -1271,22 +1376,31 @@ struct SignalMetricDetailView: View {
                             }
                         }
 
-                        switch detail.kind {
-                        case "summary":
-                            summaryContent(entry: entry, detail: detail)
-                        case "sleep":
-                            sleepContent(detail: detail)
-                        case "reading":
-                            readingsContent(entry: entry)
-                        case "workout":
-                            workoutsContent()
-                        default:
-                            Text("No data available.")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.muted)
+                        if period == .year {
+                            yearContent(entry: entry, detail: detail)
+                            if detail.kind == "reading" {
+                                readingsContent(entry: entry)
+                            } else if detail.kind == "workout" {
+                                workoutsContent()
+                            }
+                        } else {
+                            switch detail.kind {
+                            case "summary":
+                                summaryContent(entry: entry, detail: detail)
+                            case "sleep":
+                                sleepContent(detail: detail)
+                            case "reading":
+                                readingsContent(entry: entry)
+                            case "workout":
+                                workoutsContent()
+                            default:
+                                Text("No data available.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.muted)
+                            }
                         }
 
-                        if !detail.coverage.isEmpty {
+                        if shouldShowCoverage(detail.coverage) {
                             coverageCard(detail.coverage)
                         }
                     }
@@ -1308,14 +1422,16 @@ struct SignalMetricDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    sourcesSheetOpen = true
-                } label: {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.ink)
+                if showSourcesButton {
+                    Button {
+                        sourcesSheetOpen = true
+                    } label: {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                    }
+                    .accessibilityLabel("Sources")
                 }
-                .accessibilityLabel("Sources")
 
                 if let entry {
                     Button {
@@ -1354,6 +1470,12 @@ struct SignalMetricDetailView: View {
                     }
                 }
             }
+        }
+        .onChange(of: period) { _, _ in
+            selectedYearSlotIndex = nil
+        }
+        .onChange(of: chosenAnchor) { _, _ in
+            selectedYearSlotIndex = nil
         }
         .task(id: reloadTrigger) {
             await loadFirstPage()
@@ -1429,35 +1551,6 @@ struct SignalMetricDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private var spanSwitcher: some View {
-        HStack(spacing: 3) {
-            ForEach(availableSpans) { item in
-                let active = effectiveSpan == item
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) { span = item }
-                } label: {
-                    Text(item.label)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(active ? theme.ink : theme.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: 9).fill(theme.card)
-                            }
-                        }
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(
-            (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)),
-            in: .rect(cornerRadius: 12)
-        )
-    }
-
     private var periodNavigator: some View {
         HStack {
             Button {
@@ -1471,18 +1564,18 @@ struct SignalMetricDetailView: View {
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.hairline, lineWidth: 0.75) }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Previous period")
+            .accessibilityLabel("Previous \(period.title.lowercased())")
 
             Spacer()
 
             Text(periodCaption)
-                .font(.subheadline.weight(.semibold))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(theme.ink)
 
             Spacer()
 
-            if effectiveAnchor < todayStr {
-                Button("Today") {
+            if !atLatestPeriod {
+                Button(period == .year ? "This year" : period == .month ? "This month" : "Today") {
                     chosenAnchor = nil
                 }
                 .font(.caption.weight(.semibold))
@@ -1498,22 +1591,192 @@ struct SignalMetricDetailView: View {
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(effectiveAnchor < todayStr ? theme.ink : theme.muted.opacity(0.35))
+                    .foregroundStyle(!atLatestPeriod ? theme.ink : theme.muted.opacity(0.35))
                     .frame(width: 34, height: 32)
                     .background(theme.card, in: .rect(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.hairline, lineWidth: 0.75) }
             }
             .buttonStyle(.plain)
-            .disabled(effectiveAnchor >= todayStr)
-            .accessibilityLabel("Next period")
+            .disabled(atLatestPeriod)
+            .accessibilityLabel("Next \(period.title.lowercased())")
         }
     }
 
     private var periodCaption: String {
-        if effectiveSpan == .day15m {
+        switch period {
+        case .year:
+            return "\(periodSpec.year ?? Int(effectiveAnchor.prefix(4)) ?? 2026)"
+        case .month:
+            let parts = effectiveAnchor.split(separator: "-")
+            if parts.count >= 2, let yr = Int(parts[0]), let mo = Int(parts[1]) {
+                return "\(HealthHistory.monthFullName(mo)) \(yr)"
+            }
+            return Words.printed(periodSpec.from)
+        case .day:
             return Words.printed(effectiveAnchor)
+        case .week:
+            return "\(Words.printed(periodSpec.from)) – \(Words.printed(periodSpec.to))"
         }
-        return "\(Words.printed(seriesBounds.from)) – \(Words.printed(seriesBounds.to))"
+    }
+
+    // MARK: - Year Content (12 Monthly Buckets + Average / Min / Max)
+
+    @ViewBuilder
+    private func yearContent(entry: SignalCatalogItem, detail: DeviceDetailPayload) -> some View {
+        let months = detail.monthly
+        let stats = Self.summarizeYearMonths(months)
+        let yearNum = periodSpec.year ?? Int(effectiveAnchor.prefix(4)) ?? 2026
+        let isWorkout = entry.kind == "workout"
+        let isSleep = entry.kind == "sleep"
+        let isEventOnly = entry.kind == "reading" && stats.average == nil && stats.totalCount > 0
+
+        if stats.totalCount == 0 {
+            emptyState("No \(entry.title.lowercased()) readings in \(yearNum).")
+        } else {
+            let slots = Self.buildYearChartSlots(
+                months: months,
+                isWorkout: isWorkout,
+                isSleep: isSleep,
+                isEventOnly: isEventOnly
+            )
+            let selectedBucket: DeviceMonthBucketItem? = selectedYearSlotIndex.flatMap { idx in
+                months.indices.contains(idx) ? months[idx] : nil
+            }
+            let headlineTitle: String = {
+                if let bucket = selectedBucket {
+                    return Self.formatMonthLong(bucket.month).uppercased()
+                }
+                if isWorkout { return "TOTAL ACTIVE TIME · \(yearNum)" }
+                if isEventOnly { return "TOTAL EVENTS · \(yearNum)" }
+                if isSleep { return "AVERAGE MAIN SLEEP · \(yearNum)" }
+                return entry.usesLineChart ? "YEARLY AVERAGE · \(yearNum)" : "DAILY AVERAGE · \(yearNum)"
+            }()
+            let headlineValue: String = {
+                if let bucket = selectedBucket {
+                    guard bucket.count > 0 else { return "–" }
+                    if isWorkout { return SignalCatalogItem.formatActiveMinutes(bucket.sum ?? 0) }
+                    if isEventOnly { return Words.plural(bucket.count, "event", "events") }
+                    return SignalCatalogItem.formatValue(key: entry.key, value: bucket.mean, value2: bucket.mean2)
+                }
+                if isWorkout { return SignalCatalogItem.formatActiveMinutes(stats.totalSum ?? 0) }
+                if isEventOnly { return Words.plural(stats.totalCount, "event", "events") }
+                return SignalCatalogItem.formatValue(key: entry.key, value: stats.average, value2: stats.average2)
+            }()
+            let summaryStats: [MetricStatItem] = {
+                if isEventOnly {
+                    let peak = months.map(\.count).max() ?? 0
+                    return [
+                        MetricStatItem(title: "Total", value: "\(stats.totalCount)"),
+                        MetricStatItem(title: "Months", value: "\(stats.recordedMonths) of 12"),
+                        MetricStatItem(title: "Peak month", value: "\(peak)"),
+                    ]
+                }
+                if isWorkout {
+                    return [
+                        MetricStatItem(title: "Average", value: stats.average.map(SignalCatalogItem.formatActiveMinutes) ?? "–"),
+                        MetricStatItem(title: "Min", value: stats.min.map(SignalCatalogItem.formatActiveMinutes) ?? "–"),
+                        MetricStatItem(title: "Max", value: stats.max.map(SignalCatalogItem.formatActiveMinutes) ?? "–"),
+                    ]
+                }
+                return [
+                    MetricStatItem(title: "Average", value: SignalCatalogItem.formatValue(key: entry.key, value: stats.average, value2: stats.average2)),
+                    MetricStatItem(title: "Min", value: SignalCatalogItem.formatValue(key: entry.key, value: stats.min)),
+                    MetricStatItem(title: "Max", value: SignalCatalogItem.formatValue(key: entry.key, value: stats.max)),
+                ]
+            }()
+            let recordedMonths = Array(months.filter { $0.count > 0 }.reversed())
+
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headlineTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                    Text(headlineValue)
+                        .font(.system(size: 30, weight: .bold).monospacedDigit())
+                        .foregroundStyle(theme.ink)
+                        .contentTransition(.numericText())
+                    if let bucket = selectedBucket, bucket.count > 0 {
+                        let unit = isWorkout ? "session" : (isSleep ? "night" : (entry.kind == "reading" ? "reading" : "day"))
+                        let plural = isWorkout ? "sessions" : (isSleep ? "nights" : (entry.kind == "reading" ? "readings" : "days"))
+                        Text(Words.plural(bucket.count, unit, plural))
+                            .font(.caption)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+
+                seriesChart(
+                    slots: slots,
+                    usesLine: !isWorkout && !isEventOnly && entry.usesLineChart,
+                    isYearMonthly: true,
+                    selection: $selectedYearSlotIndex
+                )
+                .frame(height: 195)
+                .padding(12)
+                .background(theme.card, in: .rect(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+
+                statsCardsRow(summaryStats)
+
+                if isSeries, !recordedMonths.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Monthly breakdown")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(theme.ink)
+                            .padding(.bottom, 8)
+                        ForEach(Array(recordedMonths.enumerated()), id: \.element.id) { idx, bucket in
+                            if idx > 0 { Divider() }
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Self.formatMonthLong(bucket.month))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.ink)
+                                    let countLabel = isSleep
+                                        ? Words.plural(bucket.count, "night", "nights")
+                                        : Words.plural(bucket.count, "day", "days")
+                                    let totalLabel = (!entry.usesLineChart && !isSleep && bucket.sum != nil)
+                                        ? "Total \(SignalCatalogItem.formatValue(key: entry.key, value: bucket.sum))"
+                                        : nil
+                                    Text([countLabel, totalLabel].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption)
+                                        .foregroundStyle(theme.muted)
+                                }
+                                Spacer()
+                                Text(SignalCatalogItem.formatValue(key: entry.key, value: bucket.mean, value2: bucket.mean2))
+                                    .font(.subheadline.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(theme.ink)
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .padding(14)
+                    .background(theme.card, in: .rect(cornerRadius: 16))
+                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                }
+            }
+        }
+    }
+
+    private func statsCardsRow(_ items: [MetricStatItem]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(items) { stat in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stat.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                    Text(stat.value)
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .background(theme.card, in: .rect(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
+        }
     }
 
     // MARK: - Summary Content
@@ -1530,9 +1793,9 @@ struct SignalMetricDetailView: View {
             let finiteSum = (!values.isEmpty && sum.isFinite) ? sum : nil
             let total = isSum ? finiteSum : nil
             let avg = finiteSum.map { $0 / Double(values.count) }
-            let headlineVal = (effectiveSpan == .day15m && isSum) ? total : avg
+            let headlineVal = (is15mDay && isSum) ? total : avg
             let slots = buildSummarySlots(items: items, reportingZone: detail.reportingZone)
-            let repeated15mClocks: [String: Int] = effectiveSpan == .day15m
+            let repeated15mClocks: [String: Int] = is15mDay
                 ? items.reduce(into: [:]) { counts, b in
                     counts[SignalCatalogItem.localClockTime(b.startedAt), default: 0] += 1
                 }
@@ -1540,7 +1803,7 @@ struct SignalMetricDetailView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(effectiveSpan == .day15m ? "15-MINUTE BUCKETS" : (isSum ? "DAILY AVERAGE" : "PERIOD AVERAGE"))
+                    Text(is15mDay ? "15-MINUTE BUCKETS" : (isSum ? "DAILY AVERAGE" : "PERIOD AVERAGE"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.muted)
                     Text(SignalCatalogItem.formatValue(key: entry.key, value: headlineVal))
@@ -1548,14 +1811,14 @@ struct SignalMetricDetailView: View {
                         .foregroundStyle(theme.ink)
                 }
 
-                seriesChart(slots: slots, usesLine: entry.usesLineChart)
+                seriesChart(slots: slots, usesLine: entry.usesLineChart, isYearMonthly: false)
                     .frame(height: 190)
                     .padding(12)
                     .background(theme.card, in: .rect(cornerRadius: 16))
                     .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(effectiveSpan == .day15m ? "15-minute intervals" : "Daily breakdown")
+                    Text(is15mDay ? "15-minute intervals" : "Daily breakdown")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.ink)
                         .padding(.bottom, 8)
@@ -1592,7 +1855,7 @@ struct SignalMetricDetailView: View {
     }
 
     private func summaryRowLabel(bucket: DeviceBucketItem, repeated15mClocks: [String: Int]) -> String {
-        guard effectiveSpan == .day15m else { return Words.printed(bucket.date) }
+        guard is15mDay else { return Words.printed(bucket.date) }
         let startClock = SignalCatalogItem.localClockTime(bucket.startedAt)
         let range = "\(startClock) – \(SignalCatalogItem.localClockTime(bucket.endedAt))"
         if (repeated15mClocks[startClock] ?? 0) > 1 {
@@ -1603,14 +1866,14 @@ struct SignalMetricDetailView: View {
     }
 
     private func buildSummarySlots(items: [DeviceBucketItem], reportingZone: String) -> [ChartSlot] {
-        if effectiveSpan == .day15m {
+        if is15mDay {
             return Self.build15mDaySlots(date: effectiveAnchor, zoneId: reportingZone, items: items)
         }
         let byDate = Dictionary(grouping: items, by: \.date).compactMapValues(\.first)
         var slots: [ChartSlot] = []
-        var cursor = seriesBounds.from
+        var cursor = periodSpec.from
         var idx = 0
-        while cursor <= seriesBounds.to && idx < 400 {
+        while cursor <= periodSpec.to && idx < 400 {
             let val = byDate[cursor].flatMap { $0.sum ?? $0.mean }
             slots.append(ChartSlot(
                 id: cursor,
@@ -1737,14 +2000,181 @@ struct SignalMetricDetailView: View {
         return lower...upper
     }
 
+    /// Computes weighted year Average / Min / Max and totals across 12 monthly buckets.
+    nonisolated static func summarizeYearMonths(_ months: [DeviceMonthBucketItem]) -> YearSummaryStats {
+        var recordedMonths = 0
+        var totalCount = 0
+        var sumAcc = 0.0
+        var hasSum = false
+        var weightedMeanSum = 0.0
+        var weightedMeanCount = 0
+        var weightedMean2Sum = 0.0
+        var weightedMean2Count = 0
+        var minVal: Double?
+        var maxVal: Double?
+
+        for bucket in months {
+            guard bucket.count > 0 else { continue }
+            recordedMonths += 1
+            totalCount += bucket.count
+            if let sum = bucket.sum, sum.isFinite {
+                hasSum = true
+                sumAcc += sum
+            }
+            if let mean = bucket.mean, mean.isFinite {
+                weightedMeanSum += mean * Double(bucket.count)
+                weightedMeanCount += bucket.count
+            }
+            if let mean2 = bucket.mean2, mean2.isFinite {
+                weightedMean2Sum += mean2 * Double(bucket.count)
+                weightedMean2Count += bucket.count
+            }
+            if let lo = bucket.min, lo.isFinite {
+                minVal = minVal.map { Swift.min($0, lo) } ?? lo
+            }
+            if let hi = bucket.max, hi.isFinite {
+                maxVal = maxVal.map { Swift.max($0, hi) } ?? hi
+            }
+        }
+
+        return YearSummaryStats(
+            recordedMonths: recordedMonths,
+            totalCount: totalCount,
+            totalSum: hasSum ? sumAcc : nil,
+            average: weightedMeanCount > 0 ? weightedMeanSum / Double(weightedMeanCount) : nil,
+            average2: weightedMean2Count > 0 ? weightedMean2Sum / Double(weightedMean2Count) : nil,
+            min: minVal,
+            max: maxVal
+        )
+    }
+
+    /// Builds 12 monthly slots (`J F M A M J J A S O N D`) from server monthly buckets.
+    nonisolated static func buildYearChartSlots(
+        months: [DeviceMonthBucketItem],
+        isWorkout: Bool,
+        isSleep: Bool,
+        isEventOnly: Bool
+    ) -> [ChartSlot] {
+        months.enumerated().map { idx, bucket in
+            let monthNum = idx + 1
+            let value: Double?
+            if bucket.count <= 0 {
+                value = nil
+            } else if isWorkout {
+                value = bucket.sum
+            } else if isEventOnly {
+                value = Double(bucket.count)
+            } else if isSleep {
+                value = bucket.mean.map { $0 / 60.0 }
+            } else {
+                value = bucket.mean
+            }
+            return ChartSlot(
+                id: bucket.month,
+                index: idx,
+                label: HealthHistory.monthInitial(monthNum),
+                detailLabel: Self.formatMonthLong(bucket.month),
+                value: value
+            )
+        }
+    }
+
+    /// Resolves query bounds and grain for `Day | Week | Month | Year`.
+    nonisolated static func periodBounds(
+        period: HealthPeriod,
+        anchor: String,
+        supports15m: Bool
+    ) -> PeriodSpec {
+        switch period {
+        case .year:
+            let year = Int(anchor.prefix(4)) ?? 2026
+            return PeriodSpec(from: "\(year)-01-01", to: "\(year)-12-31", grain: nil, year: year)
+        case .month:
+            let ym = String(anchor.prefix(7))
+            return PeriodSpec(from: "\(ym)-01", to: lastDayOfMonth(ym), grain: "day", year: nil)
+        case .day:
+            return PeriodSpec(from: anchor, to: anchor, grain: supports15m ? "15m" : "day", year: nil)
+        case .week:
+            return PeriodSpec(from: shiftLocalDate(anchor, by: -6), to: anchor, grain: "day", year: nil)
+        }
+    }
+
+    nonisolated static func stepPeriodAnchor(
+        period: HealthPeriod,
+        anchor: String,
+        today: String,
+        direction: Int
+    ) -> String? {
+        switch period {
+        case .year:
+            let currentYear = Int(today.prefix(4)) ?? 2026
+            let anchorYear = Int(anchor.prefix(4)) ?? currentYear
+            let nextYear = anchorYear + direction
+            if nextYear >= currentYear { return nil }
+            return "\(max(1970, nextYear))-01-01"
+        case .month:
+            let currentYm = String(today.prefix(7))
+            let utc = TimeZone(secondsFromGMT: 0) ?? .current
+            let ym = String(anchor.prefix(7))
+            guard let start = HealthDates.startOfLocalDate("\(ym)-01", in: utc),
+                  let shifted = HealthDates.gregorian(in: utc).date(byAdding: .month, value: direction, to: start)
+            else { return nil }
+            let nextIso = HealthDates.localDate(of: shifted, in: utc)
+            let nextYm = String(nextIso.prefix(7))
+            return nextYm >= currentYm ? nil : "\(nextYm)-01"
+        case .day, .week:
+            let delta = period == .day ? 1 : 7
+            let next = shiftLocalDate(anchor, by: direction * delta)
+            return next >= today ? nil : next
+        }
+    }
+
+    nonisolated static func isAtLatestPeriod(period: HealthPeriod, anchor: String, today: String) -> Bool {
+        switch period {
+        case .year:
+            return String(anchor.prefix(4)) >= String(today.prefix(4))
+        case .month:
+            return String(anchor.prefix(7)) >= String(today.prefix(7))
+        case .day, .week:
+            return anchor >= today
+        }
+    }
+
+    private nonisolated static func lastDayOfMonth(_ ym: String) -> String {
+        let utc = TimeZone(secondsFromGMT: 0) ?? .current
+        let cal = HealthDates.gregorian(in: utc)
+        guard let first = HealthDates.startOfLocalDate("\(ym)-01", in: utc),
+              let range = cal.range(of: .day, in: .month, for: first)
+        else { return "\(ym)-28" }
+        return String(format: "%@-%02d", ym, range.count)
+    }
+
+    private nonisolated static func formatMonthLong(_ ym: String) -> String {
+        let parts = ym.split(separator: "-")
+        if parts.count >= 2, let year = Int(parts[0]), let month = Int(parts[1]) {
+            return "\(HealthHistory.monthFullName(month)) \(year)"
+        }
+        return ym
+    }
+
     @ViewBuilder
-    private func seriesChart(slots: [ChartSlot], usesLine: Bool) -> some View {
+    private func seriesChart(
+        slots: [ChartSlot],
+        usesLine: Bool,
+        isYearMonthly: Bool,
+        selection: Binding<Int?>? = nil
+    ) -> some View {
         let points = ChartSlot.points(in: slots).filter { Self.isPlottableValue($0.value) }
         let values = points.map(\.value)
         let yDomain = Self.safeYAxisDomain(values: values, usesLine: usesLine)
-        let ticks = MetricDetailView.xAxisTickIndices(slotCount: slots.count, isDayHourly: effectiveSpan == .day15m)
+        let ticks = MetricDetailView.xAxisTickIndices(
+            slotCount: slots.count,
+            isDayHourly: is15mDay,
+            isYearMonthly: isYearMonthly
+        )
+        let selectedIdx = selection?.wrappedValue
 
-        Chart {
+        let chart = Chart {
             if usesLine {
                 ForEach(points, id: \.slot.id) { item in
                     LineMark(
@@ -1760,19 +2190,27 @@ struct SignalMetricDetailView: View {
                         x: .value("Slot", item.slot.index),
                         y: .value("Value", item.value)
                     )
-                    .symbolSize(30)
+                    .symbolSize(selectedIdx == item.slot.index ? 64 : 30)
                     .foregroundStyle(metricColor)
                 }
             } else {
                 ForEach(points, id: \.slot.id) { item in
+                    let isSelected = selectedIdx == item.slot.index
+                    let opacity: Double = selectedIdx == nil ? 0.88 : (isSelected ? 1.0 : 0.34)
                     BarMark(
                         x: .value("Slot", item.slot.index),
                         y: .value("Value", item.value),
                         width: MetricDetailView.barMarkWidth(slotCount: slots.count)
                     )
                     .cornerRadius(MetricDetailView.barMarkCornerRadius(slotCount: slots.count))
-                    .foregroundStyle(metricColor.opacity(0.88))
+                    .foregroundStyle(metricColor.opacity(opacity))
                 }
+            }
+
+            if let selectedIdx {
+                RuleMark(x: .value("Selected", selectedIdx))
+                    .lineStyle(StrokeStyle(lineWidth: 1.25, dash: [4, 3]))
+                    .foregroundStyle(theme.muted.opacity(0.5))
             }
         }
         .chartXScale(domain: -0.5...(Double(max(1, slots.count)) - 0.5))
@@ -1782,11 +2220,19 @@ struct SignalMetricDetailView: View {
                 if let idx = value.as(Int.self), let slot = slots.first(where: { $0.index == idx }) {
                     AxisValueLabel {
                         Text(slot.label)
-                            .font(.caption2)
-                            .foregroundStyle(theme.muted)
+                            .font(.caption2.weight(selectedIdx == idx ? .bold : .medium))
+                            .foregroundStyle(selectedIdx == idx ? metricColor : theme.muted)
                     }
                 }
             }
+        }
+
+        if let selection {
+            chart
+                .chartXSelection(value: selection)
+                .sensoryFeedback(.selection, trigger: selection.wrappedValue)
+        } else {
+            chart
         }
     }
 
@@ -1804,9 +2250,9 @@ struct SignalMetricDetailView: View {
             let byDate = Dictionary(grouping: nights, by: \.date).compactMapValues(\.first)
             let slots: [ChartSlot] = {
                 var list: [ChartSlot] = []
-                var cursor = seriesBounds.from
+                var cursor = periodSpec.from
                 var idx = 0
-                while cursor <= seriesBounds.to && idx < 400 {
+                while cursor <= periodSpec.to && idx < 400 {
                     list.append(ChartSlot(
                         id: cursor,
                         index: idx,
@@ -1822,7 +2268,7 @@ struct SignalMetricDetailView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("AVERAGE MAIN SLEEP")
+                    Text(period == .day ? "MAIN SLEEP" : "AVERAGE MAIN SLEEP")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.muted)
                     Text(SignalCatalogItem.formatValue(key: "sleep", value: avgMain))
@@ -1830,11 +2276,13 @@ struct SignalMetricDetailView: View {
                         .foregroundStyle(theme.ink)
                 }
 
-                seriesChart(slots: slots, usesLine: false)
-                    .frame(height: 180)
-                    .padding(12)
-                    .background(theme.card, in: .rect(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                if slots.count > 1 {
+                    seriesChart(slots: slots, usesLine: false, isYearMonthly: false)
+                        .frame(height: 180)
+                        .padding(12)
+                        .background(theme.card, in: .rect(cornerRadius: 16))
+                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                }
 
                 ForEach(nights.reversed()) { night in
                     VStack(alignment: .leading, spacing: 8) {
@@ -1891,7 +2339,9 @@ struct SignalMetricDetailView: View {
     @ViewBuilder
     private func readingsContent(entry: SignalCatalogItem) -> some View {
         if queryState.readings.isEmpty {
-            emptyState("No \(entry.title.lowercased()) readings recorded yet.")
+            if period != .year {
+                emptyState("No \(entry.title.lowercased()) readings for this period.")
+            }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -1958,7 +2408,9 @@ struct SignalMetricDetailView: View {
     @ViewBuilder
     private func workoutsContent() -> some View {
         if queryState.workouts.isEmpty {
-            emptyState("No workouts recorded yet.")
+            if period != .year {
+                emptyState("No workouts for this period.")
+            }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -2144,12 +2596,13 @@ struct SignalMetricDetailView: View {
     }
 
     private func askAbout(_ entry: SignalCatalogItem) {
-        let rangeText: String = if isSeries {
-            effectiveSpan == .day15m
-                ? "on \(effectiveAnchor)"
-                : "from \(seriesBounds.from) to \(seriesBounds.to)"
-        } else {
-            "recent synced history"
+        let rangeText: String = switch period {
+        case .year, .month:
+            "in \(periodCaption)"
+        case .day:
+            "on \(effectiveAnchor)"
+        case .week:
+            "from \(periodSpec.from) to \(periodSpec.to)"
         }
         let producerLabel = selectedProducerId.map { producerNames[$0] ?? $0 }
         let sourceLabel = selectedSourceId.map { sourceNames[$0] ?? $0 }
@@ -2168,18 +2621,23 @@ struct SignalMetricDetailView: View {
     }
 
     private func stepAnchor(by direction: Int) {
-        let delta = effectiveSpan == .day15m ? 1 : (effectiveSpan == .month30d ? 30 : 7)
-        let next = Self.shiftLocalDate(effectiveAnchor, by: direction * delta)
-        chosenAnchor = next >= todayStr ? nil : next
+        chosenAnchor = Self.stepPeriodAnchor(
+            period: period,
+            anchor: effectiveAnchor,
+            today: todayStr,
+            direction: direction
+        )
     }
 
     private func queryParams(after: String? = nil) -> [String: String] {
         var params: [String: String] = [:]
-        if isSeries {
-            params["from"] = seriesBounds.from
-            params["to"] = seriesBounds.to
-            if entry?.kind == "summary" {
-                params["grain"] = seriesBounds.grain
+        if let year = periodSpec.year {
+            params["year"] = "\(year)"
+        } else {
+            params["from"] = periodSpec.from
+            params["to"] = periodSpec.to
+            if entry?.kind == "summary", let grain = periodSpec.grain {
+                params["grain"] = grain
             }
         }
         if let selectedSourceId { params["sourceId"] = selectedSourceId }
@@ -2238,7 +2696,7 @@ struct SignalMetricDetailView: View {
         }
     }
 
-    private static func shiftLocalDate(_ iso: String, by days: Int) -> String {
+    private nonisolated static func shiftLocalDate(_ iso: String, by days: Int) -> String {
         let utc = TimeZone(secondsFromGMT: 0) ?? .current
         guard let start = HealthDates.startOfLocalDate(iso, in: utc),
               let shifted = HealthDates.gregorian(in: utc).date(byAdding: .day, value: days, to: start)
