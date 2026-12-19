@@ -40,7 +40,7 @@ struct TodayScreen: View {
                         .padding(.top, 8)
                         .padding(.bottom, 20)
                     }
-                    .onChange(of: shell.scrollToTop[.focus]) { _, _ in
+                    .onChange(of: shell.rootReselections[.focus]) { _, _ in
                         withAnimation(.snappy(duration: 0.3)) {
                             proxy.scrollTo(Self.topAnchorID, anchor: .top)
                         }

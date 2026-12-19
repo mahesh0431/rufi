@@ -215,27 +215,27 @@ struct ShellTests {
 
         // Tapping the active tab while already at root triggers scroll-to-top.
         #expect(shell.tab == .focus)
-        #expect(shell.scrollToTop[.focus] == nil)
+        #expect(shell.rootReselections[.focus] == nil)
         shell.select(.focus)
-        #expect(shell.scrollToTop[.focus] == 1)
+        #expect(shell.rootReselections[.focus] == 1)
 
         // Pushing onto Focus, then tapping Focus pops back to root without triggering scroll-to-top.
         await shell.go("/people/asha/documents/doc-1")
         #expect(shell.navigator.stack(for: .focus).count == 1)
         shell.select(.focus)
         #expect(shell.navigator.stack(for: .focus).isEmpty)
-        #expect(shell.scrollToTop[.focus] == 1)
+        #expect(shell.rootReselections[.focus] == 1)
 
         // Tapping Focus again now that it's at root scrolls to top.
         shell.select(.focus)
-        #expect(shell.scrollToTop[.focus] == 2)
+        #expect(shell.rootReselections[.focus] == 2)
 
         // Switching to Settings and reselecting at root scrolls Settings to top.
         shell.select(.settings)
         #expect(shell.tab == .settings)
-        #expect(shell.scrollToTop[.settings] == nil)
+        #expect(shell.rootReselections[.settings] == nil)
         shell.select(.settings)
-        #expect(shell.scrollToTop[.settings] == 1)
+        #expect(shell.rootReselections[.settings] == 1)
 
         // Jumping to Signals switches to My Health root and bumps signalsJump for ScrollViewReader.
         let beforeJump = shell.signalsJump
