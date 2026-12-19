@@ -10,6 +10,8 @@ struct TodayScreen: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
+    @State private var editing = false
+    @State private var pendingLayout: HomeLayout?
     @State private var doseProblem: String?
     private var now: Date { shell.clock }
 
@@ -30,19 +32,24 @@ struct TodayScreen: View {
     var body: some View {
         Group {
             if let shown = shell.overview, let home = shell.home {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            header.id(Self.topAnchorID)
-                            dashboard(shown, home: home)
+                if editing {
+                    reorder(shown, home: home)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                header.id(Self.topAnchorID)
+                                dashboard(shown, home: home)
+                                editPill
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 20)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 20)
-                    }
-                    .onChange(of: shell.scrollToTop[.focus]) { _, _ in
-                        withAnimation(.snappy(duration: 0.3)) {
-                            proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                        .onChange(of: shell.rootReselections[.focus]) { _, _ in
+                            withAnimation(.snappy(duration: 0.3)) {
+                                proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                            }
                         }
                     }
                 }
@@ -55,9 +62,76 @@ struct TodayScreen: View {
                 }
             }
         }
+        .onChange(of: shell.homeBusy) { _, busy in
+            if !busy { pendingLayout = nil }
+        }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await shell.refreshPages() }
+    }
+
+    private func askToChange(_ block: HomeBlock? = nil) {
+        editing = false
+        shell.chat.append(block.map { "Change \($0.title) on my Focus" } ?? "Customize my Focus", [])
+        shell.openChat(focus: true)
+    }
+
+    private var editPill: some View {
+        Button {
+            if editing { askToChange() } else { editing = true }
+        } label: {
+            Text(editing ? "Ask Rufi to add or change" : "Edit")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(editing ? theme.accentInk : theme.muted)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(theme.card, in: .capsule)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
+        Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
+        Button("Reorder Focus", systemImage: "line.3.horizontal") { editing = true }
+    }
+
+    private func reorder(_ shown: Overview, home: HomeLayoutState) -> some View {
+        let blocks = (pendingLayout ?? home.layout).blocks.filter { visible($0, in: shown) }
+        return VStack(spacing: 8) {
+            header.padding(.horizontal, 16).padding(.top, 8)
+            if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
+                Text(notice).font(.footnote).foregroundStyle(theme.muted)
+            }
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(blocks) { block in
+                        card(block, shown: shown)
+                            .allowsHitTesting(false)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .moveDisabled(shell.homeBusy)
+                    }
+                    .onMove { offsets, destination in
+                        var moved = blocks
+                        moved.move(fromOffsets: offsets, toOffset: destination)
+                        guard moved != blocks, !shell.homeBusy else { return }
+                        let layout = home.layout.reordering(moved)
+                        pendingLayout = layout
+                        shell.saveHome(layout, baseRevision: home.revision)
+                    }
+                    editPill.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(.active))
+                .onChange(of: shell.rootReselections[.focus]) { _, _ in
+                    if let first = blocks.first { withAnimation { proxy.scrollTo(first.id, anchor: .top) } }
+                }
+            }
+        }
     }
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
@@ -97,6 +171,7 @@ struct TodayScreen: View {
                     ForEach(row) { block in
                         card(block, shown: shown)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .contextMenu { focusActions(block) }
                     }
                     if row.count == 1, row[0].compact {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -111,10 +186,10 @@ struct TodayScreen: View {
         case "doses":
             if let today = shell.currentToday { dosesCard(today: today) }
         case "needs":
-            needsYouCard(documents: shown.needsYou.documents,
+            needsYouCard(block: block, documents: shown.needsYou.documents,
                          followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
         case "upcoming":
-            comingUpCard(followUps: shown.needsYou.followUps.filter { $0.state == "coming_up" })
+            comingUpCard(block: block, followUps: shown.needsYou.followUps.filter { $0.state == "coming_up" })
         case "recent": recentCard(shown.recent)
         case "signal": signalCard(block)
         default: EmptyView()
@@ -139,12 +214,12 @@ struct TodayScreen: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button("Ask Rufi") {
-                shell.chat.append("Customize my Focus", [])
-                shell.openChat(focus: true)
+            if editing {
+                Button("Done") { editing = false }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+                    .disabled(shell.homeBusy)
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(theme.accentInk)
         }
         .padding(.horizontal, 2)
     }
@@ -307,7 +382,7 @@ struct TodayScreen: View {
 
     // MARK: - Needs You Card
 
-    private func needsYouCard(documents: [Overview.Waiting], followUps: [Overview.Need]) -> some View {
+    private func needsYouCard(block: HomeBlock, documents: [Overview.Waiting], followUps: [Overview.Need]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Needs you")
                 .font(.headline)
@@ -321,7 +396,10 @@ struct TodayScreen: View {
                             Text(Words.waiting(document)).font(.subheadline).foregroundStyle(theme.muted)
                         }
                     }
-                    .asks(shell, Chip(type: "document", id: document.id, label: document.name))
+                    .contextMenu {
+                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)]) } }
+                        focusActions(block)
+                    }
                 }
                 if !documents.isEmpty, !followUps.isEmpty {
                     Divider().padding(.vertical, 8)
@@ -334,7 +412,10 @@ struct TodayScreen: View {
                             Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
                         }
                     }
-                    .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
+                    .contextMenu {
+                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? "")]) } }
+                        focusActions(block)
+                    }
                 }
             }
         }
@@ -345,7 +426,7 @@ struct TodayScreen: View {
 
     // MARK: - Coming Up Card
 
-    private func comingUpCard(followUps: [Overview.Need]) -> some View {
+    private func comingUpCard(block: HomeBlock, followUps: [Overview.Need]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Coming up")
@@ -364,7 +445,10 @@ struct TodayScreen: View {
                             Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
                         }
                     }
-                    .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
+                    .contextMenu {
+                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? "")]) } }
+                        focusActions(block)
+                    }
                 }
             }
         }

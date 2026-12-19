@@ -1004,6 +1004,17 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
 nonisolated struct HomeLayout: Codable, Hashable, Sendable {
     var v = 1
     var blocks: [HomeBlock]
+
+    /// Conditional cards keep their positions until they have something to show.
+    func reordering(_ visible: [HomeBlock]) -> Self {
+        let keys = Set(visible.map(\.id))
+        var next = visible.makeIterator()
+        var result = self
+        for index in blocks.indices where keys.contains(blocks[index].id) {
+            if let block = next.next() { result.blocks[index] = block }
+        }
+        return result
+    }
 }
 
 nonisolated struct HomeLayoutState: Codable, Equatable, Sendable {

@@ -85,7 +85,7 @@ struct BrowseScreen: View {
             .onChange(of: shell.signalsJump) { _, _ in
                 handlePendingSignalsJump(using: proxy)
             }
-            .onChange(of: shell.scrollToTop[.myHealth]) { _, _ in
+            .onChange(of: shell.rootReselections[.myHealth]) { _, _ in
                 withAnimation(.snappy(duration: 0.3)) {
                     proxy.scrollTo(Self.topAnchorID, anchor: .top)
                 }

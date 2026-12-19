@@ -52,8 +52,8 @@ final class Shell {
     @ObservationIgnored private var isActive = true
     /// Persistent four-tab navigator.
     private(set) var navigator: Navigator
-    /// Increments when tapping an already-active tab while at its root, so root screens scroll smoothly to top.
-    private(set) var scrollToTop: [Tab: Int] = [:]
+    /// Increments when tapping an already-active tab while at its root, so each screen can return to its newest content.
+    private(set) var rootReselections: [Tab: Int] = [:]
     /// Increments when jumping directly to `My Health › Signals` so active search clears and scrolls.
     private(set) var signalsJump = 0
     /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
@@ -197,6 +197,12 @@ final class Shell {
         }
     }
 
+    func saveHome(_ layout: HomeLayout, baseRevision: Int) {
+        editHome(proposal: nil, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
+            try await door.saveHome(layout, baseRevision: baseRevision, for: pairing.person.id)
+        }
+    }
+
     func undoHome(_ revision: Int, proposal: String) {
         editHome(proposal: proposal, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.undoHome(revision, for: pairing.person.id)
@@ -212,7 +218,7 @@ final class Shell {
     }
 
     private func editHome(
-        proposal: String,
+        proposal: String?,
         conflictNotice: String = "Focus changed — ask Rufi again",
         _ write: @escaping () async throws -> Door.HomeResult
     ) {
@@ -601,7 +607,7 @@ final class Shell {
     }
 
     /// Selects a tab in the bottom bar: switches tabs, pops a pushed stack straight
-    /// back to root, or scrolls to top when already at that tab's root.
+    /// back to root, or returns to the newest content at that tab's root.
     func select(_ next: Tab) {
         if next != tab {
             clearComposerFocus()
@@ -610,7 +616,7 @@ final class Shell {
             }
             navigator.select(next)
         } else if navigator.stack(for: next).isEmpty {
-            scrollToTop[next, default: 0] += 1
+            rootReselections[next, default: 0] += 1
         } else {
             navigator.select(next)
         }

@@ -51,36 +51,45 @@ struct ChatTests {
         try await check(shell, collection, coordinator, all)
     }
 
-    @Test func reselectingRufiAtRootScrollsToTopWithoutSnappingBackAndPushedStackOnlyPops() async throws {
+    @Test func reselectingRufiAtRootFollowsLatestAndPushedStackOnlyPops() async throws {
         try await withChatWindow { shell, collection, coordinator, _ in
             coordinator.reduceMotionEnabledProvider = { true }
             let minOffsetY = -collection.contentInset.top
             #expect(collection.contentOffset.y > minOffsetY + 100)
             #expect(coordinator.isPinned)
 
-            // Pushing a detail screen onto Rufi: reselecting pops back to root without triggering scroll-to-top.
+            coordinator.scrollViewWillBeginDragging(collection)
+            collection.contentOffset.y = minOffsetY
+            coordinator.scrollViewDidEndDragging(collection, willDecelerate: false)
+            #expect(!coordinator.isPinned)
+
+            // A pushed detail only pops, keeping the reader's place.
             await shell.go("/people/asha/documents/doc-1")
             #expect(shell.navigator.stack(for: .rufi).count == 1)
             let offsetBeforePop = collection.contentOffset.y
             shell.select(.rufi)
             try await Task.sleep(for: .milliseconds(60))
             #expect(shell.navigator.stack(for: .rufi).isEmpty)
-            #expect(shell.scrollToTop[.rufi] == nil)
+            #expect(shell.rootReselections[.rufi] == nil)
             #expect(abs(collection.contentOffset.y - offsetBeforePop) < 1)
 
-            // Reselecting Rufi while already at root scrolls to the earliest loaded message and unpins.
+            #expect(!coordinator.isPinned)
+            @MainActor func bottom() -> CGFloat {
+                collection.contentSize.height - collection.bounds.height + collection.contentInset.bottom
+            }
             shell.select(.rufi)
             try await Task.sleep(for: .milliseconds(80))
-            #expect(shell.scrollToTop[.rufi] == 1)
-            #expect(!coordinator.isPinned)
-            #expect(abs(collection.contentOffset.y - minOffsetY) < 1)
+            #expect(shell.rootReselections[.rufi] == 1)
+            #expect(coordinator.isPinned)
+            #expect(abs(collection.contentOffset.y - bottom()) < 1)
 
-            // Incoming transcript update must not snap back down to the bottom while unpinned at top.
+            let previousBottom = bottom()
             let nextEntry = Self.entry(id: "m-41", seq: 41, kind: "reply", text: "New reply")
             shell.chat.take(.update(revision: 2, entries: [nextEntry], turns: [], chat: nil))
             try await Task.sleep(for: .milliseconds(80))
-            #expect(!coordinator.isPinned)
-            #expect(abs(collection.contentOffset.y - minOffsetY) < 1)
+            #expect(bottom() > previousBottom)
+            #expect(coordinator.isPinned)
+            #expect(abs(collection.contentOffset.y - bottom()) < 1)
         }
     }
 

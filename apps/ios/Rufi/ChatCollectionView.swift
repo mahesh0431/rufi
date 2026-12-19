@@ -500,7 +500,7 @@ struct ChatCollectionView: UIViewRepresentable {
     // updateUIView can see a newer send before SwiftUI supplies its bubble.
     var sends = 0
     var composerMessageID: String?
-    var scrollToTopTrigger = 0
+    var latestMessageTrigger = 0
     let canLoadOlder: Bool
     let topInset: CGFloat
     let bottomInset: CGFloat
@@ -577,7 +577,7 @@ struct ChatCollectionView: UIViewRepresentable {
         private var loadingOlder = false
         private var hasInitialScrolled = false
         private var lastSends: Int
-        private var lastScrollToTop: Int
+        private var lastLatestMessageTrigger: Int
         private var lastReaches: Int
         private var lastComposerMessageID: String?
         private var lastLayoutWidth: CGFloat = 0
@@ -629,7 +629,7 @@ struct ChatCollectionView: UIViewRepresentable {
         init(_ parent: ChatCollectionView) {
             self.parent = parent
             self.lastSends = parent.sends
-            self.lastScrollToTop = parent.scrollToTopTrigger
+            self.lastLatestMessageTrigger = parent.latestMessageTrigger
             self.lastComposerMessageID = parent.composerMessageID
             self.lastReaches = parent.chat.reaches
             self.lastDark = parent.dark
@@ -821,11 +821,14 @@ struct ChatCollectionView: UIViewRepresentable {
                 return
             }
 
-            // Active Rufi tab reselection at root scrolls smoothly to the earliest loaded message
-            // and unpins so bottom-following does not immediately snap back down.
-            if next.scrollToTopTrigger != lastScrollToTop {
-                lastScrollToTop = next.scrollToTopTrigger
-                scrollToTop(animated: hasInitialScrolled && !reduceMotionEnabledProvider())
+            // Reselecting the chat root resumes following replies, even mid-scroll.
+            if next.latestMessageTrigger != lastLatestMessageTrigger {
+                lastLatestMessageTrigger = next.latestMessageTrigger
+                stopGelChase(hideOverlay: true)
+                isUserDragging = false
+                interactions += 1
+                isPinned = true
+                scrollToBottom(animated: hasInitialScrolled && !reduceMotionEnabledProvider())
                 lastBottomKey = next.bottomKey
                 return
             }
@@ -1884,28 +1887,6 @@ struct ChatCollectionView: UIViewRepresentable {
                 }
                 cell.transform = .identity
                 cell.alpha = 1
-            }
-        }
-
-        private func scrollToTop(animated: Bool) {
-            guard let collectionView, let layout else { return }
-            stopGelChase(hideOverlay: true)
-            isUserDragging = false
-            interactions += 1
-            collectionView.layoutIfNeeded()
-            let minOffsetY = -lastTopInset
-            let maxOffsetY = max(minOffsetY, layout.contentSize.height - collectionView.bounds.height + lastBottomInset)
-            isPinned = (maxOffsetY - minOffsetY) < 40
-            if !animated, abs(minOffsetY - collectionView.contentOffset.y) <= 0.5 {
-                return
-            }
-            if animated {
-                collectionView.setContentOffset(CGPoint(x: 0, y: minOffsetY), animated: true)
-            } else {
-                UIView.performWithoutAnimation {
-                    collectionView.setContentOffset(CGPoint(x: 0, y: minOffsetY), animated: false)
-                    collectionView.layoutIfNeeded()
-                }
             }
         }
 

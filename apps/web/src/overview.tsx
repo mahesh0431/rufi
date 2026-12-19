@@ -1,5 +1,6 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import { blockKey, blockName, compact } from "./focus.tsx";
+import { moveFocus } from "./focus-order.ts";
+import { blockName, FocusGrid } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
 import type { DeviceOverviewSchema } from "@rufi/contracts/devices";
 import type { RecentChange } from "@rufi/contracts/record";
@@ -41,7 +42,12 @@ export function OverviewPage({ person }: { person: Person }) {
   }, []);
 
   const navigate = useNavigate();
-  const { home, blocks } = useHome(person.id);
+  const { home, blocks, edit, conflict } = useHome(person.id);
+  const [editing, setEditing] = useState(false);
+  const askToChange = (draft: string) => {
+    setEditing(false);
+    if (askRufi(person.id, [], draft)) void navigate(chatPage(person.id));
+  };
   const devices = useDeviceOverview(person.id);
   const overview = useOverview(person.id);
   const todayDoses = useToday(person.id);
@@ -331,17 +337,22 @@ export function OverviewPage({ person }: { person: Person }) {
             {synced && ` · Last synced ${synced}`}
           </p>
         </div>
-        <button
-          className={buttonLook({ look: "quiet" })}
-          onClick={() => {
-            if (askRufi(person.id, [], "Customize my Focus"))
-              void navigate(chatPage(person.id));
-          }}
-        >
-          <MessageCircle size={ICON} aria-hidden />
-          Ask Rufi
-        </button>
+        {editing && (
+          <button
+            className={buttonLook({ look: "quiet" })}
+            onClick={() => {
+              setEditing(false);
+            }}
+          >
+            Done
+          </button>
+        )}
       </div>
+      {edit.error && (
+        <p role="status" className="mb-3 text-muted">
+          {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
+        </p>
+      )}
       {home.error && (
         <Problem error={home.error} retry={() => void home.refetch()} />
       )}
@@ -401,60 +412,80 @@ export function OverviewPage({ person }: { person: Person }) {
             </section>
           )
         ) : (
-          <div className="grid grid-cols-1 gap-3.5 @[440px]:grid-cols-2">
-            {visible.map((block) => {
+          <FocusGrid
+            visible={visible}
+            editing={editing}
+            disabled={edit.isPending}
+            reorder={() => {
+              setEditing(true);
+            }}
+            ask={(block) => {
+              askToChange(`Change ${blockName(block)} on my Focus`);
+            }}
+            move={(from, to) => {
+              const ordered = moveFocus(blocks, visible, from, to);
+              if (ordered)
+                edit.mutate({
+                  baseRevision: state.revision,
+                  layout: { ...state.layout, blocks: ordered },
+                });
+            }}
+          >
+            {(block) => {
               const tile =
                 block.kind === "signal"
                   ? pulse(devices.data, block.metric)
                   : null;
-              return (
-                <div
-                  key={blockKey(block)}
-                  className={
-                    compact(block)
-                      ? "relative min-w-0"
-                      : "relative col-span-full min-w-0"
-                  }
+              return block.kind === "signal" && tile ? (
+                <Link
+                  to="/people/$personId/signals"
+                  params={{ personId: person.id }}
+                  className="block h-full rounded-[14px] hover:opacity-90"
                 >
-                  {block.kind === "signal" && tile ? (
-                    <Link
-                      to="/people/$personId/signals"
-                      params={{ personId: person.id }}
-                      className="block h-full rounded-[14px] hover:opacity-90"
-                    >
-                      <SignalMetricCard
-                        label={blockName(block)}
-                        dotClass={tile.dot}
-                        value={tile.value}
-                        unit={tile.unit}
-                        footer={
-                          tile.available
-                            ? "Today"
-                            : devices.error
-                              ? "Unavailable"
-                              : devices.isPending
-                                ? "Loading…"
-                                : "No data today"
-                        }
-                        chart={
-                          tile.days && (
-                            <MiniChart
-                              values={tile.days}
-                              colorVar={tile.color}
-                              kind={tile.bars ? "bars" : "line"}
-                            />
-                          )
-                        }
-                      />
-                    </Link>
-                  ) : (
-                    block.kind !== "signal" && cards[block.kind]
-                  )}
-                </div>
+                  <SignalMetricCard
+                    label={blockName(block)}
+                    dotClass={tile.dot}
+                    value={tile.value}
+                    unit={tile.unit}
+                    footer={
+                      tile.available
+                        ? "Today"
+                        : devices.error
+                          ? "Unavailable"
+                          : devices.isPending
+                            ? "Loading…"
+                            : "No data today"
+                    }
+                    chart={
+                      tile.days && (
+                        <MiniChart
+                          values={tile.days}
+                          colorVar={tile.color}
+                          kind={tile.bars ? "bars" : "line"}
+                        />
+                      )
+                    }
+                  />
+                </Link>
+              ) : (
+                block.kind !== "signal" && cards[block.kind]
               );
-            })}
-          </div>
+            }}
+          </FocusGrid>
         ))}
+      {state && (
+        <div className="mt-5 flex justify-center">
+          <button
+            className="rounded-full bg-surface px-4 py-1.5 text-xs font-medium text-muted hover:bg-side hover:text-ink"
+            onClick={() => {
+              if (editing) askToChange("Customize my Focus");
+              else setEditing(true);
+            }}
+          >
+            {editing ? "Ask Rufi to add or change" : "Edit"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

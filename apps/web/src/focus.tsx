@@ -1,9 +1,25 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { GripVertical } from "lucide-react";
+import type { ReactNode } from "react";
+import { blockKey } from "./focus-order.ts";
 import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
 import { useHome } from "./reads.ts";
 import { buttonLook } from "./ui.tsx";
 
-export const blockKey = (block: HomeBlock) =>
-  block.kind === "signal" ? block.metric : block.kind;
 const names: Record<ReturnType<typeof blockKey>, string> = {
   doses: "Today's doses",
   needs: "Needs you",
@@ -35,8 +51,117 @@ const names: Record<ReturnType<typeof blockKey>, string> = {
   ecg: "ECG",
 };
 export const blockName = (block: HomeBlock) => names[blockKey(block)];
-export const compact = (block: HomeBlock) =>
+const compact = (block: HomeBlock) =>
   block.kind === "signal" && block.size !== "wide";
+
+type CardActions = {
+  editing: boolean;
+  disabled: boolean;
+  reorder: () => void;
+  ask: (block: HomeBlock) => void;
+};
+
+export function FocusGrid({
+  visible,
+  move,
+  children,
+  ...actions
+}: CardActions & {
+  visible: readonly HomeBlock[];
+  move: (from: string, to: string) => void;
+  children: (block: HomeBlock) => ReactNode;
+}) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={({ active, over }) => {
+        if (over && !actions.disabled) move(String(active.id), String(over.id));
+      }}
+    >
+      <SortableContext items={visible.map(blockKey)}>
+        <div className="grid grid-cols-1 gap-3.5 @[440px]:grid-cols-2">
+          {visible.map((block) => (
+            <FocusCard key={blockKey(block)} block={block} {...actions}>
+              {children(block)}
+            </FocusCard>
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+const menuItem =
+  "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
+
+function FocusCard({
+  block,
+  editing,
+  disabled,
+  reorder,
+  ask,
+  children,
+}: CardActions & {
+  block: HomeBlock;
+  children: ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: blockKey(block), disabled });
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger
+        ref={setNodeRef}
+        style={{ transform: CSS.Translate.toString(transform), transition }}
+        className={`group relative min-w-0 ${compact(block) ? "" : "col-span-full"} ${isDragging ? "z-10 rounded-[14px] shadow-menu" : ""}`}
+      >
+        {children}
+        <button
+          ref={setActivatorNodeRef}
+          aria-label={`Move ${blockName(block)}`}
+          {...attributes}
+          {...listeners}
+          disabled={disabled}
+          className={`absolute top-1/2 -left-3 flex size-6 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink active:cursor-grabbing ${editing || isDragging ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+        >
+          <GripVertical size={14} aria-hidden />
+        </button>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner className="z-30">
+          <ContextMenu.Popup className="rounded-xl bg-surface p-1.5 shadow-menu outline-none">
+            <ContextMenu.Item
+              className={menuItem}
+              onClick={() => {
+                ask(block);
+              }}
+            >
+              Ask Rufi to change this
+            </ContextMenu.Item>
+            {!editing && (
+              <ContextMenu.Item className={menuItem} onClick={reorder}>
+                Reorder Focus
+              </ContextMenu.Item>
+            )}
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}
 
 const badge =
   "rounded-full bg-side px-2 py-0.5 text-[0.6875rem] font-medium text-muted";

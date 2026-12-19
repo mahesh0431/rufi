@@ -52,7 +52,11 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await expect(
     page.getByRole("button", { name: /Customize|Add block/ }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Ask Rufi", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Ask Rufi", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Ask Rufi to add or change" }).click();
   const box = page.getByRole("textbox", { name: "Message to Rufi" });
   await expect(box).toHaveValue("Customize my Focus");
   await expect(box).toBeFocused();
@@ -79,4 +83,44 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await card.getByRole("button", { name: "Undo" }).click();
   await expect(weight).toHaveCount(0);
   await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("Focus saves a drag across windows and opens a card-specific draft", async ({
+  page,
+  rufi,
+  context,
+}) => {
+  await rufi.family(`
+    UPDATE medicine_uses SET times = '["08:00"]' WHERE id = 'med-a1';
+    INSERT INTO follow_ups (id, person_id, title, due, status)
+      VALUES ('fu-focus', 'asha', 'Dental cleaning', '2020-03', 'open');
+  `);
+  await rufi.start();
+  const other = await context.newPage();
+  await other.goto(rufi.link());
+  await page.goto(rufi.link());
+  const needs = page.getByRole("heading", { name: "Needs you" });
+  const firstCard = other
+    .getByRole("main")
+    .getByRole("heading", { level: 2 })
+    .first();
+  await expect(firstCard).toHaveText("Today's doses");
+  await needs.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Reorder Focus" }).click();
+  const handle = page.getByRole("button", { name: "Move Needs you" });
+  await handle.dragTo(
+    page.getByRole("button", { name: "Move Today's doses" }),
+    { steps: 12 },
+  );
+  await expect(firstCard).toHaveText("Needs you");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 2 }).first(),
+  ).toHaveText("Needs you");
+  await needs.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Ask Rufi to change this" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message to Rufi" }),
+  ).toHaveValue("Change Needs you on my Focus");
 });

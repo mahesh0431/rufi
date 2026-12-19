@@ -126,7 +126,7 @@ struct ThisIPhoneView: View {
             .listRowBackground(theme.surface)
             }
             .themed(theme)
-            .onChange(of: shell.scrollToTop[.settings]) { _, _ in
+            .onChange(of: shell.rootReselections[.settings]) { _, _ in
                 withAnimation(.snappy(duration: 0.3)) {
                     proxy.scrollTo(Self.topAnchorID, anchor: .top)
                 }
