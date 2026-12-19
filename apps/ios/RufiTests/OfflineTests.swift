@@ -236,6 +236,32 @@ struct OfflineTests {
         #expect(cold.home?.layout.blocks == [HomeBlock(kind: "needs")])
     }
 
+    @Test func disconnectWhileWarmingSignalsStopsTheQueue() async {
+        defer { clean() }
+        let calls = Mutex(0)
+        let keys = ["spo2", "hrv_sdnn", "respiratory_rate", "vo2_max", "exercise_minutes"]
+        let metrics = keys.map {
+            #"{"key":"\#($0)","kind":"summary","supports15m":false,"latest":{"date":"2026-10-06","value":42}}"#
+        }.joined(separator: ",")
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            if url.lastPathComponent == "device-data" {
+                return (200, #"{"today":"2026-10-06","reportingZone":"UTC","sources":[],"metrics":[\#(metrics)],"recentWorkouts":[]}"#)
+            }
+            if keys.contains(url.lastPathComponent) {
+                calls.withLock { $0 += 1 }
+                return (503, "{}")
+            }
+            return Self.answer(url)
+        }
+        let live = shell()
+        await live.start()
+        await live.syncTask?.value
+        #expect(live.away)
+        #expect((1...4).contains(calls.withLock { $0 }))
+        live.end()
+    }
+
     @Test func firstSyncSavesWorkoutsAndBloodOxygenBeyondTheirPreviews() async throws {
         defer { clean() }
         let calls = Mutex<[URL]>([])

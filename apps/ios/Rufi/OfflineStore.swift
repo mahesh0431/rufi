@@ -165,7 +165,8 @@ extension OfflineStore {
     /// the last custom query. Each slot still requires an exact path and query.
     @concurrent func opened<T: Sendable>(_ door: Door, person: String, metric: String,
                                          query: [String: String], online: Bool, graph: Bool,
-                                         initial: Bool = false, decode: @Sendable (Data) throws -> T) async throws -> T {
+                                         initial: Bool = false, allowCachedFallback: Bool = true,
+                                         decode: @Sendable (Data) throws -> T) async throws -> T {
         guard SignalCatalogItem.byKey(metric) != nil else { throw Door.Problem.mismatch }
         let path = "device-data/\(metric)"
         let prefix = initial ? (query["year"] == nil ? "week-" : "year-") : (graph ? "day-" : "signal-")
@@ -191,7 +192,7 @@ extension OfflineStore {
                 return value
             }
             _ = await save(nil, to: url)
-        } catch Door.Problem.unreachable {
+        } catch Door.Problem.unreachable where allowCachedFallback {
             guard let cached else { throw Door.Problem.unreachable }
             return cached
         }

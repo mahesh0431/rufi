@@ -128,9 +128,11 @@ extension Shell {
     private func warmSignal(_ metric: String, query: [String: String]) async {
         do {
             _ = try await offline.opened(door, person: pairing.person.id, metric: metric,
-                                         query: query, online: true, graph: false, initial: true) {
+                                         query: query, online: true, graph: false, initial: true, allowCachedFallback: false) {
                 try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
             }
+        } catch Door.Problem.unreachable {
+            if !Task.isCancelled { lost() }
         } catch Door.Problem.unpaired {
             if !ended { unpaired() }
         } catch {
