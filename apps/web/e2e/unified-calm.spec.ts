@@ -64,11 +64,13 @@ test("Focus shows today's pulse and navigates to Signals with Day/Week/Month, Mo
     page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole("group", { name: "Time range" })).toHaveCount(0);
-  const pulse = page.getByRole("region", { name: "Today's pulse" });
+  const pulse = page.getByRole("main");
   await expect(pulse).toContainText("7h 30m");
-  await expect(pulse).toContainText("58");
+  await expect(pulse.getByRole("link", { name: /Resting HR/ })).toHaveCount(0);
   await expect(pulse).toContainText("8,420");
-  await expect(pulse).toContainText("460");
+  await expect(pulse.getByRole("link", { name: /Active energy/ })).toHaveCount(
+    0,
+  );
 
   const { violations: focusViolations } = await new AxeBuilder({
     page,
@@ -141,9 +143,9 @@ test("Focus stays calm without devices, and Signals shows Connect Apple Health w
   await expect(
     page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
-  await expect(page.getByRole("region", { name: "Today's pulse" })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("link", { name: /Main sleep|Steps/ }),
+  ).toHaveCount(0);
 
   await page
     .getByRole("complementary")
