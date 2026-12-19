@@ -380,6 +380,8 @@ _Avoid_: sandbox, test account
 What a person's devices measure, such as heart rate, steps, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts from Apple Health. Kept apart from the health record: nobody confirms it in the chat, it has no receipts, and only **Keep values** or **Clear** deletes it. Rufi AI reads it through dedicated read-only tools.
 _Avoid_: health data (for this alone), wearable data, record (for it)
 
+**Main sleep** is the longest sleep episode ending on a given day in the reporting time zone. Other episodes ending that day count as naps.
+
 **Device source**:
 One device or app connected for one person, for good, such as their iPhone sending Apple Health. Its data goes only to that person, with its reporting time zone saved on first sync.
 _Avoid_: device (for the connection), integration, account

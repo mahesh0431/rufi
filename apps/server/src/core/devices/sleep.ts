@@ -32,6 +32,7 @@ export interface SleepReadingRow {
   start_ms: number;
   end_ms: number;
   label: string;
+  source_id?: string;
   producer_id: string;
   producer_name: string;
 }
@@ -66,6 +67,8 @@ export interface SleepEpisodeSummary {
   awakenings: number;
   unknown_min?: number;
   producer_name: string;
+  producer_id: string;
+  source_id?: string;
 }
 
 export interface SleepHypnogramEpisode extends SleepEpisodeSummary {
@@ -542,6 +545,10 @@ function computeEpisodes(
         awakenings,
         ...(unknownMs > 0 && { unknown_min: roundMin(unknownMs) }),
         producer_name: winner.producerName,
+        producer_id: winner.producerId,
+        ...(winner.rows[0]?.source_id !== undefined && {
+          source_id: winner.rows[0].source_id,
+        }),
       },
     });
   }

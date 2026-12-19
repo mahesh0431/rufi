@@ -177,7 +177,8 @@ function MiniChart({
   }
 
   if (kind === "line") {
-    const pts: [number, number][] = [];
+    const path: string[] = [];
+    const dots: { x: number; y: number }[] = [];
     const max = Math.max(...present) + 1.5;
     const min = Math.min(...present) - 1.5;
     const span = max - min || 1;
@@ -186,27 +187,10 @@ function MiniChart({
       if (v === null) return;
       const x = (idx / denom) * (w - 8) + 4;
       const y = h - 4 - ((v - min) / span) * (h - 8);
-      pts.push([x, y]);
+      const first = values[idx - 1] == null;
+      if (first && values[idx + 1] == null) dots.push({ x, y });
+      else path.push(`${first ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
     });
-    if (pts.length === 1) {
-      const [cx = 50, cy = 12] = pts[0] ?? [];
-      return (
-        <svg
-          width="100%"
-          height={h}
-          viewBox={`0 0 ${String(w)} ${String(h)}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <circle cx={cx} cy={cy} r="3" fill={colorVar} />
-        </svg>
-      );
-    }
-    const d = pts
-      .map(
-        ([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`,
-      )
-      .join(" ");
     return (
       <svg
         width="100%"
@@ -215,8 +199,11 @@ function MiniChart({
         preserveAspectRatio="none"
         aria-hidden="true"
       >
+        {dots.map(({ x, y }) => (
+          <circle key={x} cx={x} cy={y} r="3" fill={colorVar} />
+        ))}
         <path
-          d={d}
+          d={path.join(" ")}
           fill="none"
           stroke={colorVar}
           strokeWidth="2"
@@ -488,13 +475,18 @@ export function OverviewPage({ person }: { person: Person }) {
 
   const subtitle =
     grain === "day"
-      ? selectedDay === todayStr && history?.hasSource && history.lastSyncAt
-        ? `${formatDayShort(selectedDay)} · Synced from Apple Health`
-        : formatDayShort(selectedDay)
+      ? formatDayShort(selectedDay)
       : grain === "week"
         ? `Week · ${formatRangeShort(activeWeek.start, activeWeek.end)}`
         : formatMonthLong(selectedMonth);
 
+  const synced = history?.lastSyncAt
+    ? new Date(history.lastSyncAt).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : null;
+  const nap = grain === "day" ? dayMap.get(selectedDay)?.sleepNapMin : null;
   const hasAppleHealth =
     history !== undefined && (history.hasSource || history.days.length > 0);
   const showConnectHealth =
@@ -525,7 +517,10 @@ export function OverviewPage({ person }: { person: Person }) {
           <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
             Today
           </h1>
-          <p className="mt-0.5 text-xs text-muted">{subtitle}</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {subtitle}
+            {synced && ` · Last synced ${synced}`}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -697,10 +692,12 @@ export function OverviewPage({ person }: { person: Person }) {
           className="mb-4 grid grid-cols-2 gap-2.5 @[620px]:grid-cols-4"
         >
           <BentoCard
-            label="Sleep"
+            label="Main sleep"
             dotClass="bg-chart-1"
             value={formatSleep(metrics.sleep)}
-            footer={metrics.sub}
+            footer={
+              nap && nap > 0 ? `+ ${String(Math.round(nap))}m nap` : metrics.sub
+            }
             chart={
               <MiniChart
                 values={metrics.sleepSeries}

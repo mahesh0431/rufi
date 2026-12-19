@@ -1,0 +1,437 @@
+import type {
+  DeviceBucket,
+  DeviceCoverage,
+  DeviceDetail,
+  DeviceNight,
+  DeviceOverview,
+  DeviceReading,
+  DeviceWorkout,
+} from "@rufi/contracts/devices";
+import { SUMMARY_METRICS } from "@rufi/contracts/devices";
+import type { Store } from "../store/database.ts";
+import { signHmac, verifyHmac } from "./cursors.ts";
+import {
+  addDays,
+  dailySummaries,
+  DAY_MS,
+  deviceContext,
+  EVENT_PAGE_SIZE,
+  groupNights,
+  latestNight,
+  latestSummary,
+  parseDayUtcMs,
+  parseDetails,
+  preferredBuckets,
+  readingPage,
+  readNights,
+  sleepRows,
+  workoutPage,
+  type DeviceContext,
+} from "./selectors.ts";
+import { formatInZone, localToUtcMs, sleepHypnogram } from "./sleep.ts";
+import { DEVICE_TYPES } from "./types.ts";
+
+export class InvalidDeviceQuery extends Error {}
+
+type Reading = Awaited<ReturnType<typeof readingPage>>[number];
+type Workout = Awaited<ReturnType<typeof workoutPage>>[number];
+
+function event(row: Reading | Workout, zone: string) {
+  const start = formatInZone(row.start_ms, zone);
+  return {
+    id: row.external_id,
+    startedAt: start.local,
+    endedAt: formatInZone(row.end_ms, zone).local,
+    tzOffsetMin: row.utc_offset ?? start.utcOffset,
+    sourceId: row.source_id,
+    producer: row.producer_name,
+    producerId: row.producer_id,
+    device: row.device,
+    details: parseDetails(row.details) ?? null,
+  };
+}
+function workout(row: Workout, zone: string): DeviceWorkout {
+  return {
+    ...event(row, zone),
+    activity: row.activity,
+    activeMin: row.duration_s / 60,
+    distanceM: row.distance_m,
+    energyKcal: row.active_energy_kcal,
+    hrAvgBpm: row.avg_hr,
+    hrMaxBpm: row.max_hr,
+    indoor: row.indoor === null ? null : row.indoor === 1,
+  };
+}
+function reading(row: Reading, zone: string): DeviceReading {
+  return {
+    ...event(row, zone),
+    value: row.value,
+    value2: row.value2,
+    label: row.label,
+  };
+}
+
+async function connections(
+  store: Store,
+  ctx: DeviceContext,
+): Promise<DeviceOverview["sources"]> {
+  const { personId } = ctx;
+  const producers = await store.query
+    .selectFrom("device_readings")
+    .select(["source_id", "producer_id", "producer_name"])
+    .where("person_id", "=", personId)
+    .union(
+      store.query
+        .selectFrom("device_workouts")
+        .select(["source_id", "producer_id", "producer_name"])
+        .where("person_id", "=", personId),
+    )
+    .orderBy("producer_id")
+    .execute();
+  return ctx.sources.flatMap((s) =>
+    s.last_sync_at === null
+      ? []
+      : [
+          {
+            id: s.id,
+            system: s.system,
+            name: s.name,
+            reportingZone: s.reporting_zone,
+            lastSyncAt: s.last_sync_at,
+            producers: Array.from(
+              new Map(
+                producers
+                  .filter((p) => p.source_id === s.id)
+                  .map((p) => [p.producer_id, p.producer_name]),
+              ),
+              ([id, name]) => ({ id, name }),
+            ),
+          },
+        ],
+  );
+}
+
+export async function deviceOverview(
+  store: Store,
+  personId: string,
+  now: Date,
+): Promise<DeviceOverview> {
+  const ctx = await deviceContext(store, personId);
+  const { reportingZone, lastSyncAt } = ctx;
+  const today = formatInZone(now.getTime(), reportingZone).date;
+  const from = addDays(today, -6);
+  const slots = (get: (date: string) => number | null | undefined) =>
+    Array.from({ length: 7 }, (_, i) => {
+      const date = addDays(from, i);
+      return { date, value: get(date) ?? null };
+    });
+  const [sources, daily, nights, recent] = await Promise.all([
+    connections(store, ctx),
+    dailySummaries(store, ctx, SUMMARY_METRICS, from, today),
+    readNights(store, ctx, from, today),
+    workoutPage(store, personId, { limit: 2 }),
+  ]);
+  const metrics: DeviceOverview["metrics"] = [];
+  for (const spec of DEVICE_TYPES) {
+    if (spec.storage === "workout") continue;
+    const { key, unit } = spec;
+    if (spec.storage === "summary") {
+      const supports15m = spec.grains.includes("15m");
+      const days = slots((date) => {
+        const row = daily.get(key)?.get(date);
+        return row?.sum ?? row?.avg;
+      });
+      metrics.push({
+        key,
+        unit,
+        kind: "summary",
+        supports15m,
+        days,
+        latest: await latestSummary(store, ctx, key, supports15m),
+      });
+    } else if (key === "sleep") {
+      const night = await latestNight(store, ctx);
+      const latest = night
+        ? {
+            date: night.main.wake_date,
+            value: night.main.asleep_min,
+            napMin: night.napMin,
+            sourceId: night.main.source_id ?? null,
+            producer: night.main.producer_name,
+            producerId: night.main.producer_id,
+          }
+        : null;
+      metrics.push({
+        key,
+        kind: "sleep",
+        unit: "min",
+        supports15m: false,
+        days: slots((date) => nights.get(date)?.main.asleep_min),
+        latest,
+      });
+    } else {
+      const [r] = await readingPage(store, personId, { limit: 1 }, key);
+      const start = r && formatInZone(r.start_ms, reportingZone);
+      const latest =
+        r && start
+          ? {
+              date: start.date,
+              observedAt: start.local,
+              value: r.value,
+              value2: r.value2,
+              label: r.label,
+              sourceId: r.source_id,
+              producer: r.producer_name,
+              producerId: r.producer_id,
+            }
+          : null;
+      metrics.push({ key, kind: "reading", unit, supports15m: false, latest });
+    }
+  }
+  return {
+    reportingZone,
+    today,
+    lastSyncAt,
+    sources,
+    metrics,
+    recentWorkouts: recent.map((r) => workout(r, reportingZone)),
+  };
+}
+
+async function coverageFor(
+  store: Store,
+  ctx: DeviceContext,
+  metric: string,
+  sourceId?: string,
+): Promise<DeviceCoverage[]> {
+  const rows = await store.query
+    .selectFrom("device_sync")
+    .selectAll()
+    .where("person_id", "=", ctx.personId)
+    .where("metric", "=", metric)
+    .execute();
+  return ctx.sources
+    .filter((s) => sourceId === undefined || s.id === sourceId)
+    .map((s) => {
+      const row = rows.find((r) => r.source_id === s.id);
+      return {
+        sourceId: s.id,
+        name: s.name,
+        system: s.system,
+        syncedAt: row?.synced_at ?? null,
+        allowedFrom: row?.allowed_from ?? null,
+        historyFrom: row?.history_from ?? null,
+        backfillDone: row ? row.backfill_done === 1 : null,
+        status:
+          row?.last_status === "empty_guarded"
+            ? "empty_guarded"
+            : row
+              ? "ok"
+              : null,
+      };
+    });
+}
+
+function eventCursor(token: string, scope: string) {
+  const cursor = verifyHmac(token);
+  if (
+    cursor?.scope !== scope ||
+    typeof cursor.s !== "number" ||
+    typeof cursor.y !== "string" ||
+    typeof cursor.e !== "string"
+  )
+    throw new InvalidDeviceQuery();
+  return { s: cursor.s, y: cursor.y, e: cursor.e };
+}
+
+export async function deviceDetail(
+  store: Store,
+  personId: string,
+  key: string,
+  query: Record<string, string>,
+  now: Date,
+): Promise<DeviceDetail | undefined> {
+  const spec = DEVICE_TYPES.find((s) => s.key === key);
+  if (!spec) return undefined;
+  const ctx = await deviceContext(store, personId);
+  const { reportingZone } = ctx;
+  const series = spec.storage === "summary" || key === "sleep";
+  const { sourceId, producer, after } = query;
+  const grain = query.grain ?? "day";
+  const to =
+    query.to ??
+    (series ? formatInZone(now.getTime(), reportingZone).date : null);
+  if (to !== null && parseDayUtcMs(to) === undefined)
+    throw new InvalidDeviceQuery();
+  const from = query.from ?? (series && to ? addDays(to, -6) : null);
+  if (
+    (from !== null && parseDayUtcMs(from) === undefined) ||
+    (from && to && from > to) ||
+    (series &&
+      from &&
+      to &&
+      Date.parse(to) - Date.parse(from) >= 400 * DAY_MS) ||
+    (series && after !== undefined) ||
+    (!series && query.grain !== undefined) ||
+    (spec.storage === "summary" && producer !== undefined) ||
+    (grain !== "day" &&
+      !(
+        grain === "15m" &&
+        spec.storage === "summary" &&
+        spec.grains.includes("15m") &&
+        from === to
+      ))
+  )
+    throw new InvalidDeviceQuery();
+  const coverage = await coverageFor(store, ctx, key, sourceId);
+  const base = {
+    from,
+    to,
+    reportingZone,
+    coverage,
+    unit: spec.unit,
+    next: null,
+  };
+  const filters = {
+    ...(sourceId !== undefined && { sourceId }),
+    ...(producer !== undefined && { producer }),
+    ...(from && { fromMs: localToUtcMs(from, reportingZone) }),
+    ...(to && { toMs: localToUtcMs(addDays(to, 1), reportingZone) }),
+  };
+  if (spec.storage === "summary" || spec.key === "sleep") {
+    const { fromMs, toMs } = filters;
+    if (!from || !to || fromMs === undefined || toMs === undefined)
+      throw new InvalidDeviceQuery();
+    if (spec.storage === "summary") {
+      const metric = spec.key;
+      const values =
+        grain === "day"
+          ? (
+              await dailySummaries(store, ctx, [metric], from, to, sourceId)
+            ).get(metric)
+          : preferredBuckets(
+              await store.query
+                .selectFrom("device_summaries")
+                .selectAll()
+                .where("person_id", "=", personId)
+                .where("metric", "=", metric)
+                .where("grain", "=", "15m")
+                .where("start_ms", ">=", fromMs)
+                .where("start_ms", "<", toMs)
+                .$if(sourceId !== undefined, (q) =>
+                  q.where("source_id", "=", sourceId ?? ""),
+                )
+                .orderBy("start_ms")
+                .execute(),
+              ctx.ranks,
+              (r) => r.start_ms,
+            ).get(metric);
+      const items: DeviceBucket[] = Array.from(values?.values() ?? [], (r) => {
+        const start = formatInZone(r.start_ms, reportingZone);
+        return {
+          date: r.local_date ?? start.date,
+          sourceId: r.source_id,
+          startedAt: start.local,
+          endedAt: formatInZone(r.end_ms, reportingZone).local,
+          tzOffsetMin: start.utcOffset,
+          sum: r.sum,
+          mean: r.avg,
+          min: r.min,
+          max: r.max,
+          sampleCount: r.sample_count,
+        };
+      });
+      return { ...base, kind: "summary", metric, grain, items };
+    }
+    const rows = await sleepRows(store, personId, filters);
+    const episodes = sleepHypnogram(rows, {
+      reportingZone,
+      fromMs: fromMs - DAY_MS,
+      toMs: toMs + DAY_MS,
+    }).filter((e) => e.wake_date >= from && e.wake_date <= to);
+    const items: DeviceNight[] = Array.from(
+      groupNights(episodes),
+      ([date, { main, naps, napMin }]) => ({
+        date,
+        mainMin: main.asleep_min,
+        napMin,
+        totalMin: Math.round((main.asleep_min + napMin) * 10) / 10,
+        episodes: [main, ...naps].map((e) => ({
+          kind: e.kind,
+          startedAt: e.sleep_start,
+          endedAt: e.sleep_end,
+          producer: e.producer_name,
+          producerId: e.producer_id,
+          sourceId: e.source_id ?? null,
+          asleepMin: e.asleep_min,
+          deepMin: e.deep_min,
+          coreMin: e.core_min,
+          remMin: e.rem_min,
+          awakeMin: e.awake_min,
+          unspecifiedMin: e.unspecified_min,
+          stages: e.stages.map((s) => ({
+            stage: s.stage,
+            startMs: s.start_ms,
+            endMs: s.end_ms,
+          })),
+        })),
+      }),
+    );
+    const rawIntervals = rows.filter(
+      (r) => r.end_ms >= fromMs && r.start_ms < toMs,
+    ).length;
+    return {
+      ...base,
+      metric: "sleep",
+      unit: "min",
+      kind: "sleep",
+      items,
+      rawIntervals,
+    };
+  }
+  const scope = JSON.stringify([
+    personId,
+    key,
+    reportingZone,
+    from,
+    to,
+    sourceId,
+    producer,
+  ]);
+  const page = {
+    ...filters,
+    limit: EVENT_PAGE_SIZE + 1,
+    ...(after !== undefined && { after: eventCursor(after, scope) }),
+  };
+  function next(rows: (Reading | Workout)[]) {
+    const last = rows[EVENT_PAGE_SIZE - 1];
+    return last && rows.length > EVENT_PAGE_SIZE
+      ? signHmac({
+          scope,
+          s: last.start_ms,
+          y: last.system,
+          e: last.external_id,
+        })
+      : null;
+  }
+  if (spec.storage === "workout") {
+    const rows = await workoutPage(store, personId, page);
+    return {
+      ...base,
+      metric: "workout",
+      kind: "workout",
+      next: next(rows),
+      items: rows
+        .slice(0, EVENT_PAGE_SIZE)
+        .map((r) => workout(r, reportingZone)),
+    };
+  }
+  const rows = await readingPage(store, personId, page, spec.key);
+  return {
+    ...base,
+    metric: spec.key,
+    kind: "reading",
+    next: next(rows),
+    items: rows.slice(0, EVENT_PAGE_SIZE).map((r) => reading(r, reportingZone)),
+  };
+}

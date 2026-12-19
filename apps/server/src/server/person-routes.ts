@@ -15,7 +15,11 @@ import {
   type StreamLine,
 } from "@rufi/contracts";
 import type { Brief } from "@rufi/contracts/briefs";
-import type { HealthHistory } from "@rufi/contracts/devices";
+import type {
+  DeviceDetail,
+  DeviceOverview,
+  HealthHistory,
+} from "@rufi/contracts/devices";
 import { DeleteDocument, FixItem } from "@rufi/contracts/documents";
 import {
   LogDose,
@@ -39,6 +43,7 @@ import {
   type Deletions,
 } from "../core/documents/delete.ts";
 import { NotADocument, type Documents } from "../core/documents/documents.ts";
+import { InvalidDeviceQuery } from "../core/devices/browse.ts";
 import { BadHealthHistoryRange } from "../core/devices/history.ts";
 import { IdTaken, NoSuchMedicine, type DoseLog } from "../core/doses/log.ts";
 import { StaleFix, type DraftItems } from "../core/documents/items.ts";
@@ -64,6 +69,12 @@ export interface PersonDeps {
   /** A person's Overview: Needs you, the tiles and the latest saves. */
   overview: (personId: string) => Promise<Overview>;
   /** Read-only synced daily health history for the person over `[from, to]`. */
+  deviceOverview: (personId: string) => Promise<DeviceOverview>;
+  deviceDetail: (
+    personId: string,
+    metric: string,
+    query: Record<string, string>,
+  ) => Promise<DeviceDetail | undefined>;
   healthHistory: (
     personId: string,
     range: { from?: string; to?: string },
@@ -214,6 +225,28 @@ export function personRoutes(
   app.get("/api/people/:personId/overview", async (c) =>
     c.json({ overview: await deps.overview((await person(c)).id) }),
   );
+  app.get("/api/people/:personId/device-data", async (c) => {
+    const { id } = await person(c);
+    if (Object.keys(c.req.query()).length)
+      throw new HttpError(400, "Invalid device query.");
+    return c.json(await deps.deviceOverview(id));
+  });
+  app.get("/api/people/:personId/device-data/:metric", async (c) => {
+    const { id } = await person(c);
+    try {
+      const result = await deps.deviceDetail(
+        id,
+        c.req.param("metric"),
+        c.req.query(),
+      );
+      if (!result) throw new HttpError(404, "Not found.");
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof InvalidDeviceQuery)
+        throw new HttpError(400, "Invalid device query.");
+      throw error;
+    }
+  });
   app.get("/api/people/:personId/health-history", async (c) => {
     const { id } = await person(c);
     const from = c.req.query("from");
