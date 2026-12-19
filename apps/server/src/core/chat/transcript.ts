@@ -312,7 +312,7 @@ const toEntry = (
   updatedAt: row.updated_at,
   ...(row.refs !== null && { refs: JSON.parse(row.refs) as Chip[] }),
   ...(row.kind === "event" && eventOf(row.details)),
-  ...(row.activity === "reading" && linkOf(row.details, true)),
+  ...(row.activity === "reading" && eventOf(row.details, true)),
   ...(row.kind === "agent" && senderOf(row.details)),
   ...(row.kind === "receipt" && receiptOf(row.details)),
   ...(row.card !== null && { card: JSON.parse(row.card) as unknown }),
@@ -366,26 +366,20 @@ function agentLine(details: string | null, text: string): string {
     .join("\n\n");
 }
 
-/**
- * An event's link to its document, from its facts, or a reading step's to
- * its reading; none once it is deleted.
- */
-function eventOf(details: string | null): Partial<Entry> {
-  const event = JSON.parse(details ?? "{}") as {
+/** Project stored events into native previews or document links. */
+function eventOf(details: string | null, reading = false): Partial<Entry> {
+  type Facts = { document?: unknown; action?: unknown; deleted?: unknown };
+  const stored = JSON.parse(details ?? "{}") as Facts & {
     kind?: string;
     proposal?: unknown;
+    facts?: Facts;
   };
-  return event.kind === "home_proposal"
-    ? {
-        kind: "home_proposal",
-        proposal: Schema.decodeUnknownSync(HomeLayoutProposal)(event.proposal),
-      }
-    : linkOf(details);
-}
-
-function linkOf(details: string | null, reading = false): Pick<Entry, "link"> {
-  type Facts = { document?: unknown; action?: unknown; deleted?: unknown };
-  const stored = JSON.parse(details ?? "{}") as Facts & { facts?: Facts };
+  if (!reading && stored.kind === "home_proposal") {
+    return {
+      kind: "home_proposal",
+      proposal: Schema.decodeUnknownSync(HomeLayoutProposal)(stored.proposal),
+    };
+  }
   const facts = reading ? { ...stored, action: "open" } : stored.facts;
   return typeof facts?.document === "string" &&
     facts.deleted !== true &&

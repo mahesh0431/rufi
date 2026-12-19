@@ -502,6 +502,8 @@ export function OverviewPage({ person }: { person: Person }) {
               ))}
             </ol>
           </>
+        ) : visible.length === 0 && (!state.isDefault || synced) ? (
+          <p className="text-muted">Nothing waiting today</p>
         ) : visible.length === 0 ? (
           data &&
           !todayDoses.isPending &&
@@ -642,7 +644,12 @@ function pulse(
   key: string,
 ) {
   const metric = data?.metrics.find((m) => m.key === key);
-  const latest = metric?.latest?.date === data?.today ? metric?.latest : null;
+  // A summary's latest sample can cover just 15 minutes. Only the daily
+  // series represents today. Individual readings have no daily series.
+  const latest =
+    metric?.kind === "reading" && metric.latest?.date === data?.today
+      ? metric.latest
+      : null;
   const value =
     metric?.days?.find((d) => d.date === data?.today)?.value ??
     latest?.value ??
