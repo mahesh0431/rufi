@@ -498,6 +498,22 @@ nonisolated struct DeviceOverviewPayload: Decodable, Equatable, Sendable {
     let sources: [DeviceOverviewSource]
     let metrics: [DeviceMetricOverview]
     let recentWorkouts: [DeviceWorkoutItem]
+
+    func preview(metric: String, query: [String: String]) -> DeviceDetailPayload? {
+        guard query["sourceId"] == nil, query["producer"] == nil, query["grain"] != "15m" else { return nil }
+        if let year = query["year"] {
+            guard metric == "workout" || metrics.first(where: { $0.key == metric })?.kind == "reading" else { return nil }
+            return DeviceDetailPayload(preview: self, metric: metric, from: "\(year)-01-01", to: "\(year)-12-31")
+        }
+        guard let from = query["from"], let to = query["to"] else { return nil }
+        return DeviceDetailPayload(preview: self, metric: metric, from: from, to: to)
+    }
+
+    var recordedKeys: Set<String> {
+        var keys = Set(metrics.compactMap { $0.latest == nil ? nil : $0.key })
+        if !recentWorkouts.isEmpty { keys.insert("workout") }
+        return keys
+    }
 }
 
 nonisolated struct DeviceCoverageItem: Decodable, Equatable, Identifiable, Sendable {
@@ -595,12 +611,65 @@ nonisolated struct DeviceDetailPayload: Decodable, Equatable, Sendable {
     let workouts: [DeviceWorkoutItem]
     let monthly: [DeviceMonthBucketItem]
 
+    // A preview is only the saved overview slice. It cannot supply annual statistics.
+    let isPreview: Bool
+
+    init?(preview overview: DeviceOverviewPayload, metric: String, from: String, to: String) {
+        let item = overview.metrics.first { $0.key == metric }
+        let range = from...to
+        self.metric = metric
+        self.from = from
+        self.to = to
+        isPreview = true
+        reportingZone = overview.reportingZone
+        coverage = []
+        monthly = []
+        nights = []
+        next = nil
+        unit = item?.unit
+        grain = item?.kind == "summary" ? "day" : nil
+        if metric == "workout" {
+            kind = "workout"
+            workouts = overview.recentWorkouts.filter { range.contains(SignalCatalogItem.localDatePart($0.startedAt)) }
+            guard !workouts.isEmpty else { return nil }
+            readings = []
+            buckets = []
+        } else if let item, item.kind == "reading", let latest = item.latest, range.contains(latest.date) {
+            kind = "reading"
+            let at = latest.observedAt ?? latest.date
+            readings = [DeviceReadingItem(id: at, startedAt: at, endedAt: at, tzOffsetMin: 0,
+                sourceId: latest.sourceId ?? "", producer: latest.producer ?? "", producerId: latest.producerId ?? "",
+                device: nil, details: nil, value: latest.value, value2: latest.value2, label: latest.label)]
+            workouts = []
+            buckets = []
+        } else if let item, item.kind == "summary" {
+            kind = "summary"
+            var days = (item.days ?? []).filter { range.contains($0.date) && $0.value != nil }
+            if let latest = item.latest, range.contains(latest.date), latest.value != nil,
+               !days.contains(where: { $0.date == latest.date }) {
+                days.append(DeviceOverviewDay(date: latest.date, value: latest.value))
+            }
+            guard !days.isEmpty else { return nil }
+            let average = SignalCatalogItem.byKey(metric)?.usesLineChart == true
+            buckets = days.map { day in
+                DeviceBucketItem(date: day.date, sourceId: "", startedAt: day.date, endedAt: day.date,
+                    tzOffsetMin: 0, sum: average ? nil : day.value, mean: average ? day.value : nil,
+                    min: nil, max: nil, sampleCount: nil)
+            }
+            readings = []
+            workouts = []
+        } else {
+            return nil
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case metric, kind, grain, reportingZone, coverage, from, to, unit, next, items, monthly
     }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        isPreview = false
         metric = try c.decode(String.self, forKey: .metric)
         kind = try c.decode(String.self, forKey: .kind)
         grain = try c.decodeIfPresent(String.self, forKey: .grain)
@@ -641,38 +710,26 @@ nonisolated struct DeviceDetailPayload: Decodable, Equatable, Sendable {
     }
 }
 
-// MARK: - 24 Signals Catalog & 6 Calm Groups
+// MARK: - Recorded signals in My Health
 
-nonisolated enum SignalGroupKind: String, CaseIterable, Identifiable, Sendable {
-    case sleep
-    case activity
-    case heart
-    case vitalsBreathing = "vitals_breathing"
-    case body
-    case metabolic
+nonisolated struct SignalSection: Identifiable {
+    var id: String { title }
+    let title: String
+    let keys: [String]
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .sleep: "Sleep"
-        case .activity: "Activity"
-        case .heart: "Heart"
-        case .vitalsBreathing: "Vitals & Breathing"
-        case .body: "Body"
-        case .metabolic: "Metabolic"
-        }
-    }
-
-    var metricKeys: [String] {
-        switch self {
-        case .sleep: ["sleep", "wrist_temperature"]
-        case .activity: ["steps", "active_energy", "exercise_minutes", "distance_walking_running", "flights_climbed", "vo2_max"]
-        case .heart: ["resting_heart_rate", "heart_rate", "walking_heart_rate_average", "hrv_sdnn", "ecg", "afib_burden", "high_heart_rate_alert", "low_heart_rate_alert", "irregular_rhythm_alert"]
-        case .vitalsBreathing: ["blood_pressure", "spo2", "respiratory_rate", "hypertension_alert"]
-        case .body: ["weight", "body_fat"]
-        case .metabolic: ["blood_glucose"]
-        }
+    static func recorded(_ keys: Set<String>) -> [Self] {
+        let activity = ["sleep", "steps", "active_energy", "workout", "exercise_minutes",
+                        "distance_walking_running", "flights_climbed"].filter(keys.contains)
+        let heart = ["resting_heart_rate", "heart_rate", "walking_heart_rate_average", "hrv_sdnn",
+                     "vo2_max", "ecg", "afib_burden", "high_heart_rate_alert", "low_heart_rate_alert",
+                     "irregular_rhythm_alert", "hypertension_alert", "blood_pressure", "spo2",
+                     "respiratory_rate", "wrist_temperature"].filter(keys.contains)
+        let body = ["weight", "body_fat"].filter(keys.contains)
+        let metabolic = ["blood_glucose"].filter(keys.contains)
+        let title = body.isEmpty ? "Metabolic" : metabolic.isEmpty ? "Body" : "Body & Metabolic"
+        return [Self(title: "Activity & Sleep", keys: activity),
+                Self(title: "Heart & Vitals", keys: heart),
+                Self(title: title, keys: body + metabolic)].filter { !$0.keys.isEmpty }
     }
 }
 
@@ -682,7 +739,6 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
     let title: String
     let shortTitle: String
     let subtitle: String
-    let group: SignalGroupKind?
     let kind: String // "summary" | "sleep" | "reading" | "workout"
     let supports15m: Bool
     let usesLineChart: Bool
@@ -692,37 +748,37 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
 
     static let all: [SignalCatalogItem] = [
         // 1. Sleep (2)
-        SignalCatalogItem(key: "sleep", title: "Sleep", shortTitle: "Sleep", subtitle: "Main sleep, naps & stages", group: .sleep, kind: "sleep", supports15m: false, usesLineChart: false, symbol: "moon.fill", chartColorIndex: 0, keywords: ["sleep", "nap", "rem", "deep", "core"]),
-        SignalCatalogItem(key: "wrist_temperature", title: "Sleeping wrist temperature", shortTitle: "Wrist temp", subtitle: "Overnight wrist temperature", group: .sleep, kind: "summary", supports15m: false, usesLineChart: true, symbol: "thermometer.medium", chartColorIndex: 0, keywords: ["wrist temperature", "temperature", "temp"]),
+        SignalCatalogItem(key: "sleep", title: "Sleep", shortTitle: "Sleep", subtitle: "Main sleep, naps & stages", kind: "sleep", supports15m: false, usesLineChart: false, symbol: "moon.fill", chartColorIndex: 0, keywords: ["sleep", "nap", "rem", "deep", "core"]),
+        SignalCatalogItem(key: "wrist_temperature", title: "Sleeping wrist temperature", shortTitle: "Wrist temp", subtitle: "Overnight wrist temperature", kind: "summary", supports15m: false, usesLineChart: true, symbol: "thermometer.medium", chartColorIndex: 0, keywords: ["wrist temperature", "temperature", "temp"]),
         // 2. Activity (6)
-        SignalCatalogItem(key: "steps", title: "Steps", shortTitle: "Steps", subtitle: "Daily & 15-minute totals", group: .activity, kind: "summary", supports15m: true, usesLineChart: false, symbol: "figure.walk", chartColorIndex: 1, keywords: ["steps", "walking", "pedometer"]),
-        SignalCatalogItem(key: "active_energy", title: "Active energy", shortTitle: "Active Energy", subtitle: "Active calories & 15-minute totals", group: .activity, kind: "summary", supports15m: true, usesLineChart: false, symbol: "flame.fill", chartColorIndex: 4, keywords: ["active energy", "calories", "kcal", "burn"]),
-        SignalCatalogItem(key: "exercise_minutes", title: "Exercise minutes", shortTitle: "Exercise", subtitle: "Daily exercise minutes", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.run.circle.fill", chartColorIndex: 1, keywords: ["exercise", "exercise minutes", "activity"]),
-        SignalCatalogItem(key: "distance_walking_running", title: "Walking & running distance", shortTitle: "Distance", subtitle: "Daily walking & running distance", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "map.fill", chartColorIndex: 1, keywords: ["distance", "walking", "running", "km"]),
-        SignalCatalogItem(key: "flights_climbed", title: "Flights climbed", shortTitle: "Flights", subtitle: "Daily flights of stairs", group: .activity, kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.stairs", chartColorIndex: 1, keywords: ["flights", "stairs", "climbed"]),
-        SignalCatalogItem(key: "vo2_max", title: "Cardio fitness (VO₂ max)", shortTitle: "VO₂ max", subtitle: "Estimated aerobic fitness", group: .activity, kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 3, keywords: ["vo2", "vo2 max", "cardio fitness", "aerobic"]),
+        SignalCatalogItem(key: "steps", title: "Steps", shortTitle: "Steps", subtitle: "Daily & 15-minute totals", kind: "summary", supports15m: true, usesLineChart: false, symbol: "figure.walk", chartColorIndex: 1, keywords: ["steps", "walking", "pedometer"]),
+        SignalCatalogItem(key: "active_energy", title: "Active energy", shortTitle: "Active Energy", subtitle: "Active calories & 15-minute totals", kind: "summary", supports15m: true, usesLineChart: false, symbol: "flame.fill", chartColorIndex: 4, keywords: ["active energy", "calories", "kcal", "burn"]),
+        SignalCatalogItem(key: "exercise_minutes", title: "Exercise minutes", shortTitle: "Exercise", subtitle: "Daily exercise minutes", kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.run.circle.fill", chartColorIndex: 1, keywords: ["exercise", "exercise minutes", "activity"]),
+        SignalCatalogItem(key: "distance_walking_running", title: "Walking & running distance", shortTitle: "Distance", subtitle: "Daily walking & running distance", kind: "summary", supports15m: false, usesLineChart: false, symbol: "map.fill", chartColorIndex: 1, keywords: ["distance", "walking", "running", "km"]),
+        SignalCatalogItem(key: "flights_climbed", title: "Flights climbed", shortTitle: "Flights", subtitle: "Daily flights of stairs", kind: "summary", supports15m: false, usesLineChart: false, symbol: "figure.stairs", chartColorIndex: 1, keywords: ["flights", "stairs", "climbed"]),
+        SignalCatalogItem(key: "vo2_max", title: "Cardio fitness (VO₂ max)", shortTitle: "VO₂ max", subtitle: "Estimated aerobic fitness", kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 3, keywords: ["vo2", "vo2 max", "cardio fitness", "aerobic"]),
         // 3. Heart (9)
-        SignalCatalogItem(key: "resting_heart_rate", title: "Resting heart rate", shortTitle: "Resting HR", subtitle: "Daily resting heart rate", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "heart.fill", chartColorIndex: 2, keywords: ["resting hr", "resting heart rate", "rhr", "pulse"]),
-        SignalCatalogItem(key: "heart_rate", title: "Heart rate", shortTitle: "Heart rate", subtitle: "Daily & 15-minute intervals", group: .heart, kind: "summary", supports15m: true, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["heart rate", "hr", "pulse", "bpm"]),
-        SignalCatalogItem(key: "walking_heart_rate_average", title: "Walking heart rate average", shortTitle: "Walking HR", subtitle: "Average heart rate while walking", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "figure.walk.motion", chartColorIndex: 2, keywords: ["walking hr", "walking heart rate"]),
-        SignalCatalogItem(key: "hrv_sdnn", title: "Heart rate variability", shortTitle: "HRV", subtitle: "Daily HRV (SDNN) average", group: .heart, kind: "summary", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg.rectangle", chartColorIndex: 3, keywords: ["hrv", "sdnn", "heart rate variability"]),
-        SignalCatalogItem(key: "ecg", title: "ECG", shortTitle: "ECG", subtitle: "Recorded ECG classifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["ecg", "ekg", "electrocardiogram", "sinus rhythm"]),
-        SignalCatalogItem(key: "afib_burden", title: "AFib burden", shortTitle: "AFib burden", subtitle: "Atrial fibrillation history", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "heart.text.square.fill", chartColorIndex: 2, keywords: ["afib", "afib burden", "atrial fibrillation"]),
-        SignalCatalogItem(key: "high_heart_rate_alert", title: "High heart rate alerts", shortTitle: "High HR alerts", subtitle: "High heart rate notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 2, keywords: ["high hr", "high heart rate", "alert"]),
-        SignalCatalogItem(key: "low_heart_rate_alert", title: "Low heart rate alerts", shortTitle: "Low HR alerts", subtitle: "Low heart rate notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.fill", chartColorIndex: 2, keywords: ["low hr", "low heart rate", "alert"]),
-        SignalCatalogItem(key: "irregular_rhythm_alert", title: "Irregular rhythm alerts", shortTitle: "Irregular rhythm", subtitle: "Irregular rhythm notifications", group: .heart, kind: "reading", supports15m: false, usesLineChart: true, symbol: "exclamationmark.triangle.fill", chartColorIndex: 2, keywords: ["irregular rhythm", "rhythm alert", "arrhythmia"]),
+        SignalCatalogItem(key: "resting_heart_rate", title: "Resting heart rate", shortTitle: "Resting HR", subtitle: "Daily resting heart rate", kind: "summary", supports15m: false, usesLineChart: true, symbol: "heart.fill", chartColorIndex: 2, keywords: ["resting hr", "resting heart rate", "rhr", "pulse"]),
+        SignalCatalogItem(key: "heart_rate", title: "Heart rate", shortTitle: "Heart rate", subtitle: "Daily & 15-minute intervals", kind: "summary", supports15m: true, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["heart rate", "hr", "pulse", "bpm"]),
+        SignalCatalogItem(key: "walking_heart_rate_average", title: "Walking heart rate average", shortTitle: "Walking HR", subtitle: "Average heart rate while walking", kind: "summary", supports15m: false, usesLineChart: true, symbol: "figure.walk.motion", chartColorIndex: 2, keywords: ["walking hr", "walking heart rate"]),
+        SignalCatalogItem(key: "hrv_sdnn", title: "Heart rate variability", shortTitle: "HRV", subtitle: "Daily HRV (SDNN) average", kind: "summary", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg.rectangle", chartColorIndex: 3, keywords: ["hrv", "sdnn", "heart rate variability"]),
+        SignalCatalogItem(key: "ecg", title: "ECG", shortTitle: "ECG", subtitle: "Recorded ECG classifications", kind: "reading", supports15m: false, usesLineChart: true, symbol: "waveform.path.ecg", chartColorIndex: 2, keywords: ["ecg", "ekg", "electrocardiogram", "sinus rhythm"]),
+        SignalCatalogItem(key: "afib_burden", title: "AFib burden", shortTitle: "AFib burden", subtitle: "Atrial fibrillation history", kind: "reading", supports15m: false, usesLineChart: true, symbol: "heart.text.square.fill", chartColorIndex: 2, keywords: ["afib", "afib burden", "atrial fibrillation"]),
+        SignalCatalogItem(key: "high_heart_rate_alert", title: "High heart rate alerts", shortTitle: "High HR alerts", subtitle: "High heart rate notifications", kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 2, keywords: ["high hr", "high heart rate", "alert"]),
+        SignalCatalogItem(key: "low_heart_rate_alert", title: "Low heart rate alerts", shortTitle: "Low HR alerts", subtitle: "Low heart rate notifications", kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.fill", chartColorIndex: 2, keywords: ["low hr", "low heart rate", "alert"]),
+        SignalCatalogItem(key: "irregular_rhythm_alert", title: "Irregular rhythm alerts", shortTitle: "Irregular rhythm", subtitle: "Irregular rhythm notifications", kind: "reading", supports15m: false, usesLineChart: true, symbol: "exclamationmark.triangle.fill", chartColorIndex: 2, keywords: ["irregular rhythm", "rhythm alert", "arrhythmia"]),
         // 4. Vitals & Breathing (4)
-        SignalCatalogItem(key: "blood_pressure", title: "Blood pressure", shortTitle: "Blood pressure", subtitle: "Synced systolic & diastolic readings", group: .vitalsBreathing, kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.circle.fill", chartColorIndex: 5, keywords: ["blood pressure", "bp", "systolic", "diastolic", "cuff"]),
-        SignalCatalogItem(key: "spo2", title: "Blood oxygen", shortTitle: "Blood oxygen", subtitle: "Daily SpO₂ average", group: .vitalsBreathing, kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 0, keywords: ["spo2", "blood oxygen", "oxygen", "o2", "saturation"]),
-        SignalCatalogItem(key: "respiratory_rate", title: "Respiratory rate", shortTitle: "Respiratory rate", subtitle: "Breaths per minute", group: .vitalsBreathing, kind: "summary", supports15m: false, usesLineChart: true, symbol: "wind", chartColorIndex: 0, keywords: ["respiratory", "respiratory rate", "breathing", "breaths"]),
-        SignalCatalogItem(key: "hypertension_alert", title: "Hypertension alerts", shortTitle: "Hypertension alerts", subtitle: "Hypertension notifications", group: .vitalsBreathing, kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 5, keywords: ["hypertension", "blood pressure alert", "high bp"]),
+        SignalCatalogItem(key: "blood_pressure", title: "Blood pressure", shortTitle: "Blood pressure", subtitle: "Synced systolic & diastolic readings", kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.circle.fill", chartColorIndex: 5, keywords: ["blood pressure", "bp", "systolic", "diastolic", "cuff"]),
+        SignalCatalogItem(key: "spo2", title: "Blood oxygen", shortTitle: "Blood oxygen", subtitle: "Daily SpO₂ average", kind: "summary", supports15m: false, usesLineChart: true, symbol: "lungs.fill", chartColorIndex: 0, keywords: ["spo2", "blood oxygen", "oxygen", "o2", "saturation"]),
+        SignalCatalogItem(key: "respiratory_rate", title: "Respiratory rate", shortTitle: "Respiratory rate", subtitle: "Breaths per minute", kind: "summary", supports15m: false, usesLineChart: true, symbol: "wind", chartColorIndex: 0, keywords: ["respiratory", "respiratory rate", "breathing", "breaths"]),
+        SignalCatalogItem(key: "hypertension_alert", title: "Hypertension alerts", shortTitle: "Hypertension alerts", subtitle: "Hypertension notifications", kind: "reading", supports15m: false, usesLineChart: true, symbol: "bell.badge.fill", chartColorIndex: 5, keywords: ["hypertension", "blood pressure alert", "high bp"]),
         // 5. Body (2)
-        SignalCatalogItem(key: "weight", title: "Body weight", shortTitle: "Weight", subtitle: "Synced weight readings", group: .body, kind: "reading", supports15m: false, usesLineChart: true, symbol: "scalemass.fill", chartColorIndex: 3, keywords: ["weight", "body weight", "scale", "kg"]),
-        SignalCatalogItem(key: "body_fat", title: "Body fat", shortTitle: "Body fat", subtitle: "Synced body fat percentage", group: .body, kind: "reading", supports15m: false, usesLineChart: true, symbol: "figure.stand", chartColorIndex: 3, keywords: ["body fat", "fat percentage"]),
+        SignalCatalogItem(key: "weight", title: "Body weight", shortTitle: "Weight", subtitle: "Synced weight readings", kind: "reading", supports15m: false, usesLineChart: true, symbol: "scalemass.fill", chartColorIndex: 3, keywords: ["weight", "body weight", "scale", "kg"]),
+        SignalCatalogItem(key: "body_fat", title: "Body fat", shortTitle: "Body fat", subtitle: "Synced body fat percentage", kind: "reading", supports15m: false, usesLineChart: true, symbol: "figure.stand", chartColorIndex: 3, keywords: ["body fat", "fat percentage"]),
         // 6. Metabolic (1)
-        SignalCatalogItem(key: "blood_glucose", title: "Blood glucose", shortTitle: "Blood glucose", subtitle: "Synced glucose & meal context", group: .metabolic, kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.fill", chartColorIndex: 4, keywords: ["glucose", "blood glucose", "blood sugar", "cgm", "sugar"]),
+        SignalCatalogItem(key: "blood_glucose", title: "Blood glucose", shortTitle: "Blood glucose", subtitle: "Synced glucose & meal context", kind: "reading", supports15m: false, usesLineChart: true, symbol: "drop.fill", chartColorIndex: 4, keywords: ["glucose", "blood glucose", "blood sugar", "cgm", "sugar"]),
         // Workouts
-        SignalCatalogItem(key: "workout", title: "Workouts", shortTitle: "Workouts", subtitle: "Synced exercise sessions", group: nil, kind: "workout", supports15m: false, usesLineChart: false, symbol: "figure.run", chartColorIndex: 3, keywords: ["workout", "workouts", "running", "cycling", "swimming", "strength", "yoga"]),
+        SignalCatalogItem(key: "workout", title: "Workouts", shortTitle: "Workouts", subtitle: "Synced exercise sessions", kind: "workout", supports15m: false, usesLineChart: false, symbol: "figure.run", chartColorIndex: 3, keywords: ["workout", "workouts", "running", "cycling", "swimming", "strength", "yoga"]),
     ]
 
     static let byKeyMap: [String: SignalCatalogItem] = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
@@ -785,7 +841,7 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         return String(format: "%.\(decimals)f", value)
     }
 
-    static func formatValue(key: String, value: Double?, value2: Double? = nil, label: String? = nil) -> String {
+    static func formatValue(key: String, value: Double?, value2: Double? = nil, label: String? = nil, compact: Bool = false) -> String {
         if key == "sleep" {
             guard let value, let rounded = safeRoundedInt(value), rounded >= 0 else { return "–" }
             return String(format: "%dh %02dm", rounded / 60, rounded % 60)
@@ -793,9 +849,9 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         if key == "blood_pressure" {
             guard let value, let sys = safeRoundedInt(value) else { return "–" }
             if let value2, let dia = safeRoundedInt(value2) {
-                return "\(sys)/\(dia) mmHg"
+                return "\(sys)/\(dia)" + (compact ? "" : " mmHg")
             }
-            return "\(sys) mmHg"
+            return "\(sys)" + (compact ? "" : " mmHg")
         }
         if key == "ecg" {
             let cls = formatEventLabel(label)
@@ -929,14 +985,6 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
         default: HealthMetricKey.displayName(for: id)
         }
     }
-
-    static let catalog = ["doses", "needs", "upcoming", "recent"].map { HomeBlock(kind: $0) }
-        + (SummaryMetric.allCases.map(\.rawValue) + ReadingMetric.allCases.map(\.rawValue))
-            .map { HomeBlock(kind: "signal", metric: $0) }
-
-    static let defaults = [HomeBlock(kind: "doses"), HomeBlock(kind: "needs"), HomeBlock(kind: "upcoming"),
-                           HomeBlock(kind: "signal", metric: "sleep", when: "available"),
-                           HomeBlock(kind: "signal", metric: "steps", when: "available")]
 
     /// Only adjacent compact signals share a row. A wide card never moves
     /// ahead of a preceding tile to fill a gap.

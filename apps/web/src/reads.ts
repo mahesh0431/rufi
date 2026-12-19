@@ -39,11 +39,7 @@ import {
   TestPage,
   Today,
 } from "@rufi/contracts/record";
-import {
-  HomeLayoutProposal,
-  HomeLayoutState,
-  type HomeLayoutV1,
-} from "@rufi/contracts/home";
+import { HomeLayoutProposal, HomeLayoutState } from "@rufi/contracts/home";
 import { Option, Schema } from "effect";
 import {
   focusManager,
@@ -253,8 +249,9 @@ export const useHealthHistory = (
  * The person's synced device overview (`GET /api/people/:personId/device-data`),
  * read-only: latest previews and recent workouts across synced sources.
  */
-export const useDeviceOverview = (personId: string) =>
+export const useDeviceOverview = (personId: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ["device-overview", personId],
     refetchOnWindowFocus: true,
     refetchInterval: CLOCK_MS,
@@ -586,7 +583,6 @@ export const homeChanged = (personId: string) =>
   queries.invalidateQueries({ queryKey: homeKey(personId) });
 
 type HomeEdit =
-  | { layout: HomeLayoutV1; baseRevision: number }
   | { targetRevision: number }
   | { proposal: string; action: "apply" | "cancel" };
 
@@ -614,12 +610,10 @@ export function useHome(personId: string) {
         }
         return read(HomeLayoutState, "POST", url, { requestId });
       }
-      return "targetRevision" in change
-        ? read(HomeLayoutState, "POST", path + "/undo", {
-            ...change,
-            requestId,
-          })
-        : read(HomeLayoutState, "PUT", path, { ...change, requestId });
+      return read(HomeLayoutState, "POST", path + "/undo", {
+        ...change,
+        requestId,
+      });
     },
     onSuccess: (next) => {
       if (next) accept(next);
@@ -634,16 +628,10 @@ export function useHome(personId: string) {
     },
     onSettled: () => homeChanged(personId),
   });
-  const optimistic =
-    edit.isPending &&
-    "layout" in edit.variables &&
-    edit.variables.baseRevision === home.data?.revision
-      ? edit.variables.layout
-      : undefined;
   return {
     home,
     edit,
-    blocks: optimistic?.blocks ?? home.data?.layout.blocks ?? [],
+    blocks: home.data?.layout.blocks ?? [],
     conflict: edit.error instanceof ApiError && edit.error.status === 409,
   };
 }

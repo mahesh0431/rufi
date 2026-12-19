@@ -8,7 +8,7 @@ import {
   type SignalGroupSpec,
 } from "@rufi/contracts/devices";
 
-type SignalKey = DeviceMetricKey | "workout";
+export type SignalKey = DeviceMetricKey | "workout";
 
 export interface SignalCatalogEntry {
   readonly key: SignalKey;
@@ -419,6 +419,58 @@ export const SIGNAL_CATALOG: readonly SignalCatalogEntry[] = [
     ],
   },
 ];
+
+export function recordedSections(keys: ReadonlySet<SignalKey>) {
+  const recorded = (...ordered: SignalKey[]) =>
+    ordered.filter((key) => keys.has(key));
+  const body = recorded("weight", "body_fat");
+  const metabolic = recorded("blood_glucose");
+  return [
+    {
+      id: "activity",
+      title: "Activity & Sleep",
+      keys: recorded(
+        "sleep",
+        "steps",
+        "active_energy",
+        "workout",
+        "exercise_minutes",
+        "distance_walking_running",
+        "flights_climbed",
+      ),
+    },
+    {
+      id: "heart",
+      title: "Heart & Vitals",
+      keys: recorded(
+        "resting_heart_rate",
+        "heart_rate",
+        "walking_heart_rate_average",
+        "hrv_sdnn",
+        "vo2_max",
+        "ecg",
+        "afib_burden",
+        "high_heart_rate_alert",
+        "low_heart_rate_alert",
+        "irregular_rhythm_alert",
+        "hypertension_alert",
+        "blood_pressure",
+        "spo2",
+        "respiratory_rate",
+        "wrist_temperature",
+      ),
+    },
+    {
+      id: "body",
+      title: !body.length
+        ? "Metabolic"
+        : !metabolic.length
+          ? "Body"
+          : "Body & Metabolic",
+      keys: [...body, ...metabolic],
+    },
+  ].filter((section) => section.keys.length > 0);
+}
 
 const BY_KEY = new Map<string, SignalCatalogEntry>(
   SIGNAL_CATALOG.map((entry) => [entry.key, entry]),

@@ -270,8 +270,10 @@ export function RecordPage({
   person,
   kind,
   opened,
+  proceduresOnly,
 }: {
   person: Person;
+  proceduresOnly: boolean;
   kind: PageKind;
   opened?: string;
 }) {
@@ -330,7 +332,18 @@ export function RecordPage({
       </div>
     );
   }
-  const groups = pages.data.pages.flatMap((page) => page.groups);
+  const groups = pages.data.pages
+    .flatMap((page) => page.groups)
+    .filter(
+      (group) =>
+        !proceduresOnly ||
+        group.rows.some(
+          (row) =>
+            row.kind === "care_event" &&
+            "type" in row &&
+            row.type === "procedure",
+        ),
+    );
   const trends: Partial<Record<string, readonly ResultRow[]>> =
     Object.fromEntries(
       pages.data.pages.flatMap((page) => Object.entries(page.trends ?? {})),
@@ -370,7 +383,8 @@ export function RecordPage({
           <b className="font-semibold">Ask Rufi</b> on a row.
         </p>
       )}
-      {groups.length === 0 ? (
+      {proceduresOnly && <h2 className="mb-3 font-semibold">Procedures</h2>}
+      {groups.length === 0 && !hasNextPage ? (
         <EmptyState action={<AskRufiEmpty personId={person.id} />}>
           Nothing here yet.
         </EmptyState>

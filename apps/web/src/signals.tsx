@@ -17,7 +17,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowUpRight,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
@@ -502,45 +501,52 @@ function SourcesDialog({
                           Devices & apps recorded
                         </p>
                         <ul className="flex flex-col gap-2">
-                          {src.producers.map((prod) => (
-                            <li
-                              key={prod.id}
-                              className="rounded-lg border border-line/70 bg-page px-2.5 py-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-xs font-semibold text-ink">
-                                  {prod.name}
-                                </span>
-                                {prod.latestAt && (
-                                  <span className="shrink-0 text-[0.6875rem] text-muted">
-                                    {formatInstantShort(prod.latestAt)}
+                          {Array.from(
+                            Map.groupBy(src.producers, (prod) => prod.name),
+                            ([name, producers]) => (
+                              <li
+                                key={name}
+                                className="rounded-lg border border-line/70 bg-page px-2.5 py-2"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-xs font-semibold text-ink">
+                                    {name}
                                   </span>
-                                )}
-                              </div>
-                              {prod.metrics.length > 0 && (
-                                <div className="mt-1.5 flex flex-wrap gap-1">
-                                  {prod.metrics.map((mKey) => {
-                                    const entry = signalCatalogFor(mKey);
-                                    return (
-                                      <button
-                                        key={mKey}
-                                        type="button"
-                                        onClick={() => {
-                                          openFilteredMetric(mKey, {
-                                            source: src.id,
-                                            producer: prod.id,
-                                          });
-                                        }}
-                                        className="rounded bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-accent-ink hover:underline"
-                                      >
-                                        {entry?.shortLabel ?? mKey}
-                                      </button>
-                                    );
-                                  })}
                                 </div>
-                              )}
-                            </li>
-                          ))}
+                                {producers.map((prod) => (
+                                  <div key={prod.id}>
+                                    {prod.latestAt && (
+                                      <span className="shrink-0 text-[0.6875rem] text-muted">
+                                        {formatInstantShort(prod.latestAt)}
+                                      </span>
+                                    )}
+                                    {prod.metrics.length > 0 && (
+                                      <div className="mt-1.5 flex flex-wrap gap-1">
+                                        {prod.metrics.map((mKey) => {
+                                          const entry = signalCatalogFor(mKey);
+                                          return (
+                                            <button
+                                              key={mKey}
+                                              type="button"
+                                              onClick={() => {
+                                                openFilteredMetric(mKey, {
+                                                  source: src.id,
+                                                  producer: prod.id,
+                                                });
+                                              }}
+                                              className="rounded bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-accent-ink hover:underline"
+                                            >
+                                              {entry?.shortLabel ?? mKey}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </li>
+                            ),
+                          )}
                         </ul>
                       </div>
                     )}
@@ -576,7 +582,6 @@ function SourcesDialog({
 export function SignalsPage({ person }: { person: Person }) {
   const [now, setNow] = useState(() => new Date());
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [showUnrecorded, setShowUnrecorded] = useState(false);
 
   useEffect(() => {
     const tick = () => {
@@ -784,7 +789,7 @@ export function SignalsPage({ person }: { person: Person }) {
     return map;
   }, [overview]);
 
-  const { populatedGroups, unrecordedGroups, unrecordedCount } = useMemo(() => {
+  const populatedGroups = useMemo(() => {
     const populated: {
       id: string;
       title: string;
@@ -793,28 +798,17 @@ export function SignalsPage({ person }: { person: Person }) {
         data: DecodedDeviceOverview["metrics"][number];
       }[];
     }[] = [];
-    const unrecorded: {
-      id: string;
-      title: string;
-      items: SignalCatalogEntry[];
-    }[] = [];
-    let emptyCount = 0;
-
     for (const group of SIGNAL_GROUP_LIST) {
       const syncedItems: {
         entry: SignalCatalogEntry;
         data: DecodedDeviceOverview["metrics"][number];
       }[] = [];
-      const emptyItems: SignalCatalogEntry[] = [];
       for (const key of group.metrics) {
         const entry = signalCatalogFor(key);
         if (!entry) continue;
         const data = overviewByKey.get(key);
         if (data?.latest) {
           syncedItems.push({ entry, data });
-        } else {
-          emptyItems.push(entry);
-          emptyCount += 1;
         }
       }
       if (syncedItems.length > 0) {
@@ -824,19 +818,8 @@ export function SignalsPage({ person }: { person: Person }) {
           items: syncedItems,
         });
       }
-      if (emptyItems.length > 0) {
-        unrecorded.push({
-          id: group.id,
-          title: group.title,
-          items: emptyItems,
-        });
-      }
     }
-    return {
-      populatedGroups: populated,
-      unrecordedGroups: unrecorded,
-      unrecordedCount: emptyCount,
-    };
+    return populated;
   }, [overviewByKey]);
 
   const isPastPeriod =
@@ -1404,82 +1387,6 @@ export function SignalsPage({ person }: { person: Person }) {
           </div>
         )}
 
-      {/* Collapsible unrecorded signals section (zero clutter) */}
-      {overview &&
-        unrecordedCount > 0 &&
-        (hasCoreHistory || hasAnySignalData) && (
-          <section className="mt-5" aria-label="More signals">
-            <button
-              type="button"
-              aria-expanded={showUnrecorded}
-              onClick={() => {
-                setShowUnrecorded((open) => !open);
-              }}
-              className="flex w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-xs font-semibold text-muted transition-colors hover:bg-side hover:text-ink"
-            >
-              <span>
-                More signals ({plural(unrecordedCount, "signal", "signals")}{" "}
-                with no data yet)
-              </span>
-              <ChevronDown
-                size={14}
-                aria-hidden
-                className={`shrink-0 transition-transform ${showUnrecorded ? "rotate-180" : ""}`}
-              />
-            </button>
-
-            {showUnrecorded && (
-              <div className="mt-2.5 flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
-                {unrecordedGroups.map((group) => (
-                  <div key={group.id}>
-                    <h3 className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
-                      {group.title}
-                    </h3>
-                    <ul className="grid grid-cols-1 gap-1.5 @[480px]:grid-cols-2 @[720px]:grid-cols-3">
-                      {group.items.map((entry) => (
-                        <li key={entry.key}>
-                          <Link
-                            to="/people/$personId/signals/$metric"
-                            params={{ personId: person.id, metric: entry.key }}
-                            className="flex items-center justify-between gap-2 rounded-lg border border-line/70 bg-page px-3 py-2 text-xs text-muted transition-colors hover:bg-side hover:text-ink"
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span
-                                aria-hidden
-                                className={`size-1.5 shrink-0 rounded-full ${entry.dotClass} opacity-60`}
-                              />
-                              <span className="truncate font-medium">
-                                {entry.label}
-                              </span>
-                            </span>
-                            <ChevronRight size={13} aria-hidden />
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-                {overview.recentWorkouts.length === 0 && (
-                  <div>
-                    <h3 className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
-                      Workouts
-                    </h3>
-                    <Link
-                      to="/people/$personId/signals/$metric"
-                      params={{ personId: person.id, metric: "workout" }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-line/70 bg-page px-3 py-2 text-xs font-medium text-muted transition-colors hover:bg-side hover:text-ink"
-                    >
-                      <Dumbbell size={13} aria-hidden />
-                      Workouts
-                      <ChevronRight size={13} aria-hidden />
-                    </Link>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
       {showConnectHealth && (
         <section
           aria-label="Apple Health"
@@ -1534,8 +1441,6 @@ export function SignalDetailPage({
   initialDate?: string;
 }) {
   const entry = signalCatalogFor(metric);
-  const navigate = useNavigate();
-  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   const overviewQuery = useDeviceOverview(person.id);
   const overview = overviewQuery.data;
@@ -1623,66 +1528,6 @@ export function SignalDetailPage({
     return map;
   }, [overview]);
 
-  const filterChoices = useMemo(() => {
-    if (!entry) {
-      return {
-        mode: "none" as const,
-        items: [] as { id: string; label: string }[],
-      };
-    }
-    const sources = overview?.sources ?? [];
-    const scopedSources =
-      source !== undefined ? sources.filter((s) => s.id === source) : sources;
-    if (entry.kind !== "summary") {
-      const producerMap = new Map<string, string>();
-      for (const s of scopedSources) {
-        for (const p of s.producers) {
-          if (p.metrics.includes(entry.key)) {
-            producerMap.set(p.id, p.name);
-          }
-        }
-      }
-      if (producer !== undefined && !producerMap.has(producer)) {
-        producerMap.set(producer, producerNames.get(producer) ?? producer);
-      }
-      if (producerMap.size > 1 || producer !== undefined) {
-        return {
-          mode: "producer" as const,
-          items: Array.from(producerMap, ([id, label]) => ({
-            id,
-            label,
-          })).toSorted((a, b) => a.label.localeCompare(b.label)),
-        };
-      }
-    }
-    const matchingSources = sources.filter((s) =>
-      s.metrics.includes(entry.key),
-    );
-    const sourceItems = matchingSources.map((s) => ({
-      id: s.id,
-      label: s.name,
-    }));
-    if (
-      source !== undefined &&
-      !sourceItems.some((item) => item.id === source)
-    ) {
-      sourceItems.push({
-        id: source,
-        label: sourceNames.get(source) ?? source,
-      });
-    }
-    if (sourceItems.length > 1 || source !== undefined) {
-      return {
-        mode: "source" as const,
-        items: sourceItems,
-      };
-    }
-    return {
-      mode: "none" as const,
-      items: [] as { id: string; label: string }[],
-    };
-  }, [entry, overview, producer, producerNames, source, sourceNames]);
-
   if (!entry) {
     return (
       <div className="mx-auto max-w-[920px] px-6 py-8">
@@ -1699,15 +1544,6 @@ export function SignalDetailPage({
     );
   }
 
-  const updateFilter = (next: { source?: string; producer?: string }) => {
-    void navigate({
-      to: "/people/$personId/signals/$metric",
-      params: { personId: person.id, metric: entry.key },
-      search: next,
-      replace: true,
-    });
-  };
-
   const stepPeriod = (direction: -1 | 1) => {
     setChosenAnchor(
       stepSignalPeriodAnchor(period, effectiveAnchor, todayStr, direction),
@@ -1721,11 +1557,6 @@ export function SignalDetailPage({
     pagesQuery.data?.pages[0]?.reportingZone ??
     overview?.reportingZone;
 
-  const showSourcesButton =
-    (overview?.sources.length ?? 0) > 1 ||
-    detailCoverage.length > 1 ||
-    source !== undefined ||
-    producer !== undefined;
   const showCoverageCard =
     detailCoverage.length > 1 ||
     detailCoverage.some(
@@ -1810,18 +1641,6 @@ export function SignalDetailPage({
         </div>
 
         <div className="flex items-center gap-2">
-          {showSourcesButton && (
-            <button
-              type="button"
-              onClick={() => {
-                setSourcesOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-side"
-            >
-              <Layers size={13} className="text-muted" aria-hidden />
-              Sources
-            </button>
-          )}
           <button
             type="button"
             {...ASKS}
@@ -1833,75 +1652,6 @@ export function SignalDetailPage({
           </button>
         </div>
       </div>
-
-      {/* Source / Producer filter pills (only shown when >1 source/producer or filter is active) */}
-      {(filterChoices.mode !== "none" ||
-        source !== undefined ||
-        producer !== undefined) && (
-        <div
-          role="group"
-          aria-label="Filter by source"
-          className="mb-4 flex flex-wrap items-center gap-1.5"
-        >
-          <button
-            type="button"
-            aria-pressed={source === undefined && producer === undefined}
-            onClick={() => {
-              updateFilter({});
-            }}
-            className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
-              source === undefined && producer === undefined
-                ? "border-accent bg-accent text-on-accent"
-                : "border-line bg-surface text-muted hover:bg-side hover:text-ink"
-            }`}
-          >
-            All sources
-          </button>
-          {source !== undefined && filterChoices.mode !== "source" && (
-            <button
-              type="button"
-              aria-pressed={true}
-              onClick={() => {
-                updateFilter(producer !== undefined ? { producer } : {});
-              }}
-              className="inline-flex items-center gap-1 rounded-full border border-accent bg-accent px-2.5 py-1 text-xs font-semibold text-on-accent transition-colors"
-            >
-              <span>{sourceNames.get(source) ?? source}</span>
-              <X size={11} aria-hidden />
-            </button>
-          )}
-          {filterChoices.items.map((item) => {
-            const active =
-              filterChoices.mode === "producer"
-                ? producer === item.id
-                : source === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  if (filterChoices.mode === "producer") {
-                    updateFilter({
-                      ...(source !== undefined ? { source } : {}),
-                      ...(active ? {} : { producer: item.id }),
-                    });
-                  } else {
-                    updateFilter(active ? {} : { source: item.id });
-                  }
-                }}
-                className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  active
-                    ? "border-accent bg-accent text-on-accent"
-                    : "border-line bg-surface text-muted hover:bg-side hover:text-ink"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* Day | Week | Month | Year period navigation across all 24 signals + Workouts */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
@@ -2102,13 +1852,6 @@ export function SignalDetailPage({
           </ul>
         </section>
       )}
-
-      <SourcesDialog
-        personId={person.id}
-        overview={overview}
-        open={sourcesOpen}
-        onOpenChange={setSourcesOpen}
-      />
     </div>
   );
 }

@@ -686,6 +686,24 @@ nonisolated struct HealthHistory: Equatable, Sendable {
 
     // MARK: - Detail Chart Slots & Stats Builders (Pure)
 
+    func latestDay(for metric: HealthBentoMetric) -> String {
+        days.last { $0.value(for: metric) != nil }?.localDate ?? todayLocalDate
+    }
+
+    /// The year chart uses the same units as device-data (sleep in minutes).
+    func yearMonths(for metric: HealthBentoMetric, year: Int) -> [DeviceMonthBucketItem] {
+        (1...12).map { number in
+            let id = String(format: "%04d-%02d", year, number)
+            let days = months.first { $0.id == id }?.days ?? []
+            let values = days.compactMap { day in
+                metric == .sleep ? day.sleepMinutes.map(Double.init) : day.value(for: metric)
+            }
+            return DeviceMonthBucketItem(month: id, count: values.count, valueCount: values.count,
+                                         value2Count: nil, sum: values.isEmpty ? nil : values.reduce(0, +),
+                                         mean: Self.average(values), mean2: nil, min: values.min(), max: values.max())
+        }
+    }
+
     func weekChartSlots(for metric: HealthBentoMetric, week: WeekSummary) -> [ChartSlot] {
         week.days.enumerated().map { idx, day in
             let detail = Self.formatDayMonth(day.date, zone: zone)

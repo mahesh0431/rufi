@@ -207,9 +207,7 @@ struct RecordTests {
 extension RecordTests {
     @Test func focusMatchesMacAndAdoptsLatestOnConflict() throws {
         let home: HomeLayoutState = try read("home-layout")
-        #expect(home.layout.blocks == HomeBlock.defaults)
-        #expect(!HomeBlock.defaults.contains { $0.kind == "recent" })
-        #expect(HomeBlock.catalog.contains { $0.kind == "recent" })
+        #expect(home.layout.blocks.map(\.id) == ["doses", "needs", "upcoming", "sleep", "steps"])
         let response = try #require(HTTPURLResponse(url: URL(filePath: "/"), statusCode: 409,
                                                     httpVersion: nil, headerFields: nil))
         let body = Data(#"""

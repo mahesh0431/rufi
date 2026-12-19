@@ -1,13 +1,8 @@
-// My Health at `/people/$personId/health`: unites Health Record (4 calm groups
-// using one generic responsive tile primitive) and Signals (synced metric
-// previews + link to `/people/$personId/signals`) with instant search across
-// records, documents, visit briefs, and signals.
 import type { Person } from "@rufi/contracts";
 import type { PageKind, Tile } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
-  ArrowUpRight,
   CalendarClock,
   ClipboardList,
   Dumbbell,
@@ -41,8 +36,13 @@ import {
   SearchResultRow,
   useDebouncedValue,
 } from "./search.tsx";
-import { formatPreviewDisplay, signalCatalogFor } from "./signal-catalog.ts";
-import { formatSleep, formatWorkoutLabel, plural } from "./signals.tsx";
+import {
+  formatPreviewDisplay,
+  recordedSections,
+  signalCatalogFor,
+  type SignalKey,
+} from "./signal-catalog.ts";
+import { formatWorkoutLabel, plural } from "./signals.tsx";
 import { ICON, type Icon, IconButton, Problem } from "./ui.tsx";
 
 interface HealthTileItem {
@@ -61,7 +61,8 @@ function HealthTile({ item }: { item: HealthTileItem }) {
   return (
     <Link
       to={item.href}
-      className="flex h-full flex-col gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-3 transition-colors hover:bg-side"
+      search={item.id === "procedure" ? { type: "procedure" } : {}}
+      className="flex h-[4.5rem] min-w-0 flex-col justify-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-3 transition-colors hover:bg-side"
     >
       <span className="flex items-center gap-2">
         <span
@@ -73,7 +74,7 @@ function HealthTile({ item }: { item: HealthTileItem }) {
           {item.title}
         </span>
         {item.value !== undefined && (
-          <span className="shrink-0 text-xs font-semibold text-ink tabular-nums">
+          <span className="max-w-[50%] truncate text-xs font-semibold text-ink tabular-nums">
             {item.value}
           </span>
         )}
@@ -187,9 +188,12 @@ export function MyHealthPage({ person }: { person: Person }) {
           },
           {
             id: "measurement",
-            title: "Vitals",
+            title: "Measurements",
             value: countVal(tileOf("measurement")?.count ?? 0),
-            context: contextForTile(tileOf("measurement"), "No vitals yet"),
+            context: contextForTile(
+              tileOf("measurement"),
+              "No measurements yet",
+            ),
             dot: "bg-chart-1",
             icon: Ruler,
             href: `${base}/record/measurement`,
@@ -258,6 +262,14 @@ export function MyHealthPage({ person }: { person: Person }) {
             href: `${base}/record/allergy`,
           },
           {
+            id: "procedure",
+            title: "Procedures",
+            context: "Care events",
+            dot: "bg-chart-5",
+            icon: Stethoscope,
+            href: `${base}/record/care_event`,
+          },
+          {
             id: "symptom",
             title: "Symptoms",
             value: countVal(tileOf("symptom")?.count ?? 0),
@@ -311,135 +323,66 @@ export function MyHealthPage({ person }: { person: Person }) {
       },
     ];
 
-  const signalTiles = useMemo((): HealthTileItem[] => {
+  const signalGroups = useMemo(() => {
     const dev = deviceOverview.data;
     if (!dev) return [];
-    const byKey = new Map(dev.metrics.map((m) => [m.key, m]));
-    const signalsBase = `${base}/signals`;
-
-    const sleepLatest = byKey.get("sleep")?.latest;
-    const stepsLatest = byKey.get("steps")?.latest;
-    const rhrLatest = byKey.get("resting_heart_rate")?.latest;
-    const energyLatest = byKey.get("active_energy")?.latest;
-    const workouts = dev.recentWorkouts;
-    const latestWorkout = workouts[0];
-
-    const populatedOther = dev.metrics.filter(
-      (m) =>
-        m.latest !== null &&
-        m.key !== "sleep" &&
-        m.key !== "steps" &&
-        m.key !== "resting_heart_rate" &&
-        m.key !== "active_energy",
-    );
-
-    const hasAny =
-      dev.sources.length > 0 ||
-      sleepLatest != null ||
-      stepsLatest != null ||
-      rhrLatest != null ||
-      energyLatest != null ||
-      populatedOther.length > 0 ||
-      workouts.length > 0;
-    if (!hasAny) return [];
-
-    const when = (date: string | undefined) =>
-      date === undefined
-        ? "No readings yet"
-        : date === dev.today
-          ? "Today"
-          : printedDate(date);
-
-    const tilesList: HealthTileItem[] = [
-      {
-        id: "signal-sleep",
-        title: "Sleep",
-        value:
-          sleepLatest?.value != null ? formatSleep(sleepLatest.value) : "—",
-        context:
-          sleepLatest?.napMin && sleepLatest.napMin > 0
-            ? `${when(sleepLatest.date)} · +${String(Math.round(sleepLatest.napMin))}m nap`
-            : when(sleepLatest?.date),
-        dot: "bg-chart-1",
-        icon: Moon,
-        href: `${signalsBase}/sleep`,
-      },
-      {
-        id: "signal-steps",
-        title: "Steps",
-        value:
-          stepsLatest?.value != null
-            ? Math.round(stepsLatest.value).toLocaleString("en-US")
-            : "—",
-        context: when(stepsLatest?.date),
-        dot: "bg-chart-2",
-        icon: Footprints,
-        href: `${signalsBase}/steps`,
-      },
-      {
-        id: "signal-rhr",
-        title: "Resting HR",
-        value:
-          rhrLatest?.value != null
-            ? `${String(Math.round(rhrLatest.value))} bpm`
-            : "—",
-        context: when(rhrLatest?.date),
-        dot: "bg-chart-3",
-        icon: HeartPulse,
-        href: `${signalsBase}/resting_heart_rate`,
-      },
-      {
-        id: "signal-energy",
-        title: "Active Energy",
-        value:
-          energyLatest?.value != null
-            ? `${Math.round(energyLatest.value).toLocaleString("en-US")} kcal`
-            : "—",
-        context: when(energyLatest?.date),
-        dot: "bg-chart-5",
-        icon: Flame,
-        href: `${signalsBase}/active_energy`,
-      },
-      {
-        id: "signal-workouts",
-        title: "Workouts",
-        value: workouts.length > 0 ? String(workouts.length) : undefined,
-        context: latestWorkout
-          ? [
-              formatWorkoutLabel(latestWorkout.activity),
-              `${String(Math.max(1, Math.round(latestWorkout.activeMin)))}m`,
-            ].join(" · ")
-          : "No recent workouts",
-        dot: "bg-chart-4",
-        icon: Dumbbell,
-        href: `${signalsBase}/workout`,
-      },
-    ];
-
-    for (const extra of populatedOther.slice(0, 1)) {
-      const entry = signalCatalogFor(extra.key);
-      if (!entry || !extra.latest) continue;
-      const fmt = formatPreviewDisplay(extra.key, extra.latest);
-      tilesList.push({
-        id: `signal-${extra.key}`,
-        title: entry.shortLabel,
-        value: fmt.unit ? `${fmt.value} ${fmt.unit}` : fmt.value,
-        context: [when(extra.latest.date), extra.latest.producer]
+    const tiles = new Map<SignalKey, HealthTileItem>();
+    const when = (date: string) =>
+      date === dev.today ? "Today" : printedDate(date);
+    for (const { key, latest } of dev.metrics) {
+      const entry = signalCatalogFor(key);
+      if (!entry || !latest) continue;
+      const { value, unit } = formatPreviewDisplay(key, latest);
+      const pressure = key === "blood_pressure";
+      const nap = latest.napMin
+        ? `+${String(Math.round(latest.napMin))}m nap`
+        : undefined;
+      tiles.set(key, {
+        id: key,
+        title: key === "sleep" ? "Sleep" : entry.shortLabel,
+        value: unit && !pressure ? `${value} ${unit}` : value,
+        context: [when(latest.date), pressure ? unit : nap]
           .filter(Boolean)
           .join(" · "),
         dot: entry.dotClass,
-        icon: Activity,
-        href: `${signalsBase}/${extra.key}`,
+        icon:
+          key === "sleep"
+            ? Moon
+            : key === "steps"
+              ? Footprints
+              : key === "active_energy"
+                ? Flame
+                : entry.groupId === "heart"
+                  ? HeartPulse
+                  : Activity,
+        href: `${base}/signals/${key}`,
       });
     }
-
-    return tilesList;
+    const workout = dev.recentWorkouts[0];
+    if (workout)
+      tiles.set("workout", {
+        id: "workout",
+        title: "Workouts",
+        value: `${String(Math.round(workout.activeMin))}m`,
+        context: `${when(workout.startedAt.slice(0, 10))} · ${formatWorkoutLabel(workout.activity)}`,
+        dot: "bg-chart-4",
+        icon: Dumbbell,
+        href: `${base}/signals/workout`,
+      });
+    return recordedSections(new Set(tiles.keys())).map(
+      ({ id, title, keys }) => ({
+        id,
+        title,
+        items: keys.flatMap((key) => tiles.get(key) ?? []),
+      }),
+    );
   }, [deviceOverview.data, base]);
 
   const hasQuery = query.trim().length > 0;
   const catalogHits = useMemo(
-    () => (hasQuery ? catalogMatchesFor(person.id, query) : []),
-    [person.id, query, hasQuery],
+    () =>
+      hasQuery ? catalogMatchesFor(person.id, query, deviceOverview.data) : [],
+    [person.id, query, hasQuery, deviceOverview.data],
   );
   const results = search.data?.items ?? [];
 
@@ -540,81 +483,27 @@ export function MyHealthPage({ person }: { person: Person }) {
             />
           )}
 
-          {/* Section 1: Health Record */}
-          <section id="health-record" aria-labelledby="section-health-record">
-            <h2
-              id="section-health-record"
-              className="mb-3 text-[0.9375rem] font-bold tracking-[-0.01em]"
-            >
-              Health Record
-            </h2>
-            <div className="flex flex-col gap-4">
-              {recordGroups.map((group) => (
-                <div key={group.id}>
-                  <h3 className="mb-2 px-0.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
-                    {group.title}
-                  </h3>
-                  <ul className="grid grid-cols-1 gap-2.5 @[460px]:grid-cols-2 @[680px]:grid-cols-3">
-                    {group.items.map((item) => (
-                      <li key={item.id}>
-                        <HealthTile item={item} />
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Section 2: Signals */}
-          <section id="signals" aria-labelledby="section-signals">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2
-                id="section-signals"
-                className="text-[0.9375rem] font-bold tracking-[-0.01em]"
-              >
-                Signals
-              </h2>
-              <Link
-                to="/people/$personId/signals"
-                params={{ personId: person.id }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-accent-ink hover:underline"
-              >
-                Open Signals
-                <ArrowUpRight size={13} aria-hidden />
-              </Link>
-            </div>
-            {signalTiles.length > 0 ? (
-              <ul className="grid grid-cols-1 gap-2.5 @[460px]:grid-cols-2 @[680px]:grid-cols-3">
-                {signalTiles.map((item) => (
-                  <li key={item.id}>
-                    <HealthTile item={item} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <Link
-                to="/people/$personId/signals"
-                params={{ personId: person.id }}
-                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-xs transition-colors hover:bg-side"
-              >
-                <span className="min-w-0">
-                  <span className="block font-semibold text-ink">
-                    Synced device signals
-                  </span>
-                  <span className="mt-0.5 block text-muted">
-                    Sleep, heart rate, blood pressure, steps, and workouts from
-                    connected devices
-                  </span>
-                </span>
-                <ArrowUpRight
-                  size={15}
-                  className="shrink-0 text-muted"
-                  aria-hidden
-                />
-              </Link>
-            )}
-          </section>
+          {recordGroups
+            .flatMap((group) =>
+              group.id === "files" ? [...signalGroups, group] : [group],
+            )
+            .map((group) => (
+              <section key={group.id} aria-labelledby={`section-${group.id}`}>
+                <h2
+                  id={`section-${group.id}`}
+                  className="mb-2 px-0.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase"
+                >
+                  {group.title}
+                </h2>
+                <ul className="grid grid-cols-1 gap-2.5 @[460px]:grid-cols-2 @[680px]:grid-cols-3">
+                  {group.items.map((item) => (
+                    <li key={item.id}>
+                      <HealthTile item={item} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
         </div>
       )}
     </div>

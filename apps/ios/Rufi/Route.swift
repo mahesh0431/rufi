@@ -308,6 +308,7 @@ struct Navigator {
     }
 
     private func titleFor(_ path: String) -> String {
+        if path == Place.careEvents.path(person) + "?type=procedure" { return "Procedures" }
         if path == Self.healthPath(person) { return "Apple Health" }
         if path == Self.signalsPath(person) { return "Signals" }
         let signalPrefix = Self.signalsPath(person) + "/"

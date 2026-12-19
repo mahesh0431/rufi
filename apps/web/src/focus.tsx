@@ -1,18 +1,6 @@
-import { Menu } from "@base-ui/react/menu";
-import {
-  HOME_KINDS,
-  HOME_METRICS,
-  type HomeBlock,
-  type HomeLayoutProposal,
-} from "@rufi/contracts/home";
-import { Ellipsis, Plus } from "lucide-react";
+import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
 import { useHome } from "./reads.ts";
-import { buttonLook, ICON } from "./ui.tsx";
-
-export const catalog: HomeBlock[] = [
-  ...HOME_KINDS.filter((kind) => kind !== "signal").map((kind) => ({ kind })),
-  ...HOME_METRICS.map((metric) => ({ kind: "signal" as const, metric })),
-];
+import { buttonLook } from "./ui.tsx";
 
 export const blockKey = (block: HomeBlock) =>
   block.kind === "signal" ? block.metric : block.kind;
@@ -49,57 +37,6 @@ const names: Record<ReturnType<typeof blockKey>, string> = {
 export const blockName = (block: HomeBlock) => names[blockKey(block)];
 export const compact = (block: HomeBlock) =>
   block.kind === "signal" && block.size !== "wide";
-
-export function BlockMenu({
-  block,
-  items,
-  disabled,
-}: {
-  block?: HomeBlock;
-  items: { label: string; run: () => void }[];
-  disabled: boolean;
-}) {
-  return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger
-        disabled={disabled || !items.length}
-        aria-label={block ? `Customize ${blockName(block)}` : "Add block"}
-        className={buttonLook({
-          look: "quiet",
-          shape: block ? "icon" : "label",
-        })}
-      >
-        {block ? (
-          <Ellipsis size={ICON} aria-hidden />
-        ) : (
-          <>
-            <Plus size={ICON} aria-hidden />
-            Add block
-          </>
-        )}
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner
-          sideOffset={4}
-          align={block ? "end" : "start"}
-          className="z-30"
-        >
-          <Menu.Popup className="max-h-[min(360px,var(--available-height))] overflow-y-auto rounded-xl bg-surface p-1.5 shadow-menu outline-none">
-            {items.map(({ label, run }) => (
-              <Menu.Item
-                key={label}
-                className="cursor-default rounded-lg px-3 py-2 outline-none select-none data-highlighted:bg-side"
-                onClick={run}
-              >
-                {label}
-              </Menu.Item>
-            ))}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
-}
 
 const badge =
   "rounded-full bg-side px-2 py-0.5 text-[0.6875rem] font-medium text-muted";

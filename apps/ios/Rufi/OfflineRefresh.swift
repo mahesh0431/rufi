@@ -125,7 +125,7 @@ extension Shell {
             let revision = recordRevision
             if page.metric != nil, pages[.history] == nil { return }
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
-                day: page.metric == nil ? today?.day : history.todayLocalDate,
+                day: page.metric.map { history.latestDay(for: $0) } ?? today?.day,
                 previous: pages[page], file: offline.file(page))
             guard !ended, !Task.isCancelled else { return }
             // A receipt during pagination invalidates the entire walk. Its
@@ -235,6 +235,19 @@ extension Shell {
         guard let graph = pages[metric.graphPage]?.value as? DayGraph,
               graph.zone == history.zone, graph.detail.localDate == day else { return nil }
         return graph.detail
+    }
+
+    func signalDetail(metric: String, query: [String: String]) async throws(Door.Problem) -> DeviceDetailPayload {
+        do {
+            return try await openedSignal(metric: metric, query: query) {
+                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
+            }
+        } catch {
+            if error == .unreachable, let preview = device?.overview.preview(metric: metric, query: query) {
+                return preview
+            }
+            throw error
+        }
     }
 
     func openedSignal<T: Sendable>(metric: String, query: [String: String], graph: Bool = false,

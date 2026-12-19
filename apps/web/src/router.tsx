@@ -332,10 +332,13 @@ const openSearch = (search: Record<string, unknown>): { open?: string } =>
 const record = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId/record/$kind",
-  validateSearch: openSearch,
+  validateSearch: (search) => ({
+    ...openSearch(search),
+    ...(search["type"] === "procedure" && { type: "procedure" }),
+  }),
   component: function Record() {
     const { personId, kind } = record.useParams();
-    const { open } = record.useSearch();
+    const { open, type } = record.useSearch();
     const people = usePeople();
     if (people.data === undefined) {
       return people.error ? (
@@ -379,6 +382,9 @@ const record = createRoute({
         key={`${personId}/${kind}/${open ?? ""}`}
         person={person}
         kind={kind}
+        proceduresOnly={
+          kind === "care_event" && type === "procedure" && open === undefined
+        }
         {...(open !== undefined && { opened: open })}
       />
     );

@@ -6,7 +6,6 @@ import SwiftUI
 struct MetricDetailView: View {
     let metric: HealthBentoMetric
     private var history: HealthHistory { shell.history }
-    let health: HealthSync?
     let shell: Shell
 
     @Environment(\.colorScheme) private var colorScheme
@@ -38,12 +37,10 @@ struct MetricDetailView: View {
         initialDayLocalDate: String,
         initialWeekId: String,
         initialMonthId: String,
-        health: HealthSync?,
         shell: Shell
     ) {
         self.metric = metric
         let history = shell.history
-        self.health = health
         self.shell = shell
 
         let resolvedDay = history.days.firstIndex(where: { $0.localDate == initialDayLocalDate })
@@ -118,8 +115,8 @@ struct MetricDetailView: View {
     }
 
     private var currentYearMonths: [DeviceMonthBucketItem] {
-        guard let yearDetail, yearDetail.from == "\(selectedYear)-01-01" else { return [] }
-        return yearDetail.monthly
+        if let yearDetail, yearDetail.from == "\(selectedYear)-01-01" { return yearDetail.monthly }
+        return history.yearMonths(for: metric, year: selectedYear)
     }
 
     private var yearSummary: SignalMetricDetailView.YearSummaryStats {
@@ -452,10 +449,13 @@ struct MetricDetailView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .frame(height: 210)
-            } else if grain == .day && !hasPlottableData && (shell.away || detailProblem != nil) {
-                Waiting(shell: shell, problem: detailProblem).frame(height: 210)
-            } else if grain == .year && !hasPlottableData && (shell.away || yearProblem != nil) {
-                Waiting(shell: shell, problem: yearProblem).frame(height: 210)
+            } else if !hasPlottableData && ((grain == .day && detailProblem != nil)
+                       || (grain == .year && yearProblem != nil)) {
+                Text((grain == .day ? detailProblem : yearProblem) ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 210)
             } else if let timeline = activeSleepTimeline {
                 sleepTimelineChart(timeline)
                     .frame(height: 210)
@@ -825,7 +825,7 @@ struct MetricDetailView: View {
                 yearDetail = loaded
             }
         } catch {
-            if !Task.isCancelled, selectedYear == targetYear { yearProblem = error.shown }
+            if !Task.isCancelled, selectedYear == targetYear { yearProblem = error == .unreachable ? "Not saved offline" : error.shown }
         }
     }
 
@@ -842,7 +842,7 @@ struct MetricDetailView: View {
                 query: metric.dayQuery(day), graph: true) { [metric] in try DayGraph($0, metric: metric) }
             if !Task.isCancelled, currentDay?.localDate == day { detail = loaded }
         } catch {
-            if !Task.isCancelled, currentDay?.localDate == day { detailProblem = error.shown }
+            if !Task.isCancelled, currentDay?.localDate == day { detailProblem = error == .unreachable ? "Not saved offline" : error.shown }
         }
     }
 }
@@ -996,39 +996,39 @@ struct DeviceSourcesSheet: View {
                             }
                             .padding(.vertical, 4)
 
-                            ForEach(src.producers) { prod in
+                            let producers = Dictionary(grouping: src.producers, by: \.name)
+                            ForEach(producers.keys.sorted(), id: \.self) { name in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text(prod.name)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(theme.ink)
-                                        Spacer()
+                                    Text(name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.ink)
+                                    ForEach(producers[name] ?? []) { prod in
                                         if let latest = prod.latestAt {
                                             Text(formatInstant(latest))
                                                 .font(.caption2)
                                                 .foregroundStyle(theme.muted)
                                         }
-                                    }
-                                    if !prod.metrics.isEmpty {
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 6) {
-                                                ForEach(prod.metrics, id: \.self) { mKey in
-                                                    let item = SignalCatalogItem.byKey(mKey)
-                                                    Button {
-                                                        dismiss()
-                                                        onSelectMetric(mKey, src.id, prod.id)
-                                                    } label: {
-                                                        Text(item?.shortTitle ?? mKey)
-                                                            .font(.caption2.weight(.semibold))
-                                                            .foregroundStyle(theme.ink)
-                                                            .padding(.horizontal, 8)
-                                                            .padding(.vertical, 4)
-                                                            .background(theme.card, in: .capsule)
-                                                            .overlay {
-                                                                Capsule().strokeBorder(theme.hairline, lineWidth: 0.75)
-                                                            }
+                                        if !prod.metrics.isEmpty {
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 6) {
+                                                    ForEach(prod.metrics, id: \.self) { mKey in
+                                                        let item = SignalCatalogItem.byKey(mKey)
+                                                        Button {
+                                                            dismiss()
+                                                            onSelectMetric(mKey, src.id, prod.id)
+                                                        } label: {
+                                                            Text(item?.shortTitle ?? mKey)
+                                                                .font(.caption2.weight(.semibold))
+                                                                .foregroundStyle(theme.ink)
+                                                                .padding(.horizontal, 8)
+                                                                .padding(.vertical, 4)
+                                                                .background(theme.card, in: .capsule)
+                                                                .overlay {
+                                                                    Capsule().strokeBorder(theme.hairline, lineWidth: 0.75)
+                                                                }
+                                                        }
+                                                        .buttonStyle(.plain)
                                                     }
-                                                    .buttonStyle(.plain)
                                                 }
                                             }
                                         }
@@ -1190,7 +1190,6 @@ nonisolated struct SignalDetailQueryState: Equatable, Sendable {
 struct SignalMetricDetailView: View {
     let metricKey: String
     let shell: Shell
-    let health: HealthSync?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -1212,36 +1211,36 @@ struct SignalMetricDetailView: View {
         let year: Int?
     }
 
-    private struct FilterChoice: Identifiable, Equatable {
-        let id: String
-        let label: String
-    }
-
     @State private var period: HealthPeriod
     @State private var chosenAnchor: String?
-    @State private var selectedSourceId: String?
-    @State private var selectedProducerId: String?
+    private let selectedSourceId: String?
+    private let selectedProducerId: String?
     @State private var selectedYearSlotIndex: Int?
     @State private var queryState = SignalDetailQueryState()
     @State private var pageTask: Task<Void, Never>?
-    @State private var sourcesSheetOpen = false
 
     init(
         metricKey: String,
         initialSourceId: String? = nil,
         initialProducerId: String? = nil,
-        shell: Shell,
-        health: HealthSync?
+        shell: Shell
     ) {
         self.metricKey = metricKey
         self.shell = shell
-        self.health = health
         let item = SignalCatalogItem.byKey(metricKey)
         let isEventList = item?.kind == "reading" || item?.kind == "workout"
         _period = State(initialValue: isEventList ? .year : .week)
-        _chosenAnchor = State(initialValue: nil)
-        _selectedSourceId = State(initialValue: initialSourceId)
-        _selectedProducerId = State(initialValue: initialProducerId)
+        var anchor: String?
+        if initialSourceId == nil, initialProducerId == nil, let overview = shell.device?.overview {
+            let latest = metricKey == "workout"
+                ? overview.recentWorkouts.first.map { SignalCatalogItem.localDatePart($0.startedAt) }
+                : overview.metrics.first { $0.key == metricKey }?.latest?.date
+            let bounds = Self.periodBounds(period: isEventList ? .year : .week, anchor: overview.today, supports15m: false)
+            if let latest, latest < bounds.from { anchor = latest }
+        }
+        _chosenAnchor = State(initialValue: anchor)
+        selectedSourceId = initialSourceId
+        selectedProducerId = initialProducerId
     }
 
     private var theme: Theme { shell.theme }
@@ -1295,43 +1294,6 @@ struct SignalMetricDetailView: View {
         return map
     }
 
-    private var filterModeAndChoices: (isProducer: Bool, choices: [FilterChoice]) {
-        guard let entry else { return (false, []) }
-        let sources = overview?.sources ?? []
-        let scopedSources = selectedSourceId.map { id in sources.filter { $0.id == id } } ?? sources
-        if entry.kind != "summary" {
-            var producers: [String: String] = [:]
-            for s in scopedSources {
-                for p in s.producers where p.metrics.contains(entry.key) {
-                    producers[p.id] = p.name
-                }
-            }
-            if let selectedProducerId, producers[selectedProducerId] == nil {
-                producers[selectedProducerId] = producerNames[selectedProducerId] ?? selectedProducerId
-            }
-            if producers.count > 1 || selectedProducerId != nil {
-                let list = producers.sorted { $0.value < $1.value }.map { FilterChoice(id: $0.key, label: $0.value) }
-                return (true, list)
-            }
-        }
-        var matchingSources = sources.filter { $0.metrics.contains(entry.key) }
-            .map { FilterChoice(id: $0.id, label: $0.name) }
-        if let selectedSourceId, !matchingSources.contains(where: { $0.id == selectedSourceId }) {
-            matchingSources.append(FilterChoice(id: selectedSourceId, label: sourceNames[selectedSourceId] ?? selectedSourceId))
-        }
-        if matchingSources.count > 1 || selectedSourceId != nil {
-            return (false, matchingSources)
-        }
-        return (false, [])
-    }
-
-    private var showSourcesButton: Bool {
-        (overview?.sources.count ?? 0) > 1
-            || (queryState.detail?.coverage.count ?? 0) > 1
-            || selectedSourceId != nil
-            || selectedProducerId != nil
-    }
-
     private func shouldShowCoverage(_ coverage: [DeviceCoverageItem]) -> Bool {
         coverage.count > 1 || coverage.contains { $0.status == "empty_guarded" || $0.allowedFrom != nil }
     }
@@ -1349,10 +1311,6 @@ struct SignalMetricDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let entry {
-                    if !filterModeAndChoices.choices.isEmpty || selectedSourceId != nil || selectedProducerId != nil {
-                        filterPillsBar
-                    }
-
                     PeriodSegmentedPicker(selection: $period, theme: theme)
                         .sensoryFeedback(.selection, trigger: period)
 
@@ -1363,8 +1321,11 @@ struct SignalMetricDetailView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 48)
                     } else if queryState.detail == nil && (shell.away || queryState.problem != nil) {
-                        Waiting(shell: shell, problem: queryState.problem)
-                            .frame(height: 180)
+                        if shell.away || !shell.compatible {
+                            emptyState("Not saved offline")
+                        } else {
+                            Waiting(shell: shell, problem: queryState.problem).frame(height: 180)
+                        }
                     } else if let detail = queryState.detail {
                         if let problem = queryState.problem {
                             inlineProblemBanner(problem) {
@@ -1373,7 +1334,7 @@ struct SignalMetricDetailView: View {
                         }
 
                         if period == .year {
-                            yearContent(entry: entry, detail: detail)
+                            if !detail.isPreview { yearContent(entry: entry, detail: detail) }
                             if detail.kind == "reading" {
                                 readingsContent(entry: entry)
                             } else if detail.kind == "workout" {
@@ -1418,17 +1379,6 @@ struct SignalMetricDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if showSourcesButton {
-                    Button {
-                        sourcesSheetOpen = true
-                    } label: {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                    }
-                    .accessibilityLabel("Sources")
-                }
-
                 if let entry {
                     Button {
                         askAbout(entry)
@@ -1445,25 +1395,6 @@ struct SignalMetricDetailView: View {
                         .background(theme.accentSoft, in: .capsule)
                     }
                     .buttonStyle(.plain)
-                }
-            }
-        }
-        .sheet(isPresented: $sourcesSheetOpen) {
-            DeviceSourcesSheet(shell: shell, health: health) { nextMetric, srcId, prodId in
-                if nextMetric == metricKey {
-                    selectedSourceId = srcId
-                    selectedProducerId = prodId
-                } else {
-                    Task {
-                        await shell.go(
-                            Navigator.signalPath(
-                                shell.pairing.person.id,
-                                metric: nextMetric,
-                                source: srcId,
-                                producer: prodId
-                            )
-                        )
-                    }
                 }
             }
         }
@@ -1484,67 +1415,6 @@ struct SignalMetricDetailView: View {
             pageTask?.cancel()
             pageTask = nil
         }
-    }
-
-    // MARK: - Filter Pills & Period Controls
-
-    private var filterPillsBar: some View {
-        let info = filterModeAndChoices
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                let allActive = selectedSourceId == nil && selectedProducerId == nil
-                filterPill("All sources", active: allActive) {
-                    selectedSourceId = nil
-                    selectedProducerId = nil
-                }
-                if let srcId = selectedSourceId, info.isProducer {
-                    Button {
-                        selectedSourceId = nil
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(sourceNames[srcId] ?? srcId)
-                            Image(systemName: "xmark")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.onAccent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(theme.accent, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                }
-                ForEach(info.choices) { choice in
-                    let active = info.isProducer
-                        ? selectedProducerId == choice.id
-                        : selectedSourceId == choice.id
-                    filterPill(choice.label, active: active) {
-                        if info.isProducer {
-                            // Preserve active connection scope when drilling into a producer.
-                            selectedProducerId = active ? nil : choice.id
-                        } else {
-                            selectedSourceId = active ? nil : choice.id
-                            selectedProducerId = nil
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func filterPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(active ? theme.onAccent : theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(active ? theme.accent : theme.card, in: .capsule)
-                .overlay {
-                    Capsule().strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 0.75)
-                }
-        }
-        .buttonStyle(.plain)
     }
 
     private var periodNavigator: some View {
@@ -1799,7 +1669,7 @@ struct SignalMetricDetailView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(is15mDay ? "15-MINUTE BUCKETS" : (isSum ? "DAILY AVERAGE" : "PERIOD AVERAGE"))
+                    Text(detail.isPreview ? "SAVED DAILY AVERAGE" : is15mDay ? "15-MINUTE BUCKETS" : (isSum ? "DAILY AVERAGE" : "PERIOD AVERAGE"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.muted)
                     Text(SignalCatalogItem.formatValue(key: entry.key, value: headlineVal))
@@ -2348,7 +2218,7 @@ struct SignalMetricDetailView: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Readings")
+                    Text(queryState.detail?.isPreview == true ? "Latest reading" : "Readings")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.ink)
                     Spacer()
@@ -2365,7 +2235,7 @@ struct SignalMetricDetailView: View {
                         item.producer,
                         item.device != item.producer ? item.device : nil,
                         sourceNames[item.sourceId].flatMap { $0 != item.producer ? "via \($0)" : nil },
-                    ].compactMap { $0 }.joined(separator: " · ")
+                    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     let clock = SignalCatalogItem.localClockTime(item.startedAt)
                     let offset = SignalCatalogItem.localUtcOffset(item.startedAt)
 
@@ -2379,18 +2249,22 @@ struct SignalMetricDetailView: View {
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(theme.accentInk)
                             }
-                            Text(origin)
-                                .font(.caption)
-                                .foregroundStyle(theme.muted)
+                            if !origin.isEmpty {
+                                Text(origin)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                            }
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(Words.printed(SignalCatalogItem.localDatePart(item.startedAt)))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(theme.ink)
-                            Text(offset.isEmpty ? clock : "\(clock) \(offset)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(theme.muted)
+                            if item.startedAt.contains("T") {
+                                Text(offset.isEmpty ? clock : "\(clock) \(offset)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(theme.muted)
+                            }
                         }
                     }
                     .padding(.vertical, 9)
@@ -2417,7 +2291,7 @@ struct SignalMetricDetailView: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Sessions")
+                    Text(queryState.detail?.isPreview == true ? "Recent sessions" : "Sessions")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.ink)
                     Spacer()
@@ -2654,15 +2528,22 @@ struct SignalMetricDetailView: View {
         pageTask?.cancel()
         pageTask = nil
         let gen = queryState.beginLoad(queryKey: queryKey)
+        let params = queryParams()
+        let preview = shell.device?.overview.preview(metric: metricKey, query: params)
+        if let preview, queryState.detail == nil || queryState.detail?.isPreview == true {
+            queryState.finishLoad(generation: gen, detail: preview)
+        }
         do throws(Door.Problem) {
-            let loaded = try await shell.openedSignal(metric: metricKey, query: queryParams()) {
-                try JSONDecoder().decode(DeviceDetailPayload.self, from: $0)
-            }
+            let loaded = try await shell.signalDetail(metric: metricKey, query: params)
             if Task.isCancelled {
                 queryState.cancelLoad(generation: gen)
                 return
             }
-            queryState.finishLoad(generation: gen, detail: loaded)
+            if loaded.isPreview && queryState.detail?.isPreview == false {
+                queryState.cancelLoad(generation: gen)
+            } else {
+                queryState.finishLoad(generation: gen, detail: loaded)
+            }
         } catch {
             if Task.isCancelled {
                 queryState.cancelLoad(generation: gen)

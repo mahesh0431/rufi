@@ -6,7 +6,7 @@ The chat is where you talk with Rufi's AI about your health record. You have one
 
 Ask Rufi to change your layout, for example to move steps to the top and make it wide. The **Focus layout preview** shows the proposed order and marks what would change. Choose **Apply** to use it or **Cancel** to keep your layout. You can **Undo** from the preview while that change is still the latest one.
 
-A newer proposal or a direct edit replaces a pending preview. If Focus changed on another screen, ask Rufi again from the current layout.
+A newer proposal replaces a pending preview. If Focus changed on another screen, ask Rufi again from the current layout.
 
 ## The chat bar
 

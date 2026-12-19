@@ -6,7 +6,11 @@ import type { SearchItem, SearchKind } from "@rufi/contracts/record";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearch } from "./reads.ts";
+import {
+  useDeviceOverview,
+  useSearch,
+  type DecodedDeviceOverview,
+} from "./reads.ts";
 import { SIGNAL_CATALOG } from "./signal-catalog.ts";
 import { ICON, IconButton } from "./ui.tsx";
 
@@ -66,7 +70,10 @@ export interface CatalogMatch {
   keywords: readonly string[];
 }
 
-function catalogEntriesFor(personId: string): CatalogMatch[] {
+function catalogEntriesFor(
+  personId: string,
+  overview: DecodedDeviceOverview | undefined,
+): CatalogMatch[] {
   const base = `/people/${encodeURIComponent(personId)}`;
   return [
     {
@@ -179,6 +186,14 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       keywords: ["allergies", "reaction", "intolerance"],
     },
     {
+      id: "dest:procedures",
+      title: "Procedures",
+      badge: "Health Record",
+      path: `${base}/record/care_event?type=procedure`,
+      dot: "bg-chart-5",
+      keywords: ["procedure", "surgery"],
+    },
+    {
       id: "dest:symptoms",
       title: "Symptoms",
       badge: "Health Record",
@@ -192,7 +207,7 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       badge: "Health Record",
       path: `${base}/record/care_event`,
       dot: "bg-chart-5",
-      keywords: ["care events", "vaccines", "procedures", "surgery"],
+      keywords: ["care events", "vaccines"],
     },
     {
       id: "dest:documents",
@@ -202,8 +217,13 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       dot: "bg-chart-1",
       keywords: ["documents", "files", "pdf", "reports", "scans"],
     },
-    // All 24 synced device signals + Workouts jumping directly to detail
-    ...SIGNAL_CATALOG.map((sig): CatalogMatch => ({
+    ...SIGNAL_CATALOG.filter((sig) =>
+      sig.key === "workout"
+        ? overview?.recentWorkouts.length
+        : overview?.metrics.some(
+            (metric) => metric.key === sig.key && metric.latest,
+          ),
+    ).map((sig): CatalogMatch => ({
       id: `sig:${sig.key}`,
       title: sig.label,
       subtitle: sig.subtitle,
@@ -218,10 +238,11 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
 export function catalogMatchesFor(
   personId: string,
   rawQuery: string,
+  overview: DecodedDeviceOverview | undefined,
 ): CatalogMatch[] {
   const needle = rawQuery.trim().toLowerCase();
   if (needle === "") return [];
-  const entries = catalogEntriesFor(personId);
+  const entries = catalogEntriesFor(personId, overview);
   const scored: { entry: CatalogMatch; rank: number }[] = [];
   for (const entry of entries) {
     const titleLower = entry.title.toLowerCase();
@@ -406,11 +427,12 @@ export function SearchDialog({
 
   const debounced = useDebouncedValue(query, 120);
   const search = useSearch(personId, debounced, open);
+  const devices = useDeviceOverview(personId, open);
   const jumps = useMemo(() => quickJumpsFor(personId), [personId]);
   const hasQuery = query.trim().length > 0;
   const catalogHits = useMemo(
-    () => (hasQuery ? catalogMatchesFor(personId, query) : []),
-    [personId, query, hasQuery],
+    () => (hasQuery ? catalogMatchesFor(personId, query, devices.data) : []),
+    [personId, query, hasQuery, devices.data],
   );
   const searchItems = search.data?.items;
   const items = searchItems ?? [];
