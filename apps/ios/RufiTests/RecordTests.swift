@@ -203,3 +203,58 @@ struct RecordTests {
         #expect(dose.shown(day: today.day, pairing: other, outbox: outbox).0 == .pending(waiting))
     }
 }
+
+extension RecordTests {
+    @Test func focusMatchesMacAndAdoptsLatestOnConflict() throws {
+        let home: HomeLayoutState = try read("home-layout")
+        #expect(home.layout.blocks == HomeBlock.defaults)
+        let response = try #require(HTTPURLResponse(url: URL(filePath: "/"), statusCode: 409,
+                                                    httpVersion: nil, headerFields: nil))
+        let body = Data(#"""
+        {"latest":{"revision":3,"layout":{"v":1,"blocks":[{"kind":"signal","metric":"weight","size":"wide"}]},
+                   "isDefault":false,"canUndo":true}}
+        """#.utf8)
+        guard case let .conflict(latest) = try Door.homeResult(body, response) else {
+            Issue.record("Expected a conflict")
+            return
+        }
+        #expect(latest.revision == 3)
+        #expect(latest.layout.blocks == [HomeBlock(kind: "signal", metric: "weight", size: "wide")])
+    }
+
+    @Test func focusPairsOnlyAdjacentCompactTilesAndSkipsOldReadings() throws {
+        let a = HomeBlock(kind: "signal", metric: "steps")
+        let b = HomeBlock(kind: "signal", metric: "weight", size: "wide")
+        let c = HomeBlock(kind: "signal", metric: "sleep")
+        let d = HomeBlock(kind: "signal", metric: "heart_rate")
+        #expect(HomeBlock.rows([a, b, c, d]) == [[a], [b], [c, d]])
+        let signals = try JSONDecoder().decode(FocusSignals.self, from: Data(#"""
+        {"today":"2026-11-02","metrics":[
+          {"key":"weight","latest":{"date":"2026-11-01","value":74}},
+          {"key":"active_energy","days":[{"date":"2026-11-02","value":null}],
+           "latest":{"date":"2026-11-02","observedAt":"13:15","value":15}},
+          {"key":"steps","days":[{"date":"2026-11-02","value":0}]}
+        ]}
+        """#.utf8))
+        #expect(signals.sample("weight") == nil)
+        #expect(signals.sample("active_energy") == nil)
+        #expect(signals.sample("steps")?.value == 0)
+    }
+
+    @Test func focusNotificationsAndCachedPreviewsDecode() throws {
+        let decoder = JSONDecoder()
+        let event = Data(#"{"type":"home_layout","personId":"asha","revision":5}"#.utf8)
+        #expect(try decoder.decode(StreamLine.self, from: event) == .homeLayout(personId: "asha", revision: 5))
+        let data = Data(#"""
+        {"id":"preview","seq":1,"kind":"home_proposal","text":"Focus layout preview","createdAt":"","updatedAt":"",
+         "proposal":{"id":"preview","baseRevision":4,"state":"applied","appliedRevision":5,
+           "layout":{"v":1,"blocks":[{"kind":"doses"}]},
+           "diffSummary":{"added":[{"kind":"doses"}],"removed":[],"moved":[],"resized":[],"visibilityChanged":[]}}}
+        """#.utf8)
+        let entry = try decoder.decode(Entry.self, from: data)
+        let cached = try decoder.decode(Entry.self, from: JSONEncoder().encode(entry))
+        let preview = try #require(cached.proposal)
+        #expect(preview.appliedRevision == 5)
+        #expect(preview.diffSummary.changes(for: HomeBlock(kind: "doses")) == ["Added"])
+    }
+}

@@ -31,6 +31,7 @@ const NOW = "2026-10-06T06:30:00.000Z";
 /** Each fixture: its file's name and the route that answers it. */
 const ROUTES: readonly (readonly [string, string])[] = [
   ["overview", "/api/people/asha/overview"],
+  ["home-layout", "/api/people/asha/home-layout"],
   ["record-condition", "/api/people/asha/record/condition"],
   ["record-allergy", "/api/people/asha/record/allergy"],
   ["record-symptom", "/api/people/asha/record/symptom"],

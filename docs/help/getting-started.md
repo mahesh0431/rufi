@@ -70,9 +70,9 @@ Rufi keeps each step you finished. If you reload the page, close it or open Rufi
 
 ## What you see
 
-- **The sidebar:** Rufi and your name (click it to open your profile in Settings, see [Your profile](record.md#your-profile)), **Chat with Rufi**, **Overview**, **Health record** with each of its pages and its count (**Lab results**, **Measurements**, **Medicines** and the others), **Documents**, and at the bottom **Help** and **Settings**. When the AI can't be used, a line under them says why.
-- **The chat bar:** the box at the bottom right of every page where you read your health (Overview, your health record's pages, Follow-ups and Documents), where you talk to Rufi. **Ask Rufi** on those pages puts things in it, and you stay on the page. It is your one chat with Rufi, the same as Chat with Rufi in the sidebar. See [Talking to Rufi](chat.md).
-- **Overview:** what needs you (documents waiting to be saved or read again), your health record as one tile for each of its pages that has something in it (the empty pages on one **Nothing yet** line), and your recent changes. Each kind of record has its own page, and results have two: Lab results and Measurements. See [Your health record](record.md).
+- **The sidebar:** Rufi and your name (click it to open your profile in Settings, see [Your profile](record.md#your-profile)), **Focus**, **Rufi**, **My Health** with each of its pages and its count (**Lab results**, **Measurements**, **Medicines** and the others), **Documents**, and at the bottom **Help** and **Settings**. When the AI can't be used, a line under them says why.
+- **The chat bar:** the box at the bottom right of every page where you read your health (Focus, your health record's pages, Follow-ups and Documents), where you talk to Rufi. **Ask Rufi** on those pages puts things in it, and you stay on the page. It opens the same chat as **Rufi** in the sidebar. See [Talking to Rufi](chat.md).
+- **Focus** shows today's doses, what needs you, what's coming up, signals and recent saves. Choose **Customize** to [change what you see](#customize-focus). Your full record stays in **My Health**.
 - **Settings:** opens over the page you are on, the page blurred behind it, with its options in groups on the left. Pick a group to see its options; a change takes effect at once, with no Save button. Esc, **Close** (✕) or a click on the page behind closes it, and you are back where you were, with nothing lost: a message you were typing stays, and a reply that is running carries on. What you typed in Settings is saved as it closes, also when you press Esc while still typing; if it can't be saved, Settings stays open at it, with what to do. A link to a group, such as [Settings › Data](rufi:/settings/data) on a help page or in a reply, opens Settings at that group.
   - **Sign-in:** how Codex and Claude are signed in (see [Signing in](signing-in.md#your-sign-in-in-settings)).
   - **Profile:** about you (see [Your profile](record.md#your-profile)), your emergency region, and your profile's history. When a message may describe an emergency, the AI gives this region's number; with no region, it says to call your local emergency number. See [What Rufi's AI will and won't do](safety.md#in-an-emergency-it-tells-you-to-call-for-help-first).
@@ -82,9 +82,15 @@ Rufi keeps each step you finished. If you reload the page, close it or open Rufi
   - **Advanced:** what Rufi AI is told, to read and edit (see [Rufi AI's instructions](chat.md#rufi-ais-instructions)).
 - **Help:** these pages.
 
-The other pages come in later steps.
-
 A page with nothing on it yet, such as Documents or Follow-ups in a new record, shows Rufi with the page's own words.
+
+### Customize Focus
+
+Choose **Customize** to move a block up or down, change a signal between compact and wide, or hide a block. **Add block** brings back a hidden block or adds a signal. For a quick change, open **⋯** on a card. Hiding a block leaves your record and synced data intact.
+
+Changes save as you go and appear on your paired iPhone too. **Undo** brings back the previous layout. **Reset to default** restores the starting layout, which shows main sleep and steps when they have data today. A signal you add stays visible even on a day with no reading.
+
+**Ask Rufi** starts a message you can edit before sending. [Check the preview in chat](chat.md#change-focus-in-chat) before you apply it.
 
 ### Rufi's face
 
@@ -123,4 +129,4 @@ In the Rufi app you can also zoom the whole window: ⌘+ makes everything bigger
 
 ## If you're not signed in
 
-The sidebar says "Not signed in" or "Codex can't start". Overview, your chat, Settings and Help still work; only the AI needs the sign-in to answer. Click that line, or **Sign in** in [Settings › Sign-in](rufi:/settings/sign-in), to sign in (see [Signing in](signing-in.md#sign-in-in-rufi)).
+The sidebar says "Not signed in" or "Codex can't start". Focus, your chat, Settings and Help still work; only the AI needs the sign-in to answer. Click that line, or **Sign in** in [Settings › Sign-in](rufi:/settings/sign-in), to sign in (see [Signing in](signing-in.md#sign-in-in-rufi)).
