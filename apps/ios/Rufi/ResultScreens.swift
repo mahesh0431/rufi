@@ -71,30 +71,47 @@ struct TestView: View {
     let id: String
 
     var body: some View {
-        Reading(shell: shell, path: "tests/\(id)") { (page: TestPage, at: Date) in
-            if page.test.problem != nil || page.test.kind != "test" {
-                List {}.overlay { Text("Can't show this test.").foregroundStyle(.secondary) }
-            } else {
-                List {
-                    Section {
-                        if let line = page.line, !line.isEmpty {
-                            TestChart(line: line, unit: page.test.unit, surface: shell.theme.surface)
-                        }
-                        if page.values.isEmpty {
-                            Text("No values in your health record now.").foregroundStyle(.secondary)
-                        }
-                        ForEach(page.values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: page.test.unit) }
-                    } header: {
-                        // "Thyroid · mIU/L · 1 value"
-                        Text([page.test.section ?? "Other tests", page.test.unit,
-                              Words.plural(page.values.count, "value", "values")]
-                            .compactMap { $0 }.joined(separator: " · "))
-                    }
-                    .listRowBackground(shell.theme.surface)
-                    TestDetail(shell: shell, id: id, page: at)
-                }
-                .onAppear { shell.titled(screen, page.test.name ?? "") }
+        if let page = shell.pages[.labs]?.index.tests[id] {
+            test(page)
+        } else {
+            DetailRead(shell: shell, page: .labs, load: { shell async throws(Door.Problem) in
+                try await shell.read("tests/\(id)")
+            }) { (page: TestPage?) in
+                if let page { test(page) }
+                else { Waiting(shell: shell, problem: nil) }
             }
+        }
+    }
+
+    @ViewBuilder private func test(_ page: TestPage) -> some View {
+        if page.test.problem != nil || page.test.kind != "test" {
+            List {}.overlay { Text("Can't show this test.").foregroundStyle(.secondary) }
+        } else {
+            List {
+                Section {
+                    if let line = page.line, !line.isEmpty {
+                        TestChart(line: line, unit: page.test.unit, surface: shell.theme.surface)
+                    }
+                    if page.values.isEmpty {
+                        Text("No values in your health record now.").foregroundStyle(.secondary)
+                    }
+                    ForEach(page.values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: page.test.unit) }
+                } header: {
+                    // "Thyroid · mIU/L · 1 value"
+                    Text([page.test.section ?? "Other tests", page.test.unit,
+                          Words.plural(page.values.count, "value", "values")]
+                        .compactMap { $0 }.joined(separator: " · "))
+                }
+                .listRowBackground(shell.theme.surface)
+                DetailRead(shell: shell, page: .labs, load: { shell async throws(Door.Problem) in
+                    try await shell.read("record/test/\(id)")
+                }) { (detail: RecordDetail?) in
+                    if let detail { DetailSections(shell: shell, detail: detail) }
+                    else { MissingSources(shell: shell) }
+                }
+            }
+            .onChange(of: page.test.name, initial: true) { _, name in shell.titled(screen, name ?? "") }
+            .refreshable { await shell.refreshPages([.labs]) }
         }
     }
 }
@@ -226,36 +243,6 @@ private struct ValueLine: View {
     }
 }
 
-/// The test's own sources and history, under its values.
-private struct TestDetail: View {
-    let shell: Shell
-    let id: String
-    /// When the page was read: this reads with it, on a pull too.
-    let page: Date
-    @State private var read: RecordDetail?
-
-    private var key: String { "record/test/\(id)" }
-
-    var body: some View {
-        let detail = read ?? shell.kept[key] as? RecordDetail
-        Group {
-            if let detail {
-                DetailSections(shell: shell, detail: detail)
-            } else {
-                // Its place held while it reads, so the read runs.
-                Section("This test") { ProgressView().frame(maxWidth: .infinity) }
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .task(id: page) {
-            if let answer: RecordDetail = try? await shell.read(key) {
-                read = answer
-                shell.kept[key] = answer
-            }
-        }
-    }
-}
-
 /// A visit's page: when and where, the doctor's words, what was saved from
 /// it, and its own sources and history.
 struct VisitView: View {
@@ -264,8 +251,7 @@ struct VisitView: View {
     let id: String
 
     var body: some View {
-        Reading(shell: shell, path: "record/visit/\(id)") { (detail: RecordDetail, _: Date) in
-            let row = detail.row
+        RecordRead(shell: shell, kind: "visit", id: id) { row, detail, _ in
             if row.problem != nil || row.kind != "visit" {
                 List {}.overlay { Text("Can't show this visit.").foregroundStyle(.secondary) }
             } else {
@@ -273,22 +259,24 @@ struct VisitView: View {
                     Section {
                         RowCells(cells: Words.Cells(title: Words.cells(row).title, detail: Words.visitWhen(row)))
                     } footer: {
-                        if detail.removed { Text("Removed from your health record.") }
+                        if detail?.removed == true { Text("Removed from your health record.") }
                     }
                     .listRowBackground(shell.theme.surface)
                     Section("The doctor's words") {
                         Text(Words.markdown(row.as_written ?? ""))
                     }
                     .listRowBackground(shell.theme.surface)
-                    Section("From this visit") {
-                        let saved = detail.fromVisit?.rows ?? []
-                        if saved.isEmpty {
-                            Text("Nothing saved from this visit yet.").foregroundStyle(.secondary)
+                    if let detail {
+                        Section("From this visit") {
+                            let saved = detail.fromVisit?.rows ?? []
+                            if saved.isEmpty {
+                                Text("Nothing saved from this visit yet.").foregroundStyle(.secondary)
+                            }
+                            ForEach(saved) { SavedLine(shell: shell, row: $0) }
                         }
-                        ForEach(saved) { SavedLine(shell: shell, row: $0) }
-                    }
-                    .listRowBackground(shell.theme.surface)
-                    DetailSections(shell: shell, detail: detail)
+                        .listRowBackground(shell.theme.surface)
+                        DetailSections(shell: shell, detail: detail)
+                    } else { MissingSources(shell: shell) }
                 }
                 .onAppear { shell.titled(screen, Words.cells(row).title) }
             }

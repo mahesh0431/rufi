@@ -10,8 +10,15 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
     case allergies = "record/allergy", symptoms = "record/symptom", care = "record/care_event"
     case labs = "lab-results", followUps = "follow-ups", documents, briefs, doses
 
+    case sleep = "device-data/sleep", steps = "device-data/steps"
+    case energy = "device-data/active_energy", pulse = "device-data/heart_rate"
+
+    var metric: HealthBentoMetric? {
+        HealthBentoMetric.allCases.first { $0.graphPage == self }
+    }
+
     static let priority: [Self] = [.overview, .today, .home, .medicines, .history, .device]
-    static let records = Set(allCases.filter { $0.rawValue.hasPrefix("record/") } + [.labs])
+    static let clinical = Set(allCases.filter { $0.rawValue.hasPrefix("record/") } + [.labs, .followUps, .briefs])
 
     struct Device: Sendable {
         let overview: DeviceOverviewPayload
@@ -20,11 +27,39 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
 
     struct Snapshot: Sendable {
         let value: any Sendable
-        let at: Date
+        var at: Date
+        var payloads: [Door.Payload]
+        var parts: [RecordPage]
+        let index: OfflineIndex
+        let revision = UUID()
+
+        init(value: any Sendable, at: Date, payloads: [Door.Payload] = [], parts: [RecordPage] = []) {
+            self.value = value
+            self.at = at
+            self.payloads = payloads
+            self.parts = parts
+            index = OfflineIndex(value)
+        }
+    }
+
+    func restore(_ data: Data, at: Date) throws -> Snapshot {
+        // Earlier saves and the locally assembled Today and dose files are JSON.
+        guard data.starts(with: "bplist".utf8) else { return try decode(data, at: at) }
+        let payloads = try PropertyListDecoder().decode([Door.Payload].self, from: data)
+        guard let first = payloads.first else { throw Door.Problem.mismatch }
+        if rawValue.hasPrefix("record/") {
+            let parts = try payloads.map { try JSONDecoder().decode(RecordPage.self, from: $0.data) }
+            return Snapshot(value: RecordPage(groups: parts.flatMap(\.groups), next: nil), at: at,
+                            payloads: payloads, parts: parts)
+        }
+        var snapshot = try decode(first.data, at: at)
+        snapshot.payloads = payloads
+        return snapshot
     }
 
     func decode(_ data: Data, at: Date) throws -> Snapshot {
         let decoder = JSONDecoder()
+        if let metric { return Snapshot(value: try DayGraph(data, metric: metric), at: at) }
         let value: any Sendable = switch self {
         case .overview: try decoder.decode(OverviewRead.self, from: data).overview
         case .today: try decoder.decode(Today.self, from: data)
@@ -67,7 +102,7 @@ nonisolated struct OfflineStore: Sendable {
         generation = Self.generations.withLock { $0[key, default: 0] }
     }
 
-    private func file(_ page: OfflinePage) -> URL {
+    func file(_ page: OfflinePage) -> URL {
         folder.appending(component: "v1-" + page.rawValue.replacingOccurrences(of: "/", with: "-") + ".json")
     }
 
@@ -79,23 +114,31 @@ nonisolated struct OfflineStore: Sendable {
             let url = file(page)
             guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   let data = try? Data(contentsOf: url) else { continue }
-            answers[page] = try? page.decode(data, at: date)
+            answers[page] = try? page.restore(data, at: date)
         }
         return answers
     }
 
-    @MainActor func save(_ data: Data, for page: OfflinePage) async -> Bool {
+    @MainActor func save(_ data: Data?, for page: OfflinePage) async -> Bool {
+        await save(data, to: file(page))
+    }
+
+    @MainActor private func save(_ data: Data?, to url: URL) async -> Bool {
         await withCheckedContinuation { done in
             Self.writer.async {
                 let saved = Self.generations.withLock { generations in
                     guard generation == generations[key, default: 0] else { return false }
                     do {
+                        guard let data else {
+                            try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
+                            return true
+                        }
                         var directory = folder
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         var values = URLResourceValues()
                         values.isExcludedFromBackup = true
                         try directory.setResourceValues(values)
-                        try data.write(to: file(page), options: [.atomic, .completeFileProtection])
+                        try data.write(to: url, options: [.atomic, .completeFileProtection])
                         return true
                     } catch {
                         return false
@@ -114,5 +157,41 @@ nonisolated struct OfflineStore: Sendable {
             generations[key, default: 0] += 1
             try? FileManager.default.removeItem(at: root)
         }
+    }
+}
+
+extension OfflineStore {
+    /// One most recently opened first page per signal, separate from the
+    /// four latest-day graphs. Never use a matching metric alone as a hit.
+    @concurrent func opened<T: Sendable>(_ door: Door, person: String, metric: String,
+                                         query: [String: String], online: Bool, graph: Bool,
+                                         decode: @Sendable (Data) throws -> T) async throws -> T {
+        guard SignalCatalogItem.byKey(metric) != nil else { throw Door.Problem.mismatch }
+        let path = "device-data/\(metric)"
+        let url = folder.appending(component: (graph ? "day-" : "signal-") + metric + ".plist")
+        let old = (try? Data(contentsOf: url)).flatMap { try? PropertyListDecoder().decode(Door.Payload.self, from: $0) }
+        let cached = old.flatMap {
+            $0.query == query && $0.path == "/api/people/\(person)/\(path)" ? try? decode($0.data) : nil
+        }
+        guard online else {
+            guard let cached else { throw Door.Problem.unreachable }
+            return cached
+        }
+        do {
+            if let answer = try await door.payload(path, for: person, query: query,
+                                                   previous: cached == nil ? nil : old,
+                                                   available: { FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false)) }) {
+                let value = try decode(answer.data)
+                try Task.checkCancellation()
+                _ = await save(try PropertyListEncoder().encode(answer), to: url)
+                return value
+            }
+            _ = await save(nil, to: url)
+        } catch Door.Problem.unreachable {
+            guard let cached else { throw Door.Problem.unreachable }
+            return cached
+        }
+        guard let cached else { throw Door.Problem.mismatch }
+        return cached
     }
 }

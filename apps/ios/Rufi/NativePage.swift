@@ -3,7 +3,7 @@ import Foundation
 /// The pages the iPhone draws itself, by their address on the Mac. The
 /// addresses are the Mac's, so a link in a reply opens the same page; any
 /// unknown or Mac-only address resolves to `.missing` instead of a web view.
-nonisolated enum NativePage: Equatable, Sendable {
+nonisolated enum NativePage: Hashable, Sendable {
     /// The chat with Rufi.
     case chat
     case overview

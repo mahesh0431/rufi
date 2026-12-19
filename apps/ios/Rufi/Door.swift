@@ -123,11 +123,34 @@ nonisolated struct Door: Sendable {
                             query: query, body: nil)
     }
 
-    /// Keep the accepted response intact for the offline reader.
-    func bytes(_ path: String, for person: String, query: [String: String]) async throws(Problem) -> Data {
-        let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: "GET",
-            path: "\(Self.people)/\(person)/\(path)", query: query, body: nil, wait: nil)
-        return try Self.taken(data, response)
+    /// A validator travels with exactly one answer, including its cursor or filters.
+    struct Payload: Codable, Sendable {
+        let path: String
+        let query: [String: String]
+        let tag: String?
+        let data: Data
+    }
+
+    /// nil confirms the caller's validated answer. A stray 304 without
+    /// usable bytes gets one unconditional retry, never a successful write.
+    func payload(_ path: String, for person: String, query: [String: String],
+                 previous: Payload? = nil, available: @Sendable () -> Bool = { true }) async throws(Problem) -> Payload? {
+        let route = "\(Self.people)/\(person)/\(path)"
+        let tag = previous.flatMap {
+            $0.path == route && $0.query == query && !$0.data.isEmpty && available() ? $0.tag : nil
+        }
+        for attempt in 0...1 {
+            let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: "GET",
+                path: route, query: query, body: nil, wait: nil, tag: attempt == 0 ? tag : nil)
+            let http = response as? HTTPURLResponse
+            if http?.statusCode == 304 {
+                if attempt == 0, tag != nil, available() { return nil }
+                continue
+            }
+            return Payload(path: route, query: query, tag: http?.value(forHTTPHeaderField: "ETag"),
+                           data: try Self.taken(data, response))
+        }
+        throw .mismatch
     }
 
     /// Posts `body` to `path` under the person's routes, as the Mac's pages do.
@@ -658,7 +681,7 @@ nonisolated struct Door: Sendable {
 
     private static func sendRequest(
         origin: URL, key: String?, method: String, path: String, query: [String: String],
-        body: (any Encodable & Sendable)?, wait: TimeInterval?
+        body: (any Encodable & Sendable)?, wait: TimeInterval?, tag: String? = nil
     ) async throws(Problem) -> (Data, URLResponse) {
         var url = origin.appending(path: path)
         if !query.isEmpty {
@@ -666,6 +689,7 @@ nonisolated struct Door: Sendable {
         }
         var request = URLRequest(url: url)
         if let wait { request.timeoutInterval = wait }
+        if let tag { request.setValue(tag, forHTTPHeaderField: "If-None-Match") }
         request.httpMethod = method
         if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         if let body {

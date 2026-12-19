@@ -157,10 +157,11 @@ extension Door.Problem {
 struct Waiting: View {
     let shell: Shell
     let problem: String?
+    @Environment(\.detailProblem) private var detailProblem
 
     var body: some View {
         List {}.overlay {
-            if let problem {
+            if let problem = problem ?? detailProblem {
                 ContentUnavailableView("Can't Show This", systemImage: "exclamationmark.triangle",
                                        description: Text(problem))
             } else if shell.away {
@@ -337,6 +338,93 @@ struct RowLine: View {
     }
 }
 
+/// The primary content comes from the current list. Only the open screen
+/// holds additional sources, tied to the revision that requested them.
+struct DetailRead<Answer: Sendable, Content: View>: View {
+    let shell: Shell
+    let page: OfflinePage
+    let load: (Shell) async throws(Door.Problem) -> Answer
+    @ViewBuilder let content: (Answer?) -> Content
+
+    private struct Version: Equatable {
+        let page: UUID?
+        let documents: UUID?
+        let record: Int
+        let connection: Int
+        let compatible: Bool
+        let retry: Int
+    }
+
+    private var version: Version {
+        Version(page: shell.pages[page]?.revision, documents: shell.pages[.documents]?.revision,
+                record: shell.recordRevision, connection: shell.fresh, compatible: shell.compatible, retry: retry)
+    }
+
+    @State private var retry = 0
+    @State private var last: (Version, Answer)?
+    @State private var problem: String?
+
+    var body: some View {
+        let current = version
+        content(last?.0 == current ? last?.1 : nil)
+            .environment(\.detailProblem, problem)
+            .task(id: current) {
+                guard shell.compatible, !shell.away, last?.0 != current else { return }
+                do throws(Door.Problem) {
+                    let answer = try await load(shell)
+                    guard !Task.isCancelled, current == version, !shell.ended else { return }
+                    last = (current, answer)
+                    problem = nil
+                } catch {
+                    if !Task.isCancelled { problem = error.shown }
+                }
+            }
+            .refreshable {
+                await shell.refreshPages([page])
+                if current == version { retry += 1 }
+            }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var detailProblem: String?
+}
+
+struct MissingSources: View {
+    let shell: Shell
+    @Environment(\.detailProblem) private var problem
+    var body: some View {
+        Section("Sources") {
+            if shell.away || !shell.compatible { Text("Sources unavailable offline").foregroundStyle(.secondary) }
+            else if let problem { Text(problem).foregroundStyle(.secondary) }
+            else { ProgressView() }
+        }
+        .listRowBackground(shell.theme.surface)
+    }
+}
+
+struct RecordRead<Content: View>: View {
+    let shell: Shell
+    let kind: String
+    let id: String
+    @ViewBuilder let content: (RecordRow, RecordDetail?, Date) -> Content
+
+    var body: some View {
+        let saved = shell.row(kind, id)
+        let page = kind == "follow_up" ? OfflinePage.followUps :
+            OfflinePage(rawValue: "record/\(saved.flatMap(Words.page) ?? kind)") ?? .labs
+        DetailRead(shell: shell, page: page, load: { shell async throws(Door.Problem) in
+            try await shell.read("record/\(kind)/\(id)")
+        }) { (detail: RecordDetail?) in
+            if let row = detail?.row ?? saved {
+                content(row, detail, shell.pages[page]?.at ?? .now)
+            } else {
+                Waiting(shell: shell, problem: nil)
+            }
+        }
+    }
+}
+
 /// A row opened: what it says, where it came from and every save to it.
 struct RowView: View {
     let shell: Shell
@@ -345,21 +433,11 @@ struct RowView: View {
     let id: String
 
     var body: some View {
-        if (!shell.compatible || shell.away), shell.kept["record/\(kind)/\(id)"] == nil,
-           let page = OfflinePage(rawValue: "record/\(kind)"),
-           let saved = shell.pages[page], let list = saved.value as? RecordPage,
-           let row = list.groups.lazy.flatMap(\.rows.rows).first(where: { $0.id == id }) {
-            // The list carries the row, including medicine timing. Missing
-            // sources and history must never look like empty source lists.
-            RowDetailList(shell: shell, row: row, detail: nil, now: saved.at)
-                .onAppear { shell.titled(screen, Words.cells(row).title) }
-                .refreshable { await shell.refreshPages() }
-        } else {
-            Reading(shell: shell, path: "record/\(kind)/\(id)") { (detail: RecordDetail, at: Date) in
-                RowDetailList(shell: shell, row: detail.row, detail: detail, now: at)
-                    .onAppear { shell.titled(screen, detail.row.problem == nil ? Words.cells(detail.row).title : "") }
-                    .onChange(of: detail.row) { _, row in shell.titled(screen, Words.cells(row).title) }
-            }
+        RecordRead(shell: shell, kind: kind, id: id) { row, detail, at in
+            RowDetailList(shell: shell, row: row, detail: detail, now: at)
+                .onChange(of: row, initial: true) { _, row in
+                    shell.titled(screen, row.problem == nil ? Words.cells(row).title : "")
+                }
         }
     }
 }
@@ -407,6 +485,7 @@ private struct RowDetailList: View {
                 .listRowBackground(surface)
             }
             if let detail { DetailSections(shell: shell, detail: detail) }
+            else { MissingSources(shell: shell) }
         }
     }
 
@@ -522,12 +601,13 @@ struct AboutLine: View {
         let now: RecordDetail
     }
 
-    private var key: String { "about:\(about.kind)/\(about.id)" }
-
     var body: some View {
-        let shown = read ?? shell.kept[key] as? About
+        let shown = read
+        let person = shell.pairing.person.id
         Group {
-            if let shown, shown.now.row.problem == nil,
+            if let row = shell.row(about.kind, about.id), let address = Words.address(of: row, person: person) {
+                Opens { Task { await shell.go(address) } } label: { Text("About: \(Words.about(row, now: row))") }
+            } else if let shown, shown.now.row.problem == nil,
                let address = Words.address(of: shown.now.row, person: shell.pairing.person.id) {
                 let label = Words.about(shown.named, now: shown.now.row)
                 if shown.now.removed {
@@ -542,6 +622,8 @@ struct AboutLine: View {
             }
         }
         .task(id: page) {
+            read = nil
+            guard shell.row(about.kind, about.id) == nil, shell.compatible, !shell.away else { return }
             do throws(Door.Problem) {
                 let named: RecordDetail = try await shell.read("record/\(about.kind)/\(about.id)")
                 // Each amendment in turn, to the current one.
@@ -550,9 +632,7 @@ struct AboutLine: View {
                     guard let newer = now.replacedBy, newer.problem == nil else { break }
                     now = try await shell.read("record/\(newer.kind)/\(newer.id)")
                 }
-                let answer = About(named: named.row, now: now)
-                read = answer
-                shell.kept[key] = answer
+                if !Task.isCancelled { read = About(named: named.row, now: now) }
             } catch {
                 if error.shown != nil { failed = true }
             }

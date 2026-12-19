@@ -4,7 +4,7 @@ import Foundation
 // documents.tsx, document-page.tsx, reading.tsx and delete-document.tsx.
 
 extension Words {
-    static let kinds = ["lab_report": "Lab report", "prescription": "Prescription", "letter": "Letter", "other": "Other"]
+    nonisolated static let kinds = ["lab_report": "Lab report", "prescription": "Prescription", "letter": "Letter", "other": "Other"]
     /// The Kind filter: its choices, in order.
     static let kindFilters = [("lab_report", "Lab reports"), ("prescription", "Prescriptions"), ("letter", "Letters"),
                               ("other", "Other")]
@@ -17,7 +17,7 @@ extension Words {
     }
 
     /// Positions, consecutive ones joined: [1, 2, 3, 5] → "1–3, 5".
-    static func ranges(_ positions: [Int]) -> String {
+    nonisolated static func ranges(_ positions: [Int]) -> String {
         var runs: [(Int, Int)] = []
         for position in positions.sorted() {
             if let last = runs.last, position == last.1 + 1 { runs[runs.count - 1].1 = position } else { runs.append((position, position)) }
@@ -26,13 +26,13 @@ extension Words {
     }
 
     /// Its pages in what was added: "pages 3–4 of 5".
-    static func place(_ place: DocumentSummary.Place) -> String {
+    nonisolated static func place(_ place: DocumentSummary.Place) -> String {
         "\(place.pages.count == 1 ? "page" : "pages") \(ranges(place.pages)) of \(place.of)"
     }
 
     /// A document's name, and what more there is: its place, a PDF's pages,
     /// or the other photos.
-    static func describe(_ document: DocumentSummary) -> (name: String, more: String) {
+    nonisolated static func describe(_ document: DocumentSummary) -> (name: String, more: String) {
         let first = document.files.first
         let photos = document.files.count
         let more = if let place = document.place {
