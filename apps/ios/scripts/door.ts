@@ -237,7 +237,7 @@ const rufi = new Rufi(await mkdtemp(join(folder, "data-")));
  */
 const OPEN_CARD = `
   INSERT INTO transcript_entries (id, person_id, chat_id, seq, turn_id, kind, text, card, revision, created_at, updated_at) VALUES
-    ('ent-a7', 'asha', 'c-asha', 7, NULL, 'question', '**Lipid panel, 12 Aug 2026**
+    ('ent-a8', 'asha', 'c-asha', 8, NULL, 'question', '**Lipid panel, 12 Aug 2026**
 
 - LDL 138 mg/dL
 - HDL 41 mg/dL
@@ -245,8 +245,8 @@ const OPEN_CARD = `
 Save these 2 results to your health record?
 
 - Save
-- Not now', '{"kind":"choice","key":"Lipid panel, 12 Aug 2026","details":"- LDL 138 mg/dL\\n- HDL 41 mg/dL","question":"Save these 2 results to your health record?","answers":[{"label":"Save","description":"Adds both to your health record","recommended":true},{"label":"Not now"}]}', 7, '2026-10-05T08:01:00Z', '2026-10-05T08:01:00Z');
-  UPDATE chats SET revision = 7 WHERE id = 'c-asha';`;
+- Not now', '{"kind":"choice","key":"Lipid panel, 12 Aug 2026","details":"- LDL 138 mg/dL\\n- HDL 41 mg/dL","question":"Save these 2 results to your health record?","answers":[{"label":"Save","description":"Adds both to your health record","recommended":true},{"label":"Not now"}]}', 8, '2026-10-05T08:01:00Z', '2026-10-05T08:01:00Z');
+  UPDATE chats SET revision = 8 WHERE id = 'c-asha';`;
 
 // The family, with a row of each kind the iPhone's own pages show.
 await rufi.family(
