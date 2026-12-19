@@ -431,7 +431,7 @@ export const startCore = (options: CoreOptions) =>
       options.now === undefined ? new Date() : new Date(options.now());
     // What the person said happened to their doses: Today, Rufi AI.
     const doses = doseLog(writer, clock);
-    const focus = homeLayouts(writer);
+    const focus = homeLayouts(writer, transcripts.editHome);
     const chat = yield* Effect.acquireRelease(
       Effect.sync(() =>
         openChat({

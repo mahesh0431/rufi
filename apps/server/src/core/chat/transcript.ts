@@ -24,6 +24,9 @@ import {
 } from "@rufi/contracts";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
+import { proposal } from "../home/layout.ts";
+import { HomeLayoutProposal } from "@rufi/contracts/home";
+import { Schema } from "effect";
 import type { Made } from "../briefs/briefs.ts";
 import { literal } from "../record/kinds.ts";
 import type { Saved } from "../record/save.ts";
@@ -308,7 +311,7 @@ const toEntry = (
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   ...(row.refs !== null && { refs: JSON.parse(row.refs) as Chip[] }),
-  ...(row.kind === "event" && linkOf(row.details)),
+  ...(row.kind === "event" && eventOf(row.details)),
   ...(row.activity === "reading" && linkOf(row.details, true)),
   ...(row.kind === "agent" && senderOf(row.details)),
   ...(row.kind === "receipt" && receiptOf(row.details)),
@@ -367,6 +370,19 @@ function agentLine(details: string | null, text: string): string {
  * An event's link to its document, from its facts, or a reading step's to
  * its reading; none once it is deleted.
  */
+function eventOf(details: string | null): Partial<Entry> {
+  const event = JSON.parse(details ?? "{}") as {
+    kind?: string;
+    proposal?: unknown;
+  };
+  return event.kind === "home_proposal"
+    ? {
+        kind: "home_proposal",
+        proposal: Schema.decodeUnknownSync(HomeLayoutProposal)(event.proposal),
+      }
+    : linkOf(details);
+}
+
 function linkOf(details: string | null, reading = false): Pick<Entry, "link"> {
   type Facts = { document?: unknown; action?: unknown; deleted?: unknown };
   const stored = JSON.parse(details ?? "{}") as Facts & { facts?: Facts };
@@ -1293,7 +1309,95 @@ export function transcripts(
     return entries;
   }
 
+  // A Focus preview is a factual chat event. Keep its position and resolution
+  // in the same transaction as the layout, including when a second preview replaces it.
+  async function homeChange<T>(
+    chat: ChatRow,
+    run: (trx: Transaction<Tables>) => Promise<T>,
+  ): Promise<T> {
+    let result: T | undefined;
+    await change(chat.id, async (trx, revision) => {
+      const rows = trx
+        .selectFrom("home_layout_proposals")
+        .selectAll()
+        .where("person_id", "=", chat.personId);
+      const pending = rows.where("state", "=", "pending");
+      const before = await pending.executeTakeFirst();
+      result = await run(trx);
+      const after = await pending.executeTakeFirst();
+      if (before?.id === after?.id) return undefined;
+      const entries: string[] = [];
+      if (before) {
+        const resolved = await rows
+          .where("id", "=", before.id)
+          .executeTakeFirstOrThrow();
+        const updated = await trx
+          .updateTable("transcript_entries")
+          .set({
+            revision,
+            updated_at: now(),
+            details: JSON.stringify({
+              kind: "home_proposal",
+              proposal: proposal(resolved),
+            }),
+          })
+          .where("person_id", "=", chat.personId)
+          .where("chat_id", "=", chat.id)
+          .where("kind", "=", "event")
+          .where("id", "=", before.id)
+          .executeTakeFirst();
+        if (updated.numUpdatedRows) entries.push(before.id);
+      }
+      if (after) {
+        entries.push(
+          await insertEntry(trx, chat, revision, {
+            id: after.id,
+            turnId: after.turn_id,
+            kind: "event",
+            text: "Focus layout preview",
+            details: JSON.stringify({
+              kind: "home_proposal",
+              proposal: proposal(after),
+            }),
+          }),
+        );
+      }
+      return entries.length ? { entries, turns: [] } : undefined;
+    });
+    return result as T;
+  }
+
   return {
+    editHome: async <T>(
+      personId: string,
+      run: (trx: Transaction<Tables>) => Promise<T>,
+    ) => {
+      const chat = await db
+        .selectFrom("chats")
+        .selectAll()
+        .where("person_id", "=", personId)
+        .executeTakeFirst();
+      return chat
+        ? homeChange(toChat(chat), run)
+        : db.transaction().execute(run);
+    },
+
+    homeWithCall: (
+      chat: ChatRow,
+      call: ToolCall,
+      run: (
+        trx: Transaction<Tables>,
+        turnId: string | undefined,
+      ) => Promise<HomeLayoutProposal>,
+      answer: (result: HomeLayoutProposal) => Answered,
+    ) =>
+      homeChange(chat, async (trx) => {
+        const turn = await turnOf(trx, chat.id, call.ref);
+        const done = await run(trx, turn?.id);
+        await keepCall(trx, chat, turn, call, answer(done));
+        return done;
+      }),
+
     subscribe(chatId: string, listener: (change: Change) => void): () => void {
       const set = listeners.get(chatId) ?? new Set();
       set.add(listener);

@@ -1,7 +1,7 @@
 // What Rufi's local API takes and gives, shared by the server and the screens.
 // Requests are decoded with these schemas; responses are built to their types.
 import { Effect, Schema } from "effect";
-import { HomeLayoutEvent } from "./home.ts";
+import { HomeLayoutEvent, HomeLayoutProposal } from "./home.ts";
 import { KeepValues } from "./devices.ts";
 import { BirthDate, ProfileValues, SexForRanges } from "./record.ts";
 
@@ -296,6 +296,7 @@ export const Entry = Schema.Struct({
     "reply",
     "reasoning",
     "receipt",
+    "home_proposal",
     "event",
     "brief",
     "agent",
@@ -353,6 +354,7 @@ export const Entry = Schema.Struct({
   ),
   /** Structured receipt payload for a save; omitted on older or non-structured receipts. */
   receipt: Schema.optionalKey(ReceiptData),
+  proposal: Schema.optionalKey(HomeLayoutProposal),
 });
 export type Entry = typeof Entry.Type;
 
