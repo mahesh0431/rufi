@@ -115,16 +115,11 @@ async function connections(
   return ctx.sources.flatMap((s) => {
     if (s.last_sync_at === null) return [];
     const metricSet = new Set<string>();
-    let latestMs: number | null = null;
-    const bumpSource = (ms: number | null | undefined) => {
-      if (typeof ms === "number" && (latestMs === null || ms > latestMs)) {
-        latestMs = ms;
-      }
-    };
+    const timestamps: number[] = [];
     for (const row of summaryRows) {
       if (row.source_id !== s.id) continue;
       metricSet.add(row.metric);
-      bumpSource(row.last_ms);
+      if (typeof row.last_ms === "number") timestamps.push(row.last_ms);
     }
 
     const producerMap = new Map<
@@ -138,7 +133,7 @@ async function connections(
       lastMs: number | null | undefined,
     ) => {
       metricSet.add(metric);
-      bumpSource(lastMs);
+      if (typeof lastMs === "number") timestamps.push(lastMs);
       const entry = producerMap.get(producerId) ?? {
         name: producerName,
         metrics: new Set<string>(),
@@ -156,12 +151,24 @@ async function connections(
 
     for (const row of readingRows) {
       if (row.source_id !== s.id) continue;
-      recordProducer(row.producer_id, row.producer_name, row.metric, row.last_ms);
+      recordProducer(
+        row.producer_id,
+        row.producer_name,
+        row.metric,
+        row.last_ms,
+      );
     }
     for (const row of workoutRows) {
       if (row.source_id !== s.id) continue;
-      recordProducer(row.producer_id, row.producer_name, "workout", row.last_ms);
+      recordProducer(
+        row.producer_id,
+        row.producer_name,
+        "workout",
+        row.last_ms,
+      );
     }
+
+    const latestMs = timestamps.length > 0 ? Math.max(...timestamps) : null;
 
     const producers = Array.from(producerMap.entries())
       .toSorted(([a], [b]) => a.localeCompare(b))

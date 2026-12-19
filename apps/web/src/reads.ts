@@ -12,6 +12,7 @@ import {
 import { BriefList, BriefPage } from "@rufi/contracts/briefs";
 import {
   DeviceData,
+  DeviceDetailSchema,
   DeviceOverviewSchema,
   HealthHistory,
 } from "@rufi/contracts/devices";
@@ -254,6 +255,80 @@ export const useDeviceOverview = (personId: string) =>
     queryFn: () =>
       read(DeviceOverviewSchema, "GET", `${personPath(personId)}/device-data`),
   });
+
+export interface DeviceDetailParams {
+  from?: string;
+  to?: string;
+  grain?: "day" | "15m";
+  sourceId?: string;
+  producer?: string;
+}
+
+function deviceDetailQueryString(
+  params: DeviceDetailParams,
+  after?: string,
+): string {
+  const qs = new URLSearchParams();
+  if (params.from !== undefined) qs.set("from", params.from);
+  if (params.to !== undefined) qs.set("to", params.to);
+  if (params.grain !== undefined) qs.set("grain", params.grain);
+  if (params.sourceId !== undefined) qs.set("sourceId", params.sourceId);
+  if (params.producer !== undefined) qs.set("producer", params.producer);
+  if (after !== undefined) qs.set("after", after);
+  const encoded = qs.toString();
+  return encoded === "" ? "" : `?${encoded}`;
+}
+
+/**
+ * Series detail for a summary or sleep metric (`GET /api/people/:personId/device-data/:metric`).
+ */
+export const useDeviceDetail = (
+  personId: string,
+  metric: string,
+  params: DeviceDetailParams,
+  enabled = true,
+) => {
+  const qs = deviceDetailQueryString(params);
+  return useQuery({
+    queryKey: ["device-detail", personId, metric, qs],
+    enabled,
+    refetchOnWindowFocus: true,
+    queryFn: () =>
+      read(
+        DeviceDetailSchema,
+        "GET",
+        `${personPath(personId)}/device-data/${encodeURIComponent(metric)}${qs}`,
+      ),
+  });
+};
+
+export type DecodedDeviceOverview = typeof DeviceOverviewSchema.Type;
+export type DecodedDeviceDetail = typeof DeviceDetailSchema.Type;
+
+/**
+ * Paginated readings or workouts (`GET /api/people/:personId/device-data/:metric` with `after` cursor).
+ */
+export const useDeviceReadingPages = (
+  personId: string,
+  metric: string,
+  params: Omit<DeviceDetailParams, "grain">,
+  enabled = true,
+) => {
+  const baseQs = deviceDetailQueryString(params);
+  return useInfiniteQuery({
+    queryKey: ["device-readings", personId, metric, baseQs],
+    enabled,
+    refetchOnWindowFocus: true,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: DecodedDeviceDetail) => last.next ?? undefined,
+    queryFn: ({ pageParam }) =>
+      read(
+        DeviceDetailSchema,
+        "GET",
+        `${personPath(personId)}/device-data/${encodeURIComponent(metric)}${deviceDetailQueryString(params, pageParam)}`,
+      ),
+  });
+};
 
 /** Person-scoped search across active health records and live documents. */
 export const useSearch = (personId: string, query: string, enabled = true) => {

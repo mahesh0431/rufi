@@ -1,16 +1,54 @@
-// Signals hub at `/people/$personId/signals`: synced Day · Week · Month
-// history with scrollable date strip, interactive Month Calendar, 4-across
-// synced metrics grid (Main sleep + nap, Resting HR, Steps, Active Energy),
-// Workouts list for the selected period, and an honest Apple Health setup card
-// when nothing is synced yet.
+// Signals hub (`/people/$personId/signals`) and metric detail views
+// (`/people/$personId/signals/$metric`): all 24 synced metrics in 6 calm groups,
+// Workouts feed, multi-device Sources directory & filters, 15-minute intraday
+// buckets, sleep episodes/stages, paginated individual readings, and Ask Rufi.
+import { Dialog } from "@base-ui/react/dialog";
 import type { Person } from "@rufi/contracts";
-import type { HealthHistoryDay } from "@rufi/contracts/devices";
-import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Smartphone } from "lucide-react";
+import type {
+  DeviceBucket,
+  DeviceCoverage,
+  DeviceMetricKey,
+  DeviceReading,
+  DeviceWorkout,
+  HealthHistoryDay,
+} from "@rufi/contracts/devices";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Dumbbell,
+  Layers,
+  MessageCircle,
+  Smartphone,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useHealthHistory } from "./reads.ts";
+import { askRufi, openPanel } from "./panel.ts";
+import {
+  useDeviceDetail,
+  useDeviceOverview,
+  useDeviceReadingPages,
+  useHealthHistory,
+  type DecodedDeviceDetail,
+  type DecodedDeviceOverview,
+} from "./reads.ts";
 import { SettingsLink } from "./settings-link.tsx";
-import { buttonLook, Problem } from "./ui.tsx";
+import {
+  formatOffset,
+  formatPreviewDisplay,
+  formatReadingContext,
+  formatSignalNumber,
+  formatSystemLabel,
+  localClockTime,
+  localDatePart,
+  SIGNAL_GROUP_LIST,
+  signalCatalogFor,
+  type SignalCatalogEntry,
+} from "./signal-catalog.ts";
+import { buttonLook, IconButton, Problem } from "./ui.tsx";
 
 type Grain = "day" | "week" | "month";
 
@@ -103,6 +141,16 @@ function formatMonthLong(ym: string): string {
   return `${MONTHS_LONG[m - 1] ?? ""} ${String(y)}`;
 }
 
+function formatInstantShort(iso: string | null | undefined): string {
+  if (!iso) return "Not synced";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 export function formatSleep(minutes: number | null): string {
   if (minutes === null) return "—";
   const rounded = Math.round(minutes);
@@ -124,6 +172,10 @@ function formatDurationMinutes(seconds: number): string {
   const h = Math.floor(mins / 60);
   const rem = mins % 60;
   return rem === 0 ? `${String(h)}h` : `${String(h)}h ${String(rem)}m`;
+}
+
+function formatActiveMinutes(minutes: number): string {
+  return formatDurationMinutes(minutes * 60);
 }
 
 function avgOf(values: readonly (number | null)[]): number | null {
@@ -304,8 +356,221 @@ export function SignalMetricCard({
   );
 }
 
+/** Accessible Sources directory drawer listing every synced connection & producer. */
+function SourcesDialog({
+  personId,
+  overview,
+  open,
+  onOpenChange,
+}: {
+  personId: string;
+  overview: DecodedDeviceOverview | undefined;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const sources = overview?.sources ?? [];
+
+  const openFilteredMetric = (
+    metricKey: string,
+    filter: { source?: string; producer?: string },
+  ) => {
+    onOpenChange(false);
+    void navigate({
+      to: "/people/$personId/signals/$metric",
+      params: { personId, metric: metricKey },
+      search: filter,
+    });
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Backdrop
+          data-over-chat
+          className="fixed inset-0 z-40 bg-ink/20 backdrop-blur-[4px]"
+        />
+        <Dialog.Popup
+          data-over-chat
+          aria-label="Signal sources"
+          className="fixed top-0 right-0 z-50 flex h-full w-[min(92vw,440px)] flex-col border-l border-line bg-page shadow-menu outline-none"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3">
+            <div>
+              <Dialog.Title className="text-[0.9375rem] font-bold text-ink">
+                Sources
+              </Dialog.Title>
+              <p className="text-xs text-muted">
+                Connected devices and apps contributing to Signals
+              </p>
+            </div>
+            <IconButton
+              label="Close sources"
+              icon={X}
+              onClick={() => {
+                onOpenChange(false);
+              }}
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {sources.length === 0 ? (
+              <div className="rounded-xl border border-line bg-surface px-4 py-5 text-xs text-muted">
+                <p className="font-semibold text-ink">No synced sources yet</p>
+                <p className="mt-1">
+                  Pair a device in Settings to sync health metrics and workouts
+                  into Signals.
+                </p>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {sources.map((src) => (
+                  <li
+                    key={src.id}
+                    className="rounded-xl border border-line bg-surface p-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-[0.875rem] font-bold text-ink">
+                          {src.name}
+                        </h3>
+                        <p className="text-xs text-muted">
+                          {formatSystemLabel(src.system)}
+                          {src.reportingZone ? ` · ${src.reportingZone}` : ""}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-md bg-side px-2 py-0.5 text-[0.6875rem] font-medium text-muted tabular-nums">
+                        {plural(src.metrics.length, "signal", "signals")}
+                      </span>
+                    </div>
+
+                    <dl className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-side/60 px-2.5 py-2 text-[0.71875rem]">
+                      <div>
+                        <dt className="text-muted">Last sync</dt>
+                        <dd className="font-medium text-ink">
+                          {formatInstantShort(src.lastSyncAt)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Latest reading</dt>
+                        <dd className="font-medium text-ink">
+                          {src.latestReadingAt
+                            ? formatInstantShort(src.latestReadingAt)
+                            : "—"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {src.metrics.length > 0 && (
+                      <div className="mt-3">
+                        <p className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted uppercase">
+                          Signals from this connection
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {src.metrics.map((mKey) => {
+                            const entry = signalCatalogFor(mKey);
+                            return (
+                              <button
+                                key={mKey}
+                                type="button"
+                                onClick={() => {
+                                  openFilteredMetric(mKey, { source: src.id });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-line bg-page px-2 py-0.5 text-[0.71875rem] font-medium text-ink transition-colors hover:bg-side"
+                              >
+                                <span
+                                  aria-hidden
+                                  className={`size-1.5 rounded-full ${entry?.dotClass ?? "bg-accent"}`}
+                                />
+                                {entry?.shortLabel ?? mKey}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {src.producers.length > 0 && (
+                      <div className="mt-3 border-t border-line pt-2.5">
+                        <p className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted uppercase">
+                          Devices & apps recorded
+                        </p>
+                        <ul className="flex flex-col gap-2">
+                          {src.producers.map((prod) => (
+                            <li
+                              key={prod.id}
+                              className="rounded-lg border border-line/70 bg-page px-2.5 py-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs font-semibold text-ink">
+                                  {prod.name}
+                                </span>
+                                {prod.latestAt && (
+                                  <span className="shrink-0 text-[0.6875rem] text-muted">
+                                    {formatInstantShort(prod.latestAt)}
+                                  </span>
+                                )}
+                              </div>
+                              {prod.metrics.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {prod.metrics.map((mKey) => {
+                                    const entry = signalCatalogFor(mKey);
+                                    return (
+                                      <button
+                                        key={mKey}
+                                        type="button"
+                                        onClick={() => {
+                                          openFilteredMetric(mKey, {
+                                            producer: prod.id,
+                                          });
+                                        }}
+                                        className="rounded bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-accent-ink hover:underline"
+                                      >
+                                        {entry?.shortLabel ?? mKey}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-line bg-surface px-4 py-3">
+            <span className="text-xs text-muted">
+              Manage sync & retention in Settings
+            </span>
+            <span
+              onClickCapture={() => {
+                onOpenChange(false);
+              }}
+            >
+              <SettingsLink
+                group="iphone"
+                className={buttonLook({ look: "plain" })}
+              >
+                Sync settings
+              </SettingsLink>
+            </span>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 export function SignalsPage({ person }: { person: Person }) {
   const [now, setNow] = useState(() => new Date());
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [showUnrecorded, setShowUnrecorded] = useState(false);
+
   useEffect(() => {
     const tick = () => {
       setNow(new Date());
@@ -327,8 +592,10 @@ export function SignalsPage({ person }: { person: Person }) {
     [localToday],
   );
   const health = useHealthHistory(person.id, historyFrom);
+  const deviceOverview = useDeviceOverview(person.id);
   const history = health.data;
-  const todayStr = history?.to ?? localToday;
+  const overview = deviceOverview.data;
+  const todayStr = overview?.today ?? history?.to ?? localToday;
   const currentMonth = todayStr.slice(0, 7);
 
   const [grain, setGrain] = useState<Grain>("day");
@@ -498,6 +765,73 @@ export function SignalsPage({ person }: { person: Person }) {
     };
   }, [grain, selectedDay, todayStr, dayMap, activeWeek, monthDays]);
 
+  const sourceNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const src of overview?.sources ?? []) map.set(src.id, src.name);
+    return map;
+  }, [overview]);
+
+  const overviewByKey = useMemo(() => {
+    const map = new Map<string, DecodedDeviceOverview["metrics"][number]>();
+    for (const item of overview?.metrics ?? []) map.set(item.key, item);
+    return map;
+  }, [overview]);
+
+  const { populatedGroups, unrecordedGroups, unrecordedCount } = useMemo(() => {
+    const populated: {
+      id: string;
+      title: string;
+      items: {
+        entry: SignalCatalogEntry;
+        data: DecodedDeviceOverview["metrics"][number];
+      }[];
+    }[] = [];
+    const unrecorded: {
+      id: string;
+      title: string;
+      items: SignalCatalogEntry[];
+    }[] = [];
+    let emptyCount = 0;
+
+    for (const group of SIGNAL_GROUP_LIST) {
+      const syncedItems: {
+        entry: SignalCatalogEntry;
+        data: DecodedDeviceOverview["metrics"][number];
+      }[] = [];
+      const emptyItems: SignalCatalogEntry[] = [];
+      for (const key of group.metrics) {
+        const entry = signalCatalogFor(key);
+        if (!entry) continue;
+        const data = overviewByKey.get(key);
+        if (data?.latest) {
+          syncedItems.push({ entry, data });
+        } else {
+          emptyItems.push(entry);
+          emptyCount += 1;
+        }
+      }
+      if (syncedItems.length > 0) {
+        populated.push({
+          id: group.id,
+          title: group.title,
+          items: syncedItems,
+        });
+      }
+      if (emptyItems.length > 0) {
+        unrecorded.push({
+          id: group.id,
+          title: group.title,
+          items: emptyItems,
+        });
+      }
+    }
+    return {
+      populatedGroups: populated,
+      unrecordedGroups: unrecorded,
+      unrecordedCount: emptyCount,
+    };
+  }, [overviewByKey]);
+
   const isPastPeriod =
     (grain === "day" && selectedDay !== todayStr) ||
     (grain === "week" && weekOffset !== 0) ||
@@ -517,17 +851,20 @@ export function SignalsPage({ person }: { person: Person }) {
         ? `Week · ${formatRangeShort(activeWeek.start, activeWeek.end)}`
         : formatMonthLong(selectedMonth);
 
-  const synced = history?.lastSyncAt
-    ? new Date(history.lastSyncAt).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : null;
+  const syncedIso = overview?.lastSyncAt ?? history?.lastSyncAt ?? null;
+  const synced = syncedIso ? formatInstantShort(syncedIso) : null;
   const nap = grain === "day" ? dayMap.get(selectedDay)?.sleepNapMin : null;
-  const hasAppleHealth =
+  const sourceCount = overview?.sources.length ?? 0;
+  const hasCoreHistory =
     history !== undefined && (history.hasSource || history.days.length > 0);
+  const hasAnySignalData =
+    populatedGroups.length > 0 || (overview?.recentWorkouts.length ?? 0) > 0;
   const showConnectHealth =
-    history !== undefined && !history.hasSource && history.days.length === 0;
+    history !== undefined &&
+    !history.hasSource &&
+    history.days.length === 0 &&
+    sourceCount === 0 &&
+    !hasAnySignalData;
 
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
@@ -550,48 +887,66 @@ export function SignalsPage({ person }: { person: Person }) {
           </p>
         </div>
 
-        {hasAppleHealth && (
-          <div className="flex items-center gap-2">
-            {isPastPeriod && (
-              <button
-                type="button"
-                onClick={jumpToToday}
-                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink transition-colors hover:bg-side"
-              >
-                Today
-              </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSourcesOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:bg-side"
+          >
+            <Layers size={13} className="text-muted" aria-hidden />
+            Sources
+            {sourceCount > 0 && (
+              <span className="rounded bg-side px-1.5 py-0.25 text-[0.6875rem] text-muted tabular-nums">
+                {sourceCount}
+              </span>
             )}
-            <div
-              role="group"
-              aria-label="Time range"
-              className="inline-flex gap-0.5 rounded-[10px] bg-side p-0.5"
-            >
-              {(
-                [
-                  ["day", "Day"],
-                  ["week", "Week"],
-                  ["month", "Month"],
-                ] as const
-              ).map(([key, label]) => (
+          </button>
+
+          {hasCoreHistory && (
+            <>
+              {isPastPeriod && (
                 <button
-                  key={key}
                   type="button"
-                  aria-pressed={grain === key}
-                  onClick={() => {
-                    setGrain(key);
-                  }}
-                  className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    grain === key
-                      ? "bg-surface text-ink shadow-sm"
-                      : "text-muted hover:text-ink"
-                  }`}
+                  onClick={jumpToToday}
+                  className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink transition-colors hover:bg-side"
                 >
-                  {label}
+                  Today
                 </button>
-              ))}
-            </div>
-          </div>
-        )}
+              )}
+              <div
+                role="group"
+                aria-label="Time range"
+                className="inline-flex gap-0.5 rounded-[10px] bg-side p-0.5"
+              >
+                {(
+                  [
+                    ["day", "Day"],
+                    ["week", "Week"],
+                    ["month", "Month"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={grain === key}
+                    onClick={() => {
+                      setGrain(key);
+                    }}
+                    className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      grain === key
+                        ? "bg-surface text-ink shadow-sm"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {health.error && (
@@ -599,8 +954,16 @@ export function SignalsPage({ person }: { person: Person }) {
           <Problem error={health.error} retry={() => void health.refetch()} />
         </div>
       )}
+      {deviceOverview.error && !health.error && (
+        <div className="mb-4">
+          <Problem
+            error={deviceOverview.error}
+            retry={() => void deviceOverview.refetch()}
+          />
+        </div>
+      )}
 
-      {hasAppleHealth && (
+      {hasCoreHistory && (
         <>
           {grain === "day" && (
             <div
@@ -728,80 +1091,108 @@ export function SignalsPage({ person }: { person: Person }) {
             aria-label="Health metrics"
             className="mb-4 grid grid-cols-2 gap-2.5 @[620px]:grid-cols-4"
           >
-            <SignalMetricCard
-              label="Main sleep"
-              dotClass="bg-chart-1"
-              value={formatSleep(metrics.sleep)}
-              footer={
-                nap && nap > 0
-                  ? `+ ${String(Math.round(nap))}m nap`
-                  : metrics.sub
-              }
-              chart={
-                <MiniChart
-                  values={metrics.sleepSeries}
-                  colorVar="var(--chart-1)"
-                  kind="bars"
-                />
-              }
-            />
-            <SignalMetricCard
-              label="Resting HR"
-              dotClass="bg-chart-3"
-              value={
-                metrics.rhr === null ? "—" : String(Math.round(metrics.rhr))
-              }
-              unit={metrics.rhr === null ? undefined : "bpm"}
-              footer={metrics.sub}
-              chart={
-                <MiniChart
-                  values={metrics.rhrSeries}
-                  colorVar="var(--chart-3)"
-                  kind="line"
-                />
-              }
-            />
-            <SignalMetricCard
-              label="Steps"
-              dotClass="bg-chart-2"
-              value={
-                metrics.steps === null
-                  ? "—"
-                  : Math.round(metrics.steps).toLocaleString("en-US")
-              }
-              footer={metrics.sub}
-              chart={
-                <MiniChart
-                  values={metrics.stepsSeries}
-                  colorVar="var(--chart-2)"
-                  kind="bars"
-                />
-              }
-            />
-            <SignalMetricCard
-              label="Active Energy"
-              dotClass="bg-chart-5"
-              value={
-                metrics.energy === null
-                  ? "—"
-                  : Math.round(metrics.energy).toLocaleString("en-US")
-              }
-              unit={metrics.energy === null ? undefined : "kcal"}
-              footer={metrics.energySub}
-              chart={
-                <MiniChart
-                  values={metrics.energySeries}
-                  colorVar="var(--chart-5)"
-                  kind="bars"
-                />
-              }
-            />
+            <Link
+              to="/people/$personId/signals/$metric"
+              params={{ personId: person.id, metric: "sleep" }}
+              search={{ date: selectedDay }}
+              className="block rounded-[14px] transition-opacity hover:opacity-90"
+            >
+              <SignalMetricCard
+                label="Main sleep"
+                dotClass="bg-chart-1"
+                value={formatSleep(metrics.sleep)}
+                footer={
+                  nap && nap > 0
+                    ? `+ ${String(Math.round(nap))}m nap`
+                    : metrics.sub
+                }
+                chart={
+                  <MiniChart
+                    values={metrics.sleepSeries}
+                    colorVar="var(--chart-1)"
+                    kind="bars"
+                  />
+                }
+              />
+            </Link>
+            <Link
+              to="/people/$personId/signals/$metric"
+              params={{ personId: person.id, metric: "resting_heart_rate" }}
+              search={{ date: selectedDay }}
+              className="block rounded-[14px] transition-opacity hover:opacity-90"
+            >
+              <SignalMetricCard
+                label="Resting HR"
+                dotClass="bg-chart-3"
+                value={
+                  metrics.rhr === null ? "—" : String(Math.round(metrics.rhr))
+                }
+                unit={metrics.rhr === null ? undefined : "bpm"}
+                footer={metrics.sub}
+                chart={
+                  <MiniChart
+                    values={metrics.rhrSeries}
+                    colorVar="var(--chart-3)"
+                    kind="line"
+                  />
+                }
+              />
+            </Link>
+            <Link
+              to="/people/$personId/signals/$metric"
+              params={{ personId: person.id, metric: "steps" }}
+              search={{ date: selectedDay }}
+              className="block rounded-[14px] transition-opacity hover:opacity-90"
+            >
+              <SignalMetricCard
+                label="Steps"
+                dotClass="bg-chart-2"
+                value={
+                  metrics.steps === null
+                    ? "—"
+                    : Math.round(metrics.steps).toLocaleString("en-US")
+                }
+                footer={metrics.sub}
+                chart={
+                  <MiniChart
+                    values={metrics.stepsSeries}
+                    colorVar="var(--chart-2)"
+                    kind="bars"
+                  />
+                }
+              />
+            </Link>
+            <Link
+              to="/people/$personId/signals/$metric"
+              params={{ personId: person.id, metric: "active_energy" }}
+              search={{ date: selectedDay }}
+              className="block rounded-[14px] transition-opacity hover:opacity-90"
+            >
+              <SignalMetricCard
+                label="Active Energy"
+                dotClass="bg-chart-5"
+                value={
+                  metrics.energy === null
+                    ? "—"
+                    : Math.round(metrics.energy).toLocaleString("en-US")
+                }
+                unit={metrics.energy === null ? undefined : "kcal"}
+                footer={metrics.energySub}
+                chart={
+                  <MiniChart
+                    values={metrics.energySeries}
+                    colorVar="var(--chart-5)"
+                    kind="bars"
+                  />
+                }
+              />
+            </Link>
           </section>
 
           {metrics.workouts.length > 0 && (
             <section
               aria-labelledby="signals-workouts"
-              className="rounded-[14px] border border-line bg-surface px-4 py-3"
+              className="mb-5 rounded-[14px] border border-line bg-surface px-4 py-3"
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2
@@ -810,9 +1201,19 @@ export function SignalsPage({ person }: { person: Person }) {
                 >
                   Workouts
                 </h2>
-                <span className="text-xs text-muted tabular-nums">
-                  {plural(metrics.workouts.length, "session", "sessions")}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-muted tabular-nums">
+                    {plural(metrics.workouts.length, "session", "sessions")}
+                  </span>
+                  <Link
+                    to="/people/$personId/signals/$metric"
+                    params={{ personId: person.id, metric: "workout" }}
+                    className="inline-flex items-center gap-0.5 text-xs font-semibold text-accent-ink hover:underline"
+                  >
+                    All workouts
+                    <ArrowUpRight size={13} aria-hidden />
+                  </Link>
+                </div>
               </div>
               <ul>
                 {metrics.workouts.slice(0, 12).map((workout) => {
@@ -853,6 +1254,225 @@ export function SignalsPage({ person }: { person: Person }) {
         </>
       )}
 
+      {/* All 6 calm signal groups (24 metrics) + Workouts summary */}
+      {overview &&
+        (populatedGroups.length > 0 || overview.recentWorkouts.length > 0) && (
+          <div className="flex flex-col gap-5">
+            {populatedGroups.map((group) => (
+              <section
+                key={group.id}
+                aria-labelledby={`signal-group-${group.id}`}
+              >
+                <h2
+                  id={`signal-group-${group.id}`}
+                  className="mb-2 px-0.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase"
+                >
+                  {group.title}
+                </h2>
+                <ul className="grid grid-cols-1 gap-2.5 @[480px]:grid-cols-2 @[720px]:grid-cols-3">
+                  {group.items.map(({ entry, data }) => {
+                    const formatted = formatPreviewDisplay(
+                      data.key,
+                      data.latest,
+                    );
+                    const dateLabel = data.latest
+                      ? data.latest.date === overview.today
+                        ? "Today"
+                        : formatDayShort(data.latest.date)
+                      : "No data";
+                    const origin =
+                      data.latest?.producer ??
+                      (data.latest?.sourceId
+                        ? sourceNames.get(data.latest.sourceId)
+                        : undefined);
+                    const daysSeries = data.days?.map((d) => d.value);
+                    return (
+                      <li key={data.key}>
+                        <Link
+                          to="/people/$personId/signals/$metric"
+                          params={{ personId: person.id, metric: data.key }}
+                          className="flex h-full flex-col gap-1.5 rounded-[14px] border border-line bg-surface px-3.5 py-3 transition-colors hover:bg-side"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-ink">
+                              <span
+                                aria-hidden
+                                className={`size-2 shrink-0 rounded-[3px] ${entry.dotClass}`}
+                              />
+                              <span className="truncate">{entry.label}</span>
+                            </span>
+                            <ChevronRight
+                              size={14}
+                              className="shrink-0 text-muted"
+                              aria-hidden
+                            />
+                          </div>
+
+                          <div className="text-[1.125rem] leading-tight font-bold tracking-[-0.02em] text-ink tabular-nums">
+                            {formatted.value}
+                            {formatted.unit !== undefined && (
+                              <span className="ml-1 text-[0.6875rem] font-semibold text-muted">
+                                {formatted.unit}
+                              </span>
+                            )}
+                          </div>
+
+                          {daysSeries && (
+                            <MiniChart
+                              values={daysSeries}
+                              colorVar={entry.chartVar}
+                              kind={entry.chartKind}
+                            />
+                          )}
+
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-0.5 text-[0.6875rem] text-muted">
+                            <span className="truncate">{dateLabel}</span>
+                            {origin && (
+                              <span className="max-w-[55%] truncate rounded bg-side px-1.5 py-0.25 font-medium text-muted">
+                                {origin}
+                              </span>
+                            )}
+                          </div>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+
+            {metrics.workouts.length === 0 &&
+              overview.recentWorkouts.length > 0 && (
+                <section aria-labelledby="signals-recent-workouts">
+                  <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+                    <h2
+                      id="signals-recent-workouts"
+                      className="text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase"
+                    >
+                      Workouts
+                    </h2>
+                    <Link
+                      to="/people/$personId/signals/$metric"
+                      params={{ personId: person.id, metric: "workout" }}
+                      className="inline-flex items-center gap-0.5 text-xs font-semibold text-accent-ink hover:underline"
+                    >
+                      All workouts
+                      <ArrowUpRight size={13} aria-hidden />
+                    </Link>
+                  </div>
+                  <Link
+                    to="/people/$personId/signals/$metric"
+                    params={{ personId: person.id, metric: "workout" }}
+                    className="block rounded-[14px] border border-line bg-surface px-4 py-3 transition-colors hover:bg-side"
+                  >
+                    <ul className="flex flex-col gap-2">
+                      {overview.recentWorkouts.map((wk) => (
+                        <li
+                          key={wk.id}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Dumbbell
+                              size={14}
+                              className="shrink-0 text-muted"
+                              aria-hidden
+                            />
+                            <span className="truncate text-xs font-semibold text-ink">
+                              {formatWorkoutLabel(wk.activity)}
+                            </span>
+                            <span className="truncate text-xs text-muted">
+                              {formatDayShort(localDatePart(wk.startedAt))}
+                              {wk.producer ? ` · ${wk.producer}` : ""}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold text-ink tabular-nums">
+                            {formatActiveMinutes(wk.activeMin)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Link>
+                </section>
+              )}
+          </div>
+        )}
+
+      {/* Collapsible unrecorded signals section (zero clutter) */}
+      {overview &&
+        unrecordedCount > 0 &&
+        (hasCoreHistory || hasAnySignalData) && (
+          <section className="mt-5" aria-label="More signals">
+            <button
+              type="button"
+              aria-expanded={showUnrecorded}
+              onClick={() => {
+                setShowUnrecorded((open) => !open);
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-xs font-semibold text-muted transition-colors hover:bg-side hover:text-ink"
+            >
+              <span>
+                More signals ({plural(unrecordedCount, "signal", "signals")}{" "}
+                with no data yet)
+              </span>
+              <ChevronDown
+                size={14}
+                aria-hidden
+                className={`shrink-0 transition-transform ${showUnrecorded ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {showUnrecorded && (
+              <div className="mt-2.5 flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
+                {unrecordedGroups.map((group) => (
+                  <div key={group.id}>
+                    <h3 className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
+                      {group.title}
+                    </h3>
+                    <ul className="grid grid-cols-1 gap-1.5 @[480px]:grid-cols-2 @[720px]:grid-cols-3">
+                      {group.items.map((entry) => (
+                        <li key={entry.key}>
+                          <Link
+                            to="/people/$personId/signals/$metric"
+                            params={{ personId: person.id, metric: entry.key }}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-line/70 bg-page px-3 py-2 text-xs text-muted transition-colors hover:bg-side hover:text-ink"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                aria-hidden
+                                className={`size-1.5 shrink-0 rounded-full ${entry.dotClass} opacity-60`}
+                              />
+                              <span className="truncate font-medium">
+                                {entry.label}
+                              </span>
+                            </span>
+                            <ChevronRight size={13} aria-hidden />
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {overview.recentWorkouts.length === 0 && (
+                  <div>
+                    <h3 className="mb-1.5 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
+                      Workouts
+                    </h3>
+                    <Link
+                      to="/people/$personId/signals/$metric"
+                      params={{ personId: person.id, metric: "workout" }}
+                      className="inline-flex items-center gap-2 rounded-lg border border-line/70 bg-page px-3 py-2 text-xs font-medium text-muted transition-colors hover:bg-side hover:text-ink"
+                    >
+                      <Dumbbell size={13} aria-hidden />
+                      Workouts
+                      <ChevronRight size={13} aria-hidden />
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
       {showConnectHealth && (
         <section
           aria-label="Apple Health"
@@ -867,8 +1487,8 @@ export function SignalsPage({ person }: { person: Person }) {
                 Connect Apple Health on iPhone
               </h2>
               <p className="text-xs text-muted">
-                Sync sleep, resting heart rate, steps, active energy, and
-                workouts into Signals.
+                Sync sleep, heart rate, blood pressure, steps, and workouts into
+                Signals.
               </p>
             </div>
           </div>
@@ -879,6 +1499,1229 @@ export function SignalsPage({ person }: { person: Person }) {
             Set up iPhone
           </SettingsLink>
         </section>
+      )}
+
+      <SourcesDialog
+        personId={person.id}
+        overview={overview}
+        open={sourcesOpen}
+        onOpenChange={setSourcesOpen}
+      />
+    </div>
+  );
+}
+
+// MARK: - Signal Detail Page (`/people/$personId/signals/$metric`)
+
+type DetailRange = "15m" | "7d" | "30d";
+
+export function SignalDetailPage({
+  person,
+  metric,
+  source,
+  producer,
+  initialDate,
+}: {
+  person: Person;
+  metric: string;
+  source?: string;
+  producer?: string;
+  initialDate?: string;
+}) {
+  const entry = signalCatalogFor(metric);
+  const navigate = useNavigate();
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+
+  const overviewQuery = useDeviceOverview(person.id);
+  const overview = overviewQuery.data;
+  const [fallbackToday] = useState(() => localIsoDate(new Date()));
+  const todayStr = overview?.today ?? fallbackToday;
+
+  const [range, setRange] = useState<DetailRange>("7d");
+  const [anchorDate, setAnchorDate] = useState<string>(
+    initialDate && initialDate <= todayStr ? initialDate : todayStr,
+  );
+
+  // When overview resolves with an earlier latest date and no explicit initialDate, keep anchor <= todayStr.
+  const effectiveAnchor = anchorDate <= todayStr ? anchorDate : todayStr;
+  const effectiveRange: DetailRange =
+    range === "15m" && !(entry?.supports15m ?? false) ? "7d" : range;
+
+  const bounds = useMemo(() => {
+    if (effectiveRange === "15m") {
+      return {
+        from: effectiveAnchor,
+        to: effectiveAnchor,
+        grain: "15m" as const,
+      };
+    }
+    const spanDays = effectiveRange === "30d" ? 29 : 6;
+    return {
+      from: shiftDays(effectiveAnchor, -spanDays),
+      to: effectiveAnchor,
+      grain: "day" as const,
+    };
+  }, [effectiveRange, effectiveAnchor]);
+
+  const isSeries = entry?.kind === "summary" || entry?.kind === "sleep";
+  const isEventList = entry?.kind === "reading" || entry?.kind === "workout";
+
+  const seriesQuery = useDeviceDetail(
+    person.id,
+    metric,
+    {
+      from: bounds.from,
+      to: bounds.to,
+      ...(entry?.kind === "summary" ? { grain: bounds.grain } : {}),
+      ...(source !== undefined ? { sourceId: source } : {}),
+      ...(entry?.kind !== "summary" && producer !== undefined
+        ? { producer }
+        : {}),
+    },
+    entry !== undefined && isSeries,
+  );
+
+  const pagesQuery = useDeviceReadingPages(
+    person.id,
+    metric,
+    {
+      ...(source !== undefined ? { sourceId: source } : {}),
+      ...(producer !== undefined ? { producer } : {}),
+    },
+    entry !== undefined && isEventList,
+  );
+
+  const sourceNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of overview?.sources ?? []) map.set(s.id, s.name);
+    for (const c of seriesQuery.data?.coverage ?? [])
+      map.set(c.sourceId, c.name);
+    for (const c of pagesQuery.data?.pages[0]?.coverage ?? []) {
+      map.set(c.sourceId, c.name);
+    }
+    return map;
+  }, [overview, seriesQuery.data, pagesQuery.data]);
+
+  const filterChoices = useMemo(() => {
+    if (!entry || !overview)
+      return {
+        mode: "none" as const,
+        items: [] as { id: string; label: string }[],
+      };
+    if (entry.kind !== "summary") {
+      const producerMap = new Map<string, string>();
+      for (const s of overview.sources) {
+        for (const p of s.producers) {
+          if (p.metrics.includes(entry.key)) {
+            producerMap.set(p.id, p.name);
+          }
+        }
+      }
+      if (producerMap.size > 1 || producer !== undefined) {
+        return {
+          mode: "producer" as const,
+          items: Array.from(producerMap, ([id, label]) => ({ id, label })),
+        };
+      }
+    }
+    const matchingSources = overview.sources.filter((s) =>
+      s.metrics.includes(entry.key),
+    );
+    if (matchingSources.length > 1 || source !== undefined) {
+      return {
+        mode: "source" as const,
+        items: matchingSources.map((s) => ({ id: s.id, label: s.name })),
+      };
+    }
+    return {
+      mode: "none" as const,
+      items: [] as { id: string; label: string }[],
+    };
+  }, [entry, overview, producer, source]);
+
+  if (!entry) {
+    return (
+      <div className="mx-auto max-w-[920px] px-6 py-8">
+        <Link
+          to="/people/$personId/signals"
+          params={{ personId: person.id }}
+          className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
+        >
+          <ArrowLeft size={13} aria-hidden />
+          Signals
+        </Link>
+        <p className="text-sm text-muted">There is no signal here.</p>
+      </div>
+    );
+  }
+
+  const updateFilter = (next: { source?: string; producer?: string }) => {
+    void navigate({
+      to: "/people/$personId/signals/$metric",
+      params: { personId: person.id, metric: entry.key },
+      search: next,
+      replace: true,
+    });
+  };
+
+  const stepPeriod = (direction: -1 | 1) => {
+    const delta =
+      effectiveRange === "15m" ? 1 : effectiveRange === "30d" ? 30 : 7;
+    const candidate = shiftDays(effectiveAnchor, direction * delta);
+    setAnchorDate(candidate > todayStr ? todayStr : candidate);
+  };
+
+  const detailCoverage: readonly DeviceCoverage[] =
+    seriesQuery.data?.coverage ?? pagesQuery.data?.pages[0]?.coverage ?? [];
+  const reportingZone =
+    seriesQuery.data?.reportingZone ??
+    pagesQuery.data?.pages[0]?.reportingZone ??
+    overview?.reportingZone;
+
+  const askAboutSignal = () => {
+    const rangeWords = isSeries
+      ? effectiveRange === "15m"
+        ? `on ${effectiveAnchor}`
+        : `from ${bounds.from} to ${bounds.to}`
+      : "recent synced history";
+    const zoneWords = reportingZone ? ` (${reportingZone})` : "";
+    const filterWords =
+      producer !== undefined
+        ? ` from ${filterChoices.items.find((i) => i.id === producer)?.label ?? producer}`
+        : source !== undefined
+          ? ` from ${sourceNames.get(source) ?? source}`
+          : "";
+    const prompt = `Tell me about my ${entry.label.toLowerCase()} ${rangeWords}${filterWords}${zoneWords}.`;
+    if (askRufi(person.id, [], prompt)) {
+      openPanel();
+    }
+  };
+
+  const activeError = isSeries ? seriesQuery.error : pagesQuery.error;
+
+  return (
+    <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link
+            to="/people/$personId/signals"
+            params={{ personId: person.id }}
+            className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-ink"
+          >
+            <ArrowLeft size={13} aria-hidden />
+            Signals
+          </Link>
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden
+              className={`size-2.5 shrink-0 rounded-[4px] ${entry.dotClass}`}
+            />
+            <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
+              {entry.label}
+            </h1>
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            {entry.groupTitle}
+            {reportingZone ? ` · ${reportingZone}` : ""}
+            {entry.supports15m ? " · 15-minute & daily detail" : ""}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSourcesOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-side"
+          >
+            <Layers size={13} className="text-muted" aria-hidden />
+            Sources
+          </button>
+          <button
+            type="button"
+            onClick={askAboutSignal}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent hover:text-on-accent"
+          >
+            <MessageCircle size={13} aria-hidden />
+            Ask Rufi
+          </button>
+        </div>
+      </div>
+
+      {/* Source / Producer filter pills */}
+      {filterChoices.mode !== "none" && (
+        <div
+          role="group"
+          aria-label="Filter by source"
+          className="mb-4 flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={source === undefined && producer === undefined}
+            onClick={() => {
+              updateFilter({});
+            }}
+            className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              source === undefined && producer === undefined
+                ? "border-accent bg-accent text-on-accent"
+                : "border-line bg-surface text-muted hover:bg-side hover:text-ink"
+            }`}
+          >
+            All sources
+          </button>
+          {filterChoices.items.map((item) => {
+            const active =
+              filterChoices.mode === "producer"
+                ? producer === item.id
+                : source === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  updateFilter(
+                    filterChoices.mode === "producer"
+                      ? { producer: item.id }
+                      : { source: item.id },
+                  );
+                }}
+                className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-accent bg-accent text-on-accent"
+                    : "border-line bg-surface text-muted hover:bg-side hover:text-ink"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Period navigation for summary & sleep metrics */}
+      {isSeries && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Previous period"
+              onClick={() => {
+                stepPeriod(-1);
+              }}
+              className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side"
+            >
+              <ChevronLeft size={15} aria-hidden />
+            </button>
+            <span className="min-w-[140px] text-center text-xs font-semibold text-ink">
+              {effectiveRange === "15m"
+                ? formatDayShort(effectiveAnchor)
+                : formatRangeShort(bounds.from, bounds.to)}
+            </span>
+            <button
+              type="button"
+              aria-label="Next period"
+              disabled={effectiveAnchor >= todayStr}
+              onClick={() => {
+                stepPeriod(1);
+              }}
+              className="flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-side disabled:opacity-40"
+            >
+              <ChevronRight size={15} aria-hidden />
+            </button>
+            {effectiveAnchor !== todayStr && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAnchorDate(todayStr);
+                }}
+                className="ml-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-accent-ink hover:bg-side"
+              >
+                Today
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Detail range"
+            className="inline-flex gap-0.5 rounded-[10px] bg-side p-0.5"
+          >
+            {entry.supports15m && (
+              <button
+                type="button"
+                aria-pressed={effectiveRange === "15m"}
+                onClick={() => {
+                  setRange("15m");
+                }}
+                className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  effectiveRange === "15m"
+                    ? "bg-surface text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                Day (15m)
+              </button>
+            )}
+            {(
+              [
+                ["7d", "7 days"],
+                ["30d", "30 days"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={effectiveRange === key}
+                onClick={() => {
+                  setRange(key);
+                }}
+                className={`rounded-[8px] px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  effectiveRange === key
+                    ? "bg-surface text-ink shadow-sm"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeError && (
+        <div className="mb-4">
+          <Problem
+            error={activeError}
+            retry={() => {
+              if (isSeries) void seriesQuery.refetch();
+              else void pagesQuery.refetch();
+            }}
+          />
+        </div>
+      )}
+
+      {isSeries && seriesQuery.isPending && (
+        <p className="py-10 text-center text-xs text-muted">Loading…</p>
+      )}
+      {isEventList && pagesQuery.isPending && (
+        <p className="py-10 text-center text-xs text-muted">Loading…</p>
+      )}
+
+      {seriesQuery.data?.kind === "summary" && (
+        <SummaryDetailBody
+          entry={entry}
+          metricKey={seriesQuery.data.metric}
+          grain={seriesQuery.data.grain}
+          from={bounds.from}
+          to={bounds.to}
+          items={seriesQuery.data.items}
+          sourceNames={sourceNames}
+        />
+      )}
+
+      {seriesQuery.data?.kind === "sleep" && (
+        <SleepDetailBody
+          from={bounds.from}
+          to={bounds.to}
+          items={seriesQuery.data.items}
+          sourceNames={sourceNames}
+        />
+      )}
+
+      {entry.kind === "reading" && pagesQuery.data && (
+        <ReadingsDetailBody
+          metricKey={entry.key as DeviceMetricKey}
+          items={pagesQuery.data.pages.flatMap((p) =>
+            p.kind === "reading" ? p.items : [],
+          )}
+          sourceNames={sourceNames}
+          hasMore={pagesQuery.hasNextPage}
+          loadingMore={pagesQuery.isFetchingNextPage}
+          onLoadMore={() => {
+            void pagesQuery.fetchNextPage();
+          }}
+        />
+      )}
+
+      {entry.kind === "workout" && pagesQuery.data && (
+        <WorkoutsDetailBody
+          items={pagesQuery.data.pages.flatMap((p) =>
+            p.kind === "workout" ? p.items : [],
+          )}
+          sourceNames={sourceNames}
+          hasMore={pagesQuery.hasNextPage}
+          loadingMore={pagesQuery.isFetchingNextPage}
+          onLoadMore={() => {
+            void pagesQuery.fetchNextPage();
+          }}
+        />
+      )}
+
+      {detailCoverage.length > 0 && (
+        <section
+          aria-label="Sync coverage"
+          className="mt-6 rounded-[14px] border border-line bg-surface px-4 py-3 text-xs"
+        >
+          <h2 className="mb-2 text-[0.6875rem] font-semibold tracking-[0.05em] text-muted uppercase">
+            Source coverage
+          </h2>
+          <ul className="flex flex-col gap-2">
+            {detailCoverage.map((cov) => (
+              <li
+                key={cov.sourceId}
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 first:border-t-0 first:pt-0"
+              >
+                <div className="min-w-0">
+                  <span className="font-semibold text-ink">{cov.name}</span>
+                  <span className="ml-1.5 text-muted">
+                    {formatSystemLabel(cov.system)}
+                  </span>
+                  {cov.status === "empty_guarded" && (
+                    <span className="ml-2 rounded bg-side px-1.5 py-0.5 text-[0.6875rem] text-muted">
+                      Earlier history kept after empty read
+                    </span>
+                  )}
+                </div>
+                <div className="text-[0.71875rem] text-muted">
+                  {cov.syncedAt
+                    ? `Synced ${formatInstantShort(cov.syncedAt)}`
+                    : "Not synced for this signal"}
+                  {cov.historyFrom ? ` · Back to ${cov.historyFrom}` : ""}
+                  {cov.allowedFrom ? ` · Access from ${cov.allowedFrom}` : ""}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <SourcesDialog
+        personId={person.id}
+        overview={overview}
+        open={sourcesOpen}
+        onOpenChange={setSourcesOpen}
+      />
+    </div>
+  );
+}
+
+/** Interactive summary detail: chart (bars or broken line) + stats + dated table. */
+function SummaryDetailBody({
+  entry,
+  metricKey,
+  grain,
+  from,
+  to,
+  items,
+  sourceNames,
+}: {
+  entry: SignalCatalogEntry;
+  metricKey: DeviceMetricKey;
+  grain: "15m" | "day";
+  from: string;
+  to: string;
+  items: readonly DeviceBucket[];
+  sourceNames: ReadonlyMap<string, string>;
+}) {
+  const numericValues = items
+    .map((b) => b.sum ?? b.mean)
+    .filter((v): v is number => v !== null);
+  const isSum = entry.chartKind === "bars";
+  const total =
+    isSum && numericValues.length > 0
+      ? numericValues.reduce((s, v) => s + v, 0)
+      : null;
+  const mean = avgOf(numericValues);
+  const low = items.reduce<number | null>((acc, b) => {
+    const v = b.min ?? b.mean ?? b.sum;
+    return v === null ? acc : acc === null ? v : Math.min(acc, v);
+  }, null);
+  const high = items.reduce<number | null>((acc, b) => {
+    const v = b.max ?? b.mean ?? b.sum;
+    return v === null ? acc : acc === null ? v : Math.max(acc, v);
+  }, null);
+
+  // Build calendar-aligned series for day grain or 96-slot / bucket series for 15m
+  const chartSlots = useMemo(() => {
+    if (grain === "15m") {
+      return items.map((b) => ({
+        key: b.startedAt,
+        label: localClockTime(b.startedAt),
+        value: b.sum ?? b.mean,
+      }));
+    }
+    const byDate = new Map(items.map((b) => [b.date, b]));
+    const slots: { key: string; label: string; value: number | null }[] = [];
+    let cursor = from;
+    while (cursor <= to && slots.length < 400) {
+      const bucket = byDate.get(cursor);
+      slots.push({
+        key: cursor,
+        label: cursor.slice(8),
+        value: bucket ? (bucket.sum ?? bucket.mean) : null,
+      });
+      cursor = shiftDays(cursor, 1);
+    }
+    return slots;
+  }, [grain, from, to, items]);
+
+  if (items.length === 0) {
+    return (
+      <div className="rounded-[14px] border border-line bg-surface px-5 py-8 text-center text-xs text-muted">
+        No {entry.label.toLowerCase()} readings for this period.
+      </div>
+    );
+  }
+
+  const headline = formatSignalNumber(
+    metricKey,
+    grain === "15m" && isSum ? total : mean,
+  );
+  const totalFmt = total !== null ? formatSignalNumber(metricKey, total) : null;
+  const lowFmt = low !== null ? formatSignalNumber(metricKey, low) : null;
+  const highFmt = high !== null ? formatSignalNumber(metricKey, high) : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="rounded-[14px] border border-line bg-surface p-4">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <p className="text-[0.6875rem] font-semibold tracking-[0.04em] text-muted uppercase">
+              {grain === "15m"
+                ? isSum
+                  ? "Day total (15-minute buckets)"
+                  : "Interval average (15-minute buckets)"
+                : isSum
+                  ? "Daily average"
+                  : "Period average"}
+            </p>
+            <p className="text-[1.5rem] leading-tight font-bold tracking-[-0.02em] text-ink tabular-nums">
+              {headline.value}
+              {headline.unit !== undefined && (
+                <span className="ml-1.5 text-xs font-semibold text-muted">
+                  {headline.unit}
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 text-xs text-muted tabular-nums">
+            {totalFmt && grain === "day" && (
+              <span>
+                Total:{" "}
+                <strong className="font-semibold text-ink">
+                  {totalFmt.value}
+                  {totalFmt.unit ? ` ${totalFmt.unit}` : ""}
+                </strong>
+              </span>
+            )}
+            {lowFmt && highFmt && !isSum && (
+              <span>
+                Range:{" "}
+                <strong className="font-semibold text-ink">
+                  {lowFmt.value}–{highFmt.value}
+                  {highFmt.unit ? ` ${highFmt.unit}` : ""}
+                </strong>
+              </span>
+            )}
+            <span>
+              {grain === "15m"
+                ? plural(items.length, "interval", "intervals")
+                : `${String(items.length)} of ${String(chartSlots.length)} days`}
+            </span>
+          </div>
+        </div>
+
+        <DetailSeriesChart
+          slots={chartSlots}
+          colorVar={entry.chartVar}
+          kind={entry.chartKind}
+          ariaLabel={`${entry.label} chart`}
+        />
+      </section>
+
+      <section
+        aria-label={grain === "15m" ? "15-minute intervals" : "Daily values"}
+        className="rounded-[14px] border border-line bg-surface px-4 py-3"
+      >
+        <h2 className="mb-2 text-[0.8125rem] font-bold text-ink">
+          {grain === "15m" ? "15-minute intervals" : "Daily breakdown"}
+        </h2>
+        <ul>
+          {items.toReversed().map((bucket) => {
+            const val = formatSignalNumber(
+              metricKey,
+              bucket.sum ?? bucket.mean,
+            );
+            const rangeText =
+              bucket.min !== null &&
+              bucket.max !== null &&
+              Math.round(bucket.min) !== Math.round(bucket.max)
+                ? `${formatSignalNumber(metricKey, bucket.min).value}–${formatSignalNumber(metricKey, bucket.max).value}`
+                : null;
+            const sourceLabel = sourceNames.get(bucket.sourceId);
+            return (
+              <li
+                key={`${bucket.startedAt}:${bucket.sourceId}`}
+                className="flex items-center justify-between gap-3 border-t border-line py-2 text-xs first:border-t-0 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold text-ink tabular-nums">
+                    {grain === "15m"
+                      ? `${localClockTime(bucket.startedAt)} – ${localClockTime(bucket.endedAt)}`
+                      : formatDayShort(bucket.date)}
+                  </p>
+                  <p className="text-[0.71875rem] text-muted">
+                    {[
+                      sourceLabel,
+                      rangeText ? `Range ${rangeText}` : null,
+                      bucket.sampleCount !== null && bucket.sampleCount > 0
+                        ? plural(bucket.sampleCount, "sample", "samples")
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <span className="shrink-0 font-bold text-ink tabular-nums">
+                  {val.value}
+                  {val.unit ? (
+                    <span className="ml-1 font-medium text-muted">
+                      {val.unit}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+/** Larger accessible SVG series chart for SignalDetailPage (bars or broken line). */
+function DetailSeriesChart({
+  slots,
+  colorVar,
+  kind,
+  ariaLabel,
+}: {
+  slots: readonly { key: string; label: string; value: number | null }[];
+  colorVar: string;
+  kind: "bars" | "line";
+  ariaLabel: string;
+}) {
+  const w = 640;
+  const h = 140;
+  const padX = 12;
+  const padTop = 12;
+  const padBottom = 24;
+  const plotH = h - padTop - padBottom;
+  const plotW = w - padX * 2;
+  const present = slots
+    .map((s) => s.value)
+    .filter((v): v is number => v !== null);
+  if (present.length === 0) return null;
+
+  const maxVal = Math.max(...present);
+  const minVal = kind === "bars" ? 0 : Math.min(...present);
+  const span = maxVal - minVal || 1;
+  const count = Math.max(1, slots.length);
+  const stepLabelEvery = Math.max(1, Math.ceil(count / 7));
+
+  if (kind === "line") {
+    const path: string[] = [];
+    const points: { x: number; y: number; key: string }[] = [];
+    const denom = Math.max(1, count - 1);
+    slots.forEach((slot, idx) => {
+      if (slot.value === null) return;
+      const x = padX + (count === 1 ? plotW / 2 : (idx / denom) * plotW);
+      const y =
+        padTop + plotH - ((slot.value - minVal) / span) * (plotH - 8) - 4;
+      points.push({ x, y, key: slot.key });
+      const prevNull = slots[idx - 1]?.value == null;
+      path.push(`${prevNull ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+    });
+
+    return (
+      <svg
+        role="img"
+        aria-label={ariaLabel}
+        viewBox={`0 0 ${String(w)} ${String(h)}`}
+        className="h-[150px] w-full"
+      >
+        <line
+          x1={padX}
+          y1={padTop + plotH}
+          x2={w - padX}
+          y2={padTop + plotH}
+          stroke="var(--line)"
+          strokeWidth="1"
+        />
+        <path
+          d={path.join(" ")}
+          fill="none"
+          stroke={colorVar}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {points.map((pt) => (
+          <circle key={pt.key} cx={pt.x} cy={pt.y} r="3.5" fill={colorVar} />
+        ))}
+        {slots.map((slot, idx) => {
+          if (idx % stepLabelEvery !== 0 && idx !== count - 1) return null;
+          const x = padX + (count === 1 ? plotW / 2 : (idx / denom) * plotW);
+          return (
+            <text
+              key={slot.key}
+              x={x}
+              y={h - 6}
+              textAnchor="middle"
+              fill="var(--muted)"
+              fontSize="10"
+            >
+              {slot.label}
+            </text>
+          );
+        })}
+      </svg>
+    );
+  }
+
+  const gap = count > 24 ? 2 : 5;
+  const bw = Math.max(3, (plotW - gap * (count - 1)) / count);
+  return (
+    <svg
+      role="img"
+      aria-label={ariaLabel}
+      viewBox={`0 0 ${String(w)} ${String(h)}`}
+      className="h-[150px] w-full"
+    >
+      <line
+        x1={padX}
+        y1={padTop + plotH}
+        x2={w - padX}
+        y2={padTop + plotH}
+        stroke="var(--line)"
+        strokeWidth="1"
+      />
+      {slots.map((slot, idx) => {
+        const x = padX + idx * (bw + gap);
+        const cx = x + bw / 2;
+        const showLabel = idx % stepLabelEvery === 0 || idx === count - 1;
+        return (
+          <g key={slot.key}>
+            {slot.value !== null ? (
+              <rect
+                x={x.toFixed(1)}
+                y={(
+                  padTop +
+                  plotH -
+                  Math.max(4, (slot.value / (maxVal || 1)) * (plotH - 4))
+                ).toFixed(1)}
+                width={bw.toFixed(1)}
+                height={Math.max(
+                  4,
+                  (slot.value / (maxVal || 1)) * (plotH - 4),
+                ).toFixed(1)}
+                rx={Math.min(4, bw / 2)}
+                fill={colorVar}
+                opacity={0.85}
+              />
+            ) : (
+              <rect
+                x={x.toFixed(1)}
+                y={(padTop + plotH - 3).toFixed(1)}
+                width={bw.toFixed(1)}
+                height={3}
+                rx={1.5}
+                fill="var(--line)"
+                opacity={0.7}
+              />
+            )}
+            {showLabel && (
+              <text
+                x={cx}
+                y={h - 6}
+                textAnchor="middle"
+                fill="var(--muted)"
+                fontSize="10"
+              >
+                {slot.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+type DecodedSleepNight = Extract<
+  DecodedDeviceDetail,
+  { kind: "sleep" }
+>["items"][number];
+
+/** Sleep detail: main sleep chart + per-night episodes (main + naps + stages). */
+function SleepDetailBody({
+  from,
+  to,
+  items,
+  sourceNames,
+}: {
+  from: string;
+  to: string;
+  items: readonly DecodedSleepNight[];
+  sourceNames: ReadonlyMap<string, string>;
+}) {
+  const slots = useMemo(() => {
+    const byDate = new Map(items.map((n) => [n.date, n]));
+    const result: { key: string; label: string; value: number | null }[] = [];
+    let cursor = from;
+    while (cursor <= to && result.length < 400) {
+      const night = byDate.get(cursor);
+      result.push({
+        key: cursor,
+        label: cursor.slice(8),
+        value: night ? night.mainMin : null,
+      });
+      cursor = shiftDays(cursor, 1);
+    }
+    return result;
+  }, [from, to, items]);
+
+  if (items.length === 0) {
+    return (
+      <div className="rounded-[14px] border border-line bg-surface px-5 py-8 text-center text-xs text-muted">
+        No sleep sessions for this period.
+      </div>
+    );
+  }
+
+  const avgMain = avgOf(items.map((n) => n.mainMin));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="rounded-[14px] border border-line bg-surface p-4">
+        <div className="mb-3 flex items-baseline justify-between gap-2">
+          <div>
+            <p className="text-[0.6875rem] font-semibold tracking-[0.04em] text-muted uppercase">
+              Average main sleep
+            </p>
+            <p className="text-[1.5rem] leading-tight font-bold tracking-[-0.02em] text-ink tabular-nums">
+              {formatSleep(avgMain)}
+            </p>
+          </div>
+          <span className="text-xs text-muted tabular-nums">
+            {items.length} of {slots.length} nights
+          </span>
+        </div>
+        <DetailSeriesChart
+          slots={slots}
+          colorVar="var(--chart-1)"
+          kind="bars"
+          ariaLabel="Main sleep chart"
+        />
+      </section>
+
+      <ul className="flex flex-col gap-2.5">
+        {items.toReversed().map((night) => (
+          <li
+            key={night.date}
+            className="rounded-[14px] border border-line bg-surface p-4"
+          >
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2 className="text-sm font-bold text-ink">
+                {formatDayShort(night.date)}
+              </h2>
+              <span className="text-sm font-bold text-ink tabular-nums">
+                {formatSleep(night.mainMin)}
+                {night.napMin > 0 && (
+                  <span className="ml-1.5 text-xs font-medium text-muted">
+                    + {String(Math.round(night.napMin))}m nap
+                  </span>
+                )}
+              </span>
+            </div>
+            <ul className="flex flex-col gap-2">
+              {night.episodes.map((ep, idx) => {
+                const stages = [
+                  ep.deepMin !== null && ep.deepMin > 0
+                    ? `Deep ${formatSleep(ep.deepMin)}`
+                    : null,
+                  ep.coreMin !== null && ep.coreMin > 0
+                    ? `Core ${formatSleep(ep.coreMin)}`
+                    : null,
+                  ep.remMin !== null && ep.remMin > 0
+                    ? `REM ${formatSleep(ep.remMin)}`
+                    : null,
+                  ep.awakeMin > 0 ? `Awake ${formatSleep(ep.awakeMin)}` : null,
+                ].filter(Boolean);
+                const conn = ep.sourceId
+                  ? sourceNames.get(ep.sourceId)
+                  : undefined;
+                return (
+                  <li
+                    key={`${ep.startedAt}:${String(idx)}`}
+                    className="rounded-lg bg-side/50 px-3 py-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        {ep.kind === "main" ? "Main sleep" : "Nap"} ·{" "}
+                        <span className="font-medium text-muted tabular-nums">
+                          {localClockTime(ep.startedAt)} –{" "}
+                          {localClockTime(ep.endedAt)}
+                        </span>
+                      </span>
+                      <span className="font-semibold text-ink tabular-nums">
+                        {formatSleep(ep.asleepMin)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[0.71875rem] text-muted">
+                      <span>
+                        {stages.length > 0
+                          ? stages.join(" · ")
+                          : "No sleep stages reported"}
+                      </span>
+                      <span>
+                        {[ep.producer, conn].filter(Boolean).join(" via ")}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Paginated individual readings (BP, weight, body fat, glucose, ECG, alerts, AFib). */
+function ReadingsDetailBody({
+  metricKey,
+  items,
+  sourceNames,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+}: {
+  metricKey: DeviceMetricKey;
+  items: readonly DeviceReading[];
+  sourceNames: ReadonlyMap<string, string>;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+}) {
+  if (items.length === 0) {
+    return (
+      <div className="rounded-[14px] border border-line bg-surface px-5 py-8 text-center text-xs text-muted">
+        No readings recorded yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <section
+        aria-label="Readings"
+        className="rounded-[14px] border border-line bg-surface px-4 py-3"
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-[0.8125rem] font-bold text-ink">Readings</h2>
+          <span className="text-xs text-muted tabular-nums">
+            {plural(items.length, "reading", "readings")}
+            {hasMore ? "+" : ""}
+          </span>
+        </div>
+        <ul>
+          {items.map((item) => {
+            const formatted = formatSignalNumber(
+              metricKey,
+              item.value,
+              item.value2,
+              item.label,
+            );
+            const tags = formatReadingContext(metricKey, item);
+            const conn = sourceNames.get(item.sourceId);
+            const origin = [
+              item.producer,
+              item.device && item.device !== item.producer ? item.device : null,
+              conn && conn !== item.producer ? `via ${conn}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-2.5 first:border-t-0 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-[0.9375rem] font-bold text-ink tabular-nums">
+                      {formatted.value}
+                      {formatted.unit !== undefined && (
+                        <span className="ml-1 text-xs font-semibold text-muted">
+                          {formatted.unit}
+                        </span>
+                      )}
+                    </span>
+                    {tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">{origin}</p>
+                </div>
+                <div className="shrink-0 text-right text-xs tabular-nums">
+                  <p className="font-semibold text-ink">
+                    {formatDayShort(localDatePart(item.startedAt))}
+                  </p>
+                  <p className="text-[0.71875rem] text-muted">
+                    {localClockTime(item.startedAt)}{" "}
+                    {formatOffset(item.tzOffsetMin)}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {hasMore && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            className={buttonLook({ look: "plain" })}
+          >
+            {loadingMore ? "Loading…" : "Load older readings"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Paginated Workouts detail list showing activity, duration, distance, energy, HR, and source. */
+function WorkoutsDetailBody({
+  items,
+  sourceNames,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+}: {
+  items: readonly DeviceWorkout[];
+  sourceNames: ReadonlyMap<string, string>;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+}) {
+  if (items.length === 0) {
+    return (
+      <div className="rounded-[14px] border border-line bg-surface px-5 py-8 text-center text-xs text-muted">
+        No workouts recorded yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <section
+        aria-label="Workout sessions"
+        className="rounded-[14px] border border-line bg-surface px-4 py-3"
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-[0.8125rem] font-bold text-ink">Sessions</h2>
+          <span className="text-xs text-muted tabular-nums">
+            {plural(items.length, "session", "sessions")}
+            {hasMore ? "+" : ""}
+          </span>
+        </div>
+        <ul>
+          {items.map((wk) => {
+            const stats = [
+              wk.distanceM !== null && wk.distanceM >= 100
+                ? `${(wk.distanceM / 1000).toFixed(2)} km`
+                : null,
+              wk.energyKcal !== null && wk.energyKcal >= 1
+                ? `${String(Math.round(wk.energyKcal))} kcal`
+                : null,
+              wk.hrAvgBpm !== null
+                ? `Avg ${String(Math.round(wk.hrAvgBpm))} bpm`
+                : null,
+              wk.hrMaxBpm !== null
+                ? `Max ${String(Math.round(wk.hrMaxBpm))} bpm`
+                : null,
+            ].filter(Boolean);
+            const conn = sourceNames.get(wk.sourceId);
+            const origin = [
+              wk.producer,
+              wk.device && wk.device !== wk.producer ? wk.device : null,
+              conn && conn !== wk.producer ? `via ${conn}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li
+                key={wk.id}
+                className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 first:border-t-0 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-ink">
+                      {formatWorkoutLabel(wk.activity)}
+                    </span>
+                    {wk.indoor === true && (
+                      <span className="rounded bg-side px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted">
+                        Indoor
+                      </span>
+                    )}
+                  </div>
+                  {stats.length > 0 && (
+                    <p className="mt-0.5 text-xs font-medium text-ink/85 tabular-nums">
+                      {stats.join(" · ")}
+                    </p>
+                  )}
+                  <p className="mt-0.5 text-[0.71875rem] text-muted">
+                    {origin}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right tabular-nums">
+                  <p className="text-sm font-bold text-ink">
+                    {formatActiveMinutes(wk.activeMin)}
+                  </p>
+                  <p className="text-[0.71875rem] text-muted">
+                    {formatDayShort(localDatePart(wk.startedAt))} ·{" "}
+                    {localClockTime(wk.startedAt)}–{localClockTime(wk.endedAt)}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {hasMore && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            className={buttonLook({ look: "plain" })}
+          >
+            {loadingMore ? "Loading…" : "Load older workouts"}
+          </button>
+        </div>
       )}
     </div>
   );

@@ -707,7 +707,11 @@ describe("person device data", () => {
     );
     expect(bySource.kind).toBe("reading");
     expect(bySource.items).toHaveLength(1);
-    expect(bySource.items[0]).toMatchObject({ id: "bp-2", value: 118, value2: 76 });
+    expect(bySource.items[0]).toMatchObject({
+      id: "bp-2",
+      value: 118,
+      value2: 76,
+    });
 
     // Conflicting `source` and `sourceId` is rejected with 400
     expect(
@@ -722,7 +726,7 @@ describe("person device data", () => {
       `/blood_pressure`,
       `/workout`,
     ]) {
-      const detail = await (await app.request(path + suffix)).json();
+      const detail: unknown = await (await app.request(path + suffix)).json();
       expect(Schema.decodeUnknownSync(DeviceDetailSchema)(detail)).toEqual(
         detail,
       );
