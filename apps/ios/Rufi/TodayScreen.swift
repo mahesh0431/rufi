@@ -12,8 +12,7 @@ struct TodayScreen: View {
 
     @State private var overview: Overview?
     @State private var overviewAt = Date.now
-    @State private var history: HealthHistory = .empty()
-    @State private var healthAsked = false
+    private var history: HealthHistory { shell.charts.history }
     @State private var grain: HealthPeriod = .day
     @State private var selectedDayLocalDate: String = HealthDates.localDate(of: .now, in: .current)
     @State private var selectedWeekId: String = ""
@@ -23,7 +22,6 @@ struct TodayScreen: View {
     @State private var doseProblem: String?
     @State private var now = Date.now
 
-    private let reader = HealthReader()
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
 
@@ -31,13 +29,7 @@ struct TodayScreen: View {
         overview ?? (shell.kept["overview-data"] as? Overview)
     }
 
-    private var healthConnected: Bool {
-        health?.connected == true && healthAsked
-    }
-
-    private var hasHealthHistory: Bool {
-        healthConnected && history.hasAnyData
-    }
+    private var hasHealthHistory: Bool { history.hasAnyData }
 
     // MARK: - Active Selection Resolution
 
@@ -117,6 +109,13 @@ struct TodayScreen: View {
                             rangeCaptionRow
                                 .padding(.horizontal, 16)
 
+                            if let synced = history.lastSyncAt {
+                                Text("Last synced \(synced.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                                    .padding(.horizontal, 16)
+                            }
+
                             livingBentoGrid
                                 .padding(.horizontal, 16)
 
@@ -124,6 +123,9 @@ struct TodayScreen: View {
                                 monthCalendarCard(month)
                                     .padding(.horizontal, 16)
                             }
+                        } else if shell.away || shell.charts.problem != nil {
+                            Waiting(shell: shell, problem: shell.charts.problem)
+                                .frame(height: 180)
                         } else {
                             fallbackBentoGrid(overview: shown)
                                 .padding(.horizontal, 16)
@@ -147,13 +149,8 @@ struct TodayScreen: View {
         .onChange(of: shell.outbox.logs.count) { old, new in
             if new < old { Task { await loadToday() } }
         }
-        .onChange(of: health?.connected) { _, connected in
-            if connected == true {
-                Task { await loadHealth() }
-            } else {
-                healthAsked = false
-                history = .empty(now: now)
-            }
+        .onChange(of: health?.lastSyncAt) { _, _ in
+            Task { await loadHealth() }
         }
         .onChange(of: shell.tab) { _, tab in
             if tab == .today {
@@ -365,8 +362,7 @@ struct TodayScreen: View {
                             initialDayLocalDate: selectedDay?.localDate ?? history.todayLocalDate,
                             initialWeekId: selectedWeek?.id ?? history.weeks.last?.id ?? "",
                             initialMonthId: selectedMonth?.id ?? history.months.last?.id ?? "",
-                            history: history,
-                            reader: reader,
+                            health: health,
                             shell: shell
                         )
                     } label: {
@@ -969,21 +965,13 @@ struct TodayScreen: View {
     }
 
     private func loadHealth() async {
-        guard health?.connected == true else {
-            healthAsked = false
-            return
-        }
-        let asked = await reader.asked()
-        healthAsked = asked
-        guard asked else { return }
-
         let wasLatestDay = selectedDayLocalDate.isEmpty || selectedDayLocalDate == history.todayLocalDate
         let wasLatestWeek = selectedWeekId.isEmpty || selectedWeekId == history.weeks.last?.id
         let wasLatestMonth = selectedMonthId.isEmpty || selectedMonthId == history.months.last?.id
 
         now = .now
-        let loaded = await reader.loadHistory(now: now)
-        history = loaded
+        await shell.charts.reload(shell)
+        let loaded = history
 
         if wasLatestDay || loaded.daysByDate[selectedDayLocalDate] == nil {
             selectedDayLocalDate = loaded.todayLocalDate
@@ -1012,11 +1000,11 @@ private struct MiniBarSparkline: View {
         Canvas { context, size in
             let count = values.count
             guard count > 0, size.width > 0, size.height > 0 else { return }
-            let nonNil = values.compactMap { $0 }.filter { $0 > 0 }
+            let nonNil = values.compactMap { $0 }
             let gap: CGFloat = 4
             let barWidth = max(3, (size.width - gap * CGFloat(count - 1)) / CGFloat(count))
 
-            guard let maxVal = nonNil.max(), maxVal > 0 else {
+            guard let maxVal = nonNil.max() else {
                 // Subtle empty baseline slots so card rhythm stays balanced.
                 for idx in 0..<count {
                     let x = CGFloat(idx) * (barWidth + gap)
@@ -1032,9 +1020,9 @@ private struct MiniBarSparkline: View {
 
             for (idx, maybeVal) in values.enumerated() {
                 let x = CGFloat(idx) * (barWidth + gap)
-                if let val = maybeVal, val > 0 {
+                if let val = maybeVal {
                     let ratio = max(0.18, min(1.0, (val - minVal) / span))
-                    let barHeight = max(5, ratio * (size.height - 2))
+                    let barHeight = val == 0 ? 2 : max(5, ratio * (size.height - 2))
                     let y = size.height - barHeight
                     let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
                     let opacity: Double = idx == highlightIndex ? 0.96 : 0.34
@@ -1057,11 +1045,8 @@ private struct MiniLineSparkline: View {
     var body: some View {
         Canvas { context, size in
             guard size.width > 0, size.height > 0 else { return }
-            let indexed = values.enumerated().compactMap { idx, val -> (idx: Int, val: Double)? in
-                guard let val, val > 0 else { return nil }
-                return (idx, val)
-            }
-            guard !indexed.isEmpty else {
+            let measured = values.compactMap { $0 }
+            guard !measured.isEmpty else {
                 var base = Path()
                 base.move(to: CGPoint(x: 4, y: size.height - 6))
                 base.addLine(to: CGPoint(x: size.width - 4, y: size.height - 6))
@@ -1069,45 +1054,34 @@ private struct MiniLineSparkline: View {
                 return
             }
 
-            let minVal = (indexed.map(\.val).min() ?? 0) - 1.5
-            let maxVal = (indexed.map(\.val).max() ?? 1) + 1.5
+            let minVal = (measured.min() ?? 0) - 1.5
+            let maxVal = (measured.max() ?? 1) + 1.5
             let span = max(1.0, maxVal - minVal)
-            let count = max(1, values.count)
-
-            let points: [CGPoint] = indexed.map { item in
-                let x: CGFloat = count == 1
-                    ? size.width / 2
-                    : 4 + (CGFloat(item.idx) / CGFloat(count - 1)) * (size.width - 8)
-                let norm = (item.val - minVal) / span
-                let y = size.height - 5 - CGFloat(norm) * (size.height - 10)
-                return CGPoint(x: x, y: y)
-            }
-
-            if points.count >= 2 {
-                var line = Path()
-                line.move(to: points[0])
-                for pt in points.dropFirst() {
-                    line.addLine(to: pt)
+            let lastIndex = values.lastIndex { $0 != nil }
+            for run in values.indices.split(whereSeparator: { values[$0] == nil }) {
+                let points = run.compactMap { index -> CGPoint? in
+                    guard let value = values[index] else { return nil }
+                    let x = values.count == 1 ? size.width / 2
+                        : 4 + CGFloat(index) / CGFloat(values.count - 1) * (size.width - 8)
+                    let y = size.height - 5 - CGFloat((value - minVal) / span) * (size.height - 10)
+                    return CGPoint(x: x, y: y)
                 }
-
-                var area = line
-                if let last = points.last, let first = points.first {
+                guard let first = points.first, let last = points.last else { continue }
+                if points.count > 1 {
+                    var line = Path()
+                    line.addLines(points)
+                    var area = line
                     area.addLine(to: CGPoint(x: last.x, y: size.height))
                     area.addLine(to: CGPoint(x: first.x, y: size.height))
                     area.closeSubpath()
+                    context.fill(area, with: .color(color.opacity(0.12)))
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                 }
-                context.fill(area, with: .color(color.opacity(0.12)))
-                context.stroke(
-                    line,
-                    with: .color(color),
-                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
-                )
-            }
-
-            if let last = points.last {
-                let dotRect = CGRect(x: last.x - 3.2, y: last.y - 3.2, width: 6.4, height: 6.4)
-                context.fill(Path(ellipseIn: dotRect), with: .color(cardFill))
-                context.stroke(Path(ellipseIn: dotRect), with: .color(color), lineWidth: 2)
+                if points.count == 1 || run.last == lastIndex {
+                    let dot = Path(ellipseIn: CGRect(x: last.x - 3.2, y: last.y - 3.2, width: 6.4, height: 6.4))
+                    context.fill(dot, with: .color(cardFill))
+                    context.stroke(dot, with: .color(color), lineWidth: 2)
+                }
             }
         }
         .accessibilityHidden(true)
