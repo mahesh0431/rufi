@@ -339,7 +339,7 @@ export function Frame() {
 
       <div
         data-pane=""
-        className="relative flex min-w-0 flex-1 flex-col bg-page"
+        className="@container/pane relative flex min-w-0 flex-1 flex-col bg-page"
       >
         {showTopTitle ? (
           <header
@@ -363,7 +363,7 @@ export function Frame() {
           connection !== "ended" && (
             <div
               data-floating-notifications=""
-              className="pointer-events-none absolute top-2.5 right-3.5 z-10 flex items-center gap-1.5"
+              className="pointer-events-none absolute top-2.5 right-3 z-10 flex items-center gap-1.5"
             >
               <div className="pointer-events-auto">
                 <NotificationsMenu

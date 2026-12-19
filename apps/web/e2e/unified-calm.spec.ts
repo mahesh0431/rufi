@@ -496,7 +496,7 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await sourcesDialog.getByRole("button", { name: "Close sources" }).click();
   await expect(sourcesDialog).toHaveCount(0);
 
-  // Open Blood pressure detail, verify both readings and producer filter pills
+  // Open Blood pressure detail (defaults to Year), verify monthly breakdown (both systolic/diastolic, empty months omitted) and producer filter pills
   await page
     .getByRole("main")
     .getByRole("link", { name: /Blood pressure/ })
@@ -505,6 +505,11 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(
     page.getByRole("heading", { name: "Blood pressure", level: 1 }),
   ).toBeVisible();
+  const bpBreakdown = page.getByRole("region", { name: "Monthly breakdown" });
+  await expect(bpBreakdown).toBeVisible();
+  await expect(bpBreakdown).toContainText("120/76 mmHg");
+  await expect(bpBreakdown).toContainText("2 readings");
+  await expect(bpBreakdown.getByRole("listitem")).toHaveCount(1);
   const readings = page.getByRole("region", { name: "Readings" });
   await expect(readings).toContainText("122/78");
   await expect(readings).toContainText("118/74");
@@ -571,7 +576,7 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await page.getByRole("button", { name: "This year", exact: true }).click();
   await expect(page.getByRole("main")).toContainText(currentYear);
 
-  // ⌘K jumps straight to Workouts detail with full session stats (and single-producer cleanup)
+  // ⌘K jumps straight to Workouts detail with monthly totals and full session stats (and single-producer cleanup)
   await page.keyboard.press("Control+k");
   await searchDialog
     .getByRole("searchbox", { name: "Search health record" })
@@ -581,6 +586,13 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(
     page.getByRole("group", { name: "Filter by source" }),
   ).toHaveCount(0);
+  const workoutBreakdown = page.getByRole("region", {
+    name: "Monthly breakdown",
+  });
+  await expect(workoutBreakdown).toBeVisible();
+  await expect(workoutBreakdown).toContainText("40m");
+  await expect(workoutBreakdown).toContainText("1 session");
+  await expect(workoutBreakdown.getByRole("listitem")).toHaveCount(1);
   const sessions = page.getByRole("region", { name: "Workout sessions" });
   await expect(sessions).toContainText("Running");
   await expect(sessions).toContainText("6.20 km");
@@ -588,7 +600,7 @@ test("Signals shows all 6 calm groups, Sources drawer, 15m intraday, BP producer
   await expect(sessions).toContainText("Max 171 bpm");
 });
 
-test("single-source SignalDetailPage hides redundant Sources button, filter pills, and Source coverage box", async ({
+test("single-source SignalDetailPage hides redundant Sources button, filter pills, and Source coverage box, and keeps floating bell clear of Ask Rufi at 800 px pane width", async ({
   page,
   rufi,
 }) => {
@@ -606,12 +618,16 @@ test("single-source SignalDetailPage hides redundant Sources button, filter pill
   const todayEndMs = todayStartMs + 86_400_000;
 
   await rufi.family(`
+    INSERT INTO follow_ups (id, person_id, title, due, status)
+      VALUES ('fu-bell-800', 'asha', 'Check iron levels', '2026-12-25', 'open');
     INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
       VALUES ('src-only', 'asha', 'apple_health', 'Asha''s iPhone', '2026-10-01T00:00:00.000Z', '${now.toISOString()}', '${zone}');
     INSERT INTO device_summaries (person_id, source_id, metric, grain, start_ms, end_ms, local_date, sum, avg)
       VALUES ('asha', 'src-only', 'steps', 'day', ${String(todayStartMs)}, ${String(todayEndMs)}, '${today}', 6100, NULL);
   `);
   await rufi.start();
+  // 212 px sidebar + 800 px content pane = 1012 px total viewport width
+  await page.setViewportSize({ width: 1012, height: 800 });
   await page.goto(rufi.link());
   const origin = new URL(page.url()).origin;
   await page.goto(`${origin}/people/asha/signals/steps`);
@@ -627,4 +643,23 @@ test("single-source SignalDetailPage hides redundant Sources button, filter pill
   await expect(page.getByRole("region", { name: "Sync coverage" })).toHaveCount(
     0,
   );
+
+  // Floating Notifications bell must not overlap the top-right Ask Rufi button at 800 px pane width
+  const bell = page.getByRole("button", { name: /notification/i });
+  const askButton = page.getByRole("button", { name: "Ask Rufi", exact: true });
+  await expect(bell).toBeVisible();
+  await expect(askButton).toBeVisible();
+  const bellBox = await bell.boundingBox();
+  const askBox = await askButton.boundingBox();
+  expect(bellBox).not.toBeNull();
+  expect(askBox).not.toBeNull();
+  if (bellBox && askBox) {
+    const overlapsHorizontally =
+      askBox.x < bellBox.x + bellBox.width &&
+      askBox.x + askBox.width > bellBox.x;
+    const overlapsVertically =
+      askBox.y < bellBox.y + bellBox.height &&
+      askBox.y + askBox.height > bellBox.y;
+    expect(overlapsHorizontally && overlapsVertically).toBe(false);
+  }
 });

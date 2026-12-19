@@ -875,7 +875,7 @@ export function SignalsPage({ person }: { person: Person }) {
 
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-2.5">
+      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-2.5 @max-[1040px]/pane:pr-11">
         <div>
           <Link
             to="/people/$personId/health"
@@ -1783,7 +1783,7 @@ export function SignalDetailPage({
 
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3 @max-[1040px]/pane:pr-11">
         <div>
           <Link
             to="/people/$personId/signals"
@@ -2007,7 +2007,6 @@ export function SignalDetailPage({
               : Number(todayStr.slice(0, 4))
           }
           months={yearMonths}
-          showMonthlyBreakdown={isSeries}
         />
       )}
 
@@ -2957,12 +2956,10 @@ function YearDetailBody({
   entry,
   year,
   months,
-  showMonthlyBreakdown,
 }: {
   entry: SignalCatalogEntry;
   year: number;
   months: readonly DeviceMonthBucket[];
-  showMonthlyBreakdown: boolean;
 }) {
   const stats = useMemo(() => summarizeYearMonths(months), [months]);
   const isWorkout = entry.kind === "workout";
@@ -3097,7 +3094,7 @@ function YearDetailBody({
         ))}
       </section>
 
-      {showMonthlyBreakdown && recordedMonths.length > 0 && (
+      {recordedMonths.length > 0 && (
         <section
           aria-label="Monthly breakdown"
           className="rounded-[14px] border border-line bg-surface px-4 py-3"
@@ -3113,10 +3110,27 @@ function YearDetailBody({
                 bucket.sum !== null
                   ? formatMetricVal(bucket.sum)
                   : null;
-              const unitLabel =
-                entry.kind === "sleep"
-                  ? plural(bucket.count, "night", "nights")
-                  : plural(bucket.count, "day", "days");
+              const unitLabel = isWorkout
+                ? plural(bucket.count, "session", "sessions")
+                : entry.kind === "reading"
+                  ? plural(bucket.count, "reading", "readings")
+                  : entry.kind === "sleep"
+                    ? plural(bucket.count, "night", "nights")
+                    : plural(bucket.count, "day", "days");
+              const primaryValue = isWorkout
+                ? formatActiveMinutes(bucket.sum ?? 0)
+                : isEventOnly || bucket.mean === null
+                  ? plural(bucket.count, "event", "events")
+                  : formatMetricVal(bucket.mean, bucket.mean2);
+              const meta = [
+                unitLabel,
+                isWorkout && bucket.mean !== null
+                  ? `Avg ${formatActiveMinutes(bucket.mean)}`
+                  : null,
+                totalFmt ? `Total ${totalFmt}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
               return (
                 <li
                   key={bucket.month}
@@ -3127,13 +3141,11 @@ function YearDetailBody({
                       {formatMonthLong(bucket.month)}
                     </p>
                     <p className="text-[0.71875rem] text-muted tabular-nums">
-                      {[unitLabel, totalFmt ? `Total ${totalFmt}` : null]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {meta}
                     </p>
                   </div>
                   <span className="shrink-0 font-bold text-ink tabular-nums">
-                    {formatMetricVal(bucket.mean, bucket.mean2)}
+                    {primaryValue}
                   </span>
                 </li>
               );

@@ -528,6 +528,8 @@ nonisolated struct DeviceMonthBucketItem: Decodable, Equatable, Identifiable, Se
     var id: String { month }
     let month: String
     let count: Int
+    let valueCount: Int?
+    let value2Count: Int?
     let sum: Double?
     let mean: Double?
     let mean2: Double?

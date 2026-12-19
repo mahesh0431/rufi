@@ -106,6 +106,7 @@ struct ChatView: View {
                 bottomKey: bottomKey,
                 sends: chat.sends,
                 composerMessageID: chat.composerMessageID,
+                scrollToTopTrigger: sheet ? 0 : (shell.scrollToTop[.rufi] ?? 0),
                 canLoadOlder: canLoadOlder,
                 topInset: topInset,
                 bottomInset: bottomInset,

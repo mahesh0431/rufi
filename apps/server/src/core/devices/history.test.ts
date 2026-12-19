@@ -854,6 +854,8 @@ describe("person device data", () => {
     expect(steps.monthly?.[0]).toEqual({
       month: "2026-01",
       count: 1,
+      valueCount: 1,
+      value2Count: 0,
       sum: 6000,
       mean: 6000,
       mean2: null,
@@ -865,6 +867,8 @@ describe("person device data", () => {
     expect(steps.monthly?.[2]).toEqual({
       month: "2026-03",
       count: 2,
+      valueCount: 2,
+      value2Count: 0,
       sum: 20000,
       mean: 10000,
       mean2: null,
@@ -889,6 +893,8 @@ describe("person device data", () => {
     expect(rhr.monthly?.[0]).toEqual({
       month: "2026-01",
       count: 1,
+      valueCount: 1,
+      value2Count: 0,
       sum: null,
       mean: 60,
       mean2: null,
@@ -905,6 +911,8 @@ describe("person device data", () => {
     expect(sleep.monthly?.[9]).toEqual({
       month: "2026-10",
       count: 1,
+      valueCount: 1,
+      value2Count: 0,
       sum: 420,
       mean: 420,
       mean2: null,
@@ -921,6 +929,8 @@ describe("person device data", () => {
     expect(bp.monthly?.[0]).toEqual({
       month: "2026-01",
       count: 1,
+      valueCount: 1,
+      value2Count: 1,
       sum: null,
       mean: 120,
       mean2: 80,
@@ -930,11 +940,48 @@ describe("person device data", () => {
     expect(bp.monthly?.[2]).toEqual({
       month: "2026-03",
       count: 2,
+      valueCount: 2,
+      value2Count: 2,
       sum: null,
       mean: 120,
       mean2: 80,
       min: 116,
       max: 124,
+    });
+
+    // Optional-value reading (ECG): Jan has 2 ECGs (60 bpm + classification-only), Feb has 1 (90 bpm)
+    const feb05Ms = Date.parse("2026-02-05T06:00:00.000Z");
+    store.db.exec(`
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,value,value2,label,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','ecg-jan-1','ecg',${String(jan15Ms)},${String(jan15Ms + 30_000)},60,NULL,'sinus_rhythm','watch','Watch'),
+        ('asha','new','apple_health','ecg-jan-2','ecg',${String(jan15Ms + 3_600_000)},${String(jan15Ms + 3_630_000)},NULL,NULL,'sinus_rhythm','watch','Watch'),
+        ('asha','new','apple_health','ecg-feb-1','ecg',${String(feb05Ms)},${String(feb05Ms + 30_000)},90,NULL,'sinus_rhythm','watch','Watch');
+    `);
+    const ecg = (await (
+      await app.request(`${path}/ecg?year=2026`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(ecg)).toEqual(ecg);
+    expect(ecg.monthly?.[0]).toEqual({
+      month: "2026-01",
+      count: 2,
+      valueCount: 1,
+      value2Count: 0,
+      sum: null,
+      mean: 60,
+      mean2: null,
+      min: 60,
+      max: 60,
+    });
+    expect(ecg.monthly?.[1]).toEqual({
+      month: "2026-02",
+      count: 1,
+      valueCount: 1,
+      value2Count: 0,
+      sum: null,
+      mean: 90,
+      mean2: null,
+      min: 90,
+      max: 90,
     });
 
     // Workout: sums active minutes and counts sessions per month, excludes Ravi
@@ -946,6 +993,8 @@ describe("person device data", () => {
     expect(wk.monthly?.[0]).toEqual({
       month: "2026-01",
       count: 1,
+      valueCount: 1,
+      value2Count: 0,
       sum: 30,
       mean: 30,
       mean2: null,
@@ -955,6 +1004,8 @@ describe("person device data", () => {
     expect(wk.monthly?.[2]).toEqual({
       month: "2026-03",
       count: 2,
+      valueCount: 2,
+      value2Count: 0,
       sum: 80,
       mean: 40,
       mean2: null,
@@ -976,6 +1027,7 @@ describe("person device data", () => {
       "steps?year=1800",
       "steps?year=2026&from=2026-01-01",
       "steps?year=2026&to=2026-12-31",
+      "steps?year=2026&days=7",
       "steps?year=2026&grain=15m",
     ]) {
       expect((await app.request(`${path}/${bad}`)).status, bad).toBe(400);

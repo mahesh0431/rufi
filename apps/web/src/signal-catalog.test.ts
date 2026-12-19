@@ -154,11 +154,49 @@ describe("signal-catalog formatting", () => {
     expect(summary).toEqual({
       recordedMonths: 2,
       totalCount: 4,
+      measuredCount: 4,
       totalSum: 36000,
       average: 9000,
       average2: null,
       min: 6000,
       max: 12000,
+    });
+
+    // Optional-value readings (e.g. ECG): 2 Jan ECGs (60 bpm + classification-only), 1 Feb ECG (90 bpm)
+    // -> 3 total events, 2 measured rates, annual average 75 bpm (not 70 bpm).
+    const ecgSummary = summarizeYearMonths([
+      {
+        month: "2026-01",
+        count: 2,
+        valueCount: 1,
+        value2Count: 0,
+        sum: null,
+        mean: 60,
+        mean2: null,
+        min: 60,
+        max: 60,
+      },
+      {
+        month: "2026-02",
+        count: 1,
+        valueCount: 1,
+        value2Count: 0,
+        sum: null,
+        mean: 90,
+        mean2: null,
+        min: 90,
+        max: 90,
+      },
+    ]);
+    expect(ecgSummary).toEqual({
+      recordedMonths: 2,
+      totalCount: 3,
+      measuredCount: 2,
+      totalSum: null,
+      average: 75,
+      average2: null,
+      min: 60,
+      max: 90,
     });
   });
 });

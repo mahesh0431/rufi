@@ -363,6 +363,10 @@ export interface DeviceMonthBucket {
   month: string;
   /** Recorded days (summary/sleep) or events (reading/workout) in this month. */
   count: number;
+  /** Number of readings with a numeric primary `value` in this month (defaults to `count` when omitted). */
+  valueCount?: number;
+  /** Number of readings with a numeric secondary `value2` in this month (defaults to `count` when omitted). */
+  value2Count?: number;
   /** Total across the month when cumulative (steps, energy, sleep min, workout min), else null. */
   sum: number | null;
   /** Average across recorded days/events in this month, else null. */
@@ -569,6 +573,8 @@ const DeviceBucketSchema = Schema.Struct({
 const DeviceMonthBucketSchema = Schema.Struct({
   month: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}$/)),
   count: NonNegativeInt,
+  valueCount: Schema.optionalKey(NonNegativeInt),
+  value2Count: Schema.optionalKey(NonNegativeInt),
   sum: Schema.NullOr(Schema.Finite),
   mean: Schema.NullOr(Schema.Finite),
   mean2: Schema.NullOr(Schema.Finite),

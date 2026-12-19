@@ -757,6 +757,8 @@ export function summarizeYearMonths(
   months: readonly {
     month: string;
     count: number;
+    valueCount?: number;
+    value2Count?: number;
     sum: number | null;
     mean: number | null;
     mean2: number | null;
@@ -766,6 +768,7 @@ export function summarizeYearMonths(
 ): {
   recordedMonths: number;
   totalCount: number;
+  measuredCount: number;
   totalSum: number | null;
   average: number | null;
   average2: number | null;
@@ -791,13 +794,15 @@ export function summarizeYearMonths(
       hasSum = true;
       sumAcc += m.sum;
     }
-    if (m.mean !== null && Number.isFinite(m.mean)) {
-      weightedMeanSum += m.mean * m.count;
-      weightedMeanCount += m.count;
+    const v1Weight = m.valueCount ?? m.count;
+    if (m.mean !== null && Number.isFinite(m.mean) && v1Weight > 0) {
+      weightedMeanSum += m.mean * v1Weight;
+      weightedMeanCount += v1Weight;
     }
-    if (m.mean2 !== null && Number.isFinite(m.mean2)) {
-      weightedMean2Sum += m.mean2 * m.count;
-      weightedMean2Count += m.count;
+    const v2Weight = m.value2Count ?? m.count;
+    if (m.mean2 !== null && Number.isFinite(m.mean2) && v2Weight > 0) {
+      weightedMean2Sum += m.mean2 * v2Weight;
+      weightedMean2Count += v2Weight;
     }
     if (m.min !== null && Number.isFinite(m.min)) {
       minVal = minVal === null ? m.min : Math.min(minVal, m.min);
@@ -810,6 +815,7 @@ export function summarizeYearMonths(
   return {
     recordedMonths,
     totalCount,
+    measuredCount: weightedMeanCount,
     totalSum: hasSum ? sumAcc : null,
     average: weightedMeanCount > 0 ? weightedMeanSum / weightedMeanCount : null,
     average2:

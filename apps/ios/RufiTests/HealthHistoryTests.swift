@@ -873,5 +873,32 @@ struct HealthHistoryTests {
         #expect(slots[1].value == nil)
         #expect(slots[2].value == 10000)
         #expect(slots[2].detailLabel == "March 2026")
+
+        // Mixed ECG case: 2 ECGs in Jan (60 bpm + classification-only) and 1 in Feb (90 bpm)
+        // -> 3 total events, 2 measured rates, annual average 75 bpm (not 70 bpm).
+        let ecgJson = """
+        {
+          "metric": "ecg",
+          "kind": "reading",
+          "reportingZone": "UTC",
+          "coverage": [],
+          "from": "2026-01-01",
+          "to": "2026-12-31",
+          "unit": "bpm",
+          "next": null,
+          "items": [],
+          "monthly": [
+            {"month": "2026-01", "count": 2, "valueCount": 1, "value2Count": 0, "sum": null, "mean": 60, "mean2": null, "min": 60, "max": 60},
+            {"month": "2026-02", "count": 1, "valueCount": 1, "value2Count": 0, "sum": null, "mean": 90, "mean2": null, "min": 90, "max": 90}
+          ]
+        }
+        """
+        let ecgDetail = try JSONDecoder().decode(DeviceDetailPayload.self, from: Data(ecgJson.utf8))
+        let ecgStats = SignalMetricDetailView.summarizeYearMonths(ecgDetail.monthly)
+        #expect(ecgStats.totalCount == 3)
+        #expect(ecgStats.measuredCount == 2)
+        #expect(ecgStats.average == 75)
+        #expect(ecgStats.min == 60)
+        #expect(ecgStats.max == 90)
     }
 }

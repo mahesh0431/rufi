@@ -1202,6 +1202,7 @@ struct SignalMetricDetailView: View {
     nonisolated struct YearSummaryStats: Equatable, Sendable {
         let recordedMonths: Int
         let totalCount: Int
+        let measuredCount: Int
         let totalSum: Double?
         let average: Double?
         let average2: Double?
@@ -2022,12 +2023,18 @@ struct SignalMetricDetailView: View {
                 sumAcc += sum
             }
             if let mean = bucket.mean, mean.isFinite {
-                weightedMeanSum += mean * Double(bucket.count)
-                weightedMeanCount += bucket.count
+                let weight = bucket.valueCount ?? bucket.count
+                if weight > 0 {
+                    weightedMeanSum += mean * Double(weight)
+                    weightedMeanCount += weight
+                }
             }
             if let mean2 = bucket.mean2, mean2.isFinite {
-                weightedMean2Sum += mean2 * Double(bucket.count)
-                weightedMean2Count += bucket.count
+                let weight2 = bucket.value2Count ?? bucket.count
+                if weight2 > 0 {
+                    weightedMean2Sum += mean2 * Double(weight2)
+                    weightedMean2Count += weight2
+                }
             }
             if let lo = bucket.min, lo.isFinite {
                 minVal = minVal.map { Swift.min($0, lo) } ?? lo
@@ -2040,6 +2047,7 @@ struct SignalMetricDetailView: View {
         return YearSummaryStats(
             recordedMonths: recordedMonths,
             totalCount: totalCount,
+            measuredCount: weightedMeanCount,
             totalSum: hasSum ? sumAcc : nil,
             average: weightedMeanCount > 0 ? weightedMeanSum / Double(weightedMeanCount) : nil,
             average2: weightedMean2Count > 0 ? weightedMean2Sum / Double(weightedMean2Count) : nil,

@@ -371,6 +371,8 @@ function emptyYearMonths(year: number): DeviceMonthBucket[] {
   return Array.from({ length: 12 }, (_, idx) => ({
     month: `${String(year)}-${String(idx + 1).padStart(2, "0")}`,
     count: 0,
+    valueCount: 0,
+    value2Count: 0,
     sum: null,
     mean: null,
     mean2: null,
@@ -421,6 +423,8 @@ function summarizeSummaryYear(
     return {
       month: empty.month,
       count: vals.length,
+      valueCount: vals.length,
+      value2Count: 0,
       sum: hasSum ? sumTotal : null,
       mean: total / vals.length,
       mean2: null,
@@ -450,6 +454,8 @@ function summarizeSleepYear(
     return {
       month: empty.month,
       count: list.length,
+      valueCount: list.length,
+      value2Count: 0,
       sum: total,
       mean: total / list.length,
       mean2: null,
@@ -516,6 +522,8 @@ async function summarizeReadingYear(
     return {
       month: empty.month,
       count: entry.count,
+      valueCount: entry.v1.length,
+      value2Count: entry.v2.length,
       sum: null,
       mean,
       mean2,
@@ -566,6 +574,8 @@ async function summarizeWorkoutYear(
     return {
       month: empty.month,
       count: list.length,
+      valueCount: list.length,
+      value2Count: 0,
       sum: total,
       mean: total / list.length,
       mean2: null,
@@ -599,7 +609,11 @@ export async function deviceDetail(
   const grain = query.grain ?? "day";
   let parsedYear: number | undefined;
   if (query.year !== undefined) {
-    if (query.from !== undefined || query.to !== undefined) {
+    if (
+      query.from !== undefined ||
+      query.to !== undefined ||
+      query.days !== undefined
+    ) {
       throw new InvalidDeviceQuery();
     }
     parsedYear = parseCalendarYear(query.year);
