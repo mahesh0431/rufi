@@ -15,7 +15,7 @@ struct DocumentsView: View {
     @State private var reading: DocumentSummary?
 
     var body: some View {
-        Reading(shell: shell, path: "documents", again: { $0.documents.contains { $0.status == "reading" } }) {
+        SavedList(shell: shell, page: .documents) {
             (list: DocumentList, _: Date) in
             if list.documents.isEmpty {
                 List {}.overlay {
@@ -132,20 +132,15 @@ struct DocumentView: View {
     let screen: Screen
     let id: String
 
-    /// The document as the list has it, and its pages and items.
-    nonisolated struct Read: Decodable, Sendable {
-        let document: DocumentSummary?
-        let items: DocumentItems
-    }
+    private var summary: DocumentSummary? { shell.documents?.first { $0.id == id } }
 
     var body: some View {
-        Reading(shell: shell, path: "documents/\(id)", again: { $0.document?.status == "reading" }, load: { shell async throws(Door.Problem) -> Read in
-            let list: DocumentList = try await shell.read("documents")
-            let items: DocumentItems = try await shell.read("documents/\(id)/items")
-            return Read(document: list.documents.first { $0.id == id }, items: items)
-        }) { (read: Read, at: Date) in
-            if let document = read.document {
-                DocumentPage(shell: shell, screen: screen, document: document, items: read.items, at: at)
+        Reading(shell: shell, path: "documents/\(id)/items", again: { _ in summary?.status == "reading" }) {
+            (items: DocumentItems, at: Date) in
+            if let document = summary {
+                DocumentPage(shell: shell, screen: screen, document: document, items: items, at: at)
+            } else if shell.documents == nil {
+                Waiting(shell: shell, problem: shell.pageProblems[.documents])
             } else {
                 List {}.overlay {
                     Text("There is no such document. It may have been deleted.").foregroundStyle(.secondary).padding()
@@ -428,24 +423,22 @@ struct ReadingSheet: View {
     nonisolated struct Read: Decodable, Sendable {
         let reading: ReadingView
         let items: DocumentItems
-        /// The document as it is now: a reader may have started or ended.
-        let document: DocumentSummary?
     }
 
     var body: some View {
         let id = document.id
+        let current = shell.documents?.first { $0.id == id } ?? document
         NavigationStack {
             // Read again every 3 seconds while a reader is at work on it, or
             // an older one's reading goes on.
             Reading(shell: shell, path: "documents/\(id)/reading",
-                    again: { $0.reading.status == "reading" || $0.document?.status == "reading" },
+                    again: { $0.reading.status == "reading" || current.status == "reading" },
                     load: { shell async throws(Door.Problem) -> Read in
                         let reading: ReadingView = try await shell.read("documents/\(id)/reading")
                         let items: DocumentItems = try await shell.read("documents/\(id)/items")
-                        let list: DocumentList = try await shell.read("documents")
-                        return Read(reading: reading, items: items, document: list.documents.first { $0.id == id })
+                        return Read(reading: reading, items: items)
                     }) { (read: Read, _: Date) in
-                pages(read.reading, read.items, read.document ?? document)
+                pages(read.reading, read.items, current)
             }
             .navigationTitle(Words.describe(document).name)
             .navigationBarTitleDisplayMode(.inline)
@@ -622,6 +615,7 @@ struct DeleteSheet: View {
             }
             return
         }
+        shell.changed(.documents)
         dismiss()
         // The results to remove: the AI goes through them in the chat.
         await shell.choose(choice.saved == "remove" ? .chat : .documents)

@@ -23,7 +23,7 @@ struct BrowseScreen: View {
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var overview: Overview? { shell.kept["overview-data"] as? Overview }
+    private var overview: Overview? { shell.overview }
 
     private struct TileItem: Identifiable {
         let id: String
@@ -85,12 +85,6 @@ struct BrowseScreen: View {
             .background(theme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
-            .task(id: shell.fresh) {
-                async let c: Void = shell.count()
-                async let h: Void = shell.charts.reload(shell)
-                async let d: Void = shell.deviceOverview.reload(shell)
-                _ = await (c, h, d)
-            }
             .onAppear {
                 handlePendingSignalsJump(using: proxy)
             }
@@ -108,10 +102,7 @@ struct BrowseScreen: View {
                 await runSearch(for: trimmedQuery)
             }
             .refreshable {
-                async let c: Void = shell.count()
-                async let h: Void = shell.charts.reload(shell)
-                async let d: Void = shell.deviceOverview.reload(shell)
-                _ = await (c, h, d)
+                await shell.refreshPages()
                 let current = trimmedQuery
                 if !current.isEmpty {
                     await runSearch(for: current, debounce: false)
@@ -148,6 +139,7 @@ struct BrowseScreen: View {
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(theme.ink)
             Spacer(minLength: 8)
+            SyncCaption(shell: shell)
         }
         .padding(.horizontal, 2)
     }
@@ -708,16 +700,7 @@ struct SignalsScreen: View {
         .background(shell.theme.canvas)
         .navigationTitle("Signals")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: shell.fresh) {
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (h, d)
-        }
-        .refreshable {
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (h, d)
-        }
+        .refreshable { await shell.refreshPages([.history, .device]) }
     }
 }
 
@@ -741,8 +724,8 @@ struct SignalsHistorySection: View {
     @State private var sourcesSheetOpen = false
     @State private var showUnrecordedSignals = false
 
-    private var history: HealthHistory { shell.charts.history }
-    private var deviceOverview: DeviceOverviewPayload? { shell.deviceOverview.overview }
+    private var history: HealthHistory { shell.history }
+    private var deviceOverview: DeviceOverviewPayload? { shell.device?.overview }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var hasHealthHistory: Bool { history.hasAnyData }
@@ -891,7 +874,7 @@ struct SignalsHistorySection: View {
                         Button {
                             jumpToToday()
                         } label: {
-                            Text("Today")
+                            Text(history.todayLocalDate == HealthDates.localDate(of: shell.clock, in: history.zone) ? "Today" : "Latest")
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(theme.accentInk)
                                 .padding(.horizontal, 10)
@@ -931,8 +914,8 @@ struct SignalsHistorySection: View {
                 if !activeWorkouts.isEmpty {
                     workoutsCard(activeWorkouts)
                 }
-            } else if populatedSignalGroups.isEmpty, (shell.away || shell.charts.problem != nil) {
-                Waiting(shell: shell, problem: shell.charts.problem)
+            } else if populatedSignalGroups.isEmpty, (shell.away || shell.pageProblems[.history] != nil) {
+                Waiting(shell: shell, problem: shell.pageProblems[.history])
                     .frame(height: 180)
             }
 
@@ -967,12 +950,6 @@ struct SignalsHistorySection: View {
         .onChange(of: history.todayLocalDate) { _, _ in
             syncSelectionToLatestIfNeeded()
         }
-        .onChange(of: health?.lastSyncAt) { _, _ in
-            Task {
-                await shell.charts.reload(shell)
-                await shell.deviceOverview.reload(shell)
-            }
-        }
     }
 
     private var sourcesButton: some View {
@@ -998,7 +975,8 @@ struct SignalsHistorySection: View {
 
     private var allSignalsCatalogSection: some View {
         let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let todayDate = deviceOverview?.today ?? history.todayLocalDate
+        let zone = deviceOverview.flatMap { TimeZone(identifier: $0.reportingZone) } ?? history.zone
+        let todayDate = HealthDates.localDate(of: shell.clock, in: zone)
         return VStack(alignment: .leading, spacing: 14) {
             ForEach(populatedSignalGroups) { section in
                 VStack(alignment: .leading, spacing: 8) {
@@ -1331,6 +1309,7 @@ struct SignalsHistorySection: View {
         let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
         let tealDot = HealthBentoMetric.sleep.color(dark: colorScheme == .dark)
         let indigoDot = HealthBentoMetric.steps.color(dark: colorScheme == .dark)
+        let today = HealthDates.localDate(of: shell.clock, in: history.zone)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -1364,12 +1343,12 @@ struct SignalsHistorySection: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Text("\(dayNum)")
-                                    .font(.system(size: 13, weight: cell.isToday ? .bold : .semibold).monospacedDigit())
-                                    .foregroundStyle(cell.isToday ? theme.onAccent : theme.ink)
+                                    .font(.system(size: 13, weight: localDate == today ? .bold : .semibold).monospacedDigit())
+                                    .foregroundStyle(localDate == today ? theme.onAccent : theme.ink)
                                 Circle()
                                     .fill(
                                         cell.hasData
-                                            ? (cell.isToday ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
+                                            ? (localDate == today ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
                                             : .clear
                                     )
                                     .frame(width: 5, height: 5)
@@ -1377,7 +1356,7 @@ struct SignalsHistorySection: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 40)
                             .background {
-                                if cell.isToday {
+                                if localDate == today {
                                     RoundedRectangle(cornerRadius: 10).fill(theme.accent)
                                 }
                             }

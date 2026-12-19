@@ -22,9 +22,7 @@ final class ChatModel {
 
     /// What the stream said changed, for the pages drawn elsewhere.
     enum Change {
-        /// Rufi saved to the record (a receipt), or the chat opened again:
-        /// every page reads again, and the reminders follow.
-        case saved
+        case saved, brief, reopened
         case documents
         /// The dose log: Today reads again, and the reminders follow.
         case doses
@@ -449,14 +447,14 @@ final class ChatModel {
         guard !lines.isEmpty, !ended else { return }
         var next = transcript
         var hasSavedReceipt = false
+        var hasBrief = false
         var signedOutTurns: [Turn] = []
         var completedTurns: [Turn] = []
         for line in lines {
             next.apply(line)
             if case let .update(_, entries, turns, _) = line {
-                if entries.contains(where: { $0.kind == "receipt" || $0.kind == "brief" }) {
-                    hasSavedReceipt = true
-                }
+                if entries.contains(where: { $0.kind == "receipt" }) { hasSavedReceipt = true }
+                if entries.contains(where: { $0.kind == "brief" }) { hasBrief = true }
                 for turn in turns {
                     if turn.endReason == "sign_in" {
                         signedOutTurns.append(turn)
@@ -470,6 +468,7 @@ final class ChatModel {
         transcript = next
         if status == .open { saveCache(now: transcript.running == nil) }
         if hasSavedReceipt { changed(.saved) }
+        if hasBrief { changed(.brief) }
         for turn in signedOutTurns {
             reconcileSignedOut(turn.endText, fallbackModel: turn.model)
         }
@@ -482,7 +481,6 @@ final class ChatModel {
     /// One line of the stream. `first` is true for the opening transcript line
     /// of a new stream connection (after the server has subscribed).
     func take(_ line: StreamLine, first: Bool = false) {
-        if first { changed(.homeLayout) }
         switch line {
         case .snapshot:
             transcript.apply(line)
@@ -498,9 +496,7 @@ final class ChatModel {
                 Task { await readQueue() }
                 Task { await readAgents() }
             }
-            if wasSynced {
-                changed(.saved)
-            }
+            if wasSynced { changed(.reopened) }
             // Rufi is there again: what it couldn't keep, it keeps now.
             if failed { save() }
         case .caughtUp:
@@ -517,7 +513,7 @@ final class ChatModel {
                 warmVisualsIfNeeded()
                 Task { await readQueue() }
                 Task { await readAgents() }
-                if wasSynced { changed(.saved) }
+                if wasSynced { changed(.reopened) }
             }
             if failed { save() }
         case let .update(_, entries, turns, _):
@@ -537,9 +533,9 @@ final class ChatModel {
                 Task { await readQueue() }
                 Task { await readAgents() }
             }
-            if entries.contains(where: { $0.kind == "receipt" || $0.kind == "brief" }) || (first && wasSynced) {
-                changed(.saved)
-            }
+            if first && wasSynced { changed(.reopened) }
+            if entries.contains(where: { $0.kind == "receipt" }) { changed(.saved) }
+            if entries.contains(where: { $0.kind == "brief" }) { changed(.brief) }
             if (wasOpening || first), failed { save() }
             let signedOutTurns = turns.filter { $0.endReason == "sign_in" }
             if !signedOutTurns.isEmpty {

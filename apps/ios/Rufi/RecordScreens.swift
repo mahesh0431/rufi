@@ -1,9 +1,8 @@
 import SwiftUI
 
 // The pages the iPhone draws itself (NativePage): Overview, the simple
-// record pages, a row opened, and Follow-ups. Each reads its route with the
-// key and keeps its last read while Rufi can't be reached; one never read
-// shows the dog, resting. Their words are the Mac's (Words).
+// record pages, a row opened, and Follow-ups. Lists use the pairing's
+// saved pages. Sources and detailed history still come from the Mac.
 
 /// A page drawn here, in the theme.
 struct NativePageView: View {
@@ -16,7 +15,7 @@ struct NativePageView: View {
         Group {
             switch page {
             case .chat: ChatView(shell: shell, chat: shell.chat)
-            case .overview: TodayScreen(shell: shell, health: app.health)
+            case .overview: TodayScreen(shell: shell)
             case .browse: BrowseScreen(shell: shell, health: app.health)
             case .signals: SignalsScreen(shell: shell, health: app.health)
             case let .signalDetail(metric, sourceId, producerId):
@@ -31,9 +30,9 @@ struct NativePageView: View {
                 MetricDetailView(
                     metric: metric,
                     initialGrain: grain,
-                    initialDayLocalDate: day.isEmpty ? shell.charts.history.todayLocalDate : day,
-                    initialWeekId: week.isEmpty ? (shell.charts.history.weeks.last?.id ?? "") : week,
-                    initialMonthId: month.isEmpty ? (shell.charts.history.months.last?.id ?? "") : month,
+                    initialDayLocalDate: day.isEmpty ? shell.history.todayLocalDate : day,
+                    initialWeekId: week.isEmpty ? (shell.history.weeks.last?.id ?? "") : week,
+                    initialMonthId: month.isEmpty ? (shell.history.months.last?.id ?? "") : month,
                     health: app.health,
                     shell: shell
                 )
@@ -69,6 +68,25 @@ struct NativePageView: View {
         // Sections close together, as little space as iOS allows.
         .listSectionSpacing(.compact)
         .themed(shell.theme)
+    }
+}
+
+/// Lists stay subscribed to the pairing's last complete answer across
+/// navigation. Only a pull explicitly asks the shell to refresh.
+struct SavedList<Answer, Content: View>: View {
+    let shell: Shell
+    let page: OfflinePage
+    @ViewBuilder let content: (Answer, Date) -> Content
+
+    var body: some View {
+        Group {
+            if let saved = shell.pages[page], let answer = saved.value as? Answer {
+                content(answer, saved.at)
+            } else {
+                Waiting(shell: shell, problem: shell.pageProblems[page])
+            }
+        }
+        .refreshable { await shell.refreshPages([page]) }
     }
 }
 
@@ -232,22 +250,15 @@ nonisolated struct OverviewRead: Decodable, Sendable {
 
 // MARK: Record pages
 
-/// A record page: its kind's rows, newest first, read on as it scrolls.
+/// A record page: its kind's complete list, newest first.
 struct RecordListView: View {
     let shell: Shell
     let kind: String
-    @State private var read: RecordPage?
-    @State private var problem: String?
-    @State private var reading = false
-
-    private var path: String { "record/\(kind)" }
-    /// Every row read so far, and where to read on.
-    private var shown: RecordPage? { read ?? shell.kept[path] as? RecordPage }
+    private var page: OfflinePage { OfflinePage(rawValue: "record/\(kind)") ?? .labs }
 
     var body: some View {
         Group {
-            if let groups = shown?.groups {
-                let next = shown?.next
+            if let groups = (shell.pages[page]?.value as? RecordPage)?.groups {
                 if groups.isEmpty {
                     // Over an empty list, so pulling down reads again.
                     List {}.overlay {
@@ -259,8 +270,8 @@ struct RecordListView: View {
                     }
                 } else {
                     List {
-                        if kind == "medicine_use", let today = shell.today {
-                            TodaySection(shell: shell, today: today) { await shell.loadToday() }
+                        if kind == "medicine_use", let today = shell.currentToday {
+                            TodaySection(shell: shell, today: today)
                         }
                         if kind == "measurement" {
                             // By the day they were taken, newest first.
@@ -279,54 +290,15 @@ struct RecordListView: View {
                             }
                             .listRowBackground(shell.theme.surface)
                         }
-                        if next != nil {
-                            ProgressView().frame(maxWidth: .infinity)
-                                .listRowBackground(Color.clear)
-                                .task { await more() }
-                        }
                     }
                 }
             } else {
-                Waiting(shell: shell, problem: problem)
+                Waiting(shell: shell, problem: shell.pageProblems[page])
             }
         }
-        .task(id: shell.fresh) { await first() }
-        .refreshable { await first() }
-        // A dose log the outbox sent later (Rufi reached again): Today says so.
-        .onChange(of: shell.outbox.logs.count) { old, new in
-            if new < old { Task { await readToday() } }
+        .refreshable {
+            await shell.refreshPages(page == .medicines ? [.medicines, .today, .doses] : [page])
         }
-    }
-
-    private func readToday() async {
-        if kind == "medicine_use" { await shell.loadToday() }
-    }
-
-    /// The first page again: what is newest now.
-    private func first() async {
-        await readToday()
-        do {
-            let page: RecordPage = try await shell.read(path)
-            keep(page)
-            problem = nil
-        } catch {
-            problem = error.shown ?? problem
-        }
-    }
-
-    /// The page after the last read; out of reach, it waits for the next scroll.
-    private func more() async {
-        guard let after = shown?.next, !reading else { return }
-        reading = true
-        defer { reading = false }
-        guard let page: RecordPage = try? await shell.read(path, query: ["after": after]),
-              let before = shown, before.next == after else { return }
-        keep(RecordPage(groups: before.groups + page.groups, next: page.next))
-    }
-
-    private func keep(_ page: RecordPage) {
-        read = page
-        shell.kept[path] = page
     }
 }
 
@@ -373,26 +345,35 @@ struct RowView: View {
     let id: String
 
     var body: some View {
-        Reading(shell: shell, path: "record/\(kind)/\(id)") { (detail: RecordDetail, at: Date) in
-            RowDetailList(shell: shell, detail: detail, now: at)
-                .onAppear { shell.titled(screen, detail.row.problem == nil ? Words.cells(detail.row).title : "") }
-                .onChange(of: detail.row) { _, row in shell.titled(screen, Words.cells(row).title) }
+        if (!shell.compatible || shell.away), shell.kept["record/\(kind)/\(id)"] == nil,
+           let page = OfflinePage(rawValue: "record/\(kind)"),
+           let saved = shell.pages[page], let list = saved.value as? RecordPage,
+           let row = list.groups.lazy.flatMap(\.rows.rows).first(where: { $0.id == id }) {
+            // The list carries the row, including medicine timing. Missing
+            // sources and history must never look like empty source lists.
+            RowDetailList(shell: shell, row: row, detail: nil, now: saved.at)
+                .onAppear { shell.titled(screen, Words.cells(row).title) }
+                .refreshable { await shell.refreshPages() }
+        } else {
+            Reading(shell: shell, path: "record/\(kind)/\(id)") { (detail: RecordDetail, at: Date) in
+                RowDetailList(shell: shell, row: detail.row, detail: detail, now: at)
+                    .onAppear { shell.titled(screen, detail.row.problem == nil ? Words.cells(detail.row).title : "") }
+                    .onChange(of: detail.row) { _, row in shell.titled(screen, Words.cells(row).title) }
+            }
         }
     }
 }
 
 private struct RowDetailList: View {
     let shell: Shell
-    let detail: RecordDetail
+    let row: RecordRow
+    let detail: RecordDetail?
     let now: Date
-    /// A medicine's doses.
-    @State private var doses: MedicineDoses.Read?
 
     private var person: String { shell.pairing.person.id }
     private var surface: Color { shell.theme.surface }
 
     var body: some View {
-        let row = detail.row
         List {
             Section {
                 if row.problem != nil {
@@ -402,19 +383,19 @@ private struct RowDetailList: View {
                     if let details = row.details { Text(details) }
                     if row.kind == "follow_up" { followUp(row) }
                     if row.kind == "result" {
-                        let line = Words.entered(row, at: detail.entered)
+                        let line = Words.entered(row, at: detail?.entered)
                         if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
-                if detail.removed { Text("Removed from your health record.") }
+                if detail?.removed == true { Text("Removed from your health record.") }
             }
             .listRowBackground(surface)
             if row.kind == "medicine_use", row.problem == nil {
                 MedicineTiming(row: row, now: now).listRowBackground(surface)
-                if let doses = doses ?? shell.kept["doses:\(row.id)"] as? MedicineDoses.Read,
+                if let doses = shell.doseHistory?.forMedicine(row.id),
                    row.times != nil || !doses.doses.doses.isEmpty {
-                    MedicineDoses(doses: doses).listRowBackground(surface)
+                    MedicineDoses(doses: doses, today: shell.currentToday?.day).listRowBackground(surface)
                 }
             }
             if row.kind == "result", let test = row.in_test {
@@ -425,11 +406,7 @@ private struct RowDetailList: View {
                 }
                 .listRowBackground(surface)
             }
-            DetailSections(shell: shell, detail: detail)
-        }
-        // With each read of the page, on a pull too.
-        .task(id: now) {
-            if detail.row.kind == "medicine_use" { doses = await MedicineDoses.read(shell, medicine: detail.row.id) }
+            if let detail { DetailSections(shell: shell, detail: detail) }
         }
     }
 
@@ -590,7 +567,7 @@ struct FollowUpsView: View {
     let shell: Shell
 
     var body: some View {
-        Reading(shell: shell, path: "follow-ups") { (read: FollowUps, at: Date) in
+        SavedList(shell: shell, page: .followUps) { (read: FollowUps, at: Date) in
             if read.groups.isEmpty {
                 List {}.overlay {
                     ContentUnavailableView {

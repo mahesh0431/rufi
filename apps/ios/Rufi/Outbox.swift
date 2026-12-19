@@ -46,13 +46,13 @@ nonisolated struct UnsentLog: Codable, Equatable, Identifiable, Sendable {
     var takenAt: String?
     /// The Mac refused it, in its words: kept, not sent again.
     var refused: String?
+    /// App that received the acknowledgement. It can differ from made.app
+    /// when a waiting log was sent after pairing again. Absent in old files.
+    var acknowledgedBy: String?
 }
 
-/// The dose logs not on the Mac yet, and the one file they are kept in:
-/// nothing else writes it. A group is written whole, by atomic replacement,
-/// before anything else happens to it; each log leaves only when the Mac
-/// acknowledges it. They stay after unpairing, until sent to the same
-/// person on the same Mac's folder, or discarded.
+/// Pending, refused and acknowledged logs share one atomic replacement.
+/// Acknowledged logs bridge the gap until a newer Today is safe on disk.
 @Observable
 final class Outbox {
     /// In a folder of its own in Application Support, kept out of the
@@ -60,36 +60,55 @@ final class Outbox {
     /// a reminder's Taken works while the iPhone is locked.
     static let file = URL.applicationSupportDirectory.appending(path: "Outbox/unsent-logs.json")
 
-    private(set) var logs: [UnsentLog]
-    /// Logs the Mac stored, in memory, until a Today read begun after them
-    /// has them: Today shows them meanwhile, so a dose stored isn't offered
-    /// again (`forget(storedBefore:)`).
-    private(set) var stored: [Stored] = []
+    private var entries: [UnsentLog]
+    var logs: [UnsentLog] { entries.filter { $0.acknowledgedBy == nil } }
+    var stored: [UnsentLog] { entries.filter { $0.acknowledgedBy != nil } }
     private let file: URL
-
-    struct Stored {
-        let log: UnsentLog
-        let at: Date
-    }
     private var sending = false
+    private var generation = 0
+    private var readable = true
 
     init(file: URL = Outbox.file) {
         self.file = file
-        logs = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([UnsentLog].self, from: $0) } ?? []
+        do {
+            entries = try JSONDecoder().decode([UnsentLog].self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            entries = []
+        } catch {
+            // Never overwrite a file we couldn't read.
+            entries = []
+            readable = false
+        }
+    }
+
+    func acknowledgements(for pairing: Pairing) -> Set<String> {
+        Set(stored.filter { $0.acknowledgedBy == pairing.app && $0.made.matches(pairing) }.map(\.id))
+    }
+
+    /// A reminder can be ahead of the Mac's day when travelling.
+    func retire(_ ids: Set<String>, through day: String) {
+        guard !ids.isEmpty else { return }
+        try? write(entries.filter {
+            $0.acknowledgedBy == nil || !ids.contains($0.id) || String($0.doseAt.prefix(10)) > day
+        })
+    }
+
+    func endPairing() {
+        generation += 1
+        guard !stored.isEmpty else { return }
+        entries = logs
+        try? write(entries)
     }
 
     /// Adds a group, kept in the file before this returns; on a failure,
     /// nothing is added.
     func add(_ group: [UnsentLog]) throws {
-        try write(logs + group)
-        logs += group
+        try write(entries + group)
     }
 
     /// The person discarded one: it is never sent.
     func discard(_ id: String) throws {
-        let kept = logs.filter { $0.id != id }
-        try write(kept)
-        logs = kept
+        try write(entries.filter { $0.id != id || $0.acknowledgedBy != nil })
     }
 
     /// Sends, one at a time, each log `pairing` may send that the Mac hasn't
@@ -100,6 +119,7 @@ final class Outbox {
               _ deliver: (UnsentLog) async throws(Door.Problem) -> Door.Logged) async throws(Door.Problem) {
         // The send under way takes logs added meanwhile.
         guard !sending else { return }
+        let started = generation
         sending = true
         defer { sending = false }
         var tried: Set<String> = []
@@ -115,30 +135,25 @@ final class Outbox {
                     return
                 }
                 // Read again after the wait: a log may have come or gone meanwhile.
-                var now = logs
+                guard generation == started else { return }
+                var now = entries
+                guard let index = now.firstIndex(where: { $0.id == log.id }) else { continue }
                 switch answer {
                 case .stored:
-                    now.removeAll { $0.id == log.id }
+                    now[index].acknowledgedBy = pairing.app
                 case let .refused(words):
-                    if let at = now.firstIndex(where: { $0.id == log.id }) { now[at].refused = words }
+                    now[index].refused = words
                 }
                 // The file first, then memory, so they never differ: a write
                 // that fails keeps the log in both, and it is sent again,
                 // which the Mac answers as already stored.
-                if (try? write(now)) != nil {
-                    logs = now
-                    if case .stored = answer { stored.append(Stored(log: log, at: .now)) }
-                }
+                try? write(now)
             }
         } while logs.contains { $0.refused == nil && $0.made.matches(pairing) && !tried.contains($0.id) }
     }
 
-    /// A Today read begun at `date` has every log stored before it.
-    func forget(storedBefore date: Date) {
-        stored.removeAll { $0.at < date }
-    }
-
     private func write(_ logs: [UnsentLog]) throws {
+        guard readable else { throw CocoaError(.fileReadNoPermission) }
         // The folder, not the file: each write replaces the file.
         var folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -146,5 +161,6 @@ final class Outbox {
         away.isExcludedFromBackup = true
         try folder.setResourceValues(away)
         try JSONEncoder().encode(logs).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        entries = logs
     }
 }

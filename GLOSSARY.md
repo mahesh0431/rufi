@@ -274,7 +274,7 @@ A medicine's notices at its times, on or off for each medicine, set in the chat.
 _Avoid_: alarm, alert
 
 **Unsent logs**:
-Dose logs made from a reminder on a paired iPhone that the Mac hasn't acknowledged yet, kept on the iPhone with the pairing they were made under, and sent again under their own ids only to that person on that Mac's folder. Shown under **Not on your Mac yet**.
+Dose logs made on Today or from a reminder on a paired iPhone that the Mac hasn't acknowledged yet, kept on the iPhone with the pairing they were made under, and sent again under their own ids only to that person on that Mac's folder. Shown under **Not on your Mac yet**. Once acknowledged, the log leaves this list. The iPhone keeps the action until it saves an updated Today or the pairing ends.
 _Avoid_: queue, pending logs, offline logs
 
 **Reminder plan**:

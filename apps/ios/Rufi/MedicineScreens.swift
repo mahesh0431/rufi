@@ -9,8 +9,6 @@ import SwiftUI
 struct TodaySection: View {
     let shell: Shell
     let today: Today
-    /// Reads Today again: a log was made.
-    let reread: () async -> Void
     /// Why the last log couldn't be kept, in a few words.
     @State private var problem: String?
 
@@ -24,9 +22,8 @@ struct TodaySection: View {
                     DoseLine(shell: shell, dose: dose, day: today.day) { state in
                         // Past the Mac's midnight, this page is yesterday's: not
                         // logged, so the person taps on today's.
-                        if state != .cleared, today.isOver(at: .now) { return await reread() }
+                        guard !today.isOver(at: .now) else { return }
                         problem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
-                        await reread()
                     }
                 }
             } header: {
@@ -37,12 +34,6 @@ struct TodaySection: View {
             .listRowBackground(shell.theme.surface)
         }
     }
-
-    /// Reads Today into `shell.today`, shared by Today and Medicines.
-    @discardableResult
-    static func read(_ shell: Shell) async -> Today? {
-        await shell.loadToday()
-    }
 }
 
 /// Reads that may overlap, each numbered as it starts: an answer from a
@@ -52,10 +43,10 @@ final class NewestRead {
     private var started = 0
     private var answered = 0
 
-    func read<Answer>(_ asking: () async -> Answer?) async -> Answer? {
+    func read<Answer>(_ asking: () async throws -> Answer?) async rethrows -> Answer? {
         started += 1
         let this = started
-        guard let answer = await asking(), this > answered else { return nil }
+        guard let answer = try await asking(), this > answered else { return nil }
         answered = this
         return answer
     }
@@ -98,9 +89,12 @@ extension Today.Dose {
         }
         let waiting = outbox.logs.last(where: this)
         if let waiting, waiting.refused == nil { return (.pending(waiting), nil) }
-        let shown: Shown = if let sent = outbox.stored.last(where: { this($0.log) })?.log {
+        let sent = outbox.stored.filter { this($0) && $0.acknowledgedBy == pairing.app }
+            .max { $0.loggedAt < $1.loggedAt }
+        let shown: Shown = if let sent,
+            (Words.instant(sent.loggedAt) ?? .distantPast) >= (logged.flatMap { Words.instant($0.loggedAt) } ?? .distantPast) {
             sent.state == .cleared ? .open : .logged(DoseLogged(
-                state: sent.state.rawValue, takenAt: sent.takenAt, loggedAt: sent.loggedAt, by: "app:\(sent.made.app)"))
+                state: sent.state.rawValue, takenAt: sent.takenAt, loggedAt: sent.loggedAt, by: "app:\(pairing.app)"))
         } else {
             logged.map(Shown.logged) ?? .open
         }
@@ -193,42 +187,23 @@ struct MedicineTiming: View {
 /// A medicine's doses in the last 14 days, on the Mac's days: each day's
 /// logs as they were logged. A dose with no log has nothing.
 struct MedicineDoses: View {
-    let doses: Read
-
-    /// The Mac's day, and the medicine's logs in the 14 days to it.
-    struct Read: Sendable {
-        let day: String
-        let doses: Doses
-    }
+    let doses: DoseHistory
+    let today: String?
 
     var body: some View {
-        Section("Doses · last 14 days") {
+        Section(today == doses.day ? "Doses · last 14 days" : "Doses · 14 days to \(Words.printed(doses.day))") {
             let days = Dictionary(grouping: doses.doses.doses) { String($0.doseAt.prefix(10)) }
             if days.isEmpty {
-                Text("No doses logged in the last 14 days.").foregroundStyle(.secondary)
+                Text("No doses logged in these 14 days.").foregroundStyle(.secondary)
             }
             ForEach(days.keys.sorted(by: >), id: \.self) { day in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(Words.doseDay(day, today: doses.day)).foregroundStyle(.secondary)
+                    Text(today.map { Words.doseDay(day, today: $0) } ?? Words.printed(day)).foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .leading)
                     Text((days[day] ?? []).map { Words.dose($0) }.joined(separator: " · "))
                 }
                 .font(.subheadline)
             }
         }
-    }
-
-    /// Reads a medicine's doses on the Mac's last 14 days, kept for when it opens again.
-    static func read(_ shell: Shell, medicine: String) async -> Read? {
-        let key = "doses:\(medicine)"
-        guard let today = await shell.loadToday() ?? shell.today,
-              let from = Words.days(before: today.day, 13),
-              let doses: Doses = try? await shell.read(
-                "doses", query: ["from": from, "to": today.day, "medicine": medicine]) else {
-            return shell.kept[key] as? Read
-        }
-        let answer = Read(day: today.day, doses: doses)
-        shell.kept[key] = answer
-        return answer
     }
 }

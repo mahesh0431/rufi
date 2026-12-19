@@ -43,12 +43,19 @@ final class AppModel {
         }
         // Copies of originals left from a Rufi that ended while showing one.
         Originals.shown.deleteAll()
-        if let pairing = Pairing.saved() {
-            if let key = Keychain.key() {
+        let pairing = Pairing.saved()
+        let setupDone = UserDefaults.standard.bool(forKey: "setup.done")
+        let key = pairing == nil ? nil : Keychain.key()
+        if pairing == nil || !setupDone || (key == nil && UIApplication.shared.isProtectedDataAvailable) {
+            OfflineStore.clear()
+            outbox.endPairing()
+        }
+        if let pairing {
+            if let key {
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
                 // Paired, but the reminders' offer wasn't answered: it comes again.
-                stage = UserDefaults.standard.bool(forKey: "setup.done") ? .open(shell(pairing, key)) : .paired(pairing)
+                stage = setupDone ? .open(shell(pairing, key)) : .paired(pairing)
             }
         } else {
             ChatCache.shared.clear()
@@ -137,7 +144,12 @@ final class AppModel {
         guard reminders != nil, let pairing = Pairing.saved(), let key = Keychain.key() else { return }
         let door = Door(origin: pairing.origin, key: key)
         do {
+            let before = outbox.acknowledgements(for: pairing)
             try await outbox.send(to: pairing, door.log)
+            if case let .open(shell) = stage, shell.pairing == pairing,
+               !outbox.acknowledgements(for: pairing).isSubset(of: before) {
+                shell.schedule([.today, .doses])
+            }
         } catch {
             // Only `unpaired` comes here: the logs stay for a future pairing.
             wasUnpaired(for: pairing.app)
@@ -233,7 +245,12 @@ final class AppModel {
         Pairing.forget()
         UserDefaults.standard.removeObject(forKey: "setup.done")
         // The chat of the pairing that ends stops first: nothing of it sends after.
-        if case let .open(shell) = stage { shell.chat.end() }
+        if case let .open(shell) = stage {
+            shell.end()
+        } else {
+            OfflineStore.clear()
+            outbox.endPairing()
+        }
         LiveVisualPool.shared.clear()
         ChatCache.shared.clear()
         pending.clear()

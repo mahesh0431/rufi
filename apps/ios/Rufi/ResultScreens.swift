@@ -10,7 +10,7 @@ struct LabResultsView: View {
     let shell: Shell
 
     var body: some View {
-        Reading(shell: shell, path: "lab-results") { (read: LabResults, _: Date) in
+        SavedList(shell: shell, page: .labs) { (read: LabResults, _: Date) in
             if read.sections.isEmpty {
                 List {}.overlay {
                     ContentUnavailableView {
