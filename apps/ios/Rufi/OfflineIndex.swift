@@ -76,7 +76,7 @@ extension Shell {
             guard let index = pages[page]?.index else { continue }
             for entry in index.entries where entry.text.localizedCaseInsensitiveContains(term) {
                 let item = entry.item
-                let path = "/people/\(person)" + item.path
+                let path = self.path(String(item.path.dropFirst()))
                 guard let destination = NativePage.of(path, person: person), seen.insert(destination).inserted else { continue }
                 hits.append(.init(id: item.id, kind: item.kind, title: item.title, subtitle: item.subtitle, path: path))
             }

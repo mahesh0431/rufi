@@ -37,7 +37,7 @@ struct BrowseScreen: View {
         let path: String
     }
 
-    private struct SignalCatalogHit: Identifiable {
+    struct SignalCatalogHit: Identifiable {
         let id: String
         let metricKey: String
         let title: String
@@ -221,7 +221,7 @@ struct BrowseScreen: View {
     @ViewBuilder
     private var searchResultsContent: some View {
         let categories = matchingCategories(for: trimmedQuery)
-        let signals = matchingSignals(for: trimmedQuery)
+        let signals = Self.matchingSignals(for: trimmedQuery)
         let isCurrent = resultsQuery == trimmedQuery
         let grouped = groupedResults
         let failed = isCurrent && searchFailed
@@ -584,9 +584,9 @@ struct BrowseScreen: View {
         )
     }
 
-    private func matchingSignals(for term: String) -> [SignalCatalogHit] {
+    static func matchingSignals(for term: String) -> [SignalCatalogHit] {
         Self.signalCatalog.filter { hit in
-            ([hit.title, hit.subtitle, "Signals", "Apple Health"] + hit.keywords)
+            ([hit.title, hit.subtitle] + hit.keywords)
                 .contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }

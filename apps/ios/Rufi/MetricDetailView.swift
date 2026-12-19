@@ -735,16 +735,19 @@ struct MetricDetailView: View {
     }
 
     private func loadDetail() async {
-        guard grain == .day, let day = currentDay?.localDate, shell.graph(metric, day: day) == nil else { return }
-        loadingIntraday = true
         detailProblem = nil
+        guard grain == .day, let day = currentDay?.localDate, shell.graph(metric, day: day) == nil else {
+            loadingIntraday = false
+            return
+        }
+        loadingIntraday = true
         defer { if !Task.isCancelled { loadingIntraday = false } }
         do throws(Door.Problem) {
             let loaded: DayGraph = try await shell.openedSignal(metric: metric.graphKey,
                 query: metric.dayQuery(day), graph: true) { [metric] in try DayGraph($0, metric: metric) }
             if !Task.isCancelled, currentDay?.localDate == day { detail = loaded }
         } catch {
-            if !Task.isCancelled { detailProblem = error.shown }
+            if !Task.isCancelled, currentDay?.localDate == day { detailProblem = error.shown }
         }
     }
 }

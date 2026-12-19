@@ -15,7 +15,9 @@ struct OfflineTests {
     private var store: OfflineStore { OfflineStore(pairing, root: folder.appending(path: "Offline")) }
     private var file: URL { folder.appending(path: "Outbox/logs.json") }
 
-    private func shell(available: @escaping () -> Bool = { true }) -> Shell {
+    private func shell(paired: Pairing? = nil, available: @escaping () -> Bool = { true }) -> Shell {
+        let pairing = paired ?? self.pairing
+        let store = OfflineStore(pairing, root: folder.appending(path: "Offline"))
         Door.standIn = StandInDoor.self
         let shell = Shell(pairing: pairing, key: "test", theme: Theme(),
                           pending: Pending(file: folder.appending(path: "Pending/messages.json")),
@@ -191,6 +193,119 @@ struct OfflineTests {
         let next = shell()
         await next.hydrate()
         #expect(!next.localSearch("Sunrise").contains { $0.kind == "document" })
+    }
+
+    @Test func shortSearchTermsMatchOnlyIndividualSignals() {
+        let heart = BrowseScreen.matchingSignals(for: "he").map(\.metricKey)
+        #expect(heart.contains("heart_rate"))
+        #expect(!heart.contains("steps"))
+        let alerts = BrowseScreen.matchingSignals(for: "al").map(\.metricKey)
+        #expect(alerts.contains("high_heart_rate_alert"))
+        #expect(!alerts.contains("sleep"))
+    }
+
+    @Test func localHitsStayWithThePersonWhenTheirIDContainsURLDelimiters() throws {
+        defer { clean() }
+        let person = Door.Person(id: "asha #1?", name: "Asha Fictional")
+        let paired = Pairing(origin: pairing.origin, app: pairing.app, person: person, mac: pairing.mac, folder: pairing.folder)
+        let shell = shell(paired: paired)
+        shell.pages[.medicines] = try OfflinePage.medicines.decode(Data(Self.fixture("record-medicine_use").utf8), at: .now)
+        let hit = try #require(shell.localSearch("Metformin").first)
+        #expect(hit.path.hasPrefix("/people/asha%20%231%3F/"))
+        #expect(NativePage.of(hit.path, person: person.id) == .row(kind: "medicine_use", id: "med-a1"))
+        #expect(NativePage.of(hit.path, person: "asha") == nil)
+    }
+
+    private struct DetailProbe: View {
+        @Environment(\.detailProblem) var problem
+        @Environment(\.refresh) var refresh
+        let report: (String?, RefreshAction?) -> Void
+
+        var body: some View {
+            Color.clear.onChange(of: problem, initial: true) { _, value in report(value, refresh) }
+        }
+    }
+
+    @Test func unchangedCatalogRetriesDetailsAndHidesErrorsDuringRetryAndOffline() async throws {
+        defer { clean() }
+        let shell = shell()
+        StandInDoor.register(host: host, etag: #"W/"catalog""#) { Self.answer($0.url!) }
+        await shell.start()
+        await shell.syncTask?.value
+        let revision = try #require(shell.pages[.labs]?.revision)
+        let attempts = Mutex(0)
+        let held = Mutex<(@Sendable (Int, String) -> Void)?>(nil)
+        StandInDoor.registerAsync(host: host) { request, reply in
+            if request.url?.lastPathComponent == "lab-results" {
+                #expect(request.value(forHTTPHeaderField: "If-None-Match") == #"W/"catalog""#)
+                reply(304, "")
+            } else if attempts.withLock({ $0 += 1; return $0 }) == 1 {
+                reply(500, #"{"error":"First failure"}"#)
+            } else {
+                held.withLock { $0 = reply }
+            }
+        }
+        var problem: String?
+        var refresh: RefreshAction?
+        let view = DetailRead(shell: shell, page: .labs, load: { shell async throws(Door.Problem) in
+            try await shell.read("record/test/tst-tsh")
+        }) { (_: RecordDetail?) in
+            DetailProbe { problem = $0; refresh = $1 }
+        }
+        .modifier(DetailRefresh(shell: shell, page: .labs))
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func waitForUpdate(at source: SourceLocation = #_sourceLocation, _ ready: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(ready(), sourceLocation: source)
+        }
+        try await waitForUpdate { problem != nil }
+        let pull = try #require(refresh)
+        await pull()
+        try await waitForUpdate { held.withLock { $0 != nil } && problem == nil }
+        #expect(shell.pages[.labs]?.revision == revision)
+        let reply = try #require(held.withLock { $0 })
+        reply(500, #"{"error":"Second failure"}"#)
+        try await waitForUpdate { problem != nil }
+        shell.lost()
+        try await waitForUpdate { problem == nil }
+        #expect(attempts.withLock { $0 } == 2)
+    }
+
+    @Test func syncDuringHistoryWarmsGraphsForTheNewReportingDay() async throws {
+        defer { clean() }
+        let shell = shell()
+        let held = Mutex<(@Sendable (Int, String) -> Void)?>(nil)
+        let reads = Mutex(0)
+        StandInDoor.registerAsync(host: host) { request, reply in
+            let url = request.url!
+            let (status, body) = Self.answer(url)
+            let history = url.lastPathComponent == "health-history"
+            if history, reads.withLock({ $0 += 1; return $0 }) == 1 {
+                held.withLock { $0 = reply }
+            } else if history || url.query()?.contains("from=2026-10-07") == true {
+                reply(status, body.replacingOccurrences(of: "2026-10-06", with: "2026-10-07"))
+            } else {
+                reply(status, body)
+            }
+        }
+        await shell.start()
+        for _ in 0..<200 where held.withLock({ $0 == nil }) { try await Task.sleep(for: .milliseconds(5)) }
+        let finish = try #require(held.withLock { $0 })
+        shell.healthDidSync()
+        finish(200, #"{"to":"2026-10-06","reportingZone":"UTC","days":[]}"#)
+        await shell.syncTask?.value
+        #expect(shell.history.todayLocalDate == "2026-10-07")
+        for metric in HealthBentoMetric.allCases {
+            #expect(shell.graph(metric, day: "2026-10-07") != nil)
+        }
     }
 
     @Test func conditionalWalkReusesValidatedPagesButAlwaysChecksTheTail() async throws {

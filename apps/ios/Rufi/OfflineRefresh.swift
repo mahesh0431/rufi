@@ -72,8 +72,6 @@ extension Shell {
         guard !ended, compatible, !away else { return }
         if requested.count == OfflinePage.allCases.count, fullSync { return }
         if requested.count == OfflinePage.allCases.count { fullSync = true }
-        var requested = requested
-        if requested.contains(.history) { requested.formUnion(HealthBentoMetric.allCases.map(\.graphPage)) }
         queued.formUnion(requested.subtracting(waitingPages))
         guard syncTask == nil else { return }
         let run = syncGeneration
@@ -88,6 +86,10 @@ extension Shell {
             while !queued.isEmpty, !ended, !away, compatible, syncGeneration == run {
                 waitingPages = queued
                 queued.removeAll()
+                // A second history read may roll over to a different reporting day.
+                if waitingPages.contains(.history) {
+                    waitingPages.formUnion(HealthBentoMetric.allCases.map(\.graphPage))
+                }
                 await wave(OfflinePage.priority)
                 await wave(OfflinePage.allCases.filter { !OfflinePage.priority.contains($0) })
             }

@@ -71,16 +71,19 @@ struct TestView: View {
     let id: String
 
     var body: some View {
-        if let page = shell.pages[.labs]?.index.tests[id] {
-            test(page)
-        } else {
-            DetailRead(shell: shell, page: .labs, load: { shell async throws(Door.Problem) in
-                try await shell.read("tests/\(id)")
-            }) { (page: TestPage?) in
-                if let page { test(page) }
-                else { Waiting(shell: shell, problem: nil) }
+        Group {
+            if let page = shell.pages[.labs]?.index.tests[id] {
+                test(page)
+            } else {
+                DetailRead(shell: shell, page: .labs, load: { shell async throws(Door.Problem) in
+                    try await shell.read("tests/\(id)")
+                }) { (page: TestPage?) in
+                    if let page { test(page) }
+                    else { Waiting(shell: shell, problem: nil) }
+                }
             }
         }
+        .modifier(DetailRefresh(shell: shell, page: .labs))
     }
 
     @ViewBuilder private func test(_ page: TestPage) -> some View {
@@ -111,7 +114,6 @@ struct TestView: View {
                 }
             }
             .onChange(of: page.test.name, initial: true) { _, name in shell.titled(screen, name ?? "") }
-            .refreshable { await shell.refreshPages([.labs]) }
         }
     }
 }

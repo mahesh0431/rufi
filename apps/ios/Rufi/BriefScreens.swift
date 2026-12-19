@@ -283,6 +283,7 @@ struct BriefView: View {
                     .onAppear { shell.titled(screen, "Visit brief") }
             } else { Waiting(shell: shell, problem: nil) }
         }
+        .modifier(DetailRefresh(shell: shell, page: .briefs))
     }
 }
 

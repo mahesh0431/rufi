@@ -338,6 +338,24 @@ struct RowLine: View {
     }
 }
 
+/// One pull refreshes the list and every detail read on this screen.
+/// An unchanged list (304) still needs a new attempt at the details.
+struct DetailRefresh: ViewModifier {
+    let shell: Shell
+    let page: OfflinePage
+    @State private var reload = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.detailReload, reload)
+            .refreshable {
+                let revision = shell.pages[page]?.revision
+                await shell.refreshPages([page])
+                if shell.pages[page]?.revision == revision { reload += 1 }
+            }
+    }
+}
+
 /// The primary content comes from the current list. Only the open screen
 /// holds additional sources, tied to the revision that requested them.
 struct DetailRead<Answer: Sendable, Content: View>: View {
@@ -360,33 +378,32 @@ struct DetailRead<Answer: Sendable, Content: View>: View {
                 record: shell.recordRevision, connection: shell.fresh, compatible: shell.compatible, retry: retry)
     }
 
-    @State private var retry = 0
+    @Environment(\.detailReload) private var retry
     @State private var last: (Version, Answer)?
-    @State private var problem: String?
+    @State private var problem: (Version, String)?
 
     var body: some View {
         let current = version
+        let online = shell.compatible && !shell.away
         content(last?.0 == current ? last?.1 : nil)
-            .environment(\.detailProblem, problem)
+            .environment(\.detailProblem, online && problem?.0 == current ? problem?.1 : nil)
             .task(id: current) {
-                guard shell.compatible, !shell.away, last?.0 != current else { return }
+                guard online, last?.0 != current else { return }
                 do throws(Door.Problem) {
                     let answer = try await load(shell)
                     guard !Task.isCancelled, current == version, !shell.ended else { return }
                     last = (current, answer)
                     problem = nil
                 } catch {
-                    if !Task.isCancelled { problem = error.shown }
+                    guard !Task.isCancelled, current == version, !shell.ended else { return }
+                    problem = error.shown.map { (current, $0) }
                 }
-            }
-            .refreshable {
-                await shell.refreshPages([page])
-                if current == version { retry += 1 }
             }
     }
 }
 
 extension EnvironmentValues {
+    @Entry var detailReload = 0
     @Entry var detailProblem: String?
 }
 
@@ -417,11 +434,12 @@ struct RecordRead<Content: View>: View {
             try await shell.read("record/\(kind)/\(id)")
         }) { (detail: RecordDetail?) in
             if let row = detail?.row ?? saved {
-                content(row, detail, shell.pages[page]?.at ?? .now)
+                content(row, detail, shell.pages[page]?.at ?? .distantPast)
             } else {
                 Waiting(shell: shell, problem: nil)
             }
         }
+        .modifier(DetailRefresh(shell: shell, page: page))
     }
 }
 
