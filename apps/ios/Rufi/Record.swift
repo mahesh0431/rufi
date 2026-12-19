@@ -47,6 +47,7 @@ nonisolated struct RecordRow: Codable, Equatable, Identifiable, Sendable {
     let id: String
     /// Why the row can't be shown; only on a row that doesn't fit.
     var problem: String?
+    var removed: Bool?
 
     // Conditions, symptoms, care events.
     var name: String?
@@ -218,6 +219,7 @@ nonisolated struct LabResults: Decodable, Equatable, Sendable {
     }
 
     let sections: [Section]
+    let pages: [TestPage]?
 }
 
 /// A test's page: the test, and its current values newest first.

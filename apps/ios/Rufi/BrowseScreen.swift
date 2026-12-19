@@ -12,6 +12,7 @@ struct BrowseScreen: View {
     @State private var query = ""
     @State private var results: [Door.SearchItem] = []
     @State private var resultsQuery = ""
+    @State private var resultsRevision = 0
     @State private var searchGeneration = 0
     @State private var searching = false
     @State private var searchFailed = false
@@ -36,7 +37,7 @@ struct BrowseScreen: View {
         let path: String
     }
 
-    private struct SignalCatalogHit: Identifiable {
+    struct SignalCatalogHit: Identifiable {
         let id: String
         let metricKey: String
         let title: String
@@ -98,7 +99,7 @@ struct BrowseScreen: View {
                 searchFailed = false
                 searching = !next.isEmpty
             }
-            .task(id: trimmedQuery) {
+            .task(id: SearchKey(term: trimmedQuery, online: shell.compatible && !shell.away, revision: shell.searchRevision)) {
                 await runSearch(for: trimmedQuery)
             }
             .refreshable {
@@ -220,11 +221,11 @@ struct BrowseScreen: View {
     @ViewBuilder
     private var searchResultsContent: some View {
         let categories = matchingCategories(for: trimmedQuery)
-        let signals = matchingSignals(for: trimmedQuery)
+        let signals = Self.matchingSignals(for: trimmedQuery)
         let isCurrent = resultsQuery == trimmedQuery
-        let grouped = isCurrent ? groupedResults : []
+        let grouped = groupedResults
         let failed = isCurrent && searchFailed
-        let loading = searching || (!isCurrent && !failed)
+        let loading = shell.compatible && !shell.away && (searching || (!isCurrent && !failed))
 
         if !signals.isEmpty {
             sectionHeader("Signals")
@@ -254,17 +255,11 @@ struct BrowseScreen: View {
         }
 
         if !loading, signals.isEmpty, categories.isEmpty, grouped.isEmpty {
-            Text(failed || shell.away ? "Can't reach Rufi" : "No results for \"\(trimmedQuery)\"")
+            Text(failed ? "Can't reach Rufi" : "No results for \"\(trimmedQuery)\"")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-        } else if !loading, (failed || shell.away), grouped.isEmpty {
-            Text("Can't reach Rufi to search individual items.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
         }
     }
 
@@ -358,7 +353,7 @@ struct BrowseScreen: View {
 
     private func searchResultGroup(_ items: [Door.SearchItem]) -> some View {
         VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, match in
+            ForEach(Array(items.enumerated()), id: \.element.path) { index, match in
                 if index > 0 { Divider().padding(.leading, 56) }
                 let style = Self.style(for: match.kind)
                 Button {
@@ -398,10 +393,16 @@ struct BrowseScreen: View {
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
     }
 
+    private struct SearchKey: Equatable {
+        let term: String
+        let online: Bool
+        let revision: Int
+    }
+
     private func runSearch(for term: String, debounce: Bool = true) async {
         searchGeneration += 1
         let generation = searchGeneration
-        guard !term.isEmpty else {
+        guard !term.isEmpty, shell.compatible, !shell.away else {
             results = []
             resultsQuery = ""
             searching = false
@@ -421,21 +422,14 @@ struct BrowseScreen: View {
                 return
             }
         }
-        guard !shell.away else {
-            guard generation == searchGeneration, term == trimmedQuery else { return }
-            results = []
-            resultsQuery = term
-            searching = false
-            searchFailed = true
-            return
-        }
         do {
             let found = try await shell.search(term)
             guard !Task.isCancelled, generation == searchGeneration, term == trimmedQuery else {
                 if generation == searchGeneration { searching = false }
                 return
             }
-            results = found.filter { NativePage.of($0.path, person: person) != nil }
+            resultsRevision = shell.searchRevision
+            results = found
             resultsQuery = term
             searchFailed = false
             searching = false
@@ -458,7 +452,8 @@ struct BrowseScreen: View {
             "Visit briefs",
         ]
         var buckets: [String: [Door.SearchItem]] = [:]
-        for item in results {
+        let current = resultsQuery == trimmedQuery && !shell.away && resultsRevision == shell.searchRevision
+        for item in shell.localSearch(trimmedQuery, merging: current ? results : []) {
             let group = Self.groupTitle(for: item.kind)
             buckets[group, default: []].append(item)
         }
@@ -589,16 +584,11 @@ struct BrowseScreen: View {
         )
     }
 
-    private func matchingSignals(for term: String) -> [SignalCatalogHit] {
-        let needle = term.lowercased()
-        if "signals".contains(needle) || "apple health".contains(needle) {
-            return Array(Self.signalCatalog.prefix(6))
+    static func matchingSignals(for term: String) -> [SignalCatalogHit] {
+        Self.signalCatalog.filter { hit in
+            ([hit.title, hit.subtitle] + hit.keywords)
+                .contains { $0.localizedCaseInsensitiveContains(term) }
         }
-        let matches = Self.signalCatalog.filter { hit in
-            hit.title.lowercased().contains(needle)
-                || hit.keywords.contains(where: { $0.contains(needle) })
-        }
-        return Array(matches.prefix(8))
     }
 
     private static func groupTitle(for kind: String) -> String {
@@ -607,7 +597,7 @@ struct BrowseScreen: View {
         case "test", "lab_result": "Labs"
         case "measurement": "Vitals"
         case "condition": "Conditions"
-        case "allergy": "Allergies"
+        case "allergy", "none_known": "Allergies"
         case "visit": "Visits"
         case "symptom": "Symptoms"
         case "care_event": "Care events"
@@ -624,7 +614,7 @@ struct BrowseScreen: View {
         case "test", "lab_result": ("flask.fill", .teal)
         case "measurement": ("waveform.path.ecg", .pink)
         case "condition": ("cross.case.fill", .blue)
-        case "allergy": ("exclamationmark.shield.fill", .orange)
+        case "allergy", "none_known": ("exclamationmark.shield.fill", .orange)
         case "visit": ("calendar", .indigo)
         case "symptom": ("heart.text.clipboard.fill", .red)
         case "care_event": ("syringe.fill", .mint)
@@ -830,7 +820,7 @@ struct SignalsHistorySection: View {
     private var activeRangeCaption: String {
         switch grain {
         case .day:
-            selectedDay.map { history.dayCaption(for: $0) } ?? Words.shortToday(.now)
+            selectedDay.map { history.dayCaption(for: $0, now: shell.clock) } ?? Words.shortToday(.now)
         case .week:
             selectedWeek.map { "Week · \($0.label)" } ?? "This week"
         case .month:

@@ -286,6 +286,7 @@ function stream(
   const lines: unknown[] = [];
   const ended = Promise.withResolvers<undefined>();
   let status = 0;
+  let tag: string | undefined;
   const done = () => {
     ended.resolve(undefined);
   };
@@ -302,6 +303,7 @@ function stream(
     },
     (res) => {
       status = res.statusCode ?? 0;
+      tag = res.headers.etag;
       createInterface({ input: res })
         .on("line", (line) => lines.push(line))
         .on("error", done);
@@ -315,6 +317,7 @@ function stream(
     lines,
     ended: ended.promise,
     status: () => status,
+    tag: () => tag,
     hangUp: () => {
       req.destroy();
     },
@@ -757,6 +760,7 @@ describe("remote door", () => {
     const live = stream(port, "/api/people/asha/chat/stream", { key });
     try {
       await until(() => live.lines.length > 0);
+      expect(live.tag()).toBeUndefined();
       const saved = await phone("POST", `/proposals/${own.id}/apply`, apply);
       expect(saved.body).toMatchObject({ revision: 1, layout });
       await until(() => live.lines.length > 1);
@@ -822,6 +826,22 @@ describe("remote door", () => {
       key,
     });
     expect(ownBriefs.status).toBe(200);
+    for (const route of ["briefs?include=body", "lab-results?include=values"]) {
+      const own = "/api/people/asha/" + route;
+      const reply = await door(port, "GET", own, { key });
+      expect(reply.status).toBe(200);
+      const conditional = { "if-none-match": reply.headers.etag ?? "" };
+      expect(
+        (await door(port, "GET", own, { key, ...conditional })).status,
+      ).toBe(304);
+      expect((await door(port, "GET", own, conditional)).status).toBe(401);
+      const other = await door(port, "GET", "/api/people/ravi/" + route, {
+        key,
+        "if-none-match": "*",
+      });
+      expect(other.status).toBe(404);
+      expect(other.headers.etag).toBeUndefined();
+    }
     expect(ownBriefs.body["briefs"]).toHaveLength(1);
     expect(
       (

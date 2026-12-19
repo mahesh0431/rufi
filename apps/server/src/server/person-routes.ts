@@ -75,7 +75,7 @@ import { Refusal } from "../core/tools/registry.ts";
 import { errorCode, type Log } from "../platform/logs.ts";
 import type { AgentLogs } from "./agent-logs.ts";
 import { ChatRefusal, type Chat } from "./chat.ts";
-import { body, HttpError, type App } from "./http.ts";
+import { body, conditional, HttpError, type App } from "./http.ts";
 
 /** What a person's routes use. */
 export interface PersonDeps {
@@ -112,7 +112,10 @@ export interface PersonDeps {
     ) => Promise<void>;
   };
   /** The person's saved visit briefs, newest first. */
-  briefs: (personId: string) => Promise<readonly BriefSummary[]>;
+  briefs: (
+    personId: string,
+    includeBody: boolean,
+  ) => Promise<readonly BriefSummary[]>;
   /** A visit brief of the person's, with its Sources; undefined: none. */
   brief: (personId: string, briefId: string) => Promise<Brief | undefined>;
   /** That brief as a PDF, with its file name; undefined: none. */
@@ -207,6 +210,13 @@ export function personRoutes(
     if (!found) throw new HttpError(404, "Not found.");
     return found;
   };
+  function includes(c: Context, expected: string) {
+    const values = c.req.queries("include");
+    if (!values) return false;
+    if (values.length !== 1 || values[0] !== expected)
+      throw new HttpError(400, "Invalid include.");
+    return true;
+  }
   /** The person's chat. */
   const chatOf = async (c: Context) => {
     const found = await transcripts.chat((await person(c)).id);
@@ -298,29 +308,33 @@ export function personRoutes(
   app.get("/api/people/:personId/overview", async (c) =>
     c.json({ overview: await deps.overview((await person(c)).id) }),
   );
-  app.get("/api/people/:personId/device-data", async (c) => {
+  app.get("/api/people/:personId/device-data", conditional, async (c) => {
     const { id } = await person(c);
     if (Object.keys(c.req.query()).length)
       throw new HttpError(400, "Invalid device query.");
     return c.json(await deps.deviceOverview(id));
   });
-  app.get("/api/people/:personId/device-data/:metric", async (c) => {
-    const { id } = await person(c);
-    try {
-      const result = await deps.deviceDetail(
-        id,
-        c.req.param("metric"),
-        c.req.query(),
-      );
-      if (!result) throw new HttpError(404, "Not found.");
-      return c.json(result);
-    } catch (error) {
-      if (error instanceof InvalidDeviceQuery)
-        throw new HttpError(400, "Invalid device query.");
-      throw error;
-    }
-  });
-  app.get("/api/people/:personId/health-history", async (c) => {
+  app.get(
+    "/api/people/:personId/device-data/:metric",
+    conditional,
+    async (c) => {
+      const { id } = await person(c);
+      try {
+        const result = await deps.deviceDetail(
+          id,
+          c.req.param("metric"),
+          c.req.query(),
+        );
+        if (!result) throw new HttpError(404, "Not found.");
+        return c.json(result);
+      } catch (error) {
+        if (error instanceof InvalidDeviceQuery)
+          throw new HttpError(400, "Invalid device query.");
+        throw error;
+      }
+    },
+  );
+  app.get("/api/people/:personId/health-history", conditional, async (c) => {
     const { id } = await person(c);
     const from = c.req.query("from");
     const to = c.req.query("to");
@@ -344,8 +358,10 @@ export function personRoutes(
 
   // The record, read only: a kind's page, Lab results by test, a test's
   // page, a row. Changes start in the chat.
-  app.get("/api/people/:personId/lab-results", async (c) =>
-    c.json(await deps.record.labResults((await person(c)).id)),
+  app.get("/api/people/:personId/lab-results", conditional, async (c) =>
+    c.json(
+      await deps.record.labResults((await person(c)).id, includes(c, "values")),
+    ),
   );
   app.get("/api/people/:personId/tests/:testId", async (c) => {
     const found = await deps.record.test(
@@ -355,7 +371,7 @@ export function personRoutes(
     if (!found) throw new HttpError(404, "Not found.");
     return c.json(found);
   });
-  app.get("/api/people/:personId/record/:kind", async (c) => {
+  app.get("/api/people/:personId/record/:kind", conditional, async (c) => {
     const { id } = await person(c);
     const kind = c.req.param("kind");
     if (!isPageKind(kind)) throw new HttpError(404, "Not found.");
@@ -366,7 +382,7 @@ export function personRoutes(
       throw error;
     }
   });
-  app.get("/api/people/:personId/record/:kind/:id", async (c) => {
+  app.get("/api/people/:personId/record/:kind/:id", conditional, async (c) => {
     const found = await deps.record.detail(
       (await person(c)).id,
       c.req.param("kind"),
@@ -480,12 +496,14 @@ export function personRoutes(
     return c.json(await deps.reminders.plan(id, from as string, days));
   });
   // The person's follow-ups, in the Follow-ups page's groups.
-  app.get("/api/people/:personId/follow-ups", async (c) =>
+  app.get("/api/people/:personId/follow-ups", conditional, async (c) =>
     c.json(await deps.record.followUps((await person(c)).id)),
   );
 
-  app.get("/api/people/:personId/briefs", async (c) =>
-    c.json({ briefs: await deps.briefs((await person(c)).id) }),
+  app.get("/api/people/:personId/briefs", conditional, async (c) =>
+    c.json({
+      briefs: await deps.briefs((await person(c)).id, includes(c, "body")),
+    }),
   );
   app.get("/api/people/:personId/briefs/:briefId", async (c) => {
     const brief = await deps.brief(
@@ -509,7 +527,7 @@ export function personRoutes(
 
   // A person's documents: the list, adding files, and a file's bytes to show.
   const documentsPath = "/api/people/:personId/documents";
-  app.get(documentsPath, async (c) =>
+  app.get(documentsPath, conditional, async (c) =>
     c.json({ documents: await deps.documents.list((await person(c)).id) }),
   );
   app.post(documentsPath, adds, async (c) => {

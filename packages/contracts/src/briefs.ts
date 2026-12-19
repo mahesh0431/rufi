@@ -80,6 +80,10 @@ export const BriefSummary = Schema.Struct({
   changedSince: Schema.Boolean,
   citedCount: Schema.Int,
   chartCount: Schema.Int,
+  /** Readable content only with include=body. Sources resolve on open. */
+  markdown: Schema.optionalKey(Schema.String),
+  origin: Schema.optionalKey(Schema.String),
+  charts: Schema.optionalKey(Schema.Array(BriefChart)),
 });
 export type BriefSummary = typeof BriefSummary.Type;
 

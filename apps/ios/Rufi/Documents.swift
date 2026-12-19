@@ -40,6 +40,7 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     }
 
     let id: String
+    let deleted: Bool?
     let addedAt: String
     let kind: String?
     let date: String?
@@ -58,12 +59,13 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     let files: [File]
 
     private enum CodingKeys: String, CodingKey {
-        case id, addedAt, kind, date, lab, place, notSorted, status, statusLabel, canRetry, reader, reading, files
+        case id, deleted, addedAt, kind, date, lab, place, notSorted, status, statusLabel, canRetry, reader, reading, files
     }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted)
         addedAt = try c.decode(String.self, forKey: .addedAt)
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
         date = try c.decodeIfPresent(String.self, forKey: .date)

@@ -430,9 +430,10 @@ nonisolated struct BentoCardDisplay: Equatable, Sendable {
     let highlightIndex: Int?
 }
 
-/// Complete in-memory Apple Health history window (up to 12 calendar months, never written to disk).
+/// Daily chart window built from the saved history in its reporting zone.
 nonisolated struct HealthHistory: Equatable, Sendable {
     var lastSyncAt: Date?
+    var from: String?
     let todayLocalDate: String
     let zone: TimeZone
     let days: [DaySummary]
@@ -481,20 +482,17 @@ nonisolated struct HealthHistory: Equatable, Sendable {
 
     /// Human caption for a selected day such as `"Today · Sat 12 Dec"` or `"Thu 10 Dec"`.
     func dayCaption(for day: DaySummary, now: Date = .now) -> String {
-        let todayLocalDate = HealthDates.localDate(of: now, in: zone)
-        let cal = HealthDates.gregorian(in: zone)
-        let todayStart = HealthDates.startOfLocalDate(todayLocalDate, in: zone) ?? day.date
-        let yesterdayDate = cal.date(byAdding: .day, value: -1, to: todayStart)
-        let yesterdayLocal = yesterdayDate.map { HealthDates.localDate(of: $0, in: zone) }
+        let date = Self.formatDayMonth(day.date, zone: zone)
+        guard let relative = relativeDay(day, now: now) else { return date }
+        return "\(relative) · \(date)"
+    }
 
-        let shortDate = Self.formatDayMonth(day.date, zone: zone)
-        if day.localDate == todayLocalDate {
-            return "Today · \(shortDate)"
-        }
-        if day.localDate == yesterdayLocal {
-            return "Yesterday · \(shortDate)"
-        }
-        return shortDate
+    func relativeDay(_ day: DaySummary, now: Date) -> String? {
+        let calendar = HealthDates.gregorian(in: zone)
+        if calendar.isDate(day.date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(day.date, inSameDayAs: yesterday) { return "Yesterday" }
+        return nil
     }
 
     // MARK: - Bento Card Display Builders (Pure, Real Data Only)
@@ -1255,6 +1253,7 @@ nonisolated struct SyncedHistory: Decodable, Sendable {
         }
     }
 
+    let from: String?
     let to, reportingZone: String
     let lastSyncAt: String?
     let days: [Day]
@@ -1273,6 +1272,7 @@ nonisolated struct SyncedHistory: Decodable, Sendable {
             napsByDate: byDate.compactMapValues { $0.sleepNapMin.map { Int($0.rounded()) } },
             workouts: days.flatMap { $0.workouts.map(\.summary) }
         )
+        result.from = from
         result.lastSyncAt = lastSyncAt.flatMap(Words.instant)
         return result
     }
@@ -1358,5 +1358,47 @@ nonisolated struct SyncedBuckets: Decodable {
                                hourlyActiveEnergy: metric == .activeEnergy ? slots : [],
                                hourlyHeartRate: metric == .restingHR ? slots : [],
                                minHeartRate: items.compactMap(\.min).min(), maxHeartRate: items.compactMap(\.max).max())
+    }
+}
+
+nonisolated extension HealthBentoMetric {
+    var graphPage: OfflinePage {
+        switch self {
+        case .sleep: .sleep
+        case .steps: .steps
+        case .activeEnergy: .energy
+        case .restingHR: .pulse
+        }
+    }
+
+    var graphKey: String { String(graphPage.rawValue.dropFirst("device-data/".count)) }
+
+    func dayQuery(_ day: String) -> [String: String] {
+        var query = ["from": day, "to": day]
+        if self != .sleep { query["grain"] = "15m" }
+        return query
+    }
+}
+
+/// Keep the reporting day and zone with a graph even if another day's
+/// history arrives while this request is in flight.
+nonisolated struct DayGraph: Sendable {
+    let zone: TimeZone
+    let detail: DayIntradayData
+
+    init(_ data: Data, metric: HealthBentoMetric) throws {
+        struct Range: Decodable {
+            let from, to, reportingZone, metric: String
+            let grain: String?
+        }
+        let decoder = JSONDecoder()
+        let range = try decoder.decode(Range.self, from: data)
+        guard range.from == range.to, let zone = TimeZone(identifier: range.reportingZone),
+              range.metric == metric.graphKey,
+              range.grain == metric.dayQuery(range.to)["grain"] else { throw Door.Problem.mismatch }
+        self.zone = zone
+        detail = metric == .sleep
+            ? try decoder.decode(SyncedSleep.self, from: data).detail(for: range.to)
+            : try decoder.decode(SyncedBuckets.self, from: data).detail(for: metric, day: range.to, zone: zone)
     }
 }

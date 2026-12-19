@@ -75,7 +75,12 @@ function call(
   path: string,
   extra: Record<string, string>,
   body?: unknown,
-): Promise<{ status: number; text: string; cookie: string }> {
+): Promise<{
+  status: number;
+  text: string;
+  cookie: string;
+  headers: import("node:http").IncomingHttpHeaders;
+}> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       {
@@ -93,6 +98,7 @@ function call(
           resolve({
             status: res.statusCode ?? 0,
             text,
+            headers: res.headers,
             cookie: (res.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "",
           });
         });
@@ -145,6 +151,66 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
+});
+
+it("expands the catalog and briefs only for the requested person and validates the exact response", async () => {
+  const base = "/api/people/asha";
+  const labs = base + "/lab-results?include=values";
+  const answer = await call("GET", labs, headers);
+  const { pages, ...catalog } = JSON.parse(answer.text) as {
+    pages: { test: { id: string } }[];
+  };
+  expect(catalog).toEqual(
+    JSON.parse((await call("GET", base + "/lab-results", headers)).text),
+  );
+  expect(pages.length).toBeGreaterThan(1);
+  expect(pages.find((p) => p.test.id === "tst-tsh")).toEqual(
+    JSON.parse((await call("GET", base + "/tests/tst-tsh", headers)).text),
+  );
+  const tag = answer.headers.etag ?? "";
+  expect(tag).toMatch(/^W\//);
+  const same = await call("GET", labs, {
+    ...headers,
+    "if-none-match": tag,
+    "accept-encoding": "gzip",
+  });
+  expect(same.status).toBe(304);
+  expect(same.text).toBe("");
+  expect(same.headers).toMatchObject({
+    etag: tag,
+    "cache-control": "no-store",
+    vary: "Accept-Encoding",
+    "x-content-type-options": "nosniff",
+  });
+  for (const path of ["lab-results?include=values", "briefs?include=body"]) {
+    expect(
+      (
+        await call("GET", "/api/people/nobody/" + path, {
+          ...headers,
+          "if-none-match": "*",
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call("GET", base + "/" + path + "x", headers)).status).toBe(
+      400,
+    );
+  }
+  expect(
+    (await call("GET", base + "/today", headers)).headers.etag,
+  ).toBeUndefined();
+  const brief = JSON.parse(
+    (await call("GET", base + "/briefs/brief-a1", headers)).text,
+  ) as { brief: { origin: string; markdown: string } };
+  const expanded = JSON.parse(
+    (await call("GET", base + "/briefs?include=body", headers)).text,
+  ) as { briefs: unknown[] };
+  expect(expanded.briefs[0]).toMatchObject({
+    markdown: brief.brief.markdown,
+    origin: brief.brief.origin,
+    changedSince: true,
+    charts: [],
+  });
+  expect(expanded.briefs[0]).not.toHaveProperty("sources");
 });
 
 describe("the iPhone's fixtures", () => {

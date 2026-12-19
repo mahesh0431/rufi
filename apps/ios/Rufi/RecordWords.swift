@@ -285,11 +285,15 @@ nonisolated enum Words {
     /// Where a row opens: on its page, by its id, with its kind when the
     /// page's is another ("No known allergies" on Allergies).
     static func address(of row: RecordRow, person: String) -> String? {
-        if row.kind == "visit" { return "/people/\(person)/visits/\(row.id)" }
-        if row.kind == "follow_up" { return "/people/\(person)/follow-ups?open=\(row.id)" }
-        if row.kind == "test" { return "/people/\(person)/tests/\(row.id)" }
+        rowPath(row).map { "/people/\(person)" + $0 }
+    }
+
+    static func rowPath(_ row: RecordRow) -> String? {
+        if row.kind == "visit" { return "/visits/\(row.id)" }
+        if row.kind == "follow_up" { return "/follow-ups?open=\(row.id)" }
+        if row.kind == "test" { return "/tests/\(row.id)" }
         guard let page = page(of: row) else { return nil }
-        return "/people/\(person)/record/\(page)?open=\(row.id)" + (row.kind == page ? "" : "&kind=\(row.kind)")
+        return "/record/\(page)?open=\(row.id)" + (row.kind == page ? "" : "&kind=\(row.kind)")
     }
 
     /// What a follow-up is about, by the record it names, and what that was

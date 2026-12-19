@@ -399,6 +399,7 @@ describe("the local API", () => {
     );
     const ownPdf = await page.api("GET", `${ravi}/briefs/brief-ravi/pdf`);
     expect(ownPdf.status).toBe(200);
+    expect(ownPdf.headers.etag).toBeUndefined();
     expect(ownPdf.headers["content-type"]).toBe("application/pdf");
     expect(ownPdf.headers["cache-control"]).toBe("no-store");
     expect(
@@ -1056,6 +1057,9 @@ describe("documents over the API", () => {
     const { person } = await chat(page);
     const ravi = addRavi();
 
+    const documents = `/api/people/${person}/documents`;
+    const before = (await page.api("GET", documents)).headers.etag ?? "";
+    expect(before).toMatch(/^W\//);
     const added = await add(core, page, person, [
       await fixture("sunrise-labs-august.pdf"),
       await fixture("thyroid-recheck.jpg"),
@@ -1072,8 +1076,17 @@ describe("documents over the API", () => {
       refs: addedIds.map((id) => ({ type: "document", id })),
     });
 
-    const listed = (await page.api("GET", `/api/people/${person}/documents`))
-      .body["documents"] as { id: string; files: { id: string }[] }[];
+    const changed = await call(core.port, "GET", documents, {
+      ...page.headers,
+      "if-none-match": before,
+    });
+    expect(changed.status).toBe(200);
+    expect(changed.headers.etag).toBeDefined();
+    expect(changed.headers.etag).not.toBe(before);
+    const listed = changed.body["documents"] as {
+      id: string;
+      files: { id: string }[];
+    }[];
     const pdf = listed.find((d) => d.files.length === 1);
     const photos = listed.find((d) => d.files.length === 2);
     const pdfId = pdf?.id ?? "";
@@ -1084,6 +1097,7 @@ describe("documents over the API", () => {
       `http://127.0.0.1:${String(core.port)}${fileUrl(person)}`,
       { headers: page.headers },
     );
+    expect(shown.headers.get("etag")).toBeNull();
     expect(shown.headers.get("content-type")).toBe("application/pdf");
     expect(Buffer.from(await shown.arrayBuffer())).toEqual(
       await readFile(join(FIXTURES, "sunrise-labs-august.pdf")),

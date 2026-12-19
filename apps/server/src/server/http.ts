@@ -9,6 +9,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { Result, Schema } from "effect";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { etag, RETAINED_304_HEADERS } from "hono/etag";
 import { except } from "hono/combine";
 import { errorCode, type Log } from "../platform/logs.ts";
 
@@ -52,6 +53,33 @@ function mergedVary(existing: string | null, token: string): string {
     ? existing
     : `${existing}, ${token}`;
 }
+
+const validate = etag({
+  weak: true,
+  retainedHeaders: [
+    ...RETAINED_304_HEADERS,
+    "content-security-policy",
+    "x-content-type-options",
+    "referrer-policy",
+    "cross-origin-opener-policy",
+  ],
+});
+
+/** Run after the route has checked person scope, before shared gzip. */
+export const conditional: MiddlewareHandler = async (c, next) => {
+  await next();
+  if (
+    c.req.method !== "GET" ||
+    c.res.status !== 200 ||
+    !c.res.headers.get("content-type")?.startsWith("application/json")
+  )
+    return;
+  c.res.headers.set(
+    "Vary",
+    mergedVary(c.res.headers.get("Vary"), "Accept-Encoding"),
+  );
+  await validate(c, async () => {});
+};
 
 /** A listener of Rufi's API. */
 export type App = Hono<{ Bindings: HttpBindings }>;
