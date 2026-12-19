@@ -874,7 +874,7 @@ struct SignalsHistorySection: View {
                         Button {
                             jumpToToday()
                         } label: {
-                            Text("Today")
+                            Text(history.todayLocalDate == HealthDates.localDate(of: shell.clock, in: history.zone) ? "Today" : "Latest")
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(theme.accentInk)
                                 .padding(.horizontal, 10)
@@ -975,7 +975,8 @@ struct SignalsHistorySection: View {
 
     private var allSignalsCatalogSection: some View {
         let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        let todayDate = deviceOverview?.today ?? history.todayLocalDate
+        let zone = deviceOverview.flatMap { TimeZone(identifier: $0.reportingZone) } ?? history.zone
+        let todayDate = HealthDates.localDate(of: shell.clock, in: zone)
         return VStack(alignment: .leading, spacing: 14) {
             ForEach(populatedSignalGroups) { section in
                 VStack(alignment: .leading, spacing: 8) {
@@ -1308,6 +1309,7 @@ struct SignalsHistorySection: View {
         let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
         let tealDot = HealthBentoMetric.sleep.color(dark: colorScheme == .dark)
         let indigoDot = HealthBentoMetric.steps.color(dark: colorScheme == .dark)
+        let today = HealthDates.localDate(of: shell.clock, in: history.zone)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -1341,12 +1343,12 @@ struct SignalsHistorySection: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Text("\(dayNum)")
-                                    .font(.system(size: 13, weight: cell.isToday ? .bold : .semibold).monospacedDigit())
-                                    .foregroundStyle(cell.isToday ? theme.onAccent : theme.ink)
+                                    .font(.system(size: 13, weight: localDate == today ? .bold : .semibold).monospacedDigit())
+                                    .foregroundStyle(localDate == today ? theme.onAccent : theme.ink)
                                 Circle()
                                     .fill(
                                         cell.hasData
-                                            ? (cell.isToday ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
+                                            ? (localDate == today ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
                                             : .clear
                                     )
                                     .frame(width: 5, height: 5)
@@ -1354,7 +1356,7 @@ struct SignalsHistorySection: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 40)
                             .background {
-                                if cell.isToday {
+                                if localDate == today {
                                     RoundedRectangle(cornerRadius: 10).fill(theme.accent)
                                 }
                             }

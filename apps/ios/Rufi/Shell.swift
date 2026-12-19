@@ -60,6 +60,7 @@ final class Shell {
     let protectedDataAvailable: () -> Bool
     let emptyHistory = HealthHistory.empty()
     var pages: [OfflinePage: OfflinePage.Snapshot] = [:]
+    var savedAt: [OfflinePage: Date] = [:]
     var pageProblems: [OfflinePage: String] = [:]
     var syncTask: Task<Void, Never>?
     var clock = Date.now
@@ -318,7 +319,7 @@ final class Shell {
     }
 
     /// Checks pairing and API version on launch, then opens live chat and
-    /// syncs settings, provider status, and Browse counts in parallel.
+    /// syncs settings, provider status and saved pages in parallel.
     func start() async {
         await hydrate()
         guard !ended, await probe() else { return }
@@ -342,6 +343,7 @@ final class Shell {
     /// Calls `GET /api/me` to verify reachability, pairing and `Door.api`.
     /// Only a successful probe clears `problem` and unlocks live chat/delivery.
     private func probe() async -> Bool {
+        guard !ended else { return false }
         if checking {
             recheck = true
             return false
@@ -393,8 +395,11 @@ final class Shell {
     /// Rufi can't be reached: the line shows, and Rufi asks again after 2,
     /// 5, 10 and 20 seconds, then every 30, while it is on screen.
     func lost() {
-        guard reach != .away else { return }
+        guard !ended, reach != .away else { return }
         reach = .away
+        // A reconnect must cover any reads skipped by the interrupted pass.
+        fullSync = false
+        waitingPages.removeAll()
         tries += 1
         let these = tries
         // Never cancelled: a check it runs that reaches Rufi must finish.
@@ -403,7 +408,7 @@ final class Shell {
             var waits = [2, 5, 10, 20]
             while true {
                 try? await Task.sleep(for: .seconds(waits.isEmpty ? 30 : waits.removeFirst()))
-                guard let self, tries == these, away else { return }
+                guard let self, !ended, tries == these, away else { return }
                 if seen() { await check() }
             }
         }
@@ -437,6 +442,7 @@ final class Shell {
     /// reminder's are, then sent; the reminders follow. Out of reach, it
     /// waits there, Pending. Why it couldn't be kept, in a few words.
     func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String) async -> String? {
+        guard !ended else { return nil }
         // As the Mac takes an instant: "2026-11-02T15:32:00.000Z".
         let instant = ISO8601DateFormatter()
         instant.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -798,7 +804,7 @@ struct ShellView: View {
             }
         }
         .onChange(of: app.health?.lastSyncAt) { _, synced in
-            if synced != nil { shell.schedule([.history, .device]) }
+            if synced != nil { shell.healthDidSync() }
         }
         .task(id: shell.today?.day) {
             guard let today = shell.today, let zone = TimeZone(identifier: today.zone),
@@ -843,7 +849,7 @@ struct ShellView: View {
         ScreenView(app: app, shell: shell, screen: screen)
             // On the page itself, so its last row scrolls cleanly above the floating bar.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if native != .chat, shell.away || shell.reach == .back {
+                if native != .chat, native != .overview, native != .browse, shell.away || shell.reach == .back {
                     ReachPill(shell: shell)
                         .padding(.bottom, 8)
                 }
@@ -989,18 +995,26 @@ struct SyncCaption: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { time in
             let label = caption(at: time.date)
-            Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(shell.theme.muted)
-                .lineLimit(1)
-                .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: label)
+            Group {
+                if shell.away {
+                    Button(label) { Task { await shell.check() } }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Tries again now")
+                } else {
+                    Text(label)
+                }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(shell.theme.muted)
+            .lineLimit(1)
+            .contentTransition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: label)
         }
     }
 
     private func caption(at now: Date) -> String {
         if !shell.away, shell.checking || shell.syncTask != nil { return "Syncing…" }
-        let oldest = shell.pages.values.map(\.at).min()
+        let oldest = shell.savedAt.values.min()
         let age = oldest.map { date in
             now.timeIntervalSince(date) < 60 ? "just now" :
                 date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))

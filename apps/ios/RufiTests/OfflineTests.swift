@@ -75,6 +75,14 @@ struct OfflineTests {
         #expect(shell.counts?.of(.medicines) == shell.overview?.tiles.first { $0.kind == "medicine_use" }?.count)
         #expect(shell.documentCount != nil && shell.briefCount != nil)
         #expect(shell.history.todayLocalDate == "2026-10-06")
+        let cold = self.shell()
+        let elapsed = await ContinuousClock().measure { await cold.hydrate() }
+        print("Fictional 17-page cold read: \(elapsed)")
+        #expect(cold.pages.count == 17)
+        #expect(cold.overview == shell.overview)
+        #expect(cold.history == shell.history)
+        #expect(cold.doseHistory?.doses == shell.doseHistory?.doses)
+        #expect(!cold.compatible)
 
         // Mount real views offscreen so an accidental fetch in a SwiftUI
         // appearance task is observable, as well as one in navigation itself.
@@ -115,6 +123,8 @@ struct OfflineTests {
         #expect(await paths() == ["briefs"])
         shell.chat.take(.documents)
         #expect(await paths() == ["documents", "overview"])
+        shell.healthDidSync()
+        #expect(await paths() == ["device-data", "health-history"])
     }
 
     @Test func coldLaunchBeforeProbeAndProtectedDataDeferral() async throws {
@@ -197,6 +207,26 @@ struct OfflineTests {
         #expect(ids(await store.load([.conditions])) == ["head-4", "tail"])
     }
 
+    @Test func olderUndoCannotReopenNewerTakenAndTomorrowIsNotCovered() async throws {
+        defer { clean() }
+        let shell = shell()
+        let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
+        let dose = today.doses[0]
+        let taken = try #require(dose.logged)
+        let undo = UnsentLog(id: "undo", made: .init(pairing), medicine: dose.medicine.id, label: "Medicine",
+                             doseAt: "\(today.day)T\(dose.at)", state: .cleared, loggedAt: "2026-10-06T02:00:00.000Z")
+        let future = OutboxTests.log("future", made: pairing)
+        try shell.outbox.add([undo, future])
+        try await shell.outbox.send(to: pairing) { _ in .stored }
+        #expect(dose.shown(day: today.day, pairing: pairing, outbox: shell.outbox).0 == .logged(taken))
+        await shell.loadToday { today }
+        #expect(Outbox(file: file).stored.map(\.id) == ["future"])
+        shell.clock = try Date("2026-10-06T21:59:59Z", strategy: .iso8601)
+        #expect(shell.currentToday == today)
+        shell.clock = shell.clock.addingTimeInterval(1)
+        #expect(shell.currentToday == nil)
+    }
+
     @Test func oldArraySurvivesAcknowledgementCrashAndFailedTodayWrite() async throws {
         defer { clean() }
         let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
@@ -218,16 +248,22 @@ struct OfflineTests {
         guard case let .logged(value) = shown else { Issue.record("Lost the dose overlay"); return }
         #expect(value.state == "taken")
         try await restart.outbox.send(to: pairing) { _ in Issue.record("Sent an acknowledged log"); return .stored }
+        let dose = today.doses[1]
+        let accepted = Today(day: today.day, zone: today.zone, doses: [
+            Today.Dose(at: dose.at, past: dose.past, medicine: dose.medicine, logged: value)
+        ], upcoming: false)
         // A directory in place of the file forces atomic replacement to fail.
         let destination = try #require(FileManager.default.contentsOfDirectory(at: store.folder, includingPropertiesForKeys: nil).first)
         try FileManager.default.removeItem(at: destination)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-        await restart.loadToday { today }
+        await restart.loadToday { accepted }
         #expect(Outbox(file: file).stored.map(\.id) == ["tap"])
         try FileManager.default.removeItem(at: destination)
-        await restart.loadToday { today }
+        await restart.loadToday { accepted }
         #expect(Outbox(file: file).stored.isEmpty)
-        #expect(await store.load([.today])[.today] != nil)
+        let recovered = self.shell()
+        await recovered.hydrate()
+        #expect(recovered.today == accepted)
         try restart.outbox.add([OutboxTests.log("another", made: pairing)])
         try await restart.outbox.send(to: pairing) { _ in .stored }
         try restart.outbox.add([log])

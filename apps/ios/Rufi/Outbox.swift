@@ -85,9 +85,12 @@ final class Outbox {
         Set(stored.filter { $0.acknowledgedBy == pairing.app && $0.made.matches(pairing) }.map(\.id))
     }
 
-    func retire(_ ids: Set<String>) {
+    /// A reminder can be ahead of the Mac's day when travelling.
+    func retire(_ ids: Set<String>, through day: String) {
         guard !ids.isEmpty else { return }
-        try? write(entries.filter { $0.acknowledgedBy == nil || !ids.contains($0.id) })
+        try? write(entries.filter {
+            $0.acknowledgedBy == nil || !ids.contains($0.id) || String($0.doseAt.prefix(10)) > day
+        })
     }
 
     func endPairing() {

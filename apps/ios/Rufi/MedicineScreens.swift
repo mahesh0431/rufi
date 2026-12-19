@@ -34,7 +34,6 @@ struct TodaySection: View {
             .listRowBackground(shell.theme.surface)
         }
     }
-
 }
 
 /// Reads that may overlap, each numbered as it starts: an answer from a
@@ -189,16 +188,17 @@ struct MedicineTiming: View {
 /// logs as they were logged. A dose with no log has nothing.
 struct MedicineDoses: View {
     let doses: DoseHistory
+    let today: String?
 
     var body: some View {
-        Section("Doses · last 14 days") {
+        Section(today == doses.day ? "Doses · last 14 days" : "Doses · 14 days to \(Words.printed(doses.day))") {
             let days = Dictionary(grouping: doses.doses.doses) { String($0.doseAt.prefix(10)) }
             if days.isEmpty {
-                Text("No doses logged in the last 14 days.").foregroundStyle(.secondary)
+                Text("No doses logged in these 14 days.").foregroundStyle(.secondary)
             }
             ForEach(days.keys.sorted(by: >), id: \.self) { day in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(Words.doseDay(day, today: doses.day)).foregroundStyle(.secondary)
+                    Text(today.map { Words.doseDay(day, today: $0) } ?? Words.printed(day)).foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .leading)
                     Text((days[day] ?? []).map { Words.dose($0) }.joined(separator: " · "))
                 }

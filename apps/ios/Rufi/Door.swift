@@ -142,10 +142,6 @@ nonisolated struct Door: Sendable {
         case conflict(HomeLayoutState)
     }
 
-    func readHome(for person: String) async throws(Problem) -> HomeLayoutState {
-        try await read("home-layout", for: person)
-    }
-
     func saveHome(_ blocks: [HomeBlock], baseRevision: Int, for person: String) async throws(Problem) -> HomeResult {
         struct Save: Encodable {
             let baseRevision: Int

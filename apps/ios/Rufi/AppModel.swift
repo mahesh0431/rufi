@@ -45,12 +45,13 @@ final class AppModel {
         Originals.shown.deleteAll()
         let pairing = Pairing.saved()
         let setupDone = UserDefaults.standard.bool(forKey: "setup.done")
-        if pairing == nil || !setupDone {
+        let key = pairing == nil ? nil : Keychain.key()
+        if pairing == nil || !setupDone || (key == nil && UIApplication.shared.isProtectedDataAvailable) {
             OfflineStore.clear()
             outbox.endPairing()
         }
         if let pairing {
-            if let key = Keychain.key() {
+            if let key {
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
                 // Paired, but the reminders' offer wasn't answered: it comes again.

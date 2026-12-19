@@ -1,9 +1,8 @@
 import SwiftUI
 
 // The pages the iPhone draws itself (NativePage): Overview, the simple
-// record pages, a row opened, and Follow-ups. Each reads its route with the
-// key and keeps its last read while Rufi can't be reached; one never read
-// shows the dog, resting. Their words are the Mac's (Words).
+// record pages, a row opened, and Follow-ups. Lists use the pairing's
+// saved pages. Sources and detailed history still come from the Mac.
 
 /// A page drawn here, in the theme.
 struct NativePageView: View {
@@ -251,7 +250,7 @@ nonisolated struct OverviewRead: Decodable, Sendable {
 
 // MARK: Record pages
 
-/// A record page: its kind's rows, newest first, read on as it scrolls.
+/// A record page: its kind's complete list, newest first.
 struct RecordListView: View {
     let shell: Shell
     let kind: String
@@ -346,24 +345,34 @@ struct RowView: View {
     let id: String
 
     var body: some View {
-        Reading(shell: shell, path: "record/\(kind)/\(id)") { (detail: RecordDetail, at: Date) in
-            RowDetailList(shell: shell, detail: detail, now: at)
-                .onAppear { shell.titled(screen, detail.row.problem == nil ? Words.cells(detail.row).title : "") }
-                .onChange(of: detail.row) { _, row in shell.titled(screen, Words.cells(row).title) }
+        if (!shell.compatible || shell.away), let page = OfflinePage(rawValue: "record/\(kind)"),
+           let saved = shell.pages[page], let list = saved.value as? RecordPage,
+           let row = list.groups.lazy.flatMap(\.rows.rows).first(where: { $0.id == id }) {
+            // The list carries the row, including medicine timing. Missing
+            // sources and history must never look like empty source lists.
+            RowDetailList(shell: shell, row: row, detail: nil, now: saved.at)
+                .onAppear { shell.titled(screen, Words.cells(row).title) }
+                .refreshable { await shell.refreshPages() }
+        } else {
+            Reading(shell: shell, path: "record/\(kind)/\(id)") { (detail: RecordDetail, at: Date) in
+                RowDetailList(shell: shell, row: detail.row, detail: detail, now: at)
+                    .onAppear { shell.titled(screen, detail.row.problem == nil ? Words.cells(detail.row).title : "") }
+                    .onChange(of: detail.row) { _, row in shell.titled(screen, Words.cells(row).title) }
+            }
         }
     }
 }
 
 private struct RowDetailList: View {
     let shell: Shell
-    let detail: RecordDetail
+    let row: RecordRow
+    let detail: RecordDetail?
     let now: Date
 
     private var person: String { shell.pairing.person.id }
     private var surface: Color { shell.theme.surface }
 
     var body: some View {
-        let row = detail.row
         List {
             Section {
                 if row.problem != nil {
@@ -373,19 +382,19 @@ private struct RowDetailList: View {
                     if let details = row.details { Text(details) }
                     if row.kind == "follow_up" { followUp(row) }
                     if row.kind == "result" {
-                        let line = Words.entered(row, at: detail.entered)
+                        let line = Words.entered(row, at: detail?.entered)
                         if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
-                if detail.removed { Text("Removed from your health record.") }
+                if detail?.removed == true { Text("Removed from your health record.") }
             }
             .listRowBackground(surface)
             if row.kind == "medicine_use", row.problem == nil {
                 MedicineTiming(row: row, now: now).listRowBackground(surface)
                 if let doses = shell.doseHistory?.forMedicine(row.id),
                    row.times != nil || !doses.doses.doses.isEmpty {
-                    MedicineDoses(doses: doses).listRowBackground(surface)
+                    MedicineDoses(doses: doses, today: shell.currentToday?.day).listRowBackground(surface)
                 }
             }
             if row.kind == "result", let test = row.in_test {
@@ -396,7 +405,7 @@ private struct RowDetailList: View {
                 }
                 .listRowBackground(surface)
             }
-            DetailSections(shell: shell, detail: detail)
+            if let detail { DetailSections(shell: shell, detail: detail) }
         }
     }
 

@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 
 extension Shell {
     var overview: Overview? { pages[.overview]?.value as? Overview }
@@ -12,7 +11,8 @@ extension Shell {
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }
     var doseHistory: DoseHistory? { pages[.doses]?.value as? DoseHistory }
-    var documentCount: Int? { (pages[.documents]?.value as? DocumentList)?.documents.count }
+    var documents: [DocumentSummary]? { (pages[.documents]?.value as? DocumentList)?.documents }
+    var documentCount: Int? { documents?.count }
     var briefCount: Int? { (pages[.briefs]?.value as? BriefList)?.briefs.count }
     var counts: Door.Counts? {
         overview.map { overview in
@@ -28,17 +28,24 @@ extension Shell {
         let saved = await offline.load(missing)
         guard !ended else { return }
         pages.merge(saved) { live, _ in live }
+        savedAt.merge(saved.mapValues(\.at)) { live, _ in live }
     }
 
     func end() {
         ended = true
         syncTask?.cancel()
         queued.removeAll()
+        savedAt.removeAll()
+        pageProblems.removeAll()
         pages.removeAll()
         kept.removeAll()
         chat.end()
         offline.clear()
         outbox.endPairing()
+    }
+
+    func healthDidSync() {
+        schedule([.history, .device])
     }
 
     func changed(_ change: ChatModel.Change) {
@@ -130,7 +137,8 @@ extension Shell {
         pageProblems[page] = nil
         let saved = await offline.save(data, for: page)
         guard !ended else { return false }
-        if !saved { pageProblems[page] = "Couldn't save" }
+        if saved { savedAt[page] = snapshot.at }
+        else { pageProblems[page] = "Couldn't save" }
         return saved
     }
 
@@ -147,7 +155,7 @@ extension Shell {
         guard let answer = try await todayReads.read(fetch), !ended,
               let data = try? JSONEncoder().encode(answer) else { return today }
         if await install(.init(value: answer, at: .now), data, for: .today) {
-            outbox.retire(covered)
+            outbox.retire(covered, through: answer.day)
         }
         return today
     }
