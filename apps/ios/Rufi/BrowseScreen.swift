@@ -35,6 +35,7 @@ struct BrowseScreen: View {
 
     private struct SignalCatalogHit: Identifiable {
         let id: String
+        let metricKey: String
         let title: String
         let subtitle: String
         let symbol: String
@@ -70,7 +71,8 @@ struct BrowseScreen: View {
         .task(id: shell.fresh) {
             async let c: Void = shell.count()
             async let h: Void = shell.charts.reload(shell)
-            _ = await (c, h)
+            async let d: Void = shell.deviceOverview.reload(shell)
+            _ = await (c, h, d)
         }
         .onChange(of: shell.signalsJump) { _, _ in
             searchGeneration += 1
@@ -94,7 +96,8 @@ struct BrowseScreen: View {
         .refreshable {
             async let c: Void = shell.count()
             async let h: Void = shell.charts.reload(shell)
-            _ = await (c, h)
+            async let d: Void = shell.deviceOverview.reload(shell)
+            _ = await (c, h, d)
             let current = trimmedQuery
             if !current.isEmpty {
                 await runSearch(for: current, debounce: false)
@@ -295,6 +298,7 @@ struct BrowseScreen: View {
                     matchTapHaptic += 1
                     query = ""
                     shell.myHealthSection = .signals
+                    Task { await shell.go(Navigator.signalPath(person, metric: hit.metricKey)) }
                 } label: {
                     HStack(spacing: 12) {
                         IconBadge(symbol: hit.symbol, tint: hit.tint, size: 32)
@@ -578,23 +582,36 @@ struct BrowseScreen: View {
         }
     }
 
-    private static let signalCatalog: [SignalCatalogHit] = [
-        SignalCatalogHit(id: "sig-sleep", title: "Sleep", subtitle: "Main sleep & naps in Signals", symbol: "moon.fill", tint: .teal, keywords: ["sleep", "nap", "rem", "deep"]),
-        SignalCatalogHit(id: "sig-steps", title: "Steps", subtitle: "Daily totals in Signals", symbol: "figure.walk", tint: .indigo, keywords: ["steps", "walking"]),
-        SignalCatalogHit(id: "sig-rhr", title: "Resting HR", subtitle: "Heart rate trends in Signals", symbol: "heart.fill", tint: .pink, keywords: ["resting hr", "heart rate", "rhr", "pulse"]),
-        SignalCatalogHit(id: "sig-energy", title: "Active Energy", subtitle: "Daily active calories in Signals", symbol: "flame.fill", tint: .orange, keywords: ["active energy", "calories", "kcal"]),
-        SignalCatalogHit(id: "sig-workouts", title: "Workouts", subtitle: "Synced sessions in Signals", symbol: "figure.run", tint: .green, keywords: ["workout", "workouts", "running", "cycling", "swimming"]),
-    ]
+    private static let signalCatalog: [SignalCatalogHit] = SignalCatalogItem.all.map { item in
+        let tint: Color = switch item.chartColorIndex {
+        case 0: .teal
+        case 1: .indigo
+        case 2: .pink
+        case 3: .green
+        case 4: .orange
+        default: .purple
+        }
+        return SignalCatalogHit(
+            id: "sig-\(item.key)",
+            metricKey: item.key,
+            title: item.title,
+            subtitle: item.subtitle,
+            symbol: item.symbol,
+            tint: tint,
+            keywords: item.keywords + [item.shortTitle.lowercased()]
+        )
+    }
 
     private func matchingSignals(for term: String) -> [SignalCatalogHit] {
         let needle = term.lowercased()
         if "signals".contains(needle) || "apple health".contains(needle) {
-            return Array(Self.signalCatalog.prefix(5))
+            return Array(Self.signalCatalog.prefix(6))
         }
-        return Self.signalCatalog.filter { hit in
+        let matches = Self.signalCatalog.filter { hit in
             hit.title.lowercased().contains(needle)
                 || hit.keywords.contains(where: { $0.contains(needle) })
         }
+        return Array(matches.prefix(8))
     }
 
     private static func groupTitle(for kind: String) -> String {
@@ -697,10 +714,14 @@ struct SignalsScreen: View {
         .navigationTitle("Signals")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: shell.fresh) {
-            await shell.charts.reload(shell)
+            async let h: Void = shell.charts.reload(shell)
+            async let d: Void = shell.deviceOverview.reload(shell)
+            _ = await (h, d)
         }
         .refreshable {
-            await shell.charts.reload(shell)
+            async let h: Void = shell.charts.reload(shell)
+            async let d: Void = shell.deviceOverview.reload(shell)
+            _ = await (h, d)
         }
     }
 }
@@ -721,11 +742,81 @@ struct SignalsHistorySection: View {
     @State private var selectedWeekId = ""
     @State private var selectedMonthId = ""
     @State private var stripHaptic = 0
+    @State private var sourcesSheetOpen = false
+    @State private var showUnrecordedSignals = false
 
     private var history: HealthHistory { shell.charts.history }
+    private var deviceOverview: DeviceOverviewPayload? { shell.deviceOverview.overview }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var hasHealthHistory: Bool { history.hasAnyData }
+    private var sourceCount: Int { deviceOverview?.sources.count ?? 0 }
+
+    private var sourceNames: [String: String] {
+        Dictionary(uniqueKeysWithValues: (deviceOverview?.sources ?? []).map { ($0.id, $0.name) })
+    }
+
+    private var overviewByKey: [String: DeviceMetricOverview] {
+        Dictionary(uniqueKeysWithValues: (deviceOverview?.metrics ?? []).map { ($0.key, $0) })
+    }
+
+    private struct PopulatedSignalEntry: Identifiable {
+        var id: String { item.id }
+        let item: SignalCatalogItem
+        let data: DeviceMetricOverview
+    }
+
+    private struct PopulatedSignalGroup: Identifiable {
+        var id: String { group.id }
+        let group: SignalGroupKind
+        let items: [PopulatedSignalEntry]
+    }
+
+    private struct UnrecordedSignalGroup: Identifiable {
+        var id: String { group.id }
+        let group: SignalGroupKind
+        let items: [SignalCatalogItem]
+    }
+
+    private var populatedSignalGroups: [PopulatedSignalGroup] {
+        let lookup = overviewByKey
+        var result: [PopulatedSignalGroup] = []
+        for group in SignalGroupKind.allCases {
+            var entries: [PopulatedSignalEntry] = []
+            for key in group.metricKeys {
+                if let item = SignalCatalogItem.byKey(key),
+                   let data = lookup[key],
+                   data.latest != nil {
+                    entries.append(PopulatedSignalEntry(item: item, data: data))
+                }
+            }
+            if !entries.isEmpty {
+                result.append(PopulatedSignalGroup(group: group, items: entries))
+            }
+        }
+        return result
+    }
+
+    private var unrecordedSignalGroups: [UnrecordedSignalGroup] {
+        let lookup = overviewByKey
+        var result: [UnrecordedSignalGroup] = []
+        for group in SignalGroupKind.allCases {
+            var entries: [SignalCatalogItem] = []
+            for key in group.metricKeys {
+                if let item = SignalCatalogItem.byKey(key), lookup[key]?.latest == nil {
+                    entries.append(item)
+                }
+            }
+            if !entries.isEmpty {
+                result.append(UnrecordedSignalGroup(group: group, items: entries))
+            }
+        }
+        return result
+    }
+
+    private var unrecordedSignalCount: Int {
+        unrecordedSignalGroups.reduce(0) { $0 + $1.items.count }
+    }
 
     private var selectedDay: DaySummary? {
         history.daysByDate[selectedDayLocalDate] ?? history.days.last
@@ -778,25 +869,48 @@ struct SignalsHistorySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if hasHealthHistory {
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if hasHealthHistory {
                     PeriodSegmentedPicker(selection: $grain, theme: theme)
                         .sensoryFeedback(.selection, trigger: grain)
-                    if !isViewingLatest {
-                        Button {
-                            jumpToToday()
-                        } label: {
-                            Text("Today")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(theme.accentInk)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
-                                .background(theme.accentSoft, in: .capsule)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                } else {
+                    Text("Synced signals")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                    Spacer()
                 }
+                if hasHealthHistory && !isViewingLatest {
+                    Button {
+                        jumpToToday()
+                    } label: {
+                        Text("Today")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(theme.accentSoft, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    sourcesSheetOpen = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.caption.weight(.semibold))
+                        Text(sourceCount > 0 ? "Sources · \(sourceCount)" : "Sources")
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(theme.card, in: .capsule)
+                    .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                }
+                .buttonStyle(.plain)
+            }
 
+            if hasHealthHistory {
                 periodStrip
 
                 HStack {
@@ -821,13 +935,34 @@ struct SignalsHistorySection: View {
                 if !activeWorkouts.isEmpty {
                     workoutsCard(activeWorkouts)
                 }
-            } else if shell.away || shell.charts.problem != nil {
+            } else if populatedSignalGroups.isEmpty, (shell.away || shell.charts.problem != nil) {
                 Waiting(shell: shell, problem: shell.charts.problem)
                     .frame(height: 180)
             }
 
-            if let health {
+            if !populatedSignalGroups.isEmpty {
+                allSignalsCatalogSection
+            }
+
+            if activeWorkouts.isEmpty, let recent = deviceOverview?.recentWorkouts, !recent.isEmpty {
+                recentWorkoutsPreviewCard(recent)
+            }
+
+            if deviceOverview != nil, unrecordedSignalCount > 0, (hasHealthHistory || !populatedSignalGroups.isEmpty) {
+                unrecordedSignalsDisclosure
+            }
+
+            if let health, sourceCount == 0 && !hasHealthHistory && populatedSignalGroups.isEmpty {
                 appleHealthConnectionRow(health: health)
+            }
+        }
+        .sheet(isPresented: $sourcesSheetOpen) {
+            DeviceSourcesSheet(shell: shell, health: health) { metric, srcId, prodId in
+                Task {
+                    await shell.go(
+                        Navigator.signalPath(person, metric: metric, source: srcId, producer: prodId)
+                    )
+                }
             }
         }
         .onAppear {
@@ -837,7 +972,178 @@ struct SignalsHistorySection: View {
             syncSelectionToLatestIfNeeded()
         }
         .onChange(of: health?.lastSyncAt) { _, _ in
-            Task { await shell.charts.reload(shell) }
+            Task {
+                await shell.charts.reload(shell)
+                await shell.deviceOverview.reload(shell)
+            }
+        }
+    }
+
+    // MARK: - All 24 Signals (6 Calm Groups) & Expandable Unrecorded Section
+
+    private var allSignalsCatalogSection: some View {
+        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
+        let todayDate = deviceOverview?.today ?? history.todayLocalDate
+        return VStack(alignment: .leading, spacing: 14) {
+            ForEach(populatedSignalGroups) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(section.group.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .padding(.horizontal, 4)
+
+                    LazyVGrid(columns: columns, spacing: 11) {
+                        ForEach(section.items) { entry in
+                            let item = entry.item
+                            let latest = entry.data.latest
+                            let val = SignalCatalogItem.formatValue(
+                                key: item.key,
+                                value: latest?.value,
+                                value2: latest?.value2,
+                                label: latest?.label
+                            )
+                            let dateText: String = {
+                                guard let d = latest?.date else { return "No data" }
+                                return d == todayDate ? "Today" : Words.printed(d)
+                            }()
+                            let origin = latest?.producer ?? latest?.sourceId.flatMap { sourceNames[$0] }
+                            let context = [dateText, origin].compactMap { $0 }.joined(separator: " · ")
+
+                            MyHealthTile(
+                                title: item.shortTitle,
+                                value: val,
+                                context: context,
+                                symbol: item.symbol,
+                                tint: item.tintColor(dark: colorScheme == .dark),
+                                theme: theme
+                            ) {
+                                Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func recentWorkoutsPreviewCard(_ workouts: [DeviceWorkoutItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Workouts")
+                    .font(.headline)
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("All")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+                }
+                .buttonStyle(.plain)
+            }
+
+            ForEach(Array(workouts.enumerated()), id: \.element.id) { idx, wk in
+                if idx > 0 { Divider() }
+                Button {
+                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
+                } label: {
+                    HStack(spacing: 10) {
+                        IconBadge(symbol: "figure.run", tint: .green, size: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(SignalCatalogItem.formatWorkoutActivity(wk.activity))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.ink)
+                            Text([
+                                Words.printed(SignalCatalogItem.localDatePart(wk.startedAt)),
+                                wk.producer,
+                            ].joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(theme.muted)
+                        }
+                        Spacer()
+                        Text(SignalCatalogItem.formatActiveMinutes(wk.activeMin))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(theme.ink)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    private var unrecordedSignalsDisclosure: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    showUnrecordedSignals.toggle()
+                }
+            } label: {
+                HStack {
+                    Text("More signals (\(unrecordedSignalCount) without data)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.muted)
+                        .rotationEffect(.degrees(showUnrecordedSignals ? 180 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(theme.card, in: .rect(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if showUnrecordedSignals {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(unrecordedSignalGroups) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.group.title)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            ForEach(section.items) { item in
+                                Button {
+                                    Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.symbol)
+                                            .font(.footnote)
+                                            .foregroundStyle(theme.muted)
+                                            .frame(width: 20)
+                                        Text(item.title)
+                                            .font(.subheadline)
+                                            .foregroundStyle(theme.ink)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.vertical, 6)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+                .background(theme.card, in: .rect(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.hairline, lineWidth: 0.75) }
+            }
         }
     }
 
@@ -1096,6 +1402,18 @@ struct SignalsHistorySection: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(theme.accentSoft, in: .capsule)
+                Button {
+                    Task { await shell.go(Navigator.signalPath(person, metric: "workout")) }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("All")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+                }
+                .buttonStyle(.plain)
             }
 
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, workout in
@@ -1137,8 +1455,8 @@ struct SignalsHistorySection: View {
         if grain != .day {
             parts.append(HealthHistory.formatDayMonth(workout.startDate, zone: history.zone))
         }
-        if let kcal = workout.activeEnergyKcal, kcal >= 1 {
-            parts.append("\(Int(kcal.rounded())) kcal")
+        if let kcal = workout.activeEnergyKcal, kcal >= 1, let text = SignalCatalogItem.formatWhole(kcal) {
+            parts.append("\(text) kcal")
         }
         if let meters = workout.distanceMeters, meters >= 100 {
             parts.append(HealthHistory.formatKilometers(meters))

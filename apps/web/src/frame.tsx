@@ -79,9 +79,9 @@ const isChatPage = (pathname: string) =>
 const isMyHealthPage = (pathname: string) =>
   /^\/people\/[^/]+\/(health|browse)$/.test(pathname);
 
-/** Whether the address is a person's Signals page. */
+/** Whether the address is a person's Signals hub or metric detail page. */
 const isSignalsPage = (pathname: string) =>
-  /^\/people\/[^/]+\/signals$/.test(pathname);
+  /^\/people\/[^/]+\/signals(\/[^/]+)?$/.test(pathname);
 
 /** Whether the address is a person's Visit briefs list page. */
 const isBriefsListPage = (pathname: string) =>

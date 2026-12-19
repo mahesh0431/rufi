@@ -31,6 +31,9 @@ const MyHealthPage = lazy(() =>
 const SignalsPage = lazy(() =>
   import("./signals.tsx").then((m) => ({ default: m.SignalsPage })),
 );
+const SignalDetailPage = lazy(() =>
+  import("./signals.tsx").then((m) => ({ default: m.SignalDetailPage })),
+);
 const DocumentPage = lazy(() =>
   import("./document-page.tsx").then((m) => ({ default: m.DocumentPage })),
 );
@@ -160,6 +163,53 @@ const signals = createRoute({
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
     return <SignalsPage key={personId} person={person} />;
+  },
+});
+
+const signalDetailSearch = (
+  search: Record<string, unknown>,
+): { source?: string; producer?: string; date?: string } => ({
+  ...(typeof search["source"] === "string" && search["source"] !== ""
+    ? { source: search["source"] }
+    : {}),
+  ...(typeof search["producer"] === "string" && search["producer"] !== ""
+    ? { producer: search["producer"] }
+    : {}),
+  ...(typeof search["date"] === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(search["date"])
+    ? { date: search["date"] }
+    : {}),
+});
+
+const signalDetail = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/signals/$metric",
+  validateSearch: signalDetailSearch,
+  component: function SignalDetail() {
+    const { personId, metric } = signalDetail.useParams();
+    const { source, producer, date } = signalDetail.useSearch();
+    const people = usePeople();
+    if (people.data === undefined) {
+      return people.error ? (
+        <div className="px-6 py-8">
+          <Problem error={people.error} retry={() => void people.refetch()} />
+        </div>
+      ) : null;
+    }
+    const person = people.data.find((p) => p.id === personId);
+    if (!person) {
+      return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    return (
+      <SignalDetailPage
+        key={`${personId}/${metric}`}
+        person={person}
+        metric={metric}
+        {...(source !== undefined && { source })}
+        {...(producer !== undefined && { producer })}
+        {...(date !== undefined && { initialDate: date })}
+      />
+    );
   },
 });
 
@@ -536,6 +586,7 @@ export const router = createRouter({
     myHealth,
     browse,
     signals,
+    signalDetail,
     documents,
     document,
     record,

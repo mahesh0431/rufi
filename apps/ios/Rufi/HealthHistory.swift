@@ -1312,6 +1312,39 @@ extension Shell {
         kept[key] = charts
         return charts
     }
+
+    var deviceOverview: SyncedDeviceOverview {
+        let key = "device-overview/\(pairing.person.id)"
+        if let store = kept[key] as? SyncedDeviceOverview { return store }
+        let store = SyncedDeviceOverview()
+        kept[key] = store
+        return store
+    }
+}
+
+/// Shared person-scoped synced overview across all 24 signals, Workouts, and Sources.
+@Observable
+final class SyncedDeviceOverview {
+    private(set) var overview: DeviceOverviewPayload?
+    private(set) var problem: String?
+    private let reads = NewestRead()
+
+    func reload(_ shell: Shell) async {
+        let result: DeviceOverviewPayload? = await reads.read {
+            do throws(Door.Problem) {
+                let loaded: DeviceOverviewPayload = try await shell.read("device-data")
+                guard !Task.isCancelled else { return nil }
+                return loaded
+            } catch {
+                if !Task.isCancelled { problem = error.shown }
+                return nil
+            }
+        }
+        if let result {
+            overview = result
+            problem = nil
+        }
+    }
 }
 
 nonisolated struct SyncedSleep: Decodable {

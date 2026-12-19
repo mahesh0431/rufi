@@ -148,11 +148,15 @@ struct ShellTests {
         #expect(nav.stack(for: .focus) == [doc])
         #expect(nav.stack(for: .rufi) == [test])
 
-        // Visit briefs and Signals push onto the active stack with clean titles.
+        // Visit briefs, Signals, and metric detail routes push onto the active stack with clean titles.
         let briefs = nav.go(Navigator.briefsPath("asha"))
         #expect(nav.page(briefs)?.title == "Visit briefs")
         let signals = nav.go(Navigator.signalsPath("asha"))
         #expect(nav.page(signals)?.title == "Signals")
+        let bp = nav.go(Navigator.signalPath("asha", metric: "blood_pressure", producer: "com.omron"))
+        #expect(nav.page(bp)?.title == "Blood pressure")
+        let workouts = nav.go(Navigator.signalPath("asha", metric: "workout"))
+        #expect(nav.page(workouts)?.title == "Workouts")
 
         // Choosing Rufi returns straight to Rufi root.
         let rufiRoot = nav.choose(.chat)

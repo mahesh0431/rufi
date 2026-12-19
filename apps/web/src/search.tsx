@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "./reads.ts";
+import { SIGNAL_CATALOG } from "./signal-catalog.ts";
 import { ICON, IconButton } from "./ui.tsx";
 
 const SEARCH_KIND_LABELS: Record<SearchKind, string> = {
@@ -201,52 +202,16 @@ function catalogEntriesFor(personId: string): CatalogMatch[] {
       dot: "bg-chart-1",
       keywords: ["documents", "files", "pdf", "reports", "scans"],
     },
-    // Synced signal views currently available in Signals
-    {
-      id: "sig:sleep",
-      title: "Sleep",
-      subtitle: "Main sleep and naps in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-1",
-      keywords: ["sleep", "nap"],
-    },
-    {
-      id: "sig:steps",
-      title: "Steps",
-      subtitle: "Daily step totals in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-2",
-      keywords: ["steps", "walking"],
-    },
-    {
-      id: "sig:resting-hr",
-      title: "Resting heart rate",
-      subtitle: "Synced resting heart rate in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-3",
-      keywords: ["resting hr", "heart rate", "rhr", "pulse"],
-    },
-    {
-      id: "sig:active-energy",
-      title: "Active Energy",
-      subtitle: "Active calories burned in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-5",
-      keywords: ["active energy", "calories", "kcal"],
-    },
-    {
-      id: "sig:workouts",
-      title: "Workouts",
-      subtitle: "Synced exercise sessions in Signals",
-      badge: "Signal",
-      path: `${base}/signals`,
-      dot: "bg-chart-4",
-      keywords: ["workouts", "running", "cycling", "swimming", "training"],
-    },
+    // All 24 synced device signals + Workouts jumping directly to detail
+    ...SIGNAL_CATALOG.map((sig): CatalogMatch => ({
+      id: `sig:${sig.key}`,
+      title: sig.label,
+      subtitle: sig.subtitle,
+      badge: sig.key === "workout" ? "Workouts" : "Signal",
+      path: `${base}/signals/${sig.key}`,
+      dot: sig.dotClass,
+      keywords: [...sig.keywords, sig.shortLabel.toLowerCase()],
+    })),
   ];
 }
 
@@ -256,13 +221,28 @@ export function catalogMatchesFor(
 ): CatalogMatch[] {
   const needle = rawQuery.trim().toLowerCase();
   if (needle === "") return [];
-  return catalogEntriesFor(personId)
-    .filter(
-      (entry) =>
-        entry.title.toLowerCase().includes(needle) ||
-        entry.keywords.some((kw) => kw.includes(needle)),
-    )
-    .slice(0, 6);
+  const entries = catalogEntriesFor(personId);
+  const scored: { entry: CatalogMatch; rank: number }[] = [];
+  for (const entry of entries) {
+    const titleLower = entry.title.toLowerCase();
+    if (titleLower === needle || entry.keywords.includes(needle)) {
+      scored.push({ entry, rank: 0 });
+    } else if (
+      titleLower.startsWith(needle) ||
+      entry.keywords.some((kw) => kw.startsWith(needle))
+    ) {
+      scored.push({ entry, rank: 1 });
+    } else if (
+      titleLower.includes(needle) ||
+      entry.keywords.some((kw) => kw.includes(needle))
+    ) {
+      scored.push({ entry, rank: 2 });
+    }
+  }
+  return scored
+    .toSorted((a, b) => a.rank - b.rank)
+    .slice(0, 8)
+    .map((s) => s.entry);
 }
 
 interface QuickJump {

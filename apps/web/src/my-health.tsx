@@ -41,6 +41,7 @@ import {
   SearchResultRow,
   useDebouncedValue,
 } from "./search.tsx";
+import { formatPreviewDisplay, signalCatalogFor } from "./signal-catalog.ts";
 import { formatSleep, formatWorkoutLabel, plural } from "./signals.tsx";
 import { ICON, type Icon, IconButton, Problem } from "./ui.tsx";
 
@@ -314,7 +315,7 @@ export function MyHealthPage({ person }: { person: Person }) {
     const dev = deviceOverview.data;
     if (!dev) return [];
     const byKey = new Map(dev.metrics.map((m) => [m.key, m]));
-    const signalsHref = `${base}/signals`;
+    const signalsBase = `${base}/signals`;
 
     const sleepLatest = byKey.get("sleep")?.latest;
     const stepsLatest = byKey.get("steps")?.latest;
@@ -323,12 +324,22 @@ export function MyHealthPage({ person }: { person: Person }) {
     const workouts = dev.recentWorkouts;
     const latestWorkout = workouts[0];
 
+    const populatedOther = dev.metrics.filter(
+      (m) =>
+        m.latest !== null &&
+        m.key !== "sleep" &&
+        m.key !== "steps" &&
+        m.key !== "resting_heart_rate" &&
+        m.key !== "active_energy",
+    );
+
     const hasAny =
       dev.sources.length > 0 ||
       sleepLatest != null ||
       stepsLatest != null ||
       rhrLatest != null ||
       energyLatest != null ||
+      populatedOther.length > 0 ||
       workouts.length > 0;
     if (!hasAny) return [];
 
@@ -339,7 +350,7 @@ export function MyHealthPage({ person }: { person: Person }) {
           ? "Today"
           : printedDate(date);
 
-    return [
+    const tilesList: HealthTileItem[] = [
       {
         id: "signal-sleep",
         title: "Sleep",
@@ -351,7 +362,7 @@ export function MyHealthPage({ person }: { person: Person }) {
             : when(sleepLatest?.date),
         dot: "bg-chart-1",
         icon: Moon,
-        href: signalsHref,
+        href: `${signalsBase}/sleep`,
       },
       {
         id: "signal-steps",
@@ -363,7 +374,7 @@ export function MyHealthPage({ person }: { person: Person }) {
         context: when(stepsLatest?.date),
         dot: "bg-chart-2",
         icon: Footprints,
-        href: signalsHref,
+        href: `${signalsBase}/steps`,
       },
       {
         id: "signal-rhr",
@@ -375,7 +386,7 @@ export function MyHealthPage({ person }: { person: Person }) {
         context: when(rhrLatest?.date),
         dot: "bg-chart-3",
         icon: HeartPulse,
-        href: signalsHref,
+        href: `${signalsBase}/resting_heart_rate`,
       },
       {
         id: "signal-energy",
@@ -387,7 +398,7 @@ export function MyHealthPage({ person }: { person: Person }) {
         context: when(energyLatest?.date),
         dot: "bg-chart-5",
         icon: Flame,
-        href: signalsHref,
+        href: `${signalsBase}/active_energy`,
       },
       {
         id: "signal-workouts",
@@ -401,9 +412,28 @@ export function MyHealthPage({ person }: { person: Person }) {
           : "No recent workouts",
         dot: "bg-chart-4",
         icon: Dumbbell,
-        href: signalsHref,
+        href: `${signalsBase}/workout`,
       },
     ];
+
+    for (const extra of populatedOther.slice(0, 1)) {
+      const entry = signalCatalogFor(extra.key);
+      if (!entry || !extra.latest) continue;
+      const fmt = formatPreviewDisplay(extra.key, extra.latest);
+      tilesList.push({
+        id: `signal-${extra.key}`,
+        title: entry.shortLabel,
+        value: fmt.unit ? `${fmt.value} ${fmt.unit}` : fmt.value,
+        context: [when(extra.latest.date), extra.latest.producer]
+          .filter(Boolean)
+          .join(" · "),
+        dot: entry.dotClass,
+        icon: Activity,
+        href: `${signalsBase}/${extra.key}`,
+      });
+    }
+
+    return tilesList;
   }, [deviceOverview.data, base]);
 
   const hasQuery = query.trim().length > 0;
@@ -573,8 +603,8 @@ export function MyHealthPage({ person }: { person: Person }) {
                     Synced device signals
                   </span>
                   <span className="mt-0.5 block text-muted">
-                    Sleep, steps, resting heart rate, active energy, and
-                    workouts from Apple Health
+                    Sleep, heart rate, blood pressure, steps, and workouts from
+                    connected devices
                   </span>
                 </span>
                 <ArrowUpRight
