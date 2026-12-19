@@ -13,6 +13,8 @@ nonisolated enum NativePage: Equatable, Sendable {
     case signals
     /// One synced signal or Workouts detail page (`/people/:personId/signals/:metric`).
     case signalDetail(String, sourceId: String?, producerId: String?)
+    /// One core daily/week/month synced metric detail page (`/people/:personId/metrics/:metric`).
+    case metricDetail(HealthBentoMetric, grain: HealthPeriod, day: String, week: String, month: String)
     /// Apple Health sync & status page.
     case health
     /// Settings / This iPhone root view (and legacy `/profile` route).
@@ -67,6 +69,16 @@ nonisolated enum NativePage: Equatable, Sendable {
                 ?? query("sourceId").flatMap { $0.isEmpty ? nil : $0 }
             let producerFilter = query("producer").flatMap { $0.isEmpty ? nil : $0 }
             return .signalDetail(rest[1], sourceId: sourceFilter, producerId: producerFilter)
+        case ("metrics", 2):
+            guard let metric = HealthBentoMetric(rawValue: rest[1]) else { return nil }
+            let grain = query("grain").flatMap(HealthPeriod.init(rawValue:)) ?? .day
+            return .metricDetail(
+                metric,
+                grain: grain,
+                day: query("day") ?? "",
+                week: query("week") ?? "",
+                month: query("month") ?? ""
+            )
         case ("apple-health", 1):
             return .health
         case ("profile", 1):

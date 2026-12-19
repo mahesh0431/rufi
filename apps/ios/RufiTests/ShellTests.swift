@@ -238,6 +238,15 @@ struct ShellTests {
         #expect(shell.navigator.stack(for: .myHealth).isEmpty)
         #expect(shell.signalsJump == beforeJump + 1)
         #expect(shell.showsFloatingAskBar)
+
+        // Opening a metric detail pushes onto the bound stack, hides Ask Rufi, and tab reselection restores root.
+        shell.openMetric(.sleep, grain: .week, day: "2026-10-06", week: "2026-10-05", month: "2026-10")
+        #expect(shell.navigator.stack(for: .myHealth).count == 1)
+        #expect(shell.native(shell.navigator.top) == .metricDetail(.sleep, grain: .week, day: "2026-10-06", week: "2026-10-05", month: "2026-10"))
+        #expect(!shell.showsFloatingAskBar)
+        shell.select(.myHealth)
+        #expect(shell.navigator.stack(for: .myHealth).isEmpty)
+        #expect(shell.showsFloatingAskBar)
     }
 
     /// Two overlapping `Today` reads (as when warm Today and Medicines tabs both

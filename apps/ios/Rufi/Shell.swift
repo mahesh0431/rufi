@@ -667,6 +667,22 @@ final class Shell {
         navigator.go(Navigator.myHealthPath(pairing.person.id))
     }
 
+    /// Pushes a core synced metric detail onto the active tab's bound navigation stack.
+    func openMetric(_ metric: HealthBentoMetric, grain: HealthPeriod, day: String, week: String, month: String) {
+        clearComposerFocus()
+        var components = URLComponents()
+        components.path = path("metrics/\(metric.rawValue)")
+        components.queryItems = [
+            URLQueryItem(name: "grain", value: grain.rawValue),
+            URLQueryItem(name: "day", value: day),
+            URLQueryItem(name: "week", value: week),
+            URLQueryItem(name: "month", value: month),
+        ]
+        if let route = components.string {
+            _ = navigator.go(route)
+        }
+    }
+
     /// Switches straight to the Rufi tab root, optionally focusing the composer.
     func openChat(focus: Bool = false) {
         clearComposerFocus()

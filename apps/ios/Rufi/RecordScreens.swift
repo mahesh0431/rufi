@@ -27,6 +27,16 @@ struct NativePageView: View {
                     shell: shell,
                     health: app.health
                 )
+            case let .metricDetail(metric, grain, day, week, month):
+                MetricDetailView(
+                    metric: metric,
+                    initialGrain: grain,
+                    initialDayLocalDate: day.isEmpty ? shell.charts.history.todayLocalDate : day,
+                    initialWeekId: week.isEmpty ? (shell.charts.history.weeks.last?.id ?? "") : week,
+                    initialMonthId: month.isEmpty ? (shell.charts.history.months.last?.id ?? "") : month,
+                    health: app.health,
+                    shell: shell
+                )
             case .health:
                 if let health = app.health {
                     HealthView(health: health, person: shell.pairing.person.name)

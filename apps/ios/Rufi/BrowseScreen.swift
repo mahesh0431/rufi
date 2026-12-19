@@ -17,6 +17,7 @@ struct BrowseScreen: View {
     @State private var searchFailed = false
     @State private var matchTapHaptic = 0
     @State private var lastHandledSignalsJump = 0
+    @State private var pendingScrollToSignals = false
     @FocusState private var searchFocused: Bool
 
     private var person: String { shell.pairing.person.id }
@@ -64,6 +65,14 @@ struct BrowseScreen: View {
                             showSectionHeader: true
                         )
                         .id(Self.signalsSectionID)
+                        .onAppear {
+                            if pendingScrollToSignals {
+                                pendingScrollToSignals = false
+                                withAnimation(.snappy(duration: 0.3)) {
+                                    proxy.scrollTo(Self.signalsSectionID, anchor: .top)
+                                }
+                            }
+                        }
                     } else {
                         searchResultsContent
                     }
@@ -114,6 +123,7 @@ struct BrowseScreen: View {
     private func handlePendingSignalsJump(using proxy: ScrollViewProxy) {
         guard shell.signalsJump != lastHandledSignalsJump else { return }
         lastHandledSignalsJump = shell.signalsJump
+        let wasSearching = !trimmedQuery.isEmpty
         searchGeneration += 1
         query = ""
         results = []
@@ -121,9 +131,9 @@ struct BrowseScreen: View {
         searching = false
         searchFailed = false
         searchFocused = false
-        Task { @MainActor in
-            // Wait one runloop turn so clearing active search remounts the Signals section first.
-            await Task.yield()
+        if wasSearching {
+            pendingScrollToSignals = true
+        } else {
             withAnimation(.snappy(duration: 0.3)) {
                 proxy.scrollTo(Self.signalsSectionID, anchor: .top)
             }
@@ -1288,15 +1298,13 @@ struct SignalsHistorySection: View {
         return LazyVGrid(columns: columns, spacing: 11) {
             ForEach(HealthBentoMetric.allCases) { metric in
                 if let display = bentoDisplay(for: metric) {
-                    NavigationLink {
-                        MetricDetailView(
-                            metric: metric,
-                            initialGrain: grain,
-                            initialDayLocalDate: selectedDay?.localDate ?? history.todayLocalDate,
-                            initialWeekId: selectedWeek?.id ?? history.weeks.last?.id ?? "",
-                            initialMonthId: selectedMonth?.id ?? history.months.last?.id ?? "",
-                            health: health,
-                            shell: shell
+                    Button {
+                        shell.openMetric(
+                            metric,
+                            grain: grain,
+                            day: selectedDay?.localDate ?? history.todayLocalDate,
+                            week: selectedWeek?.id ?? history.weeks.last?.id ?? "",
+                            month: selectedMonth?.id ?? history.months.last?.id ?? ""
                         )
                     } label: {
                         HealthBentoCardView(display: display, theme: theme, dark: colorScheme == .dark)

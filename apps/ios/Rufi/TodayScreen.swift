@@ -323,10 +323,14 @@ struct TodayScreen: View {
 
     @ViewBuilder private func signalCard(_ block: HomeBlock) -> some View {
         if let metric = bento(block), let day {
-            NavigationLink {
-                MetricDetailView(metric: metric, initialGrain: .day, initialDayLocalDate: day.localDate,
-                                 initialWeekId: history.weeks.last?.id ?? "", initialMonthId: history.months.last?.id ?? "",
-                                 health: health, shell: shell)
+            Button {
+                shell.openMetric(
+                    metric,
+                    grain: .day,
+                    day: day.localDate,
+                    week: history.weeks.last?.id ?? "",
+                    month: history.months.last?.id ?? ""
+                )
             } label: {
                 HealthBentoCardView(display: history.bentoDisplay(for: metric, day: day),
                                     theme: theme, dark: colorScheme == .dark)
