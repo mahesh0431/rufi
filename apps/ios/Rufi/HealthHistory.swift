@@ -480,7 +480,8 @@ nonisolated struct HealthHistory: Equatable, Sendable {
     }
 
     /// Human caption for a selected day such as `"Today · Sat 12 Dec"` or `"Thu 10 Dec"`.
-    func dayCaption(for day: DaySummary) -> String {
+    func dayCaption(for day: DaySummary, now: Date = .now) -> String {
+        let todayLocalDate = HealthDates.localDate(of: now, in: zone)
         let cal = HealthDates.gregorian(in: zone)
         let todayStart = HealthDates.startOfLocalDate(todayLocalDate, in: zone) ?? day.date
         let yesterdayDate = cal.date(byAdding: .day, value: -1, to: todayStart)
@@ -1274,76 +1275,6 @@ nonisolated struct SyncedHistory: Decodable, Sendable {
         )
         result.lastSyncAt = lastSyncAt.flatMap(Words.instant)
         return result
-    }
-}
-
-/// The two charts share one dated snapshot for the life of this pairing.
-@Observable
-final class SyncedCharts {
-    private(set) var history = HealthHistory.empty()
-    private(set) var problem: String?
-    private let reads = NewestRead()
-
-    func reload(_ shell: Shell) async {
-        // Include the earliest selectable month even across a time-zone change.
-        let from = HealthDates.localDate(of: Date.now.addingTimeInterval(-370 * 86400), in: .current)
-        let result: HealthHistory? = await reads.read {
-            do throws(Door.Problem) {
-                let snapshot: SyncedHistory = try await shell.read("health-history", query: ["from": from])
-                guard !Task.isCancelled else { return nil }
-                return try snapshot.history()
-            } catch {
-                if !Task.isCancelled { problem = error.shown }
-                return nil
-            }
-        }
-        if let result {
-            history = result
-            problem = nil
-        }
-    }
-}
-
-extension Shell {
-    var charts: SyncedCharts {
-        let key = "health-history/\(pairing.person.id)"
-        if let charts = kept[key] as? SyncedCharts { return charts }
-        let charts = SyncedCharts()
-        kept[key] = charts
-        return charts
-    }
-
-    var deviceOverview: SyncedDeviceOverview {
-        let key = "device-overview/\(pairing.person.id)"
-        if let store = kept[key] as? SyncedDeviceOverview { return store }
-        let store = SyncedDeviceOverview()
-        kept[key] = store
-        return store
-    }
-}
-
-/// Shared person-scoped synced overview across all 24 signals, Workouts, and Sources.
-@Observable
-final class SyncedDeviceOverview {
-    private(set) var overview: DeviceOverviewPayload?
-    private(set) var problem: String?
-    private let reads = NewestRead()
-
-    func reload(_ shell: Shell) async {
-        let result: DeviceOverviewPayload? = await reads.read {
-            do throws(Door.Problem) {
-                let loaded: DeviceOverviewPayload = try await shell.read("device-data")
-                guard !Task.isCancelled else { return nil }
-                return loaded
-            } catch {
-                if !Task.isCancelled { problem = error.shown }
-                return nil
-            }
-        }
-        if let result {
-            overview = result
-            problem = nil
-        }
     }
 }
 

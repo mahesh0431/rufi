@@ -5,7 +5,7 @@ import SwiftUI
 /// Steps, or Active Energy) across Day, Week, and Month views with live touch scrubbing.
 struct MetricDetailView: View {
     let metric: HealthBentoMetric
-    private var history: HealthHistory { shell.charts.history }
+    private var history: HealthHistory { shell.history }
     let health: HealthSync?
     let shell: Shell
 
@@ -35,7 +35,7 @@ struct MetricDetailView: View {
         shell: Shell
     ) {
         self.metric = metric
-        let history = shell.charts.history
+        let history = shell.history
         self.health = health
         self.shell = shell
 
@@ -320,8 +320,7 @@ struct MetricDetailView: View {
             selectedSlotIndex = nil
         }
         .task(id: grain == .day ? currentDay?.localDate : nil) { await loadDetail() }
-        .onChange(of: health?.lastSyncAt) { _, _ in Task { await refresh() } }
-        .onChange(of: shell.fresh) { _, _ in Task { await refresh() } }
+        .onChange(of: shell.fresh) { _, _ in Task { await loadDetail() } }
         .refreshable { await refresh() }
     }
 
@@ -736,7 +735,7 @@ struct MetricDetailView: View {
     }
 
     private func refresh() async {
-        await shell.charts.reload(shell)
+        await shell.refreshPages([.history])
         await loadDetail()
     }
 
@@ -828,7 +827,7 @@ struct DeviceSourcesSheet: View {
 
     private var theme: Theme { shell.theme }
     private var person: String { shell.pairing.person.id }
-    private var sources: [DeviceOverviewSource] { shell.deviceOverview.overview?.sources ?? [] }
+    private var sources: [DeviceOverviewSource] { shell.device?.overview.sources ?? [] }
 
     var body: some View {
         NavigationStack {
@@ -997,9 +996,6 @@ struct DeviceSourcesSheet: View {
             }
         }
         .themed(theme)
-        .task {
-            await shell.deviceOverview.reload(shell)
-        }
     }
 
     private func formatInstant(_ iso: String) -> String {
@@ -1157,7 +1153,7 @@ struct SignalMetricDetailView: View {
 
     private var theme: Theme { shell.theme }
     private var entry: SignalCatalogItem? { SignalCatalogItem.byKey(metricKey) }
-    private var overview: DeviceOverviewPayload? { shell.deviceOverview.overview }
+    private var overview: DeviceOverviewPayload? { shell.device?.overview }
     private var todayStr: String {
         overview?.today ?? HealthDates.localDate(of: .now, in: .current)
     }
@@ -1360,13 +1356,10 @@ struct SignalMetricDetailView: View {
             }
         }
         .task(id: reloadTrigger) {
-            if overview == nil {
-                await shell.deviceOverview.reload(shell)
-            }
             await loadFirstPage()
         }
         .refreshable {
-            await shell.deviceOverview.reload(shell)
+            await shell.refreshPages([.device])
             await loadFirstPage()
         }
         .onDisappear {

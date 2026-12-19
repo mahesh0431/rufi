@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     @objc private func protectedDataDidBecomeAvailable() {
         app.health?.onDeviceUnlocked()
+        if case let .open(shell) = app.stage { Task { await shell.hydrate() } }
     }
 
     /// A reminder while Rufi is open shows as it would outside.

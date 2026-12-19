@@ -180,7 +180,7 @@ struct BriefsListView: View {
     let shell: Shell
 
     var body: some View {
-        Reading(shell: shell, path: "briefs") { (list: BriefList, _: Date) in
+        SavedList(shell: shell, page: .briefs) { (list: BriefList, _: Date) in
             if list.briefs.isEmpty {
                 List {}
                     .overlay {

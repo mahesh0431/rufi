@@ -23,7 +23,7 @@ struct BrowseScreen: View {
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var overview: Overview? { shell.kept["overview-data"] as? Overview }
+    private var overview: Overview? { shell.overview }
 
     private struct TileItem: Identifiable {
         let id: String
@@ -85,12 +85,6 @@ struct BrowseScreen: View {
             .background(theme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
-            .task(id: shell.fresh) {
-                async let c: Void = shell.count()
-                async let h: Void = shell.charts.reload(shell)
-                async let d: Void = shell.deviceOverview.reload(shell)
-                _ = await (c, h, d)
-            }
             .onAppear {
                 handlePendingSignalsJump(using: proxy)
             }
@@ -108,10 +102,7 @@ struct BrowseScreen: View {
                 await runSearch(for: trimmedQuery)
             }
             .refreshable {
-                async let c: Void = shell.count()
-                async let h: Void = shell.charts.reload(shell)
-                async let d: Void = shell.deviceOverview.reload(shell)
-                _ = await (c, h, d)
+                await shell.refreshPages()
                 let current = trimmedQuery
                 if !current.isEmpty {
                     await runSearch(for: current, debounce: false)
@@ -148,6 +139,7 @@ struct BrowseScreen: View {
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(theme.ink)
             Spacer(minLength: 8)
+            SyncCaption(shell: shell)
         }
         .padding(.horizontal, 2)
     }
@@ -708,16 +700,7 @@ struct SignalsScreen: View {
         .background(shell.theme.canvas)
         .navigationTitle("Signals")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: shell.fresh) {
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (h, d)
-        }
-        .refreshable {
-            async let h: Void = shell.charts.reload(shell)
-            async let d: Void = shell.deviceOverview.reload(shell)
-            _ = await (h, d)
-        }
+        .refreshable { await shell.refreshPages([.history, .device]) }
     }
 }
 
@@ -741,8 +724,8 @@ struct SignalsHistorySection: View {
     @State private var sourcesSheetOpen = false
     @State private var showUnrecordedSignals = false
 
-    private var history: HealthHistory { shell.charts.history }
-    private var deviceOverview: DeviceOverviewPayload? { shell.deviceOverview.overview }
+    private var history: HealthHistory { shell.history }
+    private var deviceOverview: DeviceOverviewPayload? { shell.device?.overview }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var hasHealthHistory: Bool { history.hasAnyData }
@@ -931,8 +914,8 @@ struct SignalsHistorySection: View {
                 if !activeWorkouts.isEmpty {
                     workoutsCard(activeWorkouts)
                 }
-            } else if populatedSignalGroups.isEmpty, (shell.away || shell.charts.problem != nil) {
-                Waiting(shell: shell, problem: shell.charts.problem)
+            } else if populatedSignalGroups.isEmpty, (shell.away || shell.pageProblems[.history] != nil) {
+                Waiting(shell: shell, problem: shell.pageProblems[.history])
                     .frame(height: 180)
             }
 
@@ -966,12 +949,6 @@ struct SignalsHistorySection: View {
         }
         .onChange(of: history.todayLocalDate) { _, _ in
             syncSelectionToLatestIfNeeded()
-        }
-        .onChange(of: health?.lastSyncAt) { _, _ in
-            Task {
-                await shell.charts.reload(shell)
-                await shell.deviceOverview.reload(shell)
-            }
         }
     }
 

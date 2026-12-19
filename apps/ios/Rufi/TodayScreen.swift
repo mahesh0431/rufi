@@ -6,34 +6,30 @@ import SwiftUI
 /// lives in My Health › Signals.
 struct TodayScreen: View {
     let shell: Shell
-    let health: HealthSync?
 
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var overview: Overview?
-    @State private var overviewAt = Date.now
-    @State private var problem: String?
+    private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var doseProblem: String?
-    @State private var now = Date.now
+    private var now: Date { shell.clock }
 
-    private var history: HealthHistory { shell.charts.history }
+    private var history: HealthHistory { shell.history }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
 
-    private var shownOverview: Overview? {
-        overview ?? (shell.kept["overview-data"] as? Overview)
-    }
-
     @State private var editing = false
     @State private var adding = false
-    @State private var signals: FocusSignals?
-    @State private var signalsUnavailable = false
-
-    private var day: DaySummary? { history.daysByDate[signals?.today ?? history.todayLocalDate] }
+    private var signals: FocusSignals? {
+        guard let device = shell.device, let zone = TimeZone(identifier: device.overview.reportingZone),
+              device.focus.today == HealthDates.localDate(of: now, in: zone) else { return nil }
+        return device.focus
+    }
+    private var signalsUnavailable: Bool { signals == nil }
+    private var day: DaySummary? { history.daysByDate[HealthDates.localDate(of: now, in: history.zone)] }
 
     var body: some View {
         Group {
-            if let shown = shownOverview, let home = shell.home {
+            if let shown = shell.overview, let home = shell.home {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         header
@@ -47,7 +43,7 @@ struct TodayScreen: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     header.padding(.horizontal, 16).padding(.top, 8)
-                    Waiting(shell: shell, problem: problem ?? shell.homeReadProblem)
+                    Waiting(shell: shell, problem: shell.pageProblems[.overview] ?? shell.pageProblems[.home])
                         .themed(theme)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -65,17 +61,7 @@ struct TodayScreen: View {
                 }
             }
         }
-        .task(id: shell.fresh) { await reload() }
-        .refreshable { await reload() }
-        .onChange(of: shell.outbox.logs.count) { old, new in
-            if new < old { Task { await loadToday() } }
-        }
-        .onChange(of: health?.lastSyncAt) { _, _ in
-            Task { await loadSignals() }
-        }
-        .onChange(of: shell.tab) { _, tab in
-            if tab == .focus { Task { await loadSignals() } }
-        }
+        .refreshable { await shell.refreshPages() }
     }
 
     @ViewBuilder private var notice: some View {
@@ -86,7 +72,7 @@ struct TodayScreen: View {
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
         switch block.kind {
-        case "doses": !(shell.today?.doses.isEmpty ?? true)
+        case "doses": !(shell.currentToday?.doses.isEmpty ?? true)
         case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
         case "upcoming": shown.needsYou.followUps.contains { $0.state == "coming_up" }
         case "recent": !shown.recent.isEmpty
@@ -98,7 +84,7 @@ struct TodayScreen: View {
     private func hasSavedClinicalRecords(in shown: Overview) -> Bool {
         shown.tiles.contains { $0.count > 0 || $0.noneKnown != nil }
             || shown.openFollowUps > 0
-            || (shell.today?.upcoming ?? false)
+            || (shell.currentToday?.upcoming ?? false)
     }
 
     private var hasSyncedSignals: Bool {
@@ -135,7 +121,7 @@ struct TodayScreen: View {
     @ViewBuilder private func card(_ block: HomeBlock, shown: Overview) -> some View {
         switch block.kind {
         case "doses":
-            if let today = shell.today { dosesCard(today: today) }
+            if let today = shell.currentToday { dosesCard(today: today) }
         case "needs":
             needsYouCard(documents: shown.needsYou.documents,
                          followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
@@ -250,10 +236,13 @@ struct TodayScreen: View {
                 Text("Focus")
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(theme.ink)
-                Text(headerSubtitle)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(theme.muted)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(Words.shortToday(now))
+                    SyncCaption(shell: shell)
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
             }
             Spacer(minLength: 8)
             Button("Edit") { editing = true }
@@ -261,14 +250,6 @@ struct TodayScreen: View {
                 .disabled(shell.home == nil)
         }
         .padding(.horizontal, 2)
-    }
-
-    private var headerSubtitle: String {
-        let dayText = Words.shortToday(now)
-        if let synced = history.lastSyncAt {
-            return "\(dayText) · Last synced \(synced.formatted(date: .abbreviated, time: .shortened))"
-        }
-        return dayText
     }
 
     // MARK: - Empty First-Run State
@@ -411,12 +392,8 @@ struct TodayScreen: View {
             ForEach(Array(today.doses.enumerated()), id: \.element.key) { index, dose in
                 if index > 0 { Divider() }
                 TodayDoseRow(shell: shell, dose: dose, day: today.day) { state in
-                    if state != .cleared, today.isOver(at: .now) {
-                        await loadToday()
-                        return
-                    }
+                    guard !today.isOver(at: .now) else { return }
                     doseProblem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
-                    await loadToday()
                 }
             }
         }
@@ -508,44 +485,6 @@ struct TodayScreen: View {
         .padding(16)
         .background(theme.card, in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Data Loading
-
-    private func reload() async {
-        now = .now
-        async let o: Void = loadOverview()
-        async let t: Void = loadToday()
-        async let h: Void = loadSignals()
-        async let layout: Void = shell.readHome()
-        _ = await (o, t, h, layout)
-    }
-
-    private func loadSignals() async {
-        async let charts: Void = shell.charts.reload(shell)
-        do {
-            signals = try await shell.read("device-data")
-            signalsUnavailable = false
-        } catch {
-            if !Task.isCancelled { signalsUnavailable = true }
-        }
-        await charts
-    }
-
-    private func loadOverview() async {
-        do throws(Door.Problem) {
-            let answer: OverviewRead = try await shell.read("overview")
-            overview = answer.overview
-            overviewAt = .now
-            shell.kept["overview-data"] = answer.overview
-            problem = nil
-        } catch {
-            problem = error.shown ?? problem
-        }
-    }
-
-    private func loadToday() async {
-        await shell.loadToday()
     }
 
     private func go(_ path: String) {

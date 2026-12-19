@@ -67,7 +67,7 @@ struct ShellTests {
             theme: theme,
             pending: pending,
             outbox: outbox,
-            cache: nil,
+            cache: nil, offline: OfflineStore(pairing, root: folder.appending(path: "Offline")),
             seen: { true },
             refresh: {},
             unpaired: {}
@@ -206,7 +206,7 @@ struct ShellTests {
             theme: Theme(),
             pending: Pending(file: folder.appending(path: "pending.json")),
             outbox: Outbox(file: folder.appending(path: "outbox.json")),
-            cache: nil,
+            cache: nil, offline: OfflineStore(pairing, root: folder.appending(path: "Offline")),
             seen: { true },
             refresh: {},
             unpaired: {}
@@ -297,7 +297,7 @@ struct ShellTests {
             theme: theme,
             pending: pending,
             outbox: outbox,
-            cache: nil,
+            cache: nil, offline: OfflineStore(pairing, root: folder.appending(path: "Offline")),
             seen: { true },
             refresh: {},
             unpaired: {}
@@ -368,7 +368,7 @@ struct ShellTests {
         #expect(outbox.stored.count == 1)
 
         // Stale read from before the outbox send completes: `outbox.stored` stays intact
-        // because `stored.at >= asked`.
+        // because its ID was absent when the read started.
         releaseBeforeDrain?.resume()
         _ = await readBeforeDrain.value
         #expect(outbox.stored.count == 1)
@@ -409,7 +409,7 @@ struct ShellTests {
             theme: Theme(),
             pending: Pending(file: folder.appending(path: "pending.json")),
             outbox: Outbox(file: folder.appending(path: "outbox.json")),
-            cache: nil,
+            cache: nil, offline: OfflineStore(pairing, root: folder.appending(path: "Offline")),
             seen: { true },
             refresh: {},
             unpaired: {}
@@ -488,7 +488,7 @@ struct ShellTests {
             theme: Theme(),
             pending: Pending(file: folder.appending(path: "pending.json")),
             outbox: Outbox(file: folder.appending(path: "outbox.json")),
-            cache: nil,
+            cache: nil, offline: OfflineStore(pairing, root: folder.appending(path: "Offline")),
             seen: { true },
             refresh: {},
             unpaired: {}

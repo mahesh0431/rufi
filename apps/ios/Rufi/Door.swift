@@ -80,14 +80,6 @@ nonisolated struct Door: Sendable {
         }
     }
 
-    /// The person's counts, from their Overview.
-    func counts(for person: String) async throws(Problem) -> Counts {
-        struct Answer: Decodable { let overview: Counts }
-        let answer: Answer = try await Self.call(origin: origin, key: key, method: "GET",
-                                                 path: "\(Self.people)/\(person)/overview", body: nil)
-        return answer.overview
-    }
-
     /// `GET /api/settings`: the Mac's appearance and chat settings the iPhone follows.
     struct Settings: Decodable, Equatable, Sendable {
         let colour: String
@@ -129,6 +121,13 @@ nonisolated struct Door: Sendable {
         async throws(Problem) -> Answer {
         try await Self.call(origin: origin, key: key, method: "GET", path: "\(Self.people)/\(person)/\(path)",
                             query: query, body: nil)
+    }
+
+    /// Keep the accepted response intact for the offline reader.
+    func bytes(_ path: String, for person: String, query: [String: String]) async throws(Problem) -> Data {
+        let (data, response) = try await Self.sendRequest(origin: origin, key: key, method: "GET",
+            path: "\(Self.people)/\(person)/\(path)", query: query, body: nil, wait: nil)
+        return try Self.taken(data, response)
     }
 
     /// Posts `body` to `path` under the person's routes, as the Mac's pages do.

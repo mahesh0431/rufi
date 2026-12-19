@@ -16,14 +16,14 @@ final class Shell {
     /// Dose logs not on the Mac yet: Today's and the reminders'.
     let outbox: Outbox
     /// Sends the dose logs waiting, then brings the reminders in line.
-    private let refresh: () -> Void
+    let refresh: () -> Void
     let door: Door
     let theme: Theme
     /// Provider sign-in status, shared by Chat and This iPhone.
     let providers: ProviderStatusStore
     /// The person's chat: its transcript, stream and box.
     let chat: ChatModel
-    private let unpaired: () -> Void
+    let unpaired: () -> Void
 
     /// Why Rufi can't open (for example, an older Mac speaking another API version).
     private(set) var problem: String?
@@ -56,19 +56,22 @@ final class Shell {
     private(set) var signalsJump = 0
     /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
     var profileSheetOpen = false
-    /// Record and follow-up counts, as last read.
-    private(set) var counts: Door.Counts?
-    /// Document count for My Health, as last read.
-    private(set) var documentCount: Int?
-    /// Visit brief count for My Health, as last read.
-    private(set) var briefCount: Int?
-    /// Today's medicine doses, shared across warm `Today` and `Medicines` screens.
-    private(set) var today: Today?
-    private(set) var home: HomeLayoutState?
+    let offline: OfflineStore
+    let protectedDataAvailable: () -> Bool
+    let emptyHistory = HealthHistory.empty()
+    var pages: [OfflinePage: OfflinePage.Snapshot] = [:]
+    var pageProblems: [OfflinePage: String] = [:]
+    var syncTask: Task<Void, Never>?
+    var clock = Date.now
+    @ObservationIgnored var ended = false
+    @ObservationIgnored var queued: Set<OfflinePage> = []
+    @ObservationIgnored var waitingPages: Set<OfflinePage> = []
+    @ObservationIgnored var fullSync = false
+    @ObservationIgnored var recordRevision = 0
+    @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
     private(set) var homeNotice: String?
     private(set) var homeNoticeFor: String?
-    private(set) var homeReadProblem: String?
     /// Goes up when the pages drawn here should read again: Rufi is back.
     private(set) var fresh = 0
     /// The last read of each page drawn here, by its route, while Rufi is
@@ -113,9 +116,13 @@ final class Shell {
     var originalProblem: String?
 
     init(pairing: Pairing, key: String, theme: Theme, pending: Pending, outbox: Outbox,
-         cache: ChatCache? = .shared, seen: @escaping () -> Bool,
+         cache: ChatCache? = .shared, offline: OfflineStore? = nil,
+         protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+         seen: @escaping () -> Bool,
          refresh: @escaping () -> Void, unpaired: @escaping () -> Void) {
         self.pairing = pairing
+        self.offline = offline ?? OfflineStore(pairing)
+        self.protectedDataAvailable = protectedDataAvailable
         self.outbox = outbox
         self.refresh = refresh
         self.theme = theme
@@ -133,18 +140,7 @@ final class Shell {
             Task { await self.check() }
         }
         chat.unpaired = unpaired
-        chat.changed = { [weak self] change in
-            guard let self else { return }
-            if change == .homeLayout {
-                Task { await self.readHome() }
-                return
-            }
-            // The pages drawn here read again; the reminders follow the
-            // dose log and the record.
-            fresh += 1
-            if change != .documents { refresh() }
-            Task { await self.count() }
-        }
+        chat.changed = { [weak self] change in self?.changed(change) }
     }
 
     var tab: Tab { navigator.tab }
@@ -207,22 +203,6 @@ final class Shell {
         }
     }
 
-    private func adopt(_ next: HomeLayoutState) {
-        if next.revision >= (home?.revision ?? 0) { home = next }
-        homeReadProblem = nil
-    }
-
-    func readHome() async {
-        do {
-            adopt(try await door.readHome(for: pairing.person.id))
-        } catch {
-            guard !Task.isCancelled else { return }
-            if error == .unpaired { unpaired() }
-            if error == .unreachable { lost() }
-            if home == nil { homeReadProblem = error.shown }
-        }
-    }
-
     func saveHome(_ blocks: [HomeBlock], baseRevision: Int) {
         editHome { [door, pairing] in
             try await door.saveHome(blocks, baseRevision: baseRevision, for: pairing.person.id)
@@ -256,10 +236,10 @@ final class Shell {
             defer { homeBusy = false }
             do {
                 switch try await write() {
-                case let .saved(next): adopt(next)
+                case let .saved(next): await adopt(next)
                 case .cancelled: break
                 case let .conflict(latest):
-                    adopt(latest)
+                    await adopt(latest)
                     homeNotice = conflictNotice
                         ?? (proposal == nil ? "Focus updated elsewhere" : "Focus changed — ask Rufi again")
                 }
@@ -325,9 +305,14 @@ final class Shell {
     func activeChanged(_ active: Bool) {
         isActive = active
         if active {
+            clock = .now
             chat.cancelScheduledClose()
-            Task { await check() }
+            if let inactiveAt, away || clock.timeIntervalSince(inactiveAt) >= 5 {
+                Task { await check() }
+            } else if compatible { chat.open() }
+            inactiveAt = nil
         } else {
+            inactiveAt = .now
             chat.scheduleClose()
         }
     }
@@ -335,13 +320,14 @@ final class Shell {
     /// Checks pairing and API version on launch, then opens live chat and
     /// syncs settings, provider status, and Browse counts in parallel.
     func start() async {
-        guard await probe() else { return }
+        await hydrate()
+        guard !ended, await probe() else { return }
         connected()
         if isActive { chat.open() }
         async let settings: Void = readSettings()
         async let status: Void = chat.readStatus()
-        async let counts: Void = count()
-        _ = await (settings, status, counts)
+        schedule()
+        _ = await (settings, status)
         await chat.deliver()
     }
 
@@ -366,6 +352,7 @@ final class Shell {
             recheck = false
             do {
                 _ = try await door.me()
+                guard !ended else { return false }
                 compatible = true
                 problem = nil
                 return true
@@ -405,7 +392,7 @@ final class Shell {
 
     /// Rufi can't be reached: the line shows, and Rufi asks again after 2,
     /// 5, 10 and 20 seconds, then every 30, while it is on screen.
-    private func lost() {
+    func lost() {
         guard reach != .away else { return }
         reach = .away
         tries += 1
@@ -441,8 +428,8 @@ final class Shell {
         if isActive { chat.reconnect() }
         async let settings: Void = readSettings()
         async let status: Void = chat.readStatus()
-        async let counts: Void = count()
-        _ = await (settings, status, counts)
+        schedule()
+        _ = await (settings, status)
         await chat.deliver()
     }
 
@@ -467,37 +454,8 @@ final class Shell {
         } catch {
             unpaired()
         }
-        refresh()
+        changed(.doses)
         return nil
-    }
-
-    /// Reads Today into shared observable state so warm Today and Medicines
-    /// screens stay in sync and reconcile against the same latest snapshot.
-    @discardableResult
-    func loadToday() async -> Today? {
-        await loadToday { try? await self.read("today") }
-    }
-
-    /// Reads Today through `todayReads`, forgetting outbox acknowledgements
-    /// covered by the newest accepted response and updating `shell.today`.
-    @discardableResult
-    func loadToday(_ fetch: () async -> Today?) async -> Today? {
-        let asked = Date.now
-        guard let answer = await todayReads.read(fetch) else { return today }
-        outbox.forget(storedBefore: asked)
-        today = answer
-        kept["today"] = answer
-        return answer
-    }
-
-    /// Reads My Health's record, document & visit brief counts; when they can't be read, the last stay.
-    func count() async {
-        async let overviewCounts: Door.Counts? = try? await door.counts(for: pairing.person.id)
-        async let docs: DocumentList? = try? await door.read("documents", for: pairing.person.id)
-        async let briefs: BriefList? = try? await door.read("briefs", for: pairing.person.id)
-        if let overviewCounts = await overviewCounts { self.counts = overviewCounts }
-        if let docs = await docs { self.documentCount = docs.documents.count }
-        if let briefs = await briefs { self.briefCount = briefs.briefs.count }
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.
@@ -554,7 +512,7 @@ final class Shell {
             let answer = try await door.add(person: pairing.person.id, files: files, together: together)
             guard let added = try? JSONDecoder().decode(Added.self, from: answer) else { throw Door.Problem.mismatch }
             chat.added(added)
-            fresh += 1
+            changed(.documents)
             if !onChat { openChat() }
         } catch .unpaired {
             unpaired()
@@ -654,9 +612,6 @@ final class Shell {
             }
         }
         navigator.select(next)
-        if next == .myHealth, counts == nil {
-            Task { await count() }
-        }
     }
 
     /// Opens My Health and scrolls smoothly to its Signals section.
@@ -842,6 +797,19 @@ struct ShellView: View {
                 reminding = false
             }
         }
+        .onChange(of: app.health?.lastSyncAt) { _, synced in
+            if synced != nil { shell.schedule([.history, .device]) }
+        }
+        .task(id: shell.today?.day) {
+            guard let today = shell.today, let zone = TimeZone(identifier: today.zone),
+                  let start = HealthDates.startOfLocalDate(today.day, in: zone),
+                  let end = HealthDates.gregorian(in: zone).date(byAdding: .day, value: 1, to: start),
+                  end > .now else { return }
+            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
+            guard !Task.isCancelled else { return }
+            shell.clock = .now
+            shell.schedule()
+        }
         .onChange(of: app.active) { _, active in
             if active { shell.appeared() }
             shell.activeChanged(active)
@@ -1010,5 +978,36 @@ struct ReachPill: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityShowsLargeContentViewer()
         .animation(.snappy, value: shown)
+    }
+}
+
+/// A fixed-height caption keeps saved content still as the connection changes.
+struct SyncCaption: View {
+    let shell: Shell
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { time in
+            let label = caption(at: time.date)
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(shell.theme.muted)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: label)
+        }
+    }
+
+    private func caption(at now: Date) -> String {
+        if !shell.away, shell.checking || shell.syncTask != nil { return "Syncing…" }
+        let oldest = shell.pages.values.map(\.at).min()
+        let age = oldest.map { date in
+            now.timeIntervalSince(date) < 60 ? "just now" :
+                date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        }
+        if shell.away { return age.map { "Offline · Saved \($0)" } ?? "Offline" }
+        if !shell.pageProblems.isEmpty { return "Partly updated" }
+        guard let age else { return "Syncing…" }
+        return shell.compatible ? "Updated \(age)" : "Saved \(age)"
     }
 }

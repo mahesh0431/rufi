@@ -9,15 +9,22 @@ import Foundation
 
 /// A date at the precision known ("2026", "2026-05", "2026-05-20",
 /// "2026-05-20T08:30"), with the words it was said or printed in.
-nonisolated struct Dated: Decodable, Equatable, Sendable {
+nonisolated struct Dated: Codable, Equatable, Sendable {
     let date: String
     let words: String?
 }
 
 /// When a follow-up is due: a date, or at the next visit.
-nonisolated enum Due: Decodable, Equatable, Sendable {
+nonisolated enum Due: Codable, Equatable, Sendable {
     case date(Dated)
     case nextVisit
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .nextVisit: try "next_visit".encode(to: encoder)
+        case let .date(date): try date.encode(to: encoder)
+        }
+    }
 
     init(from decoder: any Decoder) throws {
         if let words = try? decoder.singleValueContainer().decode(String.self), words == "next_visit" {
@@ -30,8 +37,8 @@ nonisolated enum Due: Decodable, Equatable, Sendable {
 
 /// One stored record as the screens show it, or a row that doesn't fit its
 /// shape (`problem`).
-nonisolated struct RecordRow: Decodable, Equatable, Identifiable, Sendable {
-    struct About: Decodable, Equatable, Sendable {
+nonisolated struct RecordRow: Codable, Equatable, Identifiable, Sendable {
+    struct About: Codable, Equatable, Sendable {
         let kind: String
         let id: String
     }
@@ -109,7 +116,7 @@ nonisolated struct RecordRow: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// A list of rows where one that can't be read doesn't stop the others.
-nonisolated struct Rows: Decodable, Equatable, Sendable {
+nonisolated struct Rows: Codable, Equatable, Sendable {
     let rows: [RecordRow]
 
     init(from decoder: any Decoder) throws {
@@ -126,11 +133,15 @@ nonisolated struct Rows: Decodable, Equatable, Sendable {
         self.rows = rows
     }
 
+    func encode(to encoder: any Encoder) throws {
+        try rows.encode(to: encoder)
+    }
+
     private struct Skipped: Decodable {}
 }
 
 /// A page's group: a row, a report, a day.
-nonisolated struct RecordGroup: Decodable, Equatable, Identifiable, Sendable {
+nonisolated struct RecordGroup: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let type: String
     let date: String?
@@ -139,7 +150,7 @@ nonisolated struct RecordGroup: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// A page of a kind's groups, newest first; `next` reads on.
-nonisolated struct RecordPage: Decodable, Equatable, Sendable {
+nonisolated struct RecordPage: Codable, Equatable, Sendable {
     let groups: [RecordGroup]
     let next: String?
 }
@@ -241,7 +252,7 @@ nonisolated struct LineValue: Decodable, Equatable, Sendable {
 }
 
 /// Who logged a dose, and how it stands.
-nonisolated struct DoseLogged: Decodable, Equatable, Sendable {
+nonisolated struct DoseLogged: Codable, Equatable, Sendable {
     let state: String
     let takenAt: String?
     let loggedAt: String
@@ -249,8 +260,8 @@ nonisolated struct DoseLogged: Decodable, Equatable, Sendable {
 }
 
 /// The person's medicine doses today, on the Mac's day.
-nonisolated struct Today: Decodable, Equatable, Sendable {
-    struct Dose: Decodable, Equatable, Sendable {
+nonisolated struct Today: Codable, Equatable, Sendable {
+    struct Dose: Codable, Equatable, Sendable {
         let at: String
         let past: Bool
         let medicine: RecordRow
@@ -265,9 +276,20 @@ nonisolated struct Today: Decodable, Equatable, Sendable {
     let upcoming: Bool
 }
 
+nonisolated struct DoseHistory: Codable, Sendable {
+    let day: String
+    let doses: Doses
+
+    func forMedicine(_ id: String) -> DoseHistory {
+        DoseHistory(day: day, doses: Doses(doses: doses.doses.filter { $0.medicine.id == id }))
+    }
+}
+
 /// A medicine's dose log on some days, by dose, then in the order logged.
-nonisolated struct Doses: Decodable, Equatable, Sendable {
-    struct Log: Decodable, Equatable, Identifiable, Sendable {
+nonisolated struct Doses: Codable, Equatable, Sendable {
+    struct Log: Codable, Equatable, Identifiable, Sendable {
+        struct Medicine: Codable, Equatable, Sendable { let id: String }
+        let medicine: Medicine
         let id: String
         let doseAt: String
         let state: String
@@ -919,7 +941,7 @@ nonisolated struct HomeLayout: Codable, Hashable, Sendable {
     var blocks: [HomeBlock]
 }
 
-nonisolated struct HomeLayoutState: Decodable, Equatable, Sendable {
+nonisolated struct HomeLayoutState: Codable, Equatable, Sendable {
     let revision: Int
     let layout: HomeLayout
     let isDefault: Bool

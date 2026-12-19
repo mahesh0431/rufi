@@ -15,7 +15,7 @@ struct DocumentsView: View {
     @State private var reading: DocumentSummary?
 
     var body: some View {
-        Reading(shell: shell, path: "documents", again: { $0.documents.contains { $0.status == "reading" } }) {
+        SavedList(shell: shell, page: .documents) {
             (list: DocumentList, _: Date) in
             if list.documents.isEmpty {
                 List {}.overlay {
@@ -622,6 +622,7 @@ struct DeleteSheet: View {
             }
             return
         }
+        shell.changed(.documents)
         dismiss()
         // The results to remove: the AI goes through them in the chat.
         await shell.choose(choice.saved == "remove" ? .chat : .documents)

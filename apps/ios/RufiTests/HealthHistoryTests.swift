@@ -288,9 +288,9 @@ struct HealthHistoryTests {
         let yesterday = try #require(history.daysByDate["2026-12-11"])
         let earlier = try #require(history.daysByDate["2026-12-08"])
 
-        #expect(history.dayCaption(for: today) == "Today · Sat 12 Dec")
-        #expect(history.dayCaption(for: yesterday) == "Yesterday · Fri 11 Dec")
-        #expect(history.dayCaption(for: earlier) == "Tue 8 Dec")
+        #expect(history.dayCaption(for: today, now: now) == "Today · Sat 12 Dec")
+        #expect(history.dayCaption(for: yesterday, now: now) == "Yesterday · Fri 11 Dec")
+        #expect(history.dayCaption(for: earlier, now: now) == "Tue 8 Dec")
 
         #expect(
             HealthHistory.askPrompt(metric: .sleep, grain: .day, periodLabel: "Sat 12 Dec")
