@@ -139,6 +139,13 @@ struct ChatView: View {
                 TopBlurVeil(pageColor: shell.theme.page, topInset: topInset)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if !sheet {
+                ProfileAvatarButton(shell: shell, floating: true)
+                    .padding(.top, 2)
+                    .padding(.trailing, 10)
+            }
+        }
         .overlay {
             switch chat.status {
             case .missing:

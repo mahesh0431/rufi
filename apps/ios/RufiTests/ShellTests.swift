@@ -111,47 +111,54 @@ struct ShellTests {
         #expect(afterPaths.contains("/api/people/asha/chat/messages"))
     }
 
-    @Test func fourTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
-        var nav = Navigator(person: "asha", at: .chat)
-        #expect(nav.tab == .chat)
-        #expect(nav.stack(for: .chat).isEmpty)
+    @Test func threeTabNavigatorPreservesWarmStacksAndRoutesCleanly() {
+        var nav = Navigator(person: "asha")
+        #expect(nav.tab == .focus)
+        #expect(nav.stack(for: .focus).isEmpty)
 
-        // Push a document onto Chat, switch to Today, push a test onto Today.
+        // Push a document onto Focus, switch to Rufi, push a test onto Rufi.
         let doc = nav.go("/people/asha/documents/doc-1")
-        #expect(nav.tab == .chat)
-        #expect(nav.stack(for: .chat) == [doc])
+        #expect(nav.tab == .focus)
+        #expect(nav.stack(for: .focus) == [doc])
 
-        nav.select(.today)
-        #expect(nav.tab == .today)
+        nav.select(.rufi)
+        #expect(nav.tab == .rufi)
         let test = nav.go("/people/asha/tests/tst-hba1c")
-        #expect(nav.stack(for: .today) == [test])
-        // Chat's stack stayed warm while on Today.
-        #expect(nav.stack(for: .chat) == [doc])
+        #expect(nav.stack(for: .rufi) == [test])
+        // Focus's stack stayed warm while on Rufi.
+        #expect(nav.stack(for: .focus) == [doc])
 
-        // Choosing Medicines (e.g. tapping a reminder) switches to Browse with Medicines pushed on top.
+        // Choosing Medicines (e.g. tapping a reminder) switches to My Health with Medicines pushed on top.
         let meds = nav.choose(.medicines)
-        #expect(nav.tab == .browse)
-        #expect(nav.stack(for: .browse) == [meds])
+        #expect(nav.tab == .myHealth)
+        #expect(nav.stack(for: .myHealth) == [meds])
         #expect(nav.page(meds)?.path == Place.medicines.path("asha"))
         #expect(nav.page(meds)?.title == "Medicines")
 
         // Tapping the active tab pops its stack to root and prunes removed pages.
-        nav.select(.browse)
-        #expect(nav.tab == .browse)
-        #expect(nav.stack(for: .browse).isEmpty)
+        nav.select(.myHealth)
+        #expect(nav.tab == .myHealth)
+        #expect(nav.stack(for: .myHealth).isEmpty)
         #expect(nav.page(meds) == nil)
 
-        // Switching to Profile keeps Today and Chat stacks warm.
-        nav.select(.profile)
-        #expect(nav.tab == .profile)
-        #expect(nav.stack(for: .chat) == [doc])
-        #expect(nav.stack(for: .today) == [test])
+        // Legacy /browse resolves cleanly to My Health root while preserving Focus and Rufi stacks.
+        let myHealthRoot = nav.go(Navigator.browsePath("asha"))
+        #expect(nav.tab == .myHealth)
+        #expect(myHealthRoot == nav.root(for: .myHealth))
+        #expect(nav.stack(for: .focus) == [doc])
+        #expect(nav.stack(for: .rufi) == [test])
 
-        // Choosing Chat returns straight to Chat root.
-        let chatRoot = nav.choose(.chat)
-        #expect(nav.tab == .chat)
-        #expect(chatRoot == nav.root(for: .chat))
-        #expect(nav.stack(for: .chat).isEmpty)
+        // Visit briefs and Signals push onto the active stack with clean titles.
+        let briefs = nav.go(Navigator.briefsPath("asha"))
+        #expect(nav.page(briefs)?.title == "Visit briefs")
+        let signals = nav.go(Navigator.signalsPath("asha"))
+        #expect(nav.page(signals)?.title == "Signals")
+
+        // Choosing Rufi returns straight to Rufi root.
+        let rufiRoot = nav.choose(.chat)
+        #expect(nav.tab == .rufi)
+        #expect(rufiRoot == nav.root(for: .rufi))
+        #expect(nav.stack(for: .rufi).isEmpty)
     }
 
     /// Two overlapping `Today` reads (as when warm Today and Medicines tabs both

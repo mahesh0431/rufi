@@ -29,12 +29,16 @@ test("Lab results render by section, a Test page shows its trend and values, and
     },
   });
   await page.goto(rufi.link());
+  await sidebar(page)
+    .getByRole("link", { name: "My Health", exact: true })
+    .click();
   await expect(
-    page.getByRole("main").getByRole("link", { name: /^Lab results 8/ }),
+    page.getByRole("main").getByRole("link", { name: /^Labs 8/ }),
   ).toBeVisible();
 
-  await sidebar(page)
-    .getByRole("link", { name: /^Lab results/ })
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Labs 8/ })
     .click();
   await expect(page.getByRole("main").locator("section > h2")).toHaveText([
     "Inflammation",
@@ -60,8 +64,8 @@ test("Lab results render by section, a Test page shows its trend and values, and
     "18 µg/L",
   );
 
-  // Save a removal from chat and verify Today and Lab results reflect it.
-  await sidebar(page).getByRole("link", { name: "Today", exact: true }).click();
+  // Save a removal from chat and verify Focus, My Health, and Labs reflect it.
+  await sidebar(page).getByRole("link", { name: "Focus", exact: true }).click();
   await chat(page).getByRole("button", { name: "Open the chat" }).click();
   const box = chat(page).getByRole("textbox", { name: "Message to Rufi" });
   await box.fill("Remove the CRP result");
@@ -72,14 +76,18 @@ test("Lab results render by section, a Test page shows its trend and values, and
   await page.keyboard.press("Escape");
 
   await expect(
-    page.getByRole("main").getByRole("link", { name: /^Lab results 7/ }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Recent changes" }),
+    page.getByRole("region", { name: "Recent saves" }),
   ).toContainText("Removed result CRP");
 
   await sidebar(page)
-    .getByRole("link", { name: /^Lab results/ })
+    .getByRole("link", { name: "My Health", exact: true })
+    .click();
+  await expect(
+    page.getByRole("main").getByRole("link", { name: /^Labs 7/ }),
+  ).toBeVisible();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Labs 7/ })
     .click();
   await expect(
     page.getByRole("link", { name: "CRP", exact: true }),

@@ -47,7 +47,7 @@ async function opened(
   await rufi.start(options);
   await page.goto(rufi.link());
   await expect(
-    page.getByRole("heading", { name: "Health record" }),
+    page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
 }
 
@@ -263,7 +263,7 @@ test("Chat width defaults to Wide, switches immediately between Compact and Full
   await opened(page, rufi);
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "Chat", exact: true })
+    .getByRole("link", { name: "Rufi", exact: true })
     .click();
   await expect(page).toHaveURL(/\/people\/asha\/chat$/);
 

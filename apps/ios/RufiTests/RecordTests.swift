@@ -69,6 +69,14 @@ struct RecordTests {
         _ = try read("chat-draft", as: Draft.self)
         _ = try read("chat-queue", as: Queue.self)
 
+        let briefList = try read("briefs", as: BriefList.self)
+        #expect(briefList.briefs.count == 1)
+        #expect(briefList.briefs[0].id == "brief-a1")
+        #expect(briefList.briefs[0].title == "Summary")
+        #expect(briefList.briefs[0].changedSince)
+        #expect(briefList.briefs[0].citedCount == 7)
+        #expect(briefList.briefs[0].chartCount == 0)
+
         let brief = try read("brief", as: BriefPage.self).brief
         #expect(brief.changedSince)
         #expect(brief.charts == nil)

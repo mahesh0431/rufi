@@ -7,11 +7,13 @@ nonisolated enum NativePage: Equatable, Sendable {
     /// The chat with Rufi.
     case chat
     case overview
-    /// Apple Health–style Browse / Record hub.
+    /// My Health hub (Records + Signals; also handles legacy `/browse`).
     case browse
+    /// Synced device signals history & workouts.
+    case signals
     /// Apple Health sync & status page.
     case health
-    /// This iPhone / Profile tab.
+    /// This iPhone / Profile view (legacy route & sheet content).
     case profile
     /// A record page: its kind's rows.
     case list(String)
@@ -27,6 +29,8 @@ nonisolated enum NativePage: Equatable, Sendable {
     case documents
     /// A document's page: its pages, what was read from them.
     case document(String)
+    /// Visit briefs newest-first list.
+    case briefs
     /// A visit brief's page: provenance, Markdown body, Copy, View PDF and Sources.
     case brief(String)
     /// An unknown, removed, or Mac-only address.
@@ -50,14 +54,18 @@ nonisolated enum NativePage: Equatable, Sendable {
         switch (rest.first, rest.count) {
         case ("chat", 1):
             return .chat
-        case ("browse", 1):
+        case ("health", 1), ("browse", 1):
             return .browse
+        case ("signals", 1):
+            return .signals
         case ("apple-health", 1):
             return .health
         case ("profile", 1):
             return .profile
         case ("conversations", 2) where !rest[1].isEmpty:
             return .chat
+        case ("briefs", 1):
+            return .briefs
         case ("briefs", 2) where !rest[1].isEmpty:
             return .brief(rest[1])
         case ("follow-ups", 1):

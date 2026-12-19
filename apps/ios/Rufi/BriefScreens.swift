@@ -8,6 +8,21 @@ nonisolated struct BriefPage: Decodable, Equatable, Sendable {
     let brief: VisitBrief
 }
 
+/// One saved visit brief in `GET /api/people/:personId/briefs`.
+nonisolated struct BriefSummary: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let createdAt: String
+    let recordVersion: Int
+    let changedSince: Bool
+    let citedCount: Int
+    let chartCount: Int
+}
+
+nonisolated struct BriefList: Decodable, Equatable, Sendable {
+    let briefs: [BriefSummary]
+}
+
 nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
     struct Source: Decodable, Equatable, Sendable {
         struct Record: Decodable, Equatable, Sendable {
@@ -156,6 +171,76 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
         let rounded = (value * factor).rounded() / factor
         if let exact = Int(exactly: rounded) { return String(exact) }
         return String(rounded)
+    }
+}
+
+/// Newest-first list of saved visit briefs (`GET /api/people/:personId/briefs`),
+/// opening existing `BriefView` for each brief.
+struct BriefsListView: View {
+    let shell: Shell
+
+    var body: some View {
+        Reading(shell: shell, path: "briefs") { (list: BriefList, _: Date) in
+            if list.briefs.isEmpty {
+                List {}
+                    .overlay {
+                        ContentUnavailableView {
+                            Label("No visit briefs yet", systemImage: "doc.richtext")
+                        } description: {
+                            Text("Ask Rufi to prepare a visit brief before an appointment.")
+                        } actions: {
+                            Button("Ask Rufi", systemImage: "bubble.left.and.bubble.right") {
+                                Task {
+                                    await shell.ask([], text: "Prepare a visit brief for my next appointment.")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+            } else {
+                List {
+                    Section {
+                        ForEach(list.briefs) { brief in
+                            Opens {
+                                Task { await shell.go(shell.path("briefs/\(brief.id)")) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(brief.title)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(shell.theme.ink)
+                                        .lineLimit(2)
+                                    Text(metaLine(for: brief))
+                                        .font(.subheadline)
+                                        .foregroundStyle(shell.theme.muted)
+                                    if brief.changedSince {
+                                        Text("Record changed since")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(shell.theme.muted)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(shell.theme.canvas, in: .capsule)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    .listRowBackground(shell.theme.surface)
+                }
+            }
+        }
+    }
+
+    private func metaLine(for brief: BriefSummary) -> String {
+        let day = Words.printed(String(brief.createdAt.prefix(10)))
+        var parts = [
+            day,
+            "\(Words.plural(brief.citedCount, "record", "records")) cited",
+        ]
+        if brief.chartCount > 0 {
+            parts.append(Words.plural(brief.chartCount, "chart", "charts"))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

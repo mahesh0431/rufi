@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Today (Tab 2): Living Today with fluid Day · Week · Month strips, interactive
-/// Month calendar, 2×2 Apple Health Bento cards with sparklines & Swift Charts
-/// drill-down (strictly in memory), plus Today's Doses, Workouts, Needs you,
-/// Latest Lab, and Recent changes.
+/// Focus (Tab 1): anchored strictly to today and coming up — Today's doses,
+/// Needs you, Coming up, Today's synced pulse tiles (navigating into metric
+/// detail or Signals), and Recent saves. Historical Day/Week/Month browsing
+/// lives in My Health › Signals.
 struct TodayScreen: View {
     let shell: Shell
     let health: HealthSync?
@@ -12,16 +12,11 @@ struct TodayScreen: View {
 
     @State private var overview: Overview?
     @State private var overviewAt = Date.now
-    private var history: HealthHistory { shell.charts.history }
-    @State private var grain: HealthPeriod = .day
-    @State private var selectedDayLocalDate: String = HealthDates.localDate(of: .now, in: .current)
-    @State private var selectedWeekId: String = ""
-    @State private var selectedMonthId: String = ""
-    @State private var stripHaptic = 0
     @State private var problem: String?
     @State private var doseProblem: String?
     @State private var now = Date.now
 
+    private var history: HealthHistory { shell.charts.history }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
 
@@ -31,62 +26,8 @@ struct TodayScreen: View {
 
     private var hasHealthHistory: Bool { history.hasAnyData }
 
-    // MARK: - Active Selection Resolution
-
-    private var selectedDay: DaySummary? {
-        history.daysByDate[selectedDayLocalDate] ?? history.days.last
-    }
-
-    private var selectedWeek: WeekSummary? {
-        history.weeks.first(where: { $0.id == selectedWeekId }) ?? history.weeks.last
-    }
-
-    private var selectedMonthIndex: Int? {
-        guard !history.months.isEmpty else { return nil }
-        return history.months.firstIndex(where: { $0.id == selectedMonthId }) ?? (history.months.count - 1)
-    }
-
-    private var selectedMonth: MonthSummary? {
-        selectedMonthIndex.map { history.months[$0] }
-    }
-
-    private var previousMonth: MonthSummary? {
-        guard let idx = selectedMonthIndex, idx > 0 else { return nil }
-        return history.months[idx - 1]
-    }
-
-    private var isViewingLatest: Bool {
-        switch grain {
-        case .day:
-            selectedDay?.localDate == history.todayLocalDate
-        case .week:
-            selectedWeek?.id == history.weeks.last?.id
-        case .month:
-            selectedMonth?.id == history.months.last?.id
-        }
-    }
-
-    private var isViewingToday: Bool {
-        !hasHealthHistory || (grain == .day && isViewingLatest)
-    }
-
-    private var activeRangeCaption: String {
-        switch grain {
-        case .day:
-            selectedDay.map { history.dayCaption(for: $0) } ?? Words.shortToday(now)
-        case .week:
-            selectedWeek.map { "Week · \($0.label)" } ?? "This week"
-        case .month:
-            selectedMonth?.fullLabel ?? ""
-        }
-    }
-
-    private var activeWorkouts: [WorkoutSummary] {
-        switch grain {
-        case .day: selectedDay?.workouts ?? []
-        case .week: selectedWeek?.workouts ?? []
-        case .month: selectedMonth?.workouts ?? []
-        }
+    private var latestDay: DaySummary? {
+        history.daysByDate[history.todayLocalDate] ?? history.days.last
     }
 
     // MARK: - Body
@@ -94,46 +35,40 @@ struct TodayScreen: View {
     var body: some View {
         Group {
             if let shown = shownOverview {
+                let pendingDocs = shown.needsYou.documents
+                let dueFollowUps = shown.needsYou.followUps.filter { $0.state != "coming_up" }
+                let upcomingFollowUps = shown.needsYou.followUps.filter { $0.state == "coming_up" }
+                let hasDoses = !(shell.today?.doses.isEmpty ?? true)
+                let hasNeedsYou = !pendingDocs.isEmpty || !dueFollowUps.isEmpty
+                let hasComingUp = !upcomingFollowUps.isEmpty
+                let hasRecent = !shown.recent.isEmpty
+                let isEmpty = !hasDoses && !hasNeedsYou && !hasComingUp && !hasHealthHistory && !hasRecent
+
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         header
-                            .padding(.horizontal, 16)
 
-                        if hasHealthHistory {
-                            PeriodSegmentedPicker(selection: $grain, theme: theme)
-                                .sensoryFeedback(.selection, trigger: grain)
-                                .padding(.horizontal, 16)
-
-                            periodStrip
-
-                            rangeCaptionRow
-                                .padding(.horizontal, 16)
-
-                            if let synced = history.lastSyncAt {
-                                Text("Last synced \(synced.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.muted)
-                                    .padding(.horizontal, 16)
-                            }
-
-                            livingBentoGrid
-                                .padding(.horizontal, 16)
-
-                            if grain == .month, let month = selectedMonth {
-                                monthCalendarCard(month)
-                                    .padding(.horizontal, 16)
-                            }
-                        } else if shell.away || shell.charts.problem != nil {
-                            Waiting(shell: shell, problem: shell.charts.problem)
-                                .frame(height: 180)
+                        if isEmpty {
+                            emptyFirstRunCard
                         } else {
-                            fallbackBentoGrid(overview: shown)
-                                .padding(.horizontal, 16)
+                            if let today = shell.today, !today.doses.isEmpty {
+                                dosesCard(today: today)
+                            }
+                            if hasNeedsYou {
+                                needsYouCard(documents: pendingDocs, followUps: dueFollowUps)
+                            }
+                            if hasComingUp {
+                                comingUpCard(followUps: upcomingFollowUps)
+                            }
+                            if hasHealthHistory, let day = latestDay {
+                                pulseSection(day: day)
+                            }
+                            if hasRecent {
+                                recentCard(shown.recent)
+                            }
                         }
-
-                        lowerCards(overview: shown)
-                            .padding(.horizontal, 16)
                     }
+                    .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 20)
                 }
@@ -150,11 +85,11 @@ struct TodayScreen: View {
             if new < old { Task { await loadToday() } }
         }
         .onChange(of: health?.lastSyncAt) { _, _ in
-            Task { await loadHealth() }
+            Task { await shell.charts.reload(shell) }
         }
         .onChange(of: shell.tab) { _, tab in
-            if tab == .today {
-                Task { await loadHealth() }
+            if tab == .focus {
+                Task { await shell.charts.reload(shell) }
             }
         }
     }
@@ -162,211 +97,108 @@ struct TodayScreen: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Today")
-                .font(.system(size: 32, weight: .bold))
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Focus")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(theme.ink)
+                Text(headerSubtitle)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            ProfileAvatarButton(shell: shell)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var headerSubtitle: String {
+        let dayText = Words.shortToday(now)
+        if let synced = history.lastSyncAt {
+            return "\(dayText) · Last synced \(synced.formatted(date: .abbreviated, time: .shortened))"
+        }
+        return dayText
+    }
+
+    // MARK: - Empty First-Run State
+
+    private var emptyFirstRunCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Nothing waiting today")
+                .font(.headline)
                 .foregroundStyle(theme.ink)
-            Spacer()
-            if hasHealthHistory && !isViewingLatest {
+            Text("Tell Rufi something or add a document to start your health record.")
+                .font(.subheadline)
+                .foregroundStyle(theme.muted)
+            HStack(spacing: 10) {
                 Button {
-                    jumpToToday()
+                    shell.openChat(focus: true)
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
-                        Text("Today")
-                            .font(.footnote.weight(.semibold))
+                    Label("Tell Rufi", systemImage: "bubble.left.and.bubble.right")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+
+                Button {
+                    go(Place.documents.path(person))
+                } label: {
+                    Label("Documents", systemImage: "doc.text")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    // MARK: - Today's Pulse (Synced Summary Tiles)
+
+    private func pulseSection(day: DaySummary) -> some View {
+        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
+        let orderedMetrics: [HealthBentoMetric] = [.sleep, .steps, .restingHR, .activeEnergy]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Today's pulse")
+                    .font(.headline)
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Button {
+                    shell.openSignals()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Signals")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
                     }
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(theme.accentSoft, in: .capsule)
                 }
                 .buttonStyle(.plain)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
-            } else {
-                Text(Words.shortToday(now))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(theme.muted)
             }
-        }
-        .padding(.horizontal, 2)
-        .animation(.snappy(duration: 0.2), value: isViewingLatest)
-    }
+            .padding(.horizontal, 2)
 
-    // MARK: - Fluid Horizontally Scrollable Strip
-
-    private var periodStrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    switch grain {
-                    case .day:
-                        let stripDays = history.dayStrip(including: selectedDayLocalDate)
-                        ForEach(stripDays) { day in
-                            dayChip(day, active: day.localDate == selectedDay?.localDate)
-                                .id(day.localDate)
-                        }
-                    case .week:
-                        ForEach(history.weeks) { week in
-                            periodChip(
-                                primary: week.label,
-                                secondary: week.shortSublabel,
-                                active: week.id == selectedWeek?.id
-                            ) {
-                                selectWeek(week.id)
-                            }
-                            .id(week.id)
-                        }
-                    case .month:
-                        ForEach(history.months) { month in
-                            periodChip(
-                                primary: month.shortLabel,
-                                secondary: month.yearLabel,
-                                active: month.id == selectedMonth?.id
-                            ) {
-                                selectMonth(month.id)
-                            }
-                            .id(month.id)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .sensoryFeedback(.selection, trigger: stripHaptic)
-            .onAppear {
-                scrollActiveChip(using: proxy, animated: false)
-            }
-            .onChange(of: grain) { _, _ in
-                scrollActiveChip(using: proxy, animated: false)
-            }
-            .onChange(of: selectedDayLocalDate) { _, _ in
-                if grain == .day {
-                    scrollActiveChip(using: proxy, animated: true)
-                }
-            }
-            .onChange(of: selectedWeekId) { _, _ in
-                if grain == .week {
-                    scrollActiveChip(using: proxy, animated: true)
-                }
-            }
-            .onChange(of: selectedMonthId) { _, _ in
-                if grain == .month {
-                    scrollActiveChip(using: proxy, animated: true)
-                }
-            }
-        }
-    }
-
-    private var activeChipId: String? {
-        switch grain {
-        case .day: selectedDay?.localDate
-        case .week: selectedWeek?.id
-        case .month: selectedMonth?.id
-        }
-    }
-
-    private func scrollActiveChip(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let target = activeChipId else { return }
-        DispatchQueue.main.async {
-            if animated {
-                withAnimation(.snappy(duration: 0.25)) {
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            } else {
-                proxy.scrollTo(target, anchor: .center)
-            }
-        }
-    }
-
-    private func dayChip(_ day: DaySummary, active: Bool) -> some View {
-        Button {
-            selectDay(day.localDate)
-        } label: {
-            VStack(spacing: 3) {
-                Text(day.weekdayShort.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.3)
-                    .foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
-
-                Text("\(day.dayNumber)")
-                    .font(.system(size: 15, weight: .bold).monospacedDigit())
-                    .foregroundStyle(active ? theme.onAccent : theme.ink)
-
-                Circle()
-                    .fill(
-                        day.hasAnyData
-                            ? (active ? theme.onAccent : theme.accent.opacity(0.55))
-                            : .clear
-                    )
-                    .frame(width: 5, height: 5)
-            }
-            .frame(width: 48)
-            .padding(.vertical, 7)
-            .background(active ? theme.accent : theme.card, in: .rect(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 0.75)
-            }
-            .shadow(color: active ? theme.accent.opacity(0.24) : .clear, radius: 6, y: 3)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func periodChip(primary: String, secondary: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Text(primary)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(active ? theme.onAccent : theme.ink)
-                    .lineLimit(1)
-                Text(secondary)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(active ? theme.onAccent.opacity(0.84) : theme.muted)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .background(active ? theme.accent : theme.card, in: .rect(cornerRadius: 13))
-            .overlay {
-                RoundedRectangle(cornerRadius: 13)
-                    .strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 0.75)
-            }
-            .shadow(color: active ? theme.accent.opacity(0.22) : .clear, radius: 6, y: 3)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var rangeCaptionRow: some View {
-        HStack {
-            Text(activeRangeCaption)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(theme.muted)
-            Spacer()
-        }
-        .padding(.horizontal, 2)
-    }
-
-    // MARK: - Living Today 2×2 Bento Grid
-
-    private var livingBentoGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-        return LazyVGrid(columns: columns, spacing: 11) {
-            ForEach(HealthBentoMetric.allCases) { metric in
-                if let display = bentoDisplay(for: metric) {
+            LazyVGrid(columns: columns, spacing: 11) {
+                ForEach(orderedMetrics) { metric in
+                    let display = history.bentoDisplay(for: metric, day: day)
                     NavigationLink {
                         MetricDetailView(
                             metric: metric,
-                            initialGrain: grain,
-                            initialDayLocalDate: selectedDay?.localDate ?? history.todayLocalDate,
-                            initialWeekId: selectedWeek?.id ?? history.weeks.last?.id ?? "",
-                            initialMonthId: selectedMonth?.id ?? history.months.last?.id ?? "",
+                            initialGrain: .day,
+                            initialDayLocalDate: day.localDate,
+                            initialWeekId: history.weeks.last?.id ?? "",
+                            initialMonthId: history.months.last?.id ?? "",
                             health: health,
                             shell: shell
                         )
                     } label: {
-                        healthBentoCard(display)
+                        HealthBentoCardView(display: display, theme: theme, dark: colorScheme == .dark)
                     }
                     .buttonStyle(.plain)
                 }
@@ -374,20 +206,189 @@ struct TodayScreen: View {
         }
     }
 
-    private func bentoDisplay(for metric: HealthBentoMetric) -> BentoCardDisplay? {
-        switch grain {
-        case .day:
-            selectedDay.map { history.bentoDisplay(for: metric, day: $0) }
-        case .week:
-            selectedWeek.map { history.bentoDisplay(for: metric, week: $0) }
-        case .month:
-            selectedMonth.map { history.bentoDisplay(for: metric, month: $0, previousMonth: previousMonth) }
+    // MARK: - Today's Doses Card
+
+    private func medicineProgress(today: Today?) -> (taken: Int, total: Int) {
+        guard let today, !today.doses.isEmpty else { return (0, 0) }
+        var taken = 0
+        for dose in today.doses {
+            let (shown, _) = dose.shown(day: today.day, pairing: shell.pairing, outbox: shell.outbox)
+            switch shown {
+            case let .logged(logged) where logged.state == "taken":
+                taken += 1
+            case let .pending(waiting) where waiting.state == .taken:
+                taken += 1
+            default:
+                break
+            }
+        }
+        return (taken, today.doses.count)
+    }
+
+    private func dosesCard(today: Today) -> some View {
+        let stats = medicineProgress(today: today)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Today's doses")
+                    .font(.headline)
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                if stats.total > 0 {
+                    Text("\(stats.taken) / \(stats.total)")
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(theme.accentInk)
+                }
+                Button("All") { go(Place.medicines.path(person)) }
+                    .font(.subheadline.weight(.medium))
+            }
+            if let doseProblem {
+                Text(doseProblem)
+                    .font(.footnote)
+                    .foregroundStyle(theme.muted)
+            }
+            ForEach(Array(today.doses.enumerated()), id: \.element.key) { index, dose in
+                if index > 0 { Divider() }
+                TodayDoseRow(shell: shell, dose: dose, day: today.day) { state in
+                    if state != .cleared, today.isOver(at: .now) {
+                        await loadToday()
+                        return
+                    }
+                    doseProblem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
+                    await loadToday()
+                }
+            }
+        }
+        .padding(16)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    // MARK: - Needs You Card
+
+    private func needsYouCard(documents: [Overview.Waiting], followUps: [Overview.Need]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Needs you")
+                .font(.headline)
+                .foregroundStyle(theme.ink)
+            VStack(spacing: 0) {
+                ForEach(Array(documents.enumerated()), id: \.element.id) { index, document in
+                    if index > 0 { Divider().padding(.vertical, 8) }
+                    Opens { go("/people/\(person)/documents/\(document.id)") } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(document.name).fontWeight(.semibold).foregroundStyle(theme.ink)
+                            Text(Words.waiting(document)).font(.subheadline).foregroundStyle(theme.muted)
+                        }
+                    }
+                    .asks(shell, Chip(type: "document", id: document.id, label: document.name))
+                }
+                if !documents.isEmpty, !followUps.isEmpty {
+                    Divider().padding(.vertical, 8)
+                }
+                ForEach(Array(followUps.enumerated()), id: \.element.followUp.id) { index, need in
+                    if index > 0 { Divider().padding(.vertical, 8) }
+                    Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
+                            Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
+                        }
+                    }
+                    .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
+                }
+            }
+        }
+        .padding(16)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    // MARK: - Coming Up Card
+
+    private func comingUpCard(followUps: [Overview.Need]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Coming up")
+                    .font(.headline)
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Button("All") { go(Place.followUps.path(person)) }
+                    .font(.subheadline.weight(.medium))
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(followUps.enumerated()), id: \.element.followUp.id) { index, need in
+                    if index > 0 { Divider().padding(.vertical, 8) }
+                    Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
+                            Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
+                        }
+                    }
+                    .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
+                }
+            }
+        }
+        .padding(16)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    // MARK: - Recent Saves Card
+
+    private func recentCard(_ changes: [Overview.Change]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Recent saves")
+                .font(.headline)
+                .foregroundStyle(theme.ink)
+            ForEach(Array(changes.enumerated()), id: \.element.id) { index, change in
+                if index > 0 { Divider() }
+                TodayRecentRow(change: change, now: now)
+            }
+        }
+        .padding(16)
+        .background(theme.card, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    }
+
+    // MARK: - Data Loading
+
+    private func reload() async {
+        now = .now
+        async let o: Void = loadOverview()
+        async let t: Void = loadToday()
+        async let h: Void = shell.charts.reload(shell)
+        _ = await (o, t, h)
+    }
+
+    private func loadOverview() async {
+        do throws(Door.Problem) {
+            let answer: OverviewRead = try await shell.read("overview")
+            overview = answer.overview
+            overviewAt = .now
+            shell.kept["overview-data"] = answer.overview
+            problem = nil
+        } catch {
+            problem = error.shown ?? problem
         }
     }
 
-    private func healthBentoCard(_ display: BentoCardDisplay) -> some View {
-        let tint = display.metric.color(dark: colorScheme == .dark)
-        return VStack(alignment: .leading, spacing: 6) {
+    private func loadToday() async {
+        await shell.loadToday()
+    }
+
+    private func go(_ path: String) {
+        Task { await shell.go(path) }
+    }
+}
+
+// MARK: - Shared Synced Metric Card & Sparklines (Used by Focus & Signals)
+
+struct HealthBentoCardView: View {
+    let display: BentoCardDisplay
+    let theme: Theme
+    let dark: Bool
+
+    var body: some View {
+        let tint = display.metric.color(dark: dark)
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 IconBadge(symbol: display.metric.symbol, tint: tint, size: 28)
                 Text(display.metric.title)
@@ -451,547 +452,9 @@ struct TodayScreen: View {
         .background(theme.card, in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
     }
-
-    // MARK: - Interactive Month Calendar Card
-
-    private func monthCalendarCard(_ month: MonthSummary) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
-        let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
-        let tealDot = HealthBentoMetric.sleep.color(dark: colorScheme == .dark)
-        let indigoDot = HealthBentoMetric.steps.color(dark: colorScheme == .dark)
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(month.fullLabel)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Text("Tap any day")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-            }
-
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, letter in
-                    Text(letter)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(month.calendarCells) { cell in
-                    if let dayNum = cell.dayNumber, let localDate = cell.localDate {
-                        Button {
-                            jumpFromCalendar(to: localDate)
-                        } label: {
-                            VStack(spacing: 3) {
-                                Text("\(dayNum)")
-                                    .font(.system(size: 13, weight: cell.isToday ? .bold : .semibold).monospacedDigit())
-                                    .foregroundStyle(cell.isToday ? theme.onAccent : theme.ink)
-                                Circle()
-                                    .fill(
-                                        cell.hasData
-                                            ? (cell.isToday ? theme.onAccent : (cell.hasWorkout ? indigoDot : tealDot.opacity(0.75)))
-                                            : .clear
-                                    )
-                                    .frame(width: 5, height: 5)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 40)
-                            .background {
-                                if cell.isToday {
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .fill(theme.accent)
-                                }
-                            }
-                            .opacity(cell.isFuture ? 0.25 : 1)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(cell.isFuture)
-                    } else {
-                        Color.clear
-                            .frame(height: 40)
-                    }
-                }
-            }
-        }
-        .padding(15)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Fallback Grid (When Apple Health Not Connected / No Data)
-
-    @ViewBuilder
-    private func fallbackBentoGrid(overview: Overview) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        let medTile = overview.tiles.first { $0.kind == "medicine_use" }
-
-        LazyVGrid(columns: columns, spacing: 12) {
-            medicinesCard(today: shell.today, tile: medTile)
-            if let health {
-                appleHealthConnectCard(health: health)
-            }
-        }
-    }
-
-    private func medicinesCard(today: Today?, tile: Tile?) -> some View {
-        let stats = medicineProgress(today: today)
-        let activeCount = tile?.now ?? 0
-        return Button {
-            go(Place.medicines.path(person))
-        } label: {
-            BentoCard(theme: theme) {
-                HStack(spacing: 8) {
-                    IconBadge(symbol: "pills.fill", tint: .green)
-                    Text("Medicines")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if stats.total > 0 {
-                    HStack(alignment: .center) {
-                        HStack(alignment: .firstTextBaseline, spacing: 2) {
-                            Text("\(stats.taken)")
-                                .font(.system(size: 28, weight: .bold).monospacedDigit())
-                                .foregroundStyle(theme.ink)
-                            Text("/ \(stats.total)")
-                                .font(.title3.weight(.medium).monospacedDigit())
-                                .foregroundStyle(theme.muted)
-                        }
-                        Spacer()
-                        ProgressRing(
-                            fraction: Double(stats.taken) / Double(stats.total),
-                            complete: stats.taken >= stats.total
-                        )
-                    }
-                    Text(stats.caption)
-                        .font(.caption)
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                } else {
-                    Text("\(activeCount)")
-                        .font(.system(size: 28, weight: .bold).monospacedDigit())
-                        .foregroundStyle(theme.ink)
-                    Text(activeCount == 1 ? "1 active" : "\(activeCount) active")
-                        .font(.caption)
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func appleHealthConnectCard(health: HealthSync) -> some View {
-        let status = health.connected
-            ? (health.compactStatusText.isEmpty ? "Connected" : health.compactStatusText)
-            : "Connect"
-        let caption = health.connected ? "No recent data" : "Sleep, heart rate & steps"
-        return Button {
-            go(Navigator.healthPath(person))
-        } label: {
-            BentoCard(theme: theme) {
-                HStack(spacing: 8) {
-                    IconBadge(symbol: "heart.fill", tint: .pink)
-                    Text("Apple Health")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Text(status)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func medicineProgress(today: Today?) -> (taken: Int, total: Int, caption: String) {
-        guard let today, !today.doses.isEmpty else {
-            return (0, 0, "")
-        }
-        var taken = 0
-        var nextOpen: Today.Dose?
-        for dose in today.doses {
-            let (shown, _) = dose.shown(day: today.day, pairing: shell.pairing, outbox: shell.outbox)
-            switch shown {
-            case let .logged(logged) where logged.state == "taken":
-                taken += 1
-            case let .pending(waiting) where waiting.state == .taken:
-                taken += 1
-            case .open:
-                if nextOpen == nil { nextOpen = dose }
-            default:
-                break
-            }
-        }
-        let caption: String
-        if let nextOpen {
-            let name = nextOpen.medicine.name ?? "Dose"
-            caption = "\(name) at \(nextOpen.at)"
-        } else {
-            caption = "All logged today"
-        }
-        return (taken, today.doses.count, caption)
-    }
-
-    // MARK: - Lower Cards
-
-    @ViewBuilder
-    private func lowerCards(overview: Overview) -> some View {
-        if isViewingToday, let today = shell.today, !today.doses.isEmpty {
-            dosesCard(today: today)
-        }
-        if hasHealthHistory, !activeWorkouts.isEmpty {
-            workoutsCard(activeWorkouts)
-        }
-        if !overview.needsYou.documents.isEmpty || !overview.needsYou.followUps.isEmpty {
-            needsYouCard(overview.needsYou)
-        }
-        if let labTile = overview.tiles.first(where: { $0.kind == "lab_result" && $0.latest != nil }),
-           let latest = labTile.latest {
-            latestLabCard(tile: labTile, latest: latest)
-        }
-        if isViewingToday, !overview.recent.isEmpty {
-            recentCard(overview.recent)
-        }
-    }
-
-    // MARK: - Workouts Summary Card
-
-    private func workoutsCard(_ workouts: [WorkoutSummary]) -> some View {
-        let shown = Array(workouts.prefix(4))
-        let totalMinutes = workouts.reduce(0) { $0 + $1.durationMinutes }
-        let title = grain == .day ? "Workouts" : "Workouts · \(activeRangeCaption)"
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Spacer()
-                Text(HealthHistory.formatCompactDuration(minutes: totalMinutes))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(theme.accentSoft, in: .capsule)
-            }
-
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, workout in
-                if index > 0 { Divider() }
-                HStack(spacing: 10) {
-                    IconBadge(
-                        symbol: "figure.run",
-                        tint: HealthBentoMetric.activeEnergy.color(dark: colorScheme == .dark),
-                        size: 30
-                    )
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workout.displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                        Text(workoutDetailLine(workout))
-                            .font(.caption)
-                            .foregroundStyle(theme.muted)
-                    }
-                    Spacer()
-                    Text(HealthHistory.formatCompactDuration(minutes: workout.durationMinutes))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.ink)
-                }
-            }
-
-            if workouts.count > shown.count {
-                Text("+\(workouts.count - shown.count) more in this period")
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
-            }
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    private func workoutDetailLine(_ workout: WorkoutSummary) -> String {
-        var parts: [String] = []
-        if grain != .day {
-            parts.append(HealthHistory.formatDayMonth(workout.startDate, zone: history.zone))
-        }
-        if let kcal = workout.activeEnergyKcal, kcal >= 1 {
-            parts.append("\(Int(kcal.rounded())) kcal")
-        }
-        if let meters = workout.distanceMeters, meters >= 100 {
-            parts.append(HealthHistory.formatKilometers(meters))
-        }
-        if parts.isEmpty {
-            return workout.startDate.formatted(date: .omitted, time: .shortened)
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    // MARK: - Today's Doses Card
-
-    private func dosesCard(today: Today) -> some View {
-        let stats = medicineProgress(today: today)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Today's Doses")
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                if stats.total > 0 {
-                    Text("\(stats.taken) / \(stats.total)")
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.accentInk)
-                }
-                Button("All") { go(Place.medicines.path(person)) }
-                    .font(.subheadline.weight(.medium))
-            }
-            if let doseProblem {
-                Text(doseProblem)
-                    .font(.footnote)
-                    .foregroundStyle(theme.muted)
-            }
-            ForEach(Array(today.doses.enumerated()), id: \.element.key) { index, dose in
-                if index > 0 { Divider() }
-                TodayDoseRow(shell: shell, dose: dose, day: today.day) { state in
-                    if state != .cleared, today.isOver(at: .now) {
-                        await loadToday()
-                        return
-                    }
-                    doseProblem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
-                    await loadToday()
-                }
-            }
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Needs You Card
-
-    private func needsYouCard(_ needs: Overview.NeedsYou) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Needs you")
-                .font(.headline)
-                .foregroundStyle(theme.ink)
-            VStack(spacing: 0) {
-                ForEach(Array(needs.documents.enumerated()), id: \.element.id) { index, document in
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go("/people/\(person)/documents/\(document.id)") } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(document.name).fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(Words.waiting(document)).font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    }
-                    .asks(shell, Chip(type: "document", id: document.id, label: document.name))
-                }
-                if !needs.documents.isEmpty, !needs.followUps.isEmpty {
-                    Divider().padding(.vertical, 8)
-                }
-                ForEach(Array(needs.followUps.enumerated()), id: \.element.followUp.id) { index, need in
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    }
-                    .asks(shell, Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? ""))
-                }
-            }
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Latest Lab Card
-
-    private func latestLabCard(tile: Tile, latest: Tile.Latest) -> some View {
-        let subtitle = [
-            latest.date.map(Words.printed),
-            latest.results.map { Words.plural($0, "result", "results") },
-            (latest.flagged ?? 0) > 0 ? "\(latest.flagged ?? 0) with a lab note" : nil,
-        ].compactMap { $0 }.joined(separator: " · ")
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                IconBadge(symbol: "flask.fill", tint: .purple)
-                Text("Latest Lab")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Button {
-                    Task {
-                        await shell.ask([], text: "Can you explain my latest lab results from \(latest.label)?")
-                        shell.openChat()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Ask Rufi")
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(theme.accentSoft, in: .capsule)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                go(Place.labResults.path(person))
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(latest.label)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(theme.ink)
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Recent Changes Card
-
-    private func recentCard(_ changes: [Overview.Change]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Recent changes")
-                .font(.headline)
-                .foregroundStyle(theme.ink)
-            ForEach(Array(changes.enumerated()), id: \.element.id) { index, change in
-                if index > 0 { Divider() }
-                TodayRecentRow(change: change, now: now)
-            }
-        }
-        .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    // MARK: - Selection Actions
-
-    private func selectDay(_ localDate: String) {
-        guard localDate != selectedDayLocalDate else { return }
-        withAnimation(.snappy(duration: 0.2)) {
-            selectedDayLocalDate = localDate
-        }
-        stripHaptic += 1
-    }
-
-    private func selectWeek(_ id: String) {
-        guard id != selectedWeekId else { return }
-        withAnimation(.snappy(duration: 0.2)) {
-            selectedWeekId = id
-        }
-        stripHaptic += 1
-    }
-
-    private func selectMonth(_ id: String) {
-        guard id != selectedMonthId else { return }
-        withAnimation(.snappy(duration: 0.2)) {
-            selectedMonthId = id
-        }
-        stripHaptic += 1
-    }
-
-    private func jumpFromCalendar(to localDate: String) {
-        withAnimation(.snappy(duration: 0.24)) {
-            selectedDayLocalDate = localDate
-            grain = .day
-        }
-        stripHaptic += 1
-    }
-
-    private func jumpToToday() {
-        withAnimation(.snappy(duration: 0.24)) {
-            selectedDayLocalDate = history.todayLocalDate
-            selectedWeekId = history.weeks.last?.id ?? ""
-            selectedMonthId = history.months.last?.id ?? ""
-        }
-        stripHaptic += 1
-    }
-
-    // MARK: - Data Loading
-
-    private func reload() async {
-        now = .now
-        async let o: Void = loadOverview()
-        async let t: Void = loadToday()
-        async let h: Void = loadHealth()
-        _ = await (o, t, h)
-    }
-
-    private func loadOverview() async {
-        do throws(Door.Problem) {
-            let answer: OverviewRead = try await shell.read("overview")
-            overview = answer.overview
-            overviewAt = .now
-            shell.kept["overview-data"] = answer.overview
-            problem = nil
-        } catch {
-            problem = error.shown ?? problem
-        }
-    }
-
-    private func loadToday() async {
-        await shell.loadToday()
-    }
-
-    private func loadHealth() async {
-        let wasLatestDay = selectedDayLocalDate.isEmpty || selectedDayLocalDate == history.todayLocalDate
-        let wasLatestWeek = selectedWeekId.isEmpty || selectedWeekId == history.weeks.last?.id
-        let wasLatestMonth = selectedMonthId.isEmpty || selectedMonthId == history.months.last?.id
-
-        now = .now
-        await shell.charts.reload(shell)
-        let loaded = history
-
-        if wasLatestDay || loaded.daysByDate[selectedDayLocalDate] == nil {
-            selectedDayLocalDate = loaded.todayLocalDate
-        }
-        if wasLatestWeek || !loaded.weeks.contains(where: { $0.id == selectedWeekId }) {
-            selectedWeekId = loaded.weeks.last?.id ?? ""
-        }
-        if wasLatestMonth || !loaded.months.contains(where: { $0.id == selectedMonthId }) {
-            selectedMonthId = loaded.months.last?.id ?? ""
-        }
-    }
-
-    private func go(_ path: String) {
-        Task { await shell.go(path) }
-    }
 }
 
-// MARK: - Miniature Bento Sparklines (Lightweight Canvas)
-
-private struct MiniBarSparkline: View {
+struct MiniBarSparkline: View {
     let values: [Double?]
     let color: Color
     let highlightIndex: Int?
@@ -1005,7 +468,6 @@ private struct MiniBarSparkline: View {
             let barWidth = max(3, (size.width - gap * CGFloat(count - 1)) / CGFloat(count))
 
             guard let maxVal = nonNil.max() else {
-                // Subtle empty baseline slots so card rhythm stays balanced.
                 for idx in 0..<count {
                     let x = CGFloat(idx) * (barWidth + gap)
                     let rect = CGRect(x: x, y: size.height - 4, width: barWidth, height: 4)
@@ -1037,7 +499,7 @@ private struct MiniBarSparkline: View {
     }
 }
 
-private struct MiniLineSparkline: View {
+struct MiniLineSparkline: View {
     let values: [Double?]
     let color: Color
     let cardFill: Color
@@ -1088,24 +550,7 @@ private struct MiniLineSparkline: View {
     }
 }
 
-// MARK: - Today Subcomponents
-
-private struct BentoCard<Content: View>: View {
-    let theme: Theme
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            content
-        }
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-        .padding(14)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-}
-
-/// Soft pastel-tinted rounded-square SF Symbol badge shared by Today & Browse.
+/// Soft pastel-tinted rounded-square SF Symbol badge shared by Focus & My Health.
 struct IconBadge: View {
     let symbol: String
     let tint: Color
@@ -1120,27 +565,7 @@ struct IconBadge: View {
     }
 }
 
-private struct ProgressRing: View {
-    let fraction: Double
-    let complete: Bool
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.green.opacity(0.2), lineWidth: 4)
-            Circle()
-                .trim(from: 0, to: min(1, max(0, fraction)))
-                .stroke(Color.green, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if complete {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.green)
-            }
-        }
-        .frame(width: 30, height: 30)
-    }
-}
+// MARK: - Focus Subcomponents
 
 private struct TodayDoseRow: View {
     let shell: Shell

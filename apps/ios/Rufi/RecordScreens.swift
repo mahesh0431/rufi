@@ -18,6 +18,7 @@ struct NativePageView: View {
             case .chat: ChatView(shell: shell, chat: shell.chat)
             case .overview: TodayScreen(shell: shell, health: app.health)
             case .browse: BrowseScreen(shell: shell, health: app.health)
+            case .signals: SignalsScreen(shell: shell, health: app.health)
             case .health:
                 if let health = app.health {
                     HealthView(health: health, person: shell.pairing.person.name)
@@ -35,6 +36,7 @@ struct NativePageView: View {
             case .followUps: FollowUpsView(shell: shell)
             case .documents: DocumentsView(shell: shell)
             case let .document(id): DocumentView(shell: shell, screen: screen, id: id)
+            case .briefs: BriefsListView(shell: shell)
             case let .brief(id): BriefView(shell: shell, screen: screen, id: id)
             case .missing:
                 List {}.overlay {

@@ -23,6 +23,7 @@ struct ChatTests {
         let shell = Shell(pairing: pairing, key: "a-key", theme: Theme(),
                           pending: Pending(file: PendingTests.file()), outbox: Outbox(file: PendingTests.file()),
                           cache: nil, seen: { false }, refresh: {}, unpaired: {})
+        shell.openChat()
         let chat = shell.chat
         defer { chat.end() }
         await chat.load()
@@ -990,11 +991,17 @@ struct ChatTests {
         #expect(Words.shortModel("claude-opus-5-5") == "Opus")
         #expect(Words.shortModel("custom-model") == "custom-model")
 
-        // Browse, Apple Health, and Profile routes stay person-scoped.
+        // My Health, legacy Browse, Signals, Visit briefs, Apple Health, and Profile routes stay person-scoped.
+        #expect(NativePage.of(Navigator.myHealthPath("asha"), person: "asha") == .browse)
         #expect(NativePage.of(Navigator.browsePath("asha"), person: "asha") == .browse)
+        #expect(NativePage.of(Navigator.signalsPath("asha"), person: "asha") == .signals)
+        #expect(NativePage.of(Navigator.briefsPath("asha"), person: "asha") == .briefs)
         #expect(NativePage.of(Navigator.healthPath("asha"), person: "asha") == .health)
         #expect(NativePage.of(Navigator.profilePath("asha"), person: "asha") == .profile)
+        #expect(NativePage.of(Navigator.myHealthPath("ravi"), person: "asha") == nil)
         #expect(NativePage.of(Navigator.browsePath("ravi"), person: "asha") == nil)
+        #expect(NativePage.of(Navigator.signalsPath("ravi"), person: "asha") == nil)
+        #expect(NativePage.of(Navigator.briefsPath("ravi"), person: "asha") == nil)
     }
 
     @Test func unpinnedAnchorPreservesFinalOlderPageAndCoastingResizes() throws {

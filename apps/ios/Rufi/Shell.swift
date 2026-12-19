@@ -2,7 +2,7 @@ import QuickLook
 import SwiftUI
 import UIKit
 
-/// The app's navigation shell across four persistent warm tabs (`Chat`, `Today`, `Browse`, `Profile`),
+/// The app's navigation shell across three persistent warm tabs (`Focus`, `Rufi`, `My Health`),
 /// reachability state, outbox logging, document scanning/upload, and Quick Look previews.
 @Observable
 final class Shell {
@@ -10,6 +10,20 @@ final class Shell {
     /// and "Connected" for a moment when it can again.
     enum Reach: Equatable {
         case reachable, away, back
+    }
+
+    /// Which branch is selected inside `My Health`, preserved while navigating.
+    enum MyHealthSection: String, CaseIterable, Identifiable, Sendable {
+        case records, signals
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .records: "Records"
+            case .signals: "Signals"
+            }
+        }
     }
 
     let pairing: Pairing
@@ -50,12 +64,18 @@ final class Shell {
     @ObservationIgnored private var recheck = false
     /// Whether the app's scene is active; live chat only runs while active.
     @ObservationIgnored private var isActive = true
-    /// Persistent four-tab navigator.
+    /// Persistent three-tab navigator.
     private(set) var navigator: Navigator
+    /// Selected segment inside `My Health`, remembered across navigation.
+    var myHealthSection: MyHealthSection = .records
+    /// Presents `ThisIPhoneView` sheet from any root screen's initials button.
+    var profileSheetOpen = false
     /// Record and follow-up counts, as last read.
     private(set) var counts: Door.Counts?
-    /// Document count for the Browse hub, as last read.
+    /// Document count for My Health, as last read.
     private(set) var documentCount: Int?
+    /// Visit brief count for My Health, as last read.
+    private(set) var briefCount: Int?
     /// Today's medicine doses, shared across warm `Today` and `Medicines` screens.
     private(set) var today: Today?
     /// Goes up when the pages drawn here should read again: Rufi is back.
@@ -115,7 +135,7 @@ final class Shell {
         self.providers = ProviderStatusStore(door: door, unpaired: unpaired)
         chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: cache, pairing: pairing,
                          providers: providers)
-        self.navigator = Navigator(person: pairing.person.id, at: .chat)
+        self.navigator = Navigator(person: pairing.person.id, at: .focus)
         chat.lost = { [weak self] in self?.lost() }
         chat.reached = { [weak self] in
             guard let self, self.away || self.problem != nil || !self.compatible else { return }
@@ -155,7 +175,13 @@ final class Shell {
     }
 
     /// The chat's own page is on top.
-    var onChat: Bool { tab == .chat && native(navigator.top) == .chat }
+    var onChat: Bool { tab == .rufi && native(navigator.top) == .chat }
+
+    /// Whether the slim floating `Ask Rufi…` bar sits above the bottom tab bar:
+    /// shown on Focus and My Health root screens so Rufi is always one tap away.
+    var showsFloatingAskBar: Bool {
+        (tab == .focus || tab == .myHealth) && navigator.stack(for: tab).isEmpty
+    }
 
     /// A page drawn here named itself: the title shows it.
     func titled(_ screen: Screen, _ title: String) {
@@ -398,12 +424,14 @@ final class Shell {
         return answer
     }
 
-    /// Reads Browse's record & document counts; when they can't be read, the last stay.
+    /// Reads My Health's record, document & visit brief counts; when they can't be read, the last stay.
     func count() async {
         async let overviewCounts: Door.Counts? = try? await door.counts(for: pairing.person.id)
         async let docs: DocumentList? = try? await door.read("documents", for: pairing.person.id)
+        async let briefs: BriefList? = try? await door.read("briefs", for: pairing.person.id)
         if let overviewCounts = await overviewCounts { self.counts = overviewCounts }
         if let docs = await docs { self.documentCount = docs.documents.count }
+        if let briefs = await briefs { self.briefCount = briefs.briefs.count }
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.
@@ -557,15 +585,25 @@ final class Shell {
             clearComposerFocus()
         }
         navigator.select(next)
-        if next == .browse, counts == nil {
+        if next == .myHealth, counts == nil {
             Task { await count() }
         }
     }
 
-    /// Switches straight to the Chat tab root.
-    func openChat() {
+    /// Opens My Health directly on the Signals branch.
+    func openSignals() {
+        clearComposerFocus()
+        myHealthSection = .signals
+        navigator.go(Navigator.myHealthPath(pairing.person.id))
+    }
+
+    /// Switches straight to the Rufi tab root, optionally focusing the composer.
+    func openChat(focus: Bool = false) {
         clearComposerFocus()
         _ = navigator.choose(.chat)
+        if focus {
+            chat.requestComposerFocus()
+        }
     }
 
     /// Pushes `path` onto the active tab's stack (or switches to a root tab if matching).
@@ -609,13 +647,26 @@ struct ShellTabLayout<Content: View>: View {
                 content()
                     .environment(\.chatKeyboardRaised, raised)
                 if !shell.onChat || !raised {
-                    BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
-                        .background(alignment: .bottom) {
-                            if !shell.onChat {
-                                BottomBlurVeil(pageColor: shell.theme.canvas, indicator: shell.indicator, mode: .tabBar)
+                    let showAsk = shell.showsFloatingAskBar && !raised
+                    VStack(spacing: 8) {
+                        if showAsk {
+                            FloatingAskRufiBar(theme: shell.theme) {
+                                shell.openChat(focus: true)
                             }
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
-                        .transition(.opacity)
+                        BottomTabBar(selected: shell.tab, theme: shell.theme) { shell.select($0) }
+                    }
+                    .background(alignment: .bottom) {
+                        if !shell.onChat {
+                            BottomBlurVeil(
+                                pageColor: shell.theme.canvas,
+                                indicator: shell.indicator,
+                                mode: .tabBar(extraHeight: showAsk ? FloatingAskRufiBar.height + 12 : 0)
+                            )
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
         }
@@ -630,7 +681,7 @@ struct ShellTabLayout<Content: View>: View {
     }
 }
 
-/// Four persistent warm tab stacks above the slim 4-icon bottom bar.
+/// Three persistent warm tab stacks above the labeled 3-tab bottom bar.
 struct ShellView: View {
     @Bindable var shell: Shell
     @State private var reminding = false
@@ -649,6 +700,10 @@ struct ShellView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(shell.checking)
+                    Button("This iPhone") {
+                        shell.profileSheetOpen = true
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(shell.theme.page)
@@ -657,6 +712,9 @@ struct ShellView: View {
                     ZStack {
                         ForEach(Tab.allCases) { tab in
                             let active = shell.tab == tab
+                            let extraAskHeight: CGFloat = (tab == .focus || tab == .myHealth) && shell.navigator.stack(for: tab).isEmpty
+                                ? FloatingAskRufiBar.height + 14
+                                : 0
                             NavigationStack(path: stack(for: tab)) {
                                 page(shell.navigator.root(for: tab), tab: tab)
                                     .navigationDestination(for: Screen.self) { screen in
@@ -664,9 +722,9 @@ struct ShellView: View {
                                     }
                             }
                             .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if !(tab == .chat && shell.onChat) {
+                                if !(tab == .rufi && shell.onChat) {
                                     Color.clear
-                                        .frame(height: BottomTabBar.height)
+                                        .frame(height: BottomTabBar.height + extraAskHeight)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -679,6 +737,18 @@ struct ShellView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+        }
+        .sheet(isPresented: $shell.profileSheetOpen) {
+            NavigationStack {
+                ThisIPhoneView(app: app, shell: shell)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { shell.profileSheetOpen = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .themed(shell.theme)
         }
         .sheet(isPresented: $reminding) {
             RemindersView(door: shell.door, person: shell.pairing.person.id, reminders: app.reminders)
@@ -758,6 +828,32 @@ struct ShellView: View {
                     }
                 }
             }
+    }
+}
+
+/// Top-right person initials avatar button on every root screen presenting `ThisIPhoneView`.
+struct ProfileAvatarButton: View {
+    let shell: Shell
+    var floating = false
+
+    var body: some View {
+        Button {
+            shell.dismissKeyboard()
+            shell.profileSheetOpen = true
+        } label: {
+            Initials(name: shell.pairing.person.name, size: 32)
+                .padding(floating ? 3 : 0)
+                .background {
+                    if floating {
+                        Circle().fill(.clear).glassEffect(.regular.interactive(), in: .circle)
+                    }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(shell.pairing.person.name), This iPhone")
+        .accessibilityHint("Opens profile and settings")
     }
 }
 

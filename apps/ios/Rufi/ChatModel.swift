@@ -128,6 +128,11 @@ final class ChatModel {
     private(set) var asked = 0
     /// Goes up when a visual asks to focus the chat composer.
     private(set) var focusComposer = 0
+
+    /// Requests keyboard focus on the chat composer after switching into Rufi.
+    func requestComposerFocus() {
+        focusComposer += 1
+    }
     /// The draft as the Mac last kept it.
     @ObservationIgnored private var kept: Draft?
     /// Refused messages whose words are back in the box: they leave

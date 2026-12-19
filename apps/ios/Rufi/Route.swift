@@ -1,36 +1,34 @@
 import Foundation
 
-/// The four bottom-bar destinations, each keeping its own warm navigation stack.
+/// The three bottom-bar destinations, each keeping its own warm navigation stack.
 nonisolated enum Tab: String, CaseIterable, Hashable, Identifiable, Sendable {
-    case chat, today, browse, profile
+    case focus, rufi, myHealth
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .chat: "Chat"
-        case .today: "Today"
-        case .browse: "Browse"
-        case .profile: "Profile"
+        case .focus: "Focus"
+        case .rufi: "Rufi"
+        case .myHealth: "My Health"
         }
     }
 
     func symbol(selected: Bool) -> String {
         switch self {
-        case .chat: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
-        case .today: selected ? "sun.horizon.fill" : "sun.horizon"
-        case .browse: selected ? "heart.text.clipboard.fill" : "heart.text.clipboard"
-        case .profile: selected ? "person.crop.circle.fill" : "person.crop.circle"
+        case .focus: selected ? "sun.horizon.fill" : "sun.horizon"
+        case .rufi: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
+        case .myHealth: selected ? "heart.text.clipboard.fill" : "heart.text.clipboard"
         }
     }
 }
 
-/// The places in Rufi, in the Mac's order. Settings and Help are on the Mac only.
+/// The places in Rufi. Settings and Help are on the Mac only.
 nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
     case chat, overview
     case labResults = "lab_result", measurements = "measurement", medicines = "medicine_use", visits = "visit"
     case conditions = "condition", allergies = "allergy", symptoms = "symptom", careEvents = "care_event"
-    case followUps, documents
+    case followUps, documents, briefs
 
     /// The health record's pages.
     static let record: [Place] = [
@@ -41,7 +39,7 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
     var title: String {
         switch self {
         case .chat: "Rufi"
-        case .overview: "Today"
+        case .overview: "Focus"
         case .labResults: "Labs"
         case .measurements: "Vitals"
         case .medicines: "Medicines"
@@ -52,6 +50,7 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .careEvents: "Care events"
         case .followUps: "Follow-ups"
         case .documents: "Documents"
+        case .briefs: "Visit briefs"
         }
     }
 
@@ -69,6 +68,7 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .careEvents: "syringe"
         case .followUps: "clock"
         case .documents: "doc.text"
+        case .briefs: "doc.richtext"
         }
     }
 
@@ -80,6 +80,7 @@ nonisolated enum Place: String, CaseIterable, Hashable, Sendable {
         case .overview: "/"
         case .followUps: "\(at)/follow-ups"
         case .documents: "\(at)/documents"
+        case .briefs: "\(at)/briefs"
         default: "\(at)/record/\(rawValue)"
         }
     }
@@ -99,7 +100,7 @@ struct Screen: Hashable, Identifiable {
     let id = UUID()
 }
 
-/// Where the person is across all four warm tabs: each tab keeps its own root
+/// Where the person is across all three warm tabs: each tab keeps its own root
 /// screen and pushed stack so switching tabs is instant and preserves state.
 struct Navigator {
     struct Page: Equatable {
@@ -113,7 +114,7 @@ struct Navigator {
     private(set) var stacks: [Tab: [Screen]]
     private(set) var pages: [Screen.ID: Page]
 
-    init(person: String, at tab: Tab = .chat) {
+    init(person: String, at tab: Tab = .focus) {
         self.person = person
         self.tab = tab
         var roots: [Tab: Screen] = [:]
@@ -130,9 +131,25 @@ struct Navigator {
         self.pages = pages
     }
 
+    static func myHealthPath(_ person: String) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        return "/people/\(encoded)/health"
+    }
+
+    /// Legacy alias preserved for older deep links.
     static func browsePath(_ person: String) -> String {
         let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
         return "/people/\(encoded)/browse"
+    }
+
+    static func signalsPath(_ person: String) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        return "/people/\(encoded)/signals"
+    }
+
+    static func briefsPath(_ person: String) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        return "/people/\(encoded)/briefs"
     }
 
     static func healthPath(_ person: String) -> String {
@@ -147,10 +164,9 @@ struct Navigator {
 
     private static func rootPage(for tab: Tab, person: String) -> Page {
         switch tab {
-        case .chat: Page(path: Place.chat.path(person), title: "Rufi")
-        case .today: Page(path: Place.overview.path(person), title: "Today")
-        case .browse: Page(path: browsePath(person), title: "Browse")
-        case .profile: Page(path: profilePath(person), title: "Profile")
+        case .focus: Page(path: Place.overview.path(person), title: "Focus")
+        case .rufi: Page(path: Place.chat.path(person), title: "Rufi")
+        case .myHealth: Page(path: myHealthPath(person), title: "My Health")
         }
     }
 
@@ -194,24 +210,19 @@ struct Navigator {
     @discardableResult
     mutating func go(_ path: String, in targetTab: Tab? = nil) -> Screen {
         if path == Place.chat.path(person) {
-            tab = .chat
-            popped(.chat, to: [])
-            return root(for: .chat)
+            tab = .rufi
+            popped(.rufi, to: [])
+            return root(for: .rufi)
         }
         if path == Place.overview.path(person) {
-            tab = .today
-            popped(.today, to: [])
-            return root(for: .today)
+            tab = .focus
+            popped(.focus, to: [])
+            return root(for: .focus)
         }
-        if path == Self.browsePath(person) {
-            tab = .browse
-            popped(.browse, to: [])
-            return root(for: .browse)
-        }
-        if path == Self.profilePath(person) {
-            tab = .profile
-            popped(.profile, to: [])
-            return root(for: .profile)
+        if path == Self.myHealthPath(person) || path == Self.browsePath(person) {
+            tab = .myHealth
+            popped(.myHealth, to: [])
+            return root(for: .myHealth)
         }
 
         let destination = targetTab ?? tab
@@ -222,25 +233,25 @@ struct Navigator {
         return screen
     }
 
-    /// Jumps to a named `Place`: Chat and Today switch to their tab root;
-    /// Browse places open cleanly on Browse with Back returning to Browse.
+    /// Jumps to a named `Place`: Rufi and Focus switch to their tab root;
+    /// My Health places open cleanly on My Health with Back returning to My Health.
     @discardableResult
     mutating func choose(_ place: Place) -> Screen {
         switch place {
         case .chat:
-            tab = .chat
-            popped(.chat, to: [])
-            return root(for: .chat)
+            tab = .rufi
+            popped(.rufi, to: [])
+            return root(for: .rufi)
         case .overview:
-            tab = .today
-            popped(.today, to: [])
-            return root(for: .today)
+            tab = .focus
+            popped(.focus, to: [])
+            return root(for: .focus)
         default:
-            tab = .browse
-            popped(.browse, to: [])
+            tab = .myHealth
+            popped(.myHealth, to: [])
             let screen = Screen()
             pages[screen.id] = Page(path: place.path(person), title: place.title)
-            stacks[.browse] = [screen]
+            stacks[.myHealth] = [screen]
             return screen
         }
     }
@@ -264,6 +275,9 @@ struct Navigator {
 
     private func titleFor(_ path: String) -> String {
         if path == Self.healthPath(person) { return "Apple Health" }
+        if path == Self.signalsPath(person) { return "Signals" }
+        if path == Self.briefsPath(person) { return "Visit briefs" }
+        if path == Self.profilePath(person) { return "This iPhone" }
         if let place = Place.allCases.first(where: { $0.path(person) == path }) {
             return place.title
         }

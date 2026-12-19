@@ -11,7 +11,7 @@ test("the link opens the Overview, leaves the address bar, keeps the session on 
   await rufi.start();
   await page.goto(rufi.link());
   await expect(
-    page.getByRole("heading", { name: "Today", level: 1 }),
+    page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
   expect(page.url()).not.toContain("launch");
   await expect(page.getByRole("complementary")).toContainText("Asha Fictional");
@@ -21,7 +21,7 @@ test("the link opens the Overview, leaves the address bar, keeps the session on 
 
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Health record" }),
+    page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
 });
 
@@ -35,7 +35,7 @@ test("a launch link works once, and visiting without a link is refused", async (
   const link = rufi.link();
   await page.goto(link);
   await expect(
-    page.getByRole("heading", { name: "Health record" }),
+    page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
 
   const reused = await context.newPage();
