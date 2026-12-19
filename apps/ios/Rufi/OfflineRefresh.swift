@@ -125,7 +125,7 @@ extension Shell {
             let revision = recordRevision
             if page.metric != nil, pages[.history] == nil { return }
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
-                day: page.metric == nil ? today?.day : history.todayLocalDate,
+                day: page.metric.map { history.latestDay(for: $0) } ?? today?.day,
                 previous: pages[page], file: offline.file(page))
             guard !ended, !Task.isCancelled else { return }
             // A receipt during pagination invalidates the entire walk. Its

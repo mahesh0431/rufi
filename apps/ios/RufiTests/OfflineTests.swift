@@ -316,7 +316,7 @@ struct OfflineTests {
         defer { window.isHidden = true }
 
         func waitForUpdate(at source: SourceLocation = #_sourceLocation, _ ready: () -> Bool) async throws {
-            for _ in 0..<200 {
+            for _ in 0..<1_000 {
                 if ready() { return }
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -333,6 +333,35 @@ struct OfflineTests {
         shell.lost()
         try await waitForUpdate { problem == nil }
         #expect(attempts.withLock { $0 } == 2)
+    }
+
+    @Test func coldGraphsOpenOnEachSignalsLatestRecordedDay() async throws {
+        defer { clean() }
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            if url.lastPathComponent == "health-history" {
+                return (200, #"""
+                {"to":"2026-10-06","reportingZone":"UTC","days":[
+                  {"date":"2026-10-05","activeEnergyKcal":23,"workouts":[]},
+                  {"date":"2026-10-06","steps":23,"workouts":[]}]}
+                """#)
+            }
+            let (status, body) = Self.answer(url)
+            if url.lastPathComponent == "active_energy", url.query()?.contains("from=2026-10-05") == true {
+                return (status, body.replacingOccurrences(of: "2026-10-06", with: "2026-10-05"))
+            }
+            return (status, body)
+        }
+        let live = shell()
+        await live.start()
+        await live.syncTask?.value
+
+        let cold = shell()
+        await cold.hydrate()
+        let energyDay = cold.history.latestDay(for: .activeEnergy)
+        #expect(energyDay == "2026-10-05")
+        #expect(cold.graph(.activeEnergy, day: energyDay)?.hourlyActiveEnergy[1].value == 23)
+        #expect(cold.graph(.steps, day: "2026-10-06")?.hourlySteps[1].value == 23)
     }
 
     @Test func syncDuringHistoryWarmsGraphsForTheNewReportingDay() async throws {

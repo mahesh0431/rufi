@@ -197,7 +197,7 @@ final class Shell {
         }
     }
 
-    func undoHome(_ revision: Int, proposal: String? = nil) {
+    func undoHome(_ revision: Int, proposal: String) {
         editHome(proposal: proposal, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.undoHome(revision, for: pairing.person.id)
         }
@@ -212,8 +212,8 @@ final class Shell {
     }
 
     private func editHome(
-        proposal: String? = nil,
-        conflictNotice: String? = nil,
+        proposal: String,
+        conflictNotice: String = "Focus changed — ask Rufi again",
         _ write: @escaping () async throws -> Door.HomeResult
     ) {
         guard !homeBusy else { return }
@@ -229,7 +229,6 @@ final class Shell {
                 case let .conflict(latest):
                     await adopt(latest)
                     homeNotice = conflictNotice
-                        ?? (proposal == nil ? "Focus updated elsewhere" : "Focus changed — ask Rufi again")
                 }
             } catch {
                 if let problem = error as? Door.Problem {

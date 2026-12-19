@@ -452,7 +452,10 @@ struct MetricDetailView: View {
             } else if !hasPlottableData && ((grain == .day && detailProblem != nil)
                        || (grain == .year && yearProblem != nil)) {
                 Text((grain == .day ? detailProblem : yearProblem) ?? "")
-                    .font(.subheadline).foregroundStyle(theme.muted).frame(height: 210)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 210)
             } else if let timeline = activeSleepTimeline {
                 sleepTimelineChart(timeline)
                     .frame(height: 210)
@@ -2232,7 +2235,7 @@ struct SignalMetricDetailView: View {
                         item.producer,
                         item.device != item.producer ? item.device : nil,
                         sourceNames[item.sourceId].flatMap { $0 != item.producer ? "via \($0)" : nil },
-                    ].compactMap { $0 }.joined(separator: " · ")
+                    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     let clock = SignalCatalogItem.localClockTime(item.startedAt)
                     let offset = SignalCatalogItem.localUtcOffset(item.startedAt)
 
@@ -2246,9 +2249,11 @@ struct SignalMetricDetailView: View {
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(theme.accentInk)
                             }
-                            Text(origin)
-                                .font(.caption)
-                                .foregroundStyle(theme.muted)
+                            if !origin.isEmpty {
+                                Text(origin)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                            }
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 2) {

@@ -190,7 +190,10 @@ export function MyHealthPage({ person }: { person: Person }) {
             id: "measurement",
             title: "Measurements",
             value: countVal(tileOf("measurement")?.count ?? 0),
-            context: contextForTile(tileOf("measurement"), "No vitals yet"),
+            context: contextForTile(
+              tileOf("measurement"),
+              "No measurements yet",
+            ),
             dot: "bg-chart-1",
             icon: Ruler,
             href: `${base}/record/measurement`,

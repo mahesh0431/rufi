@@ -34,7 +34,6 @@ struct TodayScreen: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             header.id(Self.topAnchorID)
-                            notice
                             dashboard(shown, home: home)
                         }
                         .padding(.horizontal, 16)
@@ -59,12 +58,6 @@ struct TodayScreen: View {
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await shell.refreshPages() }
-    }
-
-    @ViewBuilder private var notice: some View {
-        if shell.homeNoticeFor == nil, let text = shell.homeNotice {
-            Text(text).font(.footnote).foregroundStyle(theme.muted)
-        }
     }
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
