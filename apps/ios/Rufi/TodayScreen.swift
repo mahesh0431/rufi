@@ -11,6 +11,8 @@ struct TodayScreen: View {
 
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var editing = false
+    @State private var adding = false
+    @State private var removals = 0
     @State private var pendingLayout: HomeLayout?
     @State private var doseProblem: String?
     private var now: Date { shell.clock }
@@ -24,7 +26,6 @@ struct TodayScreen: View {
               device.focus.today == HealthDates.localDate(of: now, in: zone) else { return nil }
         return device.focus
     }
-    private var signalsUnavailable: Bool { signals == nil }
     private var day: DaySummary? { history.daysByDate[HealthDates.localDate(of: now, in: history.zone)] }
 
     private static let topAnchorID = "focus-top"
@@ -32,18 +33,23 @@ struct TodayScreen: View {
     var body: some View {
         Group {
             if let shown = shell.overview, let home = shell.home {
-                if editing {
-                    reorder(shown, home: home)
-                } else {
+                VStack(spacing: 0) {
+                    if editing {
+                        editControls
+                        if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
+                            Text(notice).font(.footnote).foregroundStyle(theme.muted)
+                        }
+                    }
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
-                                header.id(Self.topAnchorID)
+                                if !editing { header }
                                 dashboard(shown, home: home)
-                                editPill
+                                if !editing { editPill }
                             }
+                            .id(Self.topAnchorID)
                             .padding(.horizontal, 16)
-                            .padding(.top, 8)
+                            .padding(.top, editing ? 14 : 8)
                             .padding(.bottom, 20)
                         }
                         .onChange(of: shell.rootReselections[.focus]) { _, _ in
@@ -53,6 +59,16 @@ struct TodayScreen: View {
                         }
                     }
                 }
+                .sheet(isPresented: $adding) {
+                    FocusGallery(shell: shell, shown: shown, layout: home.layout) { block in
+                        adding = false
+                        save(HomeLayout(blocks: home.layout.blocks + [block]), home: home)
+                    } ask: {
+                        adding = false
+                        askToChange()
+                    }
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: removals)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     header.padding(.horizontal, 16).padding(.top, 8)
@@ -71,18 +87,44 @@ struct TodayScreen: View {
     }
 
     private func askToChange(_ block: HomeBlock? = nil) {
-        editing = false
-        shell.chat.append(block.map { "Change \($0.title) on my Focus" } ?? "Customize my Focus", [])
+        finishEditing()
+        shell.chat.append(block.map { "Change \($0.title) on my Focus" } ?? "Pin a lab or medicine to my Focus", [])
         shell.openChat(focus: true)
     }
 
+    private func finishEditing() {
+        editing = false
+        shell.clearFocusNotice()
+    }
+
+    private func save(_ layout: HomeLayout, home: HomeLayoutState) {
+        guard !shell.homeBusy else { return }
+        pendingLayout = layout
+        shell.saveHome(layout, baseRevision: home.revision)
+    }
+
+    private var editControls: some View {
+        HStack {
+            Button("Add", systemImage: "plus") { adding = true }
+                .buttonStyle(.bordered)
+            Spacer()
+            Button("Done") { finishEditing() }
+                .foregroundStyle(theme.onAccent)
+                .buttonStyle(.borderedProminent)
+        }
+        .buttonBorderShape(.capsule)
+        .font(.subheadline.weight(.semibold))
+        .tint(theme.accent)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .disabled(shell.homeBusy)
+    }
+
     private var editPill: some View {
-        Button {
-            if editing { askToChange() } else { editing = true }
-        } label: {
-            Text(editing ? "Ask Rufi to add or change" : "Edit")
+        Button { editing = true } label: {
+            Text("Edit")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(editing ? theme.accentInk : theme.muted)
+                .foregroundStyle(theme.muted)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .background(theme.card, in: .capsule)
@@ -95,43 +137,7 @@ struct TodayScreen: View {
 
     @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
         Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
-        Button("Reorder Focus", systemImage: "line.3.horizontal") { editing = true }
-    }
-
-    private func reorder(_ shown: Overview, home: HomeLayoutState) -> some View {
-        let blocks = (pendingLayout ?? home.layout).blocks.filter { visible($0, in: shown) }
-        return VStack(spacing: 8) {
-            header.padding(.horizontal, 16).padding(.top, 8)
-            if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
-                Text(notice).font(.footnote).foregroundStyle(theme.muted)
-            }
-            ScrollViewReader { proxy in
-                List {
-                    ForEach(blocks) { block in
-                        card(block, shown: shown)
-                            .allowsHitTesting(false)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .moveDisabled(shell.homeBusy)
-                    }
-                    .onMove { offsets, destination in
-                        var moved = blocks
-                        moved.move(fromOffsets: offsets, toOffset: destination)
-                        guard moved != blocks, !shell.homeBusy else { return }
-                        let layout = home.layout.reordering(moved)
-                        pendingLayout = layout
-                        shell.saveHome(layout, baseRevision: home.revision)
-                    }
-                    editPill.listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .environment(\.editMode, .constant(.active))
-                .onChange(of: shell.rootReselections[.focus]) { _, _ in
-                    if let first = blocks.first { withAnimation { proxy.scrollTo(first.id, anchor: .top) } }
-                }
-            }
-        }
+        Button("Edit Focus", systemImage: "pencil") { editing = true }
     }
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
@@ -158,9 +164,11 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
-        let rows = HomeBlock.rows(home.layout.blocks.filter { visible($0, in: shown) })
+        let layout = shell.homeBusy ? pendingLayout ?? home.layout : home.layout
+        let blocks = layout.blocks.filter { visible($0, in: shown) }
+        let rows = HomeBlock.rows(blocks)
         if rows.isEmpty {
-            if home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
+            if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
                 emptyFirstRunCard
             } else {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
@@ -169,9 +177,19 @@ struct TodayScreen: View {
             ForEach(rows, id: \.self) { row in
                 HStack(alignment: .top, spacing: 11) {
                     ForEach(row) { block in
-                        card(block, shown: shown)
+                        let content = card(block, shown: shown)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .contextMenu { focusActions(block) }
+                        if editing {
+                            content.modifier(FocusEdit(block: block, blocks: blocks, theme: theme,
+                                                       revision: home.revision, busy: shell.homeBusy) {
+                                removals += 1
+                                save(HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id }), home: home)
+                            } move: { moved in
+                                save(home.layout.reordering(moved), home: home)
+                            })
+                        } else {
+                            content.contextMenu { focusActions(block) }
+                        }
                     }
                     if row.count == 1, row[0].compact {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -214,12 +232,6 @@ struct TodayScreen: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if editing {
-                Button("Done") { editing = false }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .disabled(shell.homeBusy)
-            }
         }
         .padding(.horizontal, 2)
     }
@@ -263,14 +275,7 @@ struct TodayScreen: View {
     // MARK: - Today's signals
 
     private func bento(_ block: HomeBlock) -> HealthBentoMetric? {
-        let metric: HealthBentoMetric
-        switch block.metric {
-        case "sleep": metric = .sleep
-        case "steps": metric = .steps
-        case "resting_heart_rate": metric = .restingHR
-        case "active_energy": metric = .activeEnergy
-        default: return nil
-        }
+        guard let metric = HealthBentoMetric.allCases.first(where: { $0.deviceMetricKey == block.id }) else { return nil }
         return day?.value(for: metric) == nil ? nil : metric
     }
 
@@ -290,7 +295,6 @@ struct TodayScreen: View {
             }
             .buttonStyle(.plain)
         } else {
-            let sample = signals?.sample(block.id)
             Button {
                 if let metricKey = block.metric, SignalCatalogItem.byKey(metricKey) != nil {
                     go(Navigator.signalPath(person, metric: metricKey))
@@ -298,33 +302,10 @@ struct TodayScreen: View {
                     shell.openSignals()
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(block.title).font(.subheadline.weight(.medium))
-                    Text(reading(sample, for: block)).font(.title3.bold().monospacedDigit())
-                    Text(sample != nil ? "Today" : signalsUnavailable ? "Unavailable" : "No data today")
-                        .font(.caption).foregroundStyle(theme.muted)
-                }
-                .frame(maxWidth: .infinity, minHeight: 115, alignment: .leading)
-                .padding(14)
-                .foregroundStyle(theme.ink)
-                .background(theme.card, in: .rect(cornerRadius: 18))
-                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+                FocusSignalTile(block: block, signals: signals, theme: theme)
             }
             .buttonStyle(.plain)
         }
-    }
-
-    private func reading(_ sample: FocusSignals.Sample?, for block: HomeBlock) -> String {
-        guard let sample else { return "—" }
-        guard let value = sample.value else { return sample.label ?? "Recorded" }
-        if block.metric == "sleep" {
-            let minutes = Int(value.rounded())
-            return "\(minutes / 60)h \(minutes % 60)m"
-        }
-        let number = value.formatted(.number.precision(.fractionLength(0...2)))
-        let pair = sample.value2.map { "/" + $0.formatted() } ?? ""
-        let unit = signals?.metrics.first { $0.key == block.metric }?.unitLabel ?? ""
-        return number + pair + (unit.isEmpty ? "" : " " + unit)
     }
 
     // MARK: - Today's Doses Card
@@ -485,6 +466,7 @@ struct HealthBentoCardView: View {
     let display: BentoCardDisplay
     let theme: Theme
     let dark: Bool
+    var previewDate: String?
 
     var body: some View {
         let tint = display.metric.color(dark: dark)
@@ -497,9 +479,11 @@ struct HealthBentoCardView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 2)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(theme.muted.opacity(0.55))
+                if previewDate == nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(theme.muted.opacity(0.55))
+                }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -530,14 +514,15 @@ struct HealthBentoCardView: View {
             .padding(.top, 1)
 
             HStack(spacing: 4) {
-                Text(display.subtitle)
+                Text(previewDate ?? display.subtitle)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
                 Spacer(minLength: 2)
-                if let badge = display.badge, !badge.isEmpty {
+                if previewDate == nil, let badge = display.badge, !badge.isEmpty {
                     Text(badge)
                         .font(.system(size: 10.5, weight: .semibold))
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(theme.accentInk)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)

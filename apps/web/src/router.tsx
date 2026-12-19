@@ -85,7 +85,7 @@ const home = createRoute({
       ) : null;
     }
     const person = people.data[0];
-    return person ? <OverviewPage person={person} /> : null;
+    return person ? <OverviewPage key={person.id} person={person} /> : null;
   },
 });
 

@@ -56,9 +56,12 @@ test("a native proposal can be cancelled, applied and undone while another Focus
     page.getByRole("button", { name: "Ask Rufi", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await page.getByRole("button", { name: "Ask Rufi to add or change" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Ask Rufi to pin a lab or medicine" })
+    .click();
   const box = page.getByRole("textbox", { name: "Message to Rufi" });
-  await expect(box).toHaveValue("Customize my Focus");
+  await expect(box).toHaveValue("Pin a lab or medicine to my Focus");
   await expect(box).toBeFocused();
   const card = page
     .getByRole("region", { name: "Focus layout preview" })
@@ -106,11 +109,16 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
     .first();
   await expect(firstCard).toHaveText("Today's doses");
   await needs.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Reorder Focus" }).click();
-  const handle = page.getByRole("button", { name: "Move Needs you" });
-  await handle.dragTo(
-    page.getByRole("button", { name: "Move Today's doses" }),
-    { steps: 12 },
+  await page.getByRole("menuitem", { name: "Edit Focus" }).click();
+  const tile = page.getByRole("button", {
+    name: "Move Needs you",
+    exact: true,
+  });
+  await tile.dragTo(
+    page.getByRole("button", { name: "Move Today's doses", exact: true }),
+    {
+      steps: 12,
+    },
   );
   await expect(firstCard).toHaveText("Needs you");
   await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -123,4 +131,45 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
   await expect(
     page.getByRole("textbox", { name: "Message to Rufi" }),
   ).toHaveValue("Change Needs you on my Focus");
+});
+
+test("a stale removal restores the saved card and Done clears the conflict", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    `UPDATE medicine_uses SET times = '["08:00"]' WHERE id = 'med-a1';`,
+  );
+  await rufi.start();
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Edit", exact: true }).click();
+  await main.getByRole("button", { name: "Add", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Recent saves/ })
+    .click();
+  const remove = main.getByRole("button", { name: "Remove Today's doses" });
+  await expect(remove).toBeEnabled();
+  // Submit the next write against the revision before the addition.
+  await page.route("**/home-layout", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") {
+      await route.continue();
+      return;
+    }
+    const change = request.postDataJSON() as Record<string, unknown>;
+    await route.continue({
+      postData: JSON.stringify({ ...change, baseRevision: 0 }),
+    });
+  });
+  await remove.click();
+  const notice = main.getByText("Focus updated elsewhere");
+  await expect(notice).toBeVisible();
+  await expect(remove).toBeEnabled();
+  await main.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(
+    main.getByRole("region", { name: "Today's doses" }),
+  ).toBeVisible();
 });

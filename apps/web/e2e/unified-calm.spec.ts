@@ -77,6 +77,31 @@ test("Focus shows today's pulse and navigates to Signals with Day/Week/Month, Mo
   }).analyze();
   expect(focusViolations.map((v) => v.id)).toEqual([]);
 
+  const edit = pulse.getByRole("button", { name: "Edit", exact: true });
+  const add = pulse.getByRole("button", { name: "Add", exact: true });
+  const done = pulse.getByRole("button", { name: "Done", exact: true });
+  await edit.click();
+  await add.click();
+  const gallery = page.getByRole("dialog", { name: "Add to Focus" });
+  await expect(
+    gallery.getByRole("button", { name: /Steps|Main sleep|Weight/ }),
+  ).toHaveCount(0);
+  await expect(
+    gallery.getByRole("button", { name: /Active energy/ }),
+  ).toContainText("460");
+  await gallery
+    .getByRole("button", { name: /Workouts.*30m · Running/ })
+    .click();
+  await done.click();
+  await page.reload();
+  await expect(pulse.getByRole("link", { name: /Workouts/ })).toContainText(
+    "30m · Running",
+  );
+  await edit.click();
+  await pulse.getByRole("button", { name: "Remove Workouts" }).click();
+  await done.click();
+  await expect(pulse.getByRole("link", { name: /Workouts/ })).toHaveCount(0);
+
   // Clicking a pulse tile opens Signals with full Day/Week/Month history intact.
   await pulse.getByRole("link", { name: /Main sleep/ }).click();
   await expect(page).toHaveURL(/\/people\/asha\/signals$/);

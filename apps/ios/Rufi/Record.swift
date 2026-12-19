@@ -1053,26 +1053,30 @@ nonisolated struct FocusSignals: Decodable, Sendable {
     }
     struct Metric: Decodable, Sendable {
         let key: String
-        let unit: String?
         let latest: Sample?
         let days: [Sample]?
-
-        var unitLabel: String {
-            switch unit {
-            case "/min": key == "respiratory_rate" ? "breaths/min" : "bpm"
-            case "mm[Hg]": "mmHg"
-            case "Cel": "°C"
-            case "{flights}", "{steps}", nil: ""
-            default: unit ?? ""
-            }
-        }
     }
 
     let today: String
     let metrics: [Metric]
+    let recentWorkouts: [DeviceWorkoutItem]?
 
-    func sample(_ key: String) -> Sample? {
+    func sample(_ key: String, preview: Bool = false) -> Sample? {
+        if key == "workout" {
+            guard let workout = recentWorkouts?.first(where: {
+                preview || SignalCatalogItem.localDatePart($0.startedAt) == today
+            }) else { return nil }
+            let duration = SignalCatalogItem.formatActiveMinutes(workout.activeMin)
+            let activity = SignalCatalogItem.formatWorkoutActivity(workout.activity)
+            return Sample(date: SignalCatalogItem.localDatePart(workout.startedAt),
+                          value: nil, value2: nil, label: "\(duration) · \(activity)")
+        }
         guard let metric = metrics.first(where: { $0.key == key }) else { return nil }
+        if preview {
+            if let daily = metric.days?.last(where: { $0.value != nil }),
+               daily.date >= (metric.latest?.date ?? "") { return daily }
+            return metric.latest
+        }
         if let days = metric.days { return days.first { $0.date == today && $0.value != nil } }
         return metric.latest?.date == today ? metric.latest : nil
     }

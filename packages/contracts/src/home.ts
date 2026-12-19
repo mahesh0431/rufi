@@ -1,7 +1,11 @@
 import { Schema } from "effect";
 import { READING_METRICS, SUMMARY_METRICS } from "./devices.ts";
 
-export const HOME_METRICS = [...SUMMARY_METRICS, ...READING_METRICS] as const;
+export const HOME_METRICS = [
+  ...SUMMARY_METRICS,
+  ...READING_METRICS,
+  "workout",
+] as const;
 export type DeviceMetricKey = (typeof HOME_METRICS)[number];
 export const HOME_KINDS = [
   "doses",

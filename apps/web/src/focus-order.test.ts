@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { moveFocus } from "./focus-order.ts";
+import { availableFocus, moveFocus } from "./focus-order.ts";
 
 it("moves visible cards in both directions while retaining conditional slots and signal settings", () => {
   const doses = { kind: "doses" } as const;
@@ -16,4 +16,17 @@ it("moves visible cards in both directions while retaining conditional slots and
   expect(
     moveFocus(moved ?? [], [steps, doses, needs], "steps", "needs"),
   ).toEqual(blocks);
+});
+
+it("offers recorded signals and essentials once, excluding pinned conditional tiles", () => {
+  const gallery = availableFocus(
+    [{ kind: "signal", metric: "sleep", when: "available" }, { kind: "doses" }],
+    ["sleep", "blood_pressure", "workout"],
+  );
+  expect(gallery.signals).toEqual([
+    { kind: "signal", metric: "blood_pressure" },
+    { kind: "signal", metric: "workout" },
+  ]);
+  expect(gallery.essentials).not.toContainEqual({ kind: "doses" });
+  expect(gallery.essentials).toContainEqual({ kind: "recent" });
 });
