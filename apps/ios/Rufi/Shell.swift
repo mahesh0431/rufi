@@ -68,6 +68,7 @@ final class Shell {
     @ObservationIgnored var queued: Set<OfflinePage> = []
     @ObservationIgnored var waitingPages: Set<OfflinePage> = []
     @ObservationIgnored var fullSync = false
+    @ObservationIgnored var syncGeneration = 0
     @ObservationIgnored var recordRevision = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
@@ -397,7 +398,12 @@ final class Shell {
     func lost() {
         guard !ended, reach != .away else { return }
         reach = .away
-        // A reconnect must cover any reads skipped by the interrupted pass.
+        // Abort any in-flight sync pass immediately so reconnect never stalls
+        // behind timed-out pre-disconnect requests or flips back to offline.
+        syncGeneration += 1
+        syncTask?.cancel()
+        syncTask = nil
+        queued.removeAll()
         fullSync = false
         waitingPages.removeAll()
         tries += 1

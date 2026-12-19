@@ -345,7 +345,8 @@ struct RowView: View {
     let id: String
 
     var body: some View {
-        if (!shell.compatible || shell.away), let page = OfflinePage(rawValue: "record/\(kind)"),
+        if (!shell.compatible || shell.away), shell.kept["record/\(kind)/\(id)"] == nil,
+           let page = OfflinePage(rawValue: "record/\(kind)"),
            let saved = shell.pages[page], let list = saved.value as? RecordPage,
            let row = list.groups.lazy.flatMap(\.rows.rows).first(where: { $0.id == id }) {
             // The list carries the row, including medicine timing. Missing

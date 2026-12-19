@@ -236,11 +236,12 @@ struct TodayScreen: View {
                 Text("Focus")
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(theme.ink)
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text(Words.shortToday(now))
+                    Text("·")
                     SyncCaption(shell: shell)
                 }
-                .font(.footnote.weight(.medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(theme.muted)
                 .lineLimit(1)
             }

@@ -74,13 +74,16 @@ extension Shell {
         if requested.count == OfflinePage.allCases.count { fullSync = true }
         queued.formUnion(requested.subtracting(waitingPages))
         guard syncTask == nil else { return }
+        let run = syncGeneration
         syncTask = Task {
             defer {
-                syncTask = nil
-                fullSync = false
-                waitingPages.removeAll()
+                if syncGeneration == run {
+                    syncTask = nil
+                    fullSync = false
+                    waitingPages.removeAll()
+                }
             }
-            while !queued.isEmpty, !ended, !away, compatible {
+            while !queued.isEmpty, !ended, !away, compatible, syncGeneration == run {
                 waitingPages = queued
                 queued.removeAll()
                 await wave(OfflinePage.priority)
@@ -114,6 +117,7 @@ extension Shell {
                 try await loadToday { try await door.read("today", for: pairing.person.id) }
                 return
             }
+            if page == .doses, today?.day == nil { return }
             let revision = recordRevision
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id, day: today?.day)
             guard !ended, !Task.isCancelled else { return }
@@ -126,8 +130,8 @@ extension Shell {
             guard !ended, !Task.isCancelled else { return }
             let problem = error as? Door.Problem ?? .mismatch
             if problem == .unpaired { unpaired(); return }
-            if problem == .unreachable { lost() }
-            pageProblems[page] = problem.shown ?? "Can't reach Rufi"
+            if problem == .unreachable { lost(); return }
+            pageProblems[page] = problem.shown
         }
     }
 

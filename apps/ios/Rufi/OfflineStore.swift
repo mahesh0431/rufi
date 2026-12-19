@@ -48,20 +48,23 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
 /// so even work still queued at unpair cannot recreate the directory.
 nonisolated struct OfflineStore: Sendable {
     static let root = URL.applicationSupportDirectory.appending(path: "Offline")
-    private static let generations = Mutex<[URL: Int]>([:])
+    private static let generations = Mutex<[String: Int]>([:])
     private static let writer = DispatchQueue(label: "Rufi.Offline", qos: .utility)
     private let root: URL
+    private let key: String
     let folder: URL
     private let generation: Int
 
     init(_ pairing: Pairing, root: URL = Self.root) {
         self.root = root
+        let key = root.standardizedFileURL.path
+        self.key = key
         // Escape separators as well as path components, including user-chosen IDs.
         let scope = [pairing.folder, pairing.person.id, pairing.app].map {
             $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         }.joined(separator: "-")
         folder = root.appending(component: scope, directoryHint: .isDirectory)
-        generation = Self.generations.withLock { $0[root, default: 0] }
+        generation = Self.generations.withLock { $0[key, default: 0] }
     }
 
     private func file(_ page: OfflinePage) -> URL {
@@ -85,7 +88,7 @@ nonisolated struct OfflineStore: Sendable {
         await withCheckedContinuation { done in
             Self.writer.async {
                 let saved = Self.generations.withLock { generations in
-                    guard generation == generations[root, default: 0] else { return false }
+                    guard generation == generations[key, default: 0] else { return false }
                     do {
                         var directory = folder
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -106,8 +109,9 @@ nonisolated struct OfflineStore: Sendable {
     func clear() { Self.clear(root: root) }
 
     static func clear(root: URL = Self.root) {
+        let key = root.standardizedFileURL.path
         generations.withLock { generations in
-            generations[root, default: 0] += 1
+            generations[key, default: 0] += 1
             try? FileManager.default.removeItem(at: root)
         }
     }
