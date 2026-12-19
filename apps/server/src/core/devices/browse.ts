@@ -76,39 +76,119 @@ async function connections(
   ctx: DeviceContext,
 ): Promise<DeviceOverview["sources"]> {
   const { personId } = ctx;
-  const producers = await store.query
-    .selectFrom("device_readings")
-    .select(["source_id", "producer_id", "producer_name"])
-    .where("person_id", "=", personId)
-    .union(
-      store.query
-        .selectFrom("device_workouts")
-        .select(["source_id", "producer_id", "producer_name"])
-        .where("person_id", "=", personId),
-    )
-    .orderBy("producer_id")
-    .execute();
-  return ctx.sources.flatMap((s) =>
-    s.last_sync_at === null
-      ? []
-      : [
-          {
-            id: s.id,
-            system: s.system,
-            name: s.name,
-            reportingZone: s.reporting_zone,
-            lastSyncAt: s.last_sync_at,
-            producers: Array.from(
-              new Map(
-                producers
-                  .filter((p) => p.source_id === s.id)
-                  .map((p) => [p.producer_id, p.producer_name]),
-              ),
-              ([id, name]) => ({ id, name }),
-            ),
-          },
-        ],
-  );
+  const [summaryRows, readingRows, workoutRows] = await Promise.all([
+    store.query
+      .selectFrom("device_summaries")
+      .select((eb) => [
+        "source_id",
+        "metric",
+        eb.fn.max<number>("end_ms").as("last_ms"),
+      ])
+      .where("person_id", "=", personId)
+      .groupBy(["source_id", "metric"])
+      .execute(),
+    store.query
+      .selectFrom("device_readings")
+      .select((eb) => [
+        "source_id",
+        "producer_id",
+        eb.fn.max<string>("producer_name").as("producer_name"),
+        "metric",
+        eb.fn.max<number>("end_ms").as("last_ms"),
+      ])
+      .where("person_id", "=", personId)
+      .groupBy(["source_id", "producer_id", "metric"])
+      .execute(),
+    store.query
+      .selectFrom("device_workouts")
+      .select((eb) => [
+        "source_id",
+        "producer_id",
+        eb.fn.max<string>("producer_name").as("producer_name"),
+        eb.fn.max<number>("end_ms").as("last_ms"),
+      ])
+      .where("person_id", "=", personId)
+      .groupBy(["source_id", "producer_id"])
+      .execute(),
+  ]);
+
+  return ctx.sources.flatMap((s) => {
+    if (s.last_sync_at === null) return [];
+    const metricSet = new Set<string>();
+    let latestMs: number | null = null;
+    const bumpSource = (ms: number | null | undefined) => {
+      if (typeof ms === "number" && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    };
+    for (const row of summaryRows) {
+      if (row.source_id !== s.id) continue;
+      metricSet.add(row.metric);
+      bumpSource(row.last_ms);
+    }
+
+    const producerMap = new Map<
+      string,
+      { name: string; metrics: Set<string>; latestMs: number | null }
+    >();
+    const recordProducer = (
+      producerId: string,
+      producerName: string,
+      metric: string,
+      lastMs: number | null | undefined,
+    ) => {
+      metricSet.add(metric);
+      bumpSource(lastMs);
+      const entry = producerMap.get(producerId) ?? {
+        name: producerName,
+        metrics: new Set<string>(),
+        latestMs: null,
+      };
+      entry.metrics.add(metric);
+      if (
+        typeof lastMs === "number" &&
+        (entry.latestMs === null || lastMs > entry.latestMs)
+      ) {
+        entry.latestMs = lastMs;
+      }
+      producerMap.set(producerId, entry);
+    };
+
+    for (const row of readingRows) {
+      if (row.source_id !== s.id) continue;
+      recordProducer(row.producer_id, row.producer_name, row.metric, row.last_ms);
+    }
+    for (const row of workoutRows) {
+      if (row.source_id !== s.id) continue;
+      recordProducer(row.producer_id, row.producer_name, "workout", row.last_ms);
+    }
+
+    const producers = Array.from(producerMap.entries())
+      .toSorted(([a], [b]) => a.localeCompare(b))
+      .map(([id, entry]) => ({
+        id,
+        name: entry.name,
+        metrics: Array.from(entry.metrics).toSorted(),
+        latestAt:
+          entry.latestMs !== null
+            ? new Date(entry.latestMs).toISOString()
+            : null,
+      }));
+
+    return [
+      {
+        id: s.id,
+        system: s.system,
+        name: s.name,
+        reportingZone: s.reporting_zone,
+        lastSyncAt: s.last_sync_at,
+        latestReadingAt:
+          latestMs !== null ? new Date(latestMs).toISOString() : null,
+        metrics: Array.from(metricSet).toSorted(),
+        producers,
+      },
+    ];
+  });
 }
 
 export async function deviceOverview(
@@ -279,7 +359,15 @@ export async function deviceDetail(
   const ctx = await deviceContext(store, personId);
   const { reportingZone } = ctx;
   const series = spec.storage === "summary" || key === "sleep";
-  const { sourceId, producer, after } = query;
+  const { producer, after } = query;
+  if (
+    query.sourceId !== undefined &&
+    query.source !== undefined &&
+    query.sourceId !== query.source
+  ) {
+    throw new InvalidDeviceQuery();
+  }
+  const sourceId = query.sourceId ?? query.source;
   const grain = query.grain ?? "day";
   const to =
     query.to ??

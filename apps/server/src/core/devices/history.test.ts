@@ -5,7 +5,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DeviceDetailSchema,
+  DeviceOverviewSchema,
   HealthHistory,
+  READING_METRICS,
+  SIGNAL_GROUPS,
+  SUMMARY_METRICS,
   type DeviceOverview,
   type DeviceDetail,
 } from "@rufi/contracts/devices";
@@ -491,9 +496,20 @@ describe("person device data", () => {
         .sort(),
     ).toEqual(["active_energy", "heart_rate", "steps"]);
     expect(hub.sources).toMatchObject([
-      { id: "new", producers: [{ id: "watch" }] },
-      { id: "old", producers: [{ id: "ring" }] },
+      {
+        id: "new",
+        metrics: ["sleep", "steps"],
+        producers: [{ id: "watch", name: "Watch", metrics: ["sleep"] }],
+      },
+      {
+        id: "old",
+        metrics: ["sleep", "steps"],
+        producers: [{ id: "ring", name: "Ring", metrics: ["sleep"] }],
+      },
     ]);
+    expect(Schema.decodeUnknownSync(DeviceOverviewSchema)(hub)).toEqual(hub);
+    expect(hub.sources[0]?.latestReadingAt).not.toBeNull();
+    expect(hub.sources[0]?.producers[0]?.latestAt).not.toBeNull();
     expect(hub.metrics.find((m) => m.key === "sleep")).toMatchObject({
       latest: { date, value: 420, napMin: 40, producer: "Watch" },
     });
@@ -647,4 +663,83 @@ describe("person device data", () => {
       }
     },
   );
+
+  it("organizes all 24 canonical metrics into 6 groups with zero omissions", () => {
+    const grouped = SIGNAL_GROUPS.flatMap((g) => g.metrics);
+    const expected = [...SUMMARY_METRICS, ...READING_METRICS];
+    expect(SIGNAL_GROUPS).toHaveLength(6);
+    expect(grouped).toHaveLength(24);
+    expect(new Set(grouped).size).toBe(24);
+    expect(new Set(grouped)).toEqual(new Set(expected));
+  });
+
+  it("supports source query alias, decodes all detail schemas, and enforces cross-person 404", async () => {
+    const app = mountApp();
+    store.db.exec(`
+      INSERT INTO device_readings(person_id,source_id,system,external_id,metric,start_ms,end_ms,value,value2,producer_id,producer_name,device) VALUES
+        ('asha','new','apple_health','bp-1','blood_pressure',${String(DAY_0)},${String(DAY_0)},122,78,'omron','Omron Cuff','HEM-7361T'),
+        ('asha','old','apple_health','bp-2','blood_pressure',${String(DAY_1)},${String(DAY_1)},118,76,'manual','Apple Health',NULL),
+        ('ravi','other','apple_health','bp-ravi','blood_pressure',${String(DAY_0)},${String(DAY_0)},140,90,'omron','Omron Cuff',NULL);
+      INSERT INTO device_workouts(person_id,source_id,system,external_id,activity,start_ms,end_ms,duration_s,distance_m,active_energy_kcal,avg_hr,max_hr,indoor,producer_id,producer_name) VALUES
+        ('asha','new','apple_health','wk-1','running',${String(DAY_0)},${String(DAY_0 + 1800_000)},1800,5200,340,148,172,0,'watch','Watch');
+    `);
+
+    const hub = (await (await app.request(path)).json()) as DeviceOverview;
+    expect(Schema.decodeUnknownSync(DeviceOverviewSchema)(hub)).toEqual(hub);
+    expect(hub.sources.map((s) => s.id)).toEqual(["new", "old"]);
+    expect(hub.sources[0]?.metrics).toEqual([
+      "blood_pressure",
+      "sleep",
+      "steps",
+      "workout",
+    ]);
+    expect(hub.sources[0]?.producers).toMatchObject([
+      { id: "omron", name: "Omron Cuff", metrics: ["blood_pressure"] },
+      { id: "watch", name: "Watch", metrics: ["sleep", "workout"] },
+    ]);
+
+    // `source` alias matches `sourceId` on summary and reading detail
+    const bySource = (await (
+      await app.request(`${path}/blood_pressure?source=old`)
+    ).json()) as DeviceDetail;
+    expect(Schema.decodeUnknownSync(DeviceDetailSchema)(bySource)).toEqual(
+      bySource,
+    );
+    expect(bySource.kind).toBe("reading");
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]).toMatchObject({ id: "bp-2", value: 118, value2: 76 });
+
+    // Conflicting `source` and `sourceId` is rejected with 400
+    expect(
+      (await app.request(`${path}/steps?${range}&source=old&sourceId=new`))
+        .status,
+    ).toBe(400);
+
+    // Every detail kind decodes cleanly against DeviceDetailSchema
+    for (const suffix of [
+      `/steps?${range}&grain=15m`,
+      `/sleep?${range}`,
+      `/blood_pressure`,
+      `/workout`,
+    ]) {
+      const detail = await (await app.request(path + suffix)).json();
+      expect(Schema.decodeUnknownSync(DeviceDetailSchema)(detail)).toEqual(
+        detail,
+      );
+    }
+
+    // Unknown person returns 404; foreign sourceId never leaks another person's rows
+    expect((await app.request("/api/people/nobody/device-data")).status).toBe(
+      404,
+    );
+    expect(
+      (await app.request("/api/people/nobody/device-data/blood_pressure"))
+        .status,
+    ).toBe(404);
+    const foreign = (await (
+      await app.request(`${path}/blood_pressure?source=other`)
+    ).json()) as DeviceDetail;
+    expect(foreign.items).toEqual([]);
+    expect(foreign.coverage).toEqual([]);
+  });
 });

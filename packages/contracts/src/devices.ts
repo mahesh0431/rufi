@@ -392,18 +392,99 @@ export interface DevicePreview {
   producerId?: string;
 }
 
+export type DeviceMetricKey = SummaryMetricKey | ReadingMetricKey;
+
+export interface SignalGroupSpec {
+  readonly id:
+    | "sleep"
+    | "activity"
+    | "heart"
+    | "vitals_breathing"
+    | "body"
+    | "metabolic";
+  readonly title: string;
+  readonly metrics: readonly DeviceMetricKey[];
+}
+
+/** The 24 canonical device signals organized into 6 calm groups (Workouts sit beside them). */
+export const SIGNAL_GROUPS: readonly SignalGroupSpec[] = [
+  {
+    id: "sleep",
+    title: "Sleep",
+    metrics: ["sleep", "wrist_temperature"],
+  },
+  {
+    id: "activity",
+    title: "Activity",
+    metrics: [
+      "steps",
+      "active_energy",
+      "exercise_minutes",
+      "distance_walking_running",
+      "flights_climbed",
+      "vo2_max",
+    ],
+  },
+  {
+    id: "heart",
+    title: "Heart",
+    metrics: [
+      "resting_heart_rate",
+      "heart_rate",
+      "walking_heart_rate_average",
+      "hrv_sdnn",
+      "ecg",
+      "afib_burden",
+      "high_heart_rate_alert",
+      "low_heart_rate_alert",
+      "irregular_rhythm_alert",
+    ],
+  },
+  {
+    id: "vitals_breathing",
+    title: "Vitals & Breathing",
+    metrics: [
+      "blood_pressure",
+      "spo2",
+      "respiratory_rate",
+      "hypertension_alert",
+    ],
+  },
+  {
+    id: "body",
+    title: "Body",
+    metrics: ["weight", "body_fat"],
+  },
+  {
+    id: "metabolic",
+    title: "Metabolic",
+    metrics: ["blood_glucose"],
+  },
+] as const;
+
+export interface DeviceOverviewProducer {
+  id: string;
+  name: string;
+  metrics: string[];
+  latestAt: string | null;
+}
+
+export interface DeviceOverviewSource extends DeviceConnection {
+  id: string;
+  reportingZone: string | null;
+  lastSyncAt: string;
+  latestReadingAt: string | null;
+  metrics: string[];
+  producers: DeviceOverviewProducer[];
+}
+
 export interface DeviceOverview {
   reportingZone: string;
   today: string;
   lastSyncAt: string | null;
-  sources: (DeviceConnection & {
-    id: string;
-    reportingZone: string | null;
-    lastSyncAt: string;
-    producers: { id: string; name: string }[];
-  })[];
+  sources: DeviceOverviewSource[];
   metrics: {
-    key: SummaryMetricKey | ReadingMetricKey;
+    key: DeviceMetricKey;
     kind: "summary" | "sleep" | "reading";
     unit: string | null;
     supports15m: boolean;
@@ -444,6 +525,88 @@ const DeviceOverviewWorkout = Schema.Struct({
   indoor: Schema.NullOr(Schema.Boolean),
 });
 
+const DeviceCoverageSchema = Schema.Struct({
+  sourceId: Schema.String,
+  name: Schema.String,
+  system: Schema.String,
+  syncedAt: Schema.NullOr(Schema.String),
+  allowedFrom: Schema.NullOr(Schema.String),
+  historyFrom: Schema.NullOr(Schema.String),
+  backfillDone: Schema.NullOr(Schema.Boolean),
+  status: Schema.NullOr(Schema.Literals(["ok", "empty_guarded"])),
+});
+
+const DeviceBucketSchema = Schema.Struct({
+  date: Schema.String,
+  sourceId: Schema.String,
+  startedAt: Schema.String,
+  endedAt: Schema.String,
+  tzOffsetMin: Schema.Number,
+  sum: Schema.NullOr(Schema.Finite),
+  mean: Schema.NullOr(Schema.Finite),
+  min: Schema.NullOr(Schema.Finite),
+  max: Schema.NullOr(Schema.Finite),
+  sampleCount: Schema.NullOr(Schema.Number),
+});
+
+const DeviceNightSchema = Schema.Struct({
+  date: Schema.String,
+  mainMin: Schema.Finite,
+  napMin: Schema.Finite,
+  totalMin: Schema.Finite,
+  episodes: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["main", "nap"]),
+      startedAt: Schema.String,
+      endedAt: Schema.String,
+      producer: Schema.String,
+      producerId: Schema.String,
+      sourceId: Schema.NullOr(Schema.String),
+      asleepMin: Schema.Finite,
+      deepMin: Schema.NullOr(Schema.Finite),
+      coreMin: Schema.NullOr(Schema.Finite),
+      remMin: Schema.NullOr(Schema.Finite),
+      awakeMin: Schema.Finite,
+      unspecifiedMin: Schema.Finite,
+      stages: Schema.Array(
+        Schema.Struct({
+          startMs: Schema.Number,
+          endMs: Schema.Number,
+          stage: SleepStage,
+        }),
+      ),
+    }),
+  ),
+});
+
+const DeviceReadingSchema = Schema.Struct({
+  id: Schema.String,
+  startedAt: Schema.String,
+  endedAt: Schema.String,
+  tzOffsetMin: Schema.Number,
+  sourceId: Schema.String,
+  producer: Schema.String,
+  producerId: Schema.String,
+  device: Schema.NullOr(Schema.String),
+  details: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  value: Schema.NullOr(Schema.Finite),
+  value2: Schema.NullOr(Schema.Finite),
+  label: Schema.NullOr(Schema.String),
+});
+
+const NonSleepReadingMetricKey = Schema.Literals([
+  "blood_pressure",
+  "weight",
+  "body_fat",
+  "blood_glucose",
+  "afib_burden",
+  "high_heart_rate_alert",
+  "low_heart_rate_alert",
+  "irregular_rhythm_alert",
+  "hypertension_alert",
+  "ecg",
+]);
+
 /** Runtime decoder for `GET /api/people/:personId/device-data`. */
 export const DeviceOverviewSchema = Schema.Struct({
   reportingZone: Schema.String,
@@ -456,8 +619,15 @@ export const DeviceOverviewSchema = Schema.Struct({
       system: Schema.String,
       reportingZone: Schema.NullOr(Schema.String),
       lastSyncAt: Schema.String,
+      latestReadingAt: Schema.NullOr(Schema.String),
+      metrics: Schema.Array(Schema.String),
       producers: Schema.Array(
-        Schema.Struct({ id: Schema.String, name: Schema.String }),
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          metrics: Schema.Array(Schema.String),
+          latestAt: Schema.NullOr(Schema.String),
+        }),
       ),
     }),
   ),
@@ -480,6 +650,45 @@ export const DeviceOverviewSchema = Schema.Struct({
   ),
   recentWorkouts: Schema.Array(DeviceOverviewWorkout),
 });
+
+const DeviceDetailBase = {
+  reportingZone: Schema.String,
+  coverage: Schema.Array(DeviceCoverageSchema),
+  from: Schema.NullOr(Schema.String),
+  to: Schema.NullOr(Schema.String),
+  unit: Schema.NullOr(Schema.String),
+  next: Schema.NullOr(Schema.String),
+};
+
+/** Runtime decoder for `GET /api/people/:personId/device-data/:metric`. */
+export const DeviceDetailSchema = Schema.Union([
+  Schema.Struct({
+    ...DeviceDetailBase,
+    metric: SummaryMetricKey,
+    kind: Schema.Literal("summary"),
+    grain: SummaryGrain,
+    items: Schema.Array(DeviceBucketSchema),
+  }),
+  Schema.Struct({
+    ...DeviceDetailBase,
+    metric: Schema.Literal("sleep"),
+    kind: Schema.Literal("sleep"),
+    items: Schema.Array(DeviceNightSchema),
+    rawIntervals: Schema.Number,
+  }),
+  Schema.Struct({
+    ...DeviceDetailBase,
+    metric: NonSleepReadingMetricKey,
+    kind: Schema.Literal("reading"),
+    items: Schema.Array(DeviceReadingSchema),
+  }),
+  Schema.Struct({
+    ...DeviceDetailBase,
+    metric: Schema.Literal("workout"),
+    kind: Schema.Literal("workout"),
+    items: Schema.Array(DeviceOverviewWorkout),
+  }),
+]);
 
 export type DeviceDetail = {
   reportingZone: string;
