@@ -197,6 +197,10 @@ final class Shell {
         }
     }
 
+    func clearFocusNotice() {
+        if homeNoticeFor == nil { homeNotice = nil }
+    }
+
     func saveHome(_ layout: HomeLayout, baseRevision: Int) {
         editHome(proposal: nil, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.saveHome(layout, baseRevision: baseRevision, for: pairing.person.id)

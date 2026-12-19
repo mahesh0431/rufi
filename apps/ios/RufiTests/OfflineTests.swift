@@ -230,10 +230,38 @@ struct OfflineTests {
         let deadline = ContinuousClock.now + .seconds(2)
         while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(live.homeNotice != nil)
+        live.clearFocusNotice()
+        #expect(live.homeNotice == nil)
         #expect(live.home?.revision == 3)
         let cold = shell()
         await cold.hydrate()
         #expect(cold.home?.layout.blocks == [HomeBlock(kind: "needs")])
+    }
+
+    @Test func disconnectWhileWarmingSignalsStopsTheQueue() async {
+        defer { clean() }
+        let calls = Mutex(0)
+        let keys = ["spo2", "hrv_sdnn", "respiratory_rate", "vo2_max", "exercise_minutes"]
+        let metrics = keys.map {
+            #"{"key":"\#($0)","kind":"summary","supports15m":false,"latest":{"date":"2026-10-06","value":42}}"#
+        }.joined(separator: ",")
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            if url.lastPathComponent == "device-data" {
+                return (200, #"{"today":"2026-10-06","reportingZone":"UTC","sources":[],"metrics":[\#(metrics)],"recentWorkouts":[]}"#)
+            }
+            if keys.contains(url.lastPathComponent) {
+                calls.withLock { $0 += 1 }
+                return (503, "{}")
+            }
+            return Self.answer(url)
+        }
+        let live = shell()
+        await live.start()
+        await live.syncTask?.value
+        #expect(live.away)
+        #expect((1...4).contains(calls.withLock { $0 }))
+        live.end()
     }
 
     @Test func firstSyncSavesWorkoutsAndBloodOxygenBeyondTheirPreviews() async throws {
@@ -274,6 +302,11 @@ struct OfflineTests {
         #expect(urls.count { $0.lastPathComponent == "steps" } == 1)
         let cold = shell()
         await cold.hydrate()
+        let layout = HomeLayout(blocks: [HomeBlock(kind: "signal", metric: "steps", when: "available")])
+        let offered = layout.availableSignals(overview: cold.device?.overview, history: cold.history)
+        #expect(Set(offered.map(\.id)) == ["sleep", "resting_heart_rate", "active_energy", "weight", "spo2", "workout"])
+        #expect(cold.device?.focus.sample("workout") == nil)
+        #expect(cold.device?.focus.sample("workout", preview: true)?.label == "20m · Running")
         let workouts = try await cold.signalDetail(metric: "workout", query: ["year": "2025"])
         #expect(workouts.monthly.first?.sum == 20)
         #expect(workouts.workouts.first?.id == "run")

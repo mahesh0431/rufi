@@ -205,7 +205,7 @@ Rufi AI, the chat's AI, decides what the readers' copies are: it splits an add (
 
 ## Focus layout
 
-The Mac and iPhone read each person's ordered blocks from `GET …/home-layout`. A drag reorders visible blocks, leaving hidden blocks in their slots. Both clients send the full layout, base revision and a request ID to `PUT …/home-layout`. Asking Rufi to change a card opens an editable chat draft. A conflict returns the current layout. Undo targets one revision and writes a new revision. Each `home_layout` notification on the person's chat stream refreshes the layout independently of the chat revision.
+The Mac and iPhone read each person's ordered blocks from `GET …/home-layout`. A drag reorders visible blocks, leaving hidden blocks in their slots. The gallery excludes every pinned block, including hidden ones. It previews the latest recorded signals and workouts while Focus itself shows today’s values. Both clients send the full layout, base revision and a request ID to `PUT …/home-layout`. Asking Rufi to change a card opens an editable chat draft. A conflict returns the current layout. Undo targets one revision and writes a new revision. Each `home_layout` notification on the person's chat stream refreshes the layout independently of the chat revision.
 
 The main chat's `propose_home` tool stages a preview. The transcript stores it as a factual event with the proposal ID and exposes it as a typed `home_proposal` entry. Staging, applying, cancelling or superseding a proposal updates the entry and the proposal in one transaction. Both screens render that entry, including after a reconnect. The chat offers Undo only while the applied revision is current.
 

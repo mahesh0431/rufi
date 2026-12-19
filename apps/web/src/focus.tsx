@@ -13,7 +13,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical } from "lucide-react";
+import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { blockKey } from "./focus-order.ts";
 import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
@@ -27,6 +27,7 @@ const names: Record<ReturnType<typeof blockKey>, string> = {
   recent: "Recent saves",
   sleep: "Main sleep",
   steps: "Steps",
+  workout: "Workouts",
   resting_heart_rate: "Resting HR",
   active_energy: "Active energy",
   heart_rate: "Heart rate",
@@ -58,6 +59,7 @@ type CardActions = {
   editing: boolean;
   disabled: boolean;
   reorder: () => void;
+  remove: (block: HomeBlock) => void;
   ask: (block: HomeBlock) => void;
 };
 
@@ -106,6 +108,7 @@ function FocusCard({
   editing,
   disabled,
   reorder,
+  remove,
   ask,
   children,
 }: CardActions & {
@@ -120,25 +123,43 @@ function FocusCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: blockKey(block), disabled });
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger
+  } = useSortable({ id: blockKey(block), disabled: !editing || disabled });
+  const span = compact(block) ? "" : "col-span-full";
+  if (editing) {
+    return (
+      <div
         ref={setNodeRef}
         style={{ transform: CSS.Translate.toString(transform), transition }}
-        className={`group relative min-w-0 ${compact(block) ? "" : "col-span-full"} ${isDragging ? "z-10 rounded-[14px] shadow-menu" : ""}`}
+        className={`relative min-w-0 ${span} ${isDragging ? "z-10 rounded-[14px] shadow-menu" : ""}`}
       >
-        {children}
+        <div inert className="h-full">
+          {children}
+        </div>
         <button
           ref={setActivatorNodeRef}
           aria-label={`Move ${blockName(block)}`}
           {...attributes}
           {...listeners}
           disabled={disabled}
-          className={`absolute top-1/2 -left-3 flex size-6 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink active:cursor-grabbing ${editing || isDragging ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+          className="absolute inset-0 cursor-grab touch-none rounded-[14px] border-[1.5px] border-dashed border-accent/50 active:cursor-grabbing"
+        />
+        <button
+          aria-label={`Remove ${blockName(block)}`}
+          disabled={disabled}
+          onClick={() => {
+            remove(block);
+          }}
+          className="absolute -top-2 -left-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink"
         >
-          <GripVertical size={14} aria-hidden />
+          <X size={14} aria-hidden />
         </button>
+      </div>
+    );
+  }
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger className={`min-w-0 ${span}`}>
+        {children}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-30">
@@ -151,11 +172,9 @@ function FocusCard({
             >
               Ask Rufi to change this
             </ContextMenu.Item>
-            {!editing && (
-              <ContextMenu.Item className={menuItem} onClick={reorder}>
-                Reorder Focus
-              </ContextMenu.Item>
-            )}
+            <ContextMenu.Item className={menuItem} onClick={reorder}>
+              Edit Focus
+            </ContextMenu.Item>
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>

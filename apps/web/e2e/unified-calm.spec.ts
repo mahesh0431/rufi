@@ -12,7 +12,7 @@ function localIsoDate(date: Date): string {
   return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-test("Focus shows today's pulse and navigates to Signals with Day/Week/Month, Month Calendar, and axe", async ({
+test("Focus opens signal details and Signals shows Day/Week/Month, Month Calendar, and axe", async ({
   page,
   rufi,
 }) => {
@@ -77,8 +77,43 @@ test("Focus shows today's pulse and navigates to Signals with Day/Week/Month, Mo
   }).analyze();
   expect(focusViolations.map((v) => v.id)).toEqual([]);
 
-  // Clicking a pulse tile opens Signals with full Day/Week/Month history intact.
+  const edit = pulse.getByRole("button", { name: "Edit", exact: true });
+  const add = pulse.getByRole("button", { name: "Add", exact: true });
+  const done = pulse.getByRole("button", { name: "Done", exact: true });
+  await edit.click();
+  await add.click();
+  const gallery = page.getByRole("dialog", { name: "Add to Focus" });
+  await expect(
+    gallery.getByRole("button", { name: /Steps|Main sleep|Weight/ }),
+  ).toHaveCount(0);
+  await expect(
+    gallery.getByRole("button", { name: /Active energy/ }),
+  ).toContainText("460");
+  await gallery
+    .getByRole("button", { name: /Workouts.*30m · Running/ })
+    .click();
+  await done.click();
+  await page.reload();
+  const workouts = pulse.getByRole("link", { name: /Workouts/ });
+  await expect(workouts).toContainText("30m · Running");
+  await workouts.click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/workout$/);
+  await page.goBack();
+  await edit.click();
+  await pulse.getByRole("button", { name: "Remove Workouts" }).click();
+  await done.click();
+  await expect(pulse.getByRole("link", { name: /Workouts/ })).toHaveCount(0);
+
   await pulse.getByRole("link", { name: /Main sleep/ }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/sleep$/);
+  await expect(
+    page.getByRole("heading", { name: "Sleep", level: 1 }),
+  ).toBeVisible();
+
+  await page
+    .getByRole("complementary")
+    .getByRole("link", { name: "Signals", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/people\/asha\/signals$/);
   await expect(
     page.getByRole("heading", { name: "Signals", level: 1 }),

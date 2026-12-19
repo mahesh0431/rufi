@@ -1,5 +1,9 @@
 import { arrayMove } from "@dnd-kit/sortable";
-import type { HomeBlock } from "@rufi/contracts/home";
+import {
+  HOME_KINDS,
+  type HomeBlock,
+  type DeviceMetricKey,
+} from "@rufi/contracts/home";
 
 export const blockKey = (block: HomeBlock) =>
   block.kind === "signal" ? block.metric : block.kind;
@@ -20,4 +24,20 @@ export function moveFocus(
   return blocks.map((block) =>
     ids.includes(blockKey(block)) ? (moved[next++] ?? block) : block,
   );
+}
+
+/** Hidden conditional blocks are still pinned. */
+export function availableFocus(
+  blocks: readonly HomeBlock[],
+  recorded: readonly DeviceMetricKey[],
+) {
+  const pinned = new Set(blocks.map(blockKey));
+  return {
+    essentials: HOME_KINDS.filter((kind) => kind !== "signal")
+      .filter((kind) => !pinned.has(kind))
+      .map((kind) => ({ kind })),
+    signals: recorded
+      .filter((key) => !pinned.has(key))
+      .map((metric) => ({ kind: "signal", metric }) as const),
+  };
 }

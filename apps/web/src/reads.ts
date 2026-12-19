@@ -639,7 +639,6 @@ export function useHome(personId: string) {
   return {
     home,
     edit,
-    blocks: home.data?.layout.blocks ?? [],
     conflict: edit.error instanceof ApiError && edit.error.status === 409,
   };
 }

@@ -84,9 +84,11 @@ A page with nothing on it yet, such as Documents or Follow-ups in a new record, 
 
 ### Customize Focus
 
-Hover over a card and drag its handle to move it. To show all handles, choose **Edit** at the bottom or right-click a card and choose **Reorder Focus**. Each move saves immediately. Choose **Done** to finish.
+Choose **Edit** at the bottom or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see previews of the other cards and your recorded signals. Click a preview to add it. Each change saves immediately. Choose **Done** to finish.
 
-Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. Or choose **Edit** and then **Ask Rufi to add or change** to open chat with “Customize my Focus” ready to edit. Tell Rufi which blocks to add, hide or move and which signals to make compact or wide. For example, you can ask to put steps first and show **Recent saves**.
+A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
+
+Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can also start a draft from **Ask Rufi to pin a lab or medicine** in **Add to Focus**. You can ask Rufi to make a signal compact or wide.
 
 [Check the preview in chat](chat.md#change-focus-in-chat) and choose **Apply** or **Cancel**. Your paired iPhone shows the same layout. Hiding a block leaves your record and synced data intact.
 

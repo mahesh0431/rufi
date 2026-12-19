@@ -1,25 +1,19 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import { moveFocus } from "./focus-order.ts";
+import { FocusGallery, FocusSignal, focusReading } from "./focus-gallery.tsx";
+import { blockKey, moveFocus } from "./focus-order.ts";
 import { blockName, FocusGrid } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
-import type { DeviceOverviewSchema } from "@rufi/contracts/devices";
+import type { HomeBlock } from "@rufi/contracts/home";
 import type { RecentChange } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRight, FileUp, MessageCircle } from "lucide-react";
+import { ArrowUpRight, FileUp, MessageCircle, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AskRufi } from "./ask.tsx";
 import { dayLine, printedTime } from "./dates.ts";
 import { whenDue } from "./follow-ups.tsx";
 import { askRufi, chatPage, openPanel } from "./panel.ts";
 import { useHome, useDeviceOverview, useOverview, useToday } from "./reads.ts";
-import {
-  formatDayShort,
-  formatSleep,
-  localIsoDate,
-  MiniChart,
-  shiftDays,
-  SignalMetricCard,
-} from "./signals.tsx";
+import { formatDayShort, localIsoDate } from "./signals.tsx";
 import { DoseLogged } from "./today.tsx";
 import { Receipt } from "./transcript.tsx";
 import { buttonLook, ICON, Problem } from "./ui.tsx";
@@ -42,10 +36,13 @@ export function OverviewPage({ person }: { person: Person }) {
   }, []);
 
   const navigate = useNavigate();
-  const { home, blocks, edit, conflict } = useHome(person.id);
+  const { home, edit, conflict } = useHome(person.id);
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const askToChange = (draft: string) => {
+    setAdding(false);
     setEditing(false);
+    edit.reset();
     if (askRufi(person.id, [], draft)) void navigate(chatPage(person.id));
   };
   const devices = useDeviceOverview(person.id);
@@ -85,6 +82,17 @@ export function OverviewPage({ person }: { person: Person }) {
     (dosesDay?.upcoming ?? false);
 
   const state = home.data;
+  const blocks =
+    edit.isPending && "layout" in edit.variables
+      ? edit.variables.layout.blocks
+      : (state?.layout.blocks ?? []);
+  const save = (next: readonly HomeBlock[]) => {
+    if (!state || edit.isPending) return;
+    edit.mutate({
+      baseRevision: state.revision,
+      layout: { ...state.layout, blocks: next },
+    });
+  };
   const cards = {
     doses: showDoses && (
       <section
@@ -321,33 +329,73 @@ export function OverviewPage({ person }: { person: Person }) {
   };
   const visible = blocks.filter((block) =>
     block.kind === "signal"
-      ? block.when !== "available" ||
-        pulse(devices.data, block.metric).available
+      ? block.when !== "available" || focusReading(devices.data, block.metric)
       : cards[block.kind],
   );
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
-      <div className="mb-4 flex items-center justify-between gap-2 @max-[1040px]/pane:pr-11">
-        <div>
-          <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
-            Focus
-          </h1>
-          <p className="mt-0.5 text-xs text-muted">
-            {formatDayShort(todayStr)}
-            {synced && ` · Last synced ${synced}`}
-          </p>
-        </div>
-        {editing && (
-          <button
-            className={buttonLook({ look: "quiet" })}
-            onClick={() => {
-              setEditing(false);
-            }}
-          >
-            Done
-          </button>
+      <div
+        className={`mb-4 flex items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page py-2" : ""}`}
+      >
+        {editing ? (
+          <>
+            <button
+              className="flex items-center gap-1 rounded-full bg-surface px-4 py-2 font-semibold text-accent-ink hover:bg-side"
+              disabled={edit.isPending}
+              onClick={() => {
+                setAdding(true);
+              }}
+            >
+              <Plus size={ICON} aria-hidden /> Add
+            </button>
+            <button
+              className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent hover:bg-accent-hover"
+              disabled={edit.isPending}
+              onClick={() => {
+                setEditing(false);
+                edit.reset();
+              }}
+            >
+              Done
+            </button>
+          </>
+        ) : (
+          <div>
+            <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
+              Focus
+            </h1>
+            <p className="mt-0.5 text-xs text-muted">
+              {formatDayShort(todayStr)}
+              {synced && ` · Last synced ${synced}`}
+            </p>
+          </div>
         )}
       </div>
+      {adding && (
+        <FocusGallery
+          blocks={blocks}
+          data={devices.data}
+          rows={{
+            doses: doses[0] && `${doses[0].at}   ${doses[0].medicine.name}`,
+            needs:
+              pendingDocuments[0]?.name ??
+              dueFollowUps[0]?.followUp.title ??
+              undefined,
+            upcoming: upcomingFollowUps[0]?.followUp.title ?? undefined,
+            recent: data?.recent[0] && summaryOf(data.recent[0].receipt),
+          }}
+          close={() => {
+            setAdding(false);
+          }}
+          add={(block) => {
+            setAdding(false);
+            save([...blocks, block]);
+          }}
+          ask={() => {
+            askToChange("Pin a lab or medicine to my Focus");
+          }}
+        />
+      )}
       {edit.error && (
         <p role="status" className="mb-3 text-muted">
           {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
@@ -361,7 +409,7 @@ export function OverviewPage({ person }: { person: Person }) {
       )}
       {state &&
         (visible.length === 0 &&
-        (!state.isDefault || synced || hasClinicalRecords) ? (
+        (editing || !state.isDefault || synced || hasClinicalRecords) ? (
           data &&
           !todayDoses.isPending &&
           !devices.isPending && (
@@ -422,137 +470,53 @@ export function OverviewPage({ person }: { person: Person }) {
             ask={(block) => {
               askToChange(`Change ${blockName(block)} on my Focus`);
             }}
+            remove={(block) => {
+              save(blocks.filter((item) => blockKey(item) !== blockKey(block)));
+            }}
             move={(from, to) => {
               const ordered = moveFocus(blocks, visible, from, to);
-              if (ordered)
-                edit.mutate({
-                  baseRevision: state.revision,
-                  layout: { ...state.layout, blocks: ordered },
-                });
+              if (ordered) save(ordered);
             }}
           >
-            {(block) => {
-              const tile =
-                block.kind === "signal"
-                  ? pulse(devices.data, block.metric)
-                  : null;
-              return block.kind === "signal" && tile ? (
+            {(block) =>
+              block.kind === "signal" ? (
                 <Link
-                  to="/people/$personId/signals"
-                  params={{ personId: person.id }}
+                  to="/people/$personId/signals/$metric"
+                  params={{ personId: person.id, metric: block.metric }}
                   className="block h-full rounded-[14px] hover:opacity-90"
                 >
-                  <SignalMetricCard
-                    label={blockName(block)}
-                    dotClass={tile.dot}
-                    value={tile.value}
-                    unit={tile.unit}
-                    footer={
-                      tile.available
-                        ? "Today"
-                        : devices.error
-                          ? "Unavailable"
-                          : devices.isPending
-                            ? "Loading…"
-                            : "No data today"
-                    }
-                    chart={
-                      tile.days && (
-                        <MiniChart
-                          values={tile.days}
-                          colorVar={tile.color}
-                          kind={tile.bars ? "bars" : "line"}
-                        />
-                      )
+                  <FocusSignal
+                    data={devices.data}
+                    block={block}
+                    empty={
+                      devices.error
+                        ? "Unavailable"
+                        : devices.isPending
+                          ? "Loading…"
+                          : "No data today"
                     }
                   />
                 </Link>
               ) : (
-                block.kind !== "signal" && cards[block.kind]
-              );
-            }}
+                cards[block.kind]
+              )
+            }
           </FocusGrid>
         ))}
-      {state && (
+      {state && !editing && (
         <div className="mt-5 flex justify-center">
           <button
             className="rounded-full bg-surface px-4 py-1.5 text-xs font-medium text-muted hover:bg-side hover:text-ink"
             onClick={() => {
-              if (editing) askToChange("Customize my Focus");
-              else setEditing(true);
+              setEditing(true);
             }}
           >
-            {editing ? "Ask Rufi to add or change" : "Edit"}
+            Edit
           </button>
         </div>
       )}
     </div>
   );
-}
-
-function pulse(
-  data: typeof DeviceOverviewSchema.Type | undefined,
-  key: string,
-) {
-  const metric = data?.metrics.find((m) => m.key === key);
-  // A summary's latest sample can cover just 15 minutes. Only the daily
-  // series represents today. Individual readings have no daily series.
-  const latest =
-    metric?.kind === "reading" && metric.latest?.date === data?.today
-      ? metric.latest
-      : null;
-  const value =
-    metric?.days?.find((d) => d.date === data?.today)?.value ??
-    latest?.value ??
-    null;
-  const number = (n: number) =>
-    n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const unit = metric?.unit;
-  const units: Record<string, string> = {
-    "/min": key === "respiratory_rate" ? "breaths/min" : "bpm",
-    "mm[Hg]": "mmHg",
-    Cel: "°C",
-  };
-  const bars = [
-    "sleep",
-    "steps",
-    "active_energy",
-    "exercise_minutes",
-    "flights_climbed",
-    "distance_walking_running",
-  ].includes(key);
-  const [dot, color] =
-    key === "sleep"
-      ? (["bg-chart-1", "var(--chart-1)"] as const)
-      : key === "steps"
-        ? (["bg-chart-2", "var(--chart-2)"] as const)
-        : key === "active_energy"
-          ? (["bg-chart-5", "var(--chart-5)"] as const)
-          : (["bg-chart-3", "var(--chart-3)"] as const);
-  return {
-    available: value !== null || !!latest,
-    value:
-      value === null
-        ? (latest?.label ?? (latest ? "Recorded" : "—"))
-        : key === "sleep"
-          ? formatSleep(value)
-          : number(value) +
-            (latest?.value2 != null ? "/" + number(latest.value2) : ""),
-    unit:
-      value !== null && key !== "sleep" && unit && !unit.startsWith("{")
-        ? (units[unit] ?? unit)
-        : undefined,
-    days:
-      data &&
-      metric?.days &&
-      Array.from({ length: 7 }, (_, index) => {
-        const date = shiftDays(data.today, index - 6);
-        return metric.days?.find((day) => day.date === date)?.value ?? null;
-      }),
-    bars,
-    dot,
-    color,
-  };
 }
 
 /** Words that follow a dot: "Due this month" → "due this month". */

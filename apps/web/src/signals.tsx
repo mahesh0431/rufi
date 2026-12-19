@@ -114,7 +114,7 @@ function parseLocalIso(iso: string): Date {
   return new Date(y, m - 1, d, 12, 0, 0);
 }
 
-export function shiftDays(iso: string, delta: number): string {
+function shiftDays(iso: string, delta: number): string {
   const d = parseLocalIso(iso);
   d.setDate(d.getDate() + delta);
   return localIsoDate(d);
@@ -157,7 +157,7 @@ function formatInstantShort(iso: string | null | undefined): string {
   });
 }
 
-export function formatSleep(minutes: number | null): string {
+function formatSleep(minutes: number | null): string {
   if (minutes === null) return "—";
   const rounded = Math.round(minutes);
   const h = Math.floor(rounded / 60);
@@ -180,7 +180,7 @@ function formatDurationMinutes(seconds: number): string {
   return rem === 0 ? `${String(h)}h` : `${String(h)}h ${String(rem)}m`;
 }
 
-function formatActiveMinutes(minutes: number): string {
+export function formatActiveMinutes(minutes: number): string {
   return formatDurationMinutes(minutes * 60);
 }
 
@@ -327,6 +327,7 @@ export function MiniChart({
 export function SignalMetricCard({
   label,
   dotClass,
+  icon,
   value,
   unit,
   footer,
@@ -334,6 +335,7 @@ export function SignalMetricCard({
 }: {
   label: string;
   dotClass: string;
+  icon?: React.ReactNode;
   value: string;
   unit?: string;
   footer: string;
@@ -342,10 +344,12 @@ export function SignalMetricCard({
   return (
     <div className="flex h-full flex-col gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5">
       <div className="flex items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
-        <span
-          aria-hidden
-          className={`size-2 shrink-0 rounded-[3px] ${dotClass}`}
-        />
+        {icon ?? (
+          <span
+            aria-hidden
+            className={`size-2 shrink-0 rounded-[3px] ${dotClass}`}
+          />
+        )}
         <span className="truncate">{label}</span>
       </div>
       <div className="text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums">
