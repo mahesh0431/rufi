@@ -74,7 +74,7 @@ struct ChatTests {
             #expect(abs(collection.contentOffset.y - offsetBeforePop) < 1)
 
             #expect(!coordinator.isPinned)
-            func bottom() -> CGFloat {
+            @MainActor func bottom() -> CGFloat {
                 collection.contentSize.height - collection.bounds.height + collection.contentInset.bottom
             }
             shell.select(.rufi)
