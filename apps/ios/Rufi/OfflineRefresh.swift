@@ -21,14 +21,15 @@ extension Shell {
         }
     }
 
-    func hydrate() async {
+    func hydrate(_ requested: Set<OfflinePage> = Set(OfflinePage.allCases)) async {
         guard !ended, protectedDataAvailable() else { return }
-        let missing = Set(OfflinePage.allCases).subtracting(pages.keys)
+        let missing = requested.subtracting(pages.keys)
         guard !missing.isEmpty else { return }
         let saved = await offline.load(missing)
         guard !ended else { return }
         pages.merge(saved) { live, _ in live }
         savedAt.merge(saved.mapValues(\.at)) { live, _ in live }
+        widgets?.publish(self)
     }
 
     func end() {
@@ -177,6 +178,7 @@ extension Shell {
         }
         pages[page] = snapshot
         pageProblems[page] = nil
+        if WidgetSnapshotPublisher.pages.contains(page) { widgets?.publish(self) }
         let saved = await offline.save(data, for: page)
         guard !ended else { return false }
         if saved { savedAt[page] = snapshot.at }

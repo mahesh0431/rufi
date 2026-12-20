@@ -14,6 +14,7 @@ struct RufiApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(app: app)
+                .onOpenURL { app.openWidgetURL($0) }
                 .tint(app.theme.accent)
                 .environment(app.theme)
                 // The window's, so the pages, the sheets and Apple's parts change together.
@@ -49,7 +50,7 @@ struct RufiApp: App {
 
 /// The app's delegate: the one app model, and what a tapped reminder opens.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    let app = AppModel()
+    let app = WidgetActionBridge.app
     private static weak var shared: AppDelegate?
 
     func application(_ application: UIApplication,
@@ -119,6 +120,9 @@ struct RootView: View {
             UnpairedView(app: app)
         case let .open(shell):
             ShellView(shell: shell, app: app)
+                .onChange(of: shell.chat.loaded && !shell.chat.readOnly, initial: true) { _, _ in
+                    app.consumeWidgetRoute()
+                }
         }
     }
 }

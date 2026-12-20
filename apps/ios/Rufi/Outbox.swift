@@ -60,6 +60,7 @@ final class Outbox {
     /// a reminder's Taken works while the iPhone is locked.
     static let file = URL.applicationSupportDirectory.appending(path: "Outbox/unsent-logs.json")
 
+    @ObservationIgnored var didWrite: (() -> Void)?
     private var entries: [UnsentLog]
     var logs: [UnsentLog] { entries.filter { $0.acknowledgedBy == nil } }
     var stored: [UnsentLog] { entries.filter { $0.acknowledgedBy != nil } }
@@ -162,5 +163,6 @@ final class Outbox {
         try folder.setResourceValues(away)
         try JSONEncoder().encode(logs).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         entries = logs
+        didWrite?()
     }
 }

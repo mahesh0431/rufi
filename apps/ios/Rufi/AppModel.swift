@@ -20,6 +20,9 @@ final class AppModel {
     let theme = Theme()
     /// Dose logs not on the Mac yet; kept through unpairing.
     let outbox: Outbox
+    let widgets: WidgetSnapshotPublisher?
+    var pendingWidgetRoute: WidgetRoute?
+    var pendingWidgetOwner: String?
     /// Messages sent while Rufi couldn't be reached; gone on unpairing.
     let pending = Pending()
     /// Apple Health sync for the pairing; none while unpaired.
@@ -32,7 +35,8 @@ final class AppModel {
     /// Rufi's scene is active.
     var active = true
 
-    init(outbox: Outbox = Outbox()) {
+    init(outbox: Outbox = Outbox(), widgetStorage: WidgetStorage? = .shared()) {
+        widgets = widgetStorage.map { WidgetSnapshotPublisher(storage: $0) }
         self.outbox = outbox
         // A first launch after installing: a key left from before is removed.
         if !UserDefaults.standard.bool(forKey: "installed") {
@@ -47,10 +51,12 @@ final class AppModel {
         let setupDone = UserDefaults.standard.bool(forKey: "setup.done")
         let key = pairing == nil ? nil : Keychain.key()
         if pairing == nil || !setupDone || (key == nil && UIApplication.shared.isProtectedDataAvailable) {
+            widgets?.clearAll()
             OfflineStore.clear()
             outbox.endPairing()
         }
         if let pairing {
+            if let snapshot = widgets?.current(), snapshot.ownerScope != pairing.widgetScope { widgets?.clearAll() }
             if let key {
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
@@ -113,6 +119,10 @@ final class AppModel {
     /// Sends the dose logs waiting for this pairing, then brings the
     /// reminders in line with the Mac's plan, which lists them as logged.
     func refresh() async {
+        if widgets != nil, case .open(let shell) = stage {
+            if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
+            widgets?.publish(shell)
+        }
         await sendUnsent()
         await reminders?.refresh()
     }
@@ -198,7 +208,7 @@ final class AppModel {
     }
 
     private func shell(_ pairing: Pairing, _ key: String) -> Shell {
-        Shell(pairing: pairing, key: key, theme: theme, pending: pending, outbox: outbox,
+        Shell(pairing: pairing, key: key, theme: theme, pending: pending, outbox: outbox, widgets: widgets,
               seen: { [weak self] in self?.active ?? false }) { [weak self] in
             Task { await self?.refresh() }
         } unpaired: { [weak self] in
@@ -241,6 +251,9 @@ final class AppModel {
     }
 
     private func forget() {
+        pendingWidgetRoute = nil
+        pendingWidgetOwner = nil
+        widgets?.clearAll()
         Keychain.forget()
         Pairing.forget()
         UserDefaults.standard.removeObject(forKey: "setup.done")
