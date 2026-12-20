@@ -502,8 +502,10 @@ function formatEventLabel(label: string | null | undefined): string {
     case "atrial_fibrillation":
       return "Atrial fibrillation";
     case "inconclusive_low_hr":
+    case "inconclusive_low_heart_rate":
       return "Inconclusive (low HR)";
     case "inconclusive_high_hr":
+    case "inconclusive_high_heart_rate":
       return "Inconclusive (high HR)";
     case "inconclusive_poor_reading":
       return "Poor reading";

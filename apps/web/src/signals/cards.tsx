@@ -168,11 +168,12 @@ export function SignalMetricCard({
   footer: string;
   chart: React.ReactNode;
 }) {
+  const fullReading = unit !== undefined ? `${value} ${unit}` : value;
   return (
     <div
-      className={`h-full gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200 ${wide ? "grid min-h-[96px] grid-cols-[minmax(0,1fr)_min(45%,240px)] items-center gap-x-5" : "flex min-h-[120px] flex-col"}`}
+      className={`gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200 ${wide ? "grid h-[6rem] grid-cols-[minmax(0,1fr)_min(45%,240px)] grid-rows-[auto_1fr_auto] items-center gap-x-5" : "flex h-[7.5rem] flex-col"}`}
     >
-      <div className="flex items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
+      <div className="flex min-w-0 items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
         {icon ?? (
           <span
             aria-hidden
@@ -181,10 +182,13 @@ export function SignalMetricCard({
         )}
         <span className="truncate">{label}</span>
       </div>
-      <div className="text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums">
-        {value}
+      <div
+        title={fullReading}
+        className="flex min-w-0 items-baseline gap-1 text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums"
+      >
+        <span className="min-w-0 truncate">{value}</span>
         {unit !== undefined && (
-          <span className="ml-1 text-[0.6875rem] font-semibold text-muted">
+          <span className="max-w-[48%] shrink-0 truncate text-[0.6875rem] font-semibold text-muted">
             {unit}
           </span>
         )}
@@ -194,10 +198,10 @@ export function SignalMetricCard({
           {chart}
         </div>
       ) : (
-        <div className="min-h-6">{chart}</div>
+        <div className="h-6 shrink-0">{chart}</div>
       )}
       <div
-        className={`truncate text-[0.6875rem] text-muted ${wide ? "" : "mt-auto"}`}
+        className={`min-w-0 truncate text-[0.6875rem] text-muted ${wide ? "" : "mt-auto"}`}
       >
         {footer}
       </div>

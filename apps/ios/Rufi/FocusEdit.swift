@@ -12,7 +12,40 @@ nonisolated enum FocusTileMetrics {
     static let wideHeight: CGFloat = 116
     static let columnSpacing: CGFloat = 11
     static let rowSpacing: CGFloat = 12
+    static let gridHorizontalPadding: CGFloat = 16
+    static let gridTopPadding: CGFloat = 14
     static let cornerRadius: CGFloat = 18
+}
+
+/// Exact hit-target geometry for edit badges so `44×44 pt` targets stay strictly
+/// disjoint across the `11 pt` column gutter and `12 pt` row gap even during jiggle.
+nonisolated enum FocusBadgeGeometry {
+    static let hitSize: CGFloat = 44
+    static let visualSize: CGFloat = 26
+    /// Extends 2 pt past the card's side edge, leaving 7 pt separation across an 11 pt gutter
+    /// (and >= 3 pt separation even at worst-case simultaneous opposite ±1.15° + 0.5 pt wobble).
+    static let horizontalOutset: CGFloat = 2
+    /// Extends 6 pt above the card's top edge, staying strictly inside the 14 pt top scroll inset
+    /// and 6 pt clear of the previous row across the 12 pt row gap.
+    static let verticalOutset: CGFloat = 6
+
+    static func removeHitRect(for cardFrame: CGRect) -> CGRect {
+        CGRect(
+            x: cardFrame.minX - horizontalOutset,
+            y: cardFrame.minY - verticalOutset,
+            width: hitSize,
+            height: hitSize
+        )
+    }
+
+    static func resizeHitRect(for cardFrame: CGRect) -> CGRect {
+        CGRect(
+            x: cardFrame.maxX + horizontalOutset - hitSize,
+            y: cardFrame.minY - verticalOutset,
+            width: hitSize,
+            height: hitSize
+        )
+    }
 }
 
 nonisolated struct FocusGridGeometry: Sendable {
@@ -138,41 +171,59 @@ nonisolated struct FocusGridLayout: Layout {
     }
 }
 
-// MARK: - Live Reorder Engine with Tall-Card Anti-Oscillation Hysteresis
+// MARK: - Live Reorder Engine with Directional Reverse-Boundary Hysteresis
 
 nonisolated struct FocusReorderEngine: Equatable, Sendable {
-    var lastSwapKey: String?
-    var lastSwapTime: TimeInterval = -.infinity
-    var lastSwapPoint: CGPoint = .zero
-
-    static let globalCooldown: TimeInterval = 0.12
-    static let neighborCooldown: TimeInterval = 0.28
-    static let neighborReenterDistance: CGFloat = 24
-
-    mutating func reset() {
-        lastSwapKey = nil
-        lastSwapTime = -.infinity
-        lastSwapPoint = .zero
+    enum SwapDirection: Equatable, Sendable {
+        case up
+        case down
+        case left
+        case right
     }
 
-    /// Computes the live target index for `dragCenter` in `"focus-grid"` coordinates,
-    /// applying directional crossing thresholds and cooldown hysteresis so short tiles
-    /// never oscillate when crossing tall cards.
+    struct ReversalGuard: Equatable, Sendable {
+        let targetKey: String
+        let swapPoint: CGPoint
+        let direction: SwapDirection
+    }
+
+    var reversalGuard: ReversalGuard?
+
+    /// Minimum deliberate finger travel in the opposite direction before allowing
+    /// an immediate reversal back across the block just swapped past.
+    static let reverseTravelDistance: CGFloat = 24
+
+    mutating func reset() {
+        reversalGuard = nil
+    }
+
+    /// Computes the live target index for `dragCenter` in `"focus-grid"` coordinates.
+    ///
+    /// - Distinct destinations are accepted immediately with zero global cooldown so
+    ///   fast multi-row drags never stall on an intermediate slot.
+    /// - Reversing immediately back across the block just swapped past requires real
+    ///   finger travel across a reverse boundary (or settling into the new slot first),
+    ///   eliminating stationary fixed-point oscillation across repacked compact + wide rows.
     mutating func targetIndex(
         currentIndex: Int,
         blocks: [HomeBlock],
         frames: [CGRect],
         dragCenter: CGPoint,
-        now: TimeInterval
+        now _: TimeInterval = 0
     ) -> Int? {
         guard blocks.indices.contains(currentIndex),
               frames.count == blocks.count,
-              blocks.count > 1,
-              now - lastSwapTime >= Self.globalCooldown
+              blocks.count > 1
         else { return nil }
 
         let dragged = blocks[currentIndex]
         let dragFrame = frames[currentIndex]
+
+        // Once the finger settles cleanly inside the card's own new slot, clear any
+        // prior reversal guard so a later deliberate reverse move responds immediately.
+        if reversalGuard != nil, dragFrame.insetBy(dx: 8, dy: 8).contains(dragCenter) {
+            reversalGuard = nil
+        }
 
         // 1. Check empty right-hand slot beside a lone compact tile when dragging a compact tile.
         if dragged.compact {
@@ -190,12 +241,11 @@ nonisolated struct FocusReorderEngine: Equatable, Sendable {
                 if rightSlot.contains(dragCenter) {
                     let destination = currentIndex < index ? index : index + 1
                     guard destination != currentIndex, blocks.indices.contains(destination) else { continue }
+                    let direction: SwapDirection = destination < currentIndex ? .up : .down
                     let swapKey = "\(blocks[index].id):right"
-                    if allowSwap(key: swapKey, dragCenter: dragCenter, now: now) {
-                        recordSwap(key: swapKey, dragCenter: dragCenter, now: now)
-                        return destination
-                    }
-                    return nil
+                    guard allowSwap(key: swapKey, direction: direction, dragCenter: dragCenter) else { return nil }
+                    reversalGuard = ReversalGuard(targetKey: swapKey, swapPoint: dragCenter, direction: direction)
+                    return destination
                 }
             }
         }
@@ -224,39 +274,192 @@ nonisolated struct FocusReorderEngine: Equatable, Sendable {
         guard let targetIndex = candidateIndex, targetIndex != currentIndex else { return nil }
         let targetFrame = frames[targetIndex]
         let swapKey = blocks[targetIndex].id
-
-        guard allowSwap(key: swapKey, dragCenter: dragCenter, now: now) else { return nil }
-
-        // 3. Post-swap geometry threshold prevents oscillation when crossing taller cards.
         let sameRow = abs(targetFrame.minY - dragFrame.minY) < 1
+        let direction: SwapDirection
         if sameRow {
-            if targetIndex > currentIndex {
-                guard dragCenter.x >= targetFrame.minX + targetFrame.width * 0.35 else { return nil }
-            } else {
-                guard dragCenter.x <= targetFrame.maxX - targetFrame.width * 0.35 else { return nil }
-            }
-        } else if targetIndex < currentIndex {
+            direction = targetIndex > currentIndex ? .right : .left
+        } else {
+            direction = targetIndex < currentIndex ? .up : .down
+        }
+
+        guard allowSwap(key: swapKey, direction: direction, dragCenter: dragCenter) else { return nil }
+
+        // 3. Post-swap geometry threshold prevents premature swaps when crossing taller cards.
+        switch direction {
+        case .right:
+            guard dragCenter.x >= targetFrame.minX + targetFrame.width * 0.35 else { return nil }
+        case .left:
+            guard dragCenter.x <= targetFrame.maxX - targetFrame.width * 0.35 else { return nil }
+        case .up:
             let thresholdY = targetFrame.minY + min(targetFrame.height * 0.55, dragFrame.height * 0.72)
             guard dragCenter.y <= thresholdY else { return nil }
-        } else {
+        case .down:
             let thresholdY = targetFrame.maxY - min(targetFrame.height * 0.55, dragFrame.height * 0.72)
             guard dragCenter.y >= thresholdY else { return nil }
         }
 
-        recordSwap(key: swapKey, dragCenter: dragCenter, now: now)
+        reversalGuard = ReversalGuard(targetKey: swapKey, swapPoint: dragCenter, direction: direction)
         return targetIndex
     }
 
-    private func allowSwap(key: String, dragCenter: CGPoint, now: TimeInterval) -> Bool {
-        guard key == lastSwapKey else { return true }
-        if now - lastSwapTime >= Self.neighborCooldown { return true }
-        return hypot(dragCenter.x - lastSwapPoint.x, dragCenter.y - lastSwapPoint.y) >= Self.neighborReenterDistance
+    private func allowSwap(key: String, direction: SwapDirection, dragCenter: CGPoint) -> Bool {
+        guard let guardState = reversalGuard, guardState.targetKey == key else { return true }
+        switch (guardState.direction, direction) {
+        case (.up, .down):
+            return dragCenter.y >= guardState.swapPoint.y + Self.reverseTravelDistance
+        case (.down, .up):
+            return dragCenter.y <= guardState.swapPoint.y - Self.reverseTravelDistance
+        case (.left, .right):
+            return dragCenter.x >= guardState.swapPoint.x + Self.reverseTravelDistance
+        case (.right, .left):
+            return dragCenter.x <= guardState.swapPoint.x - Self.reverseTravelDistance
+        default:
+            return hypot(dragCenter.x - guardState.swapPoint.x, dragCenter.y - guardState.swapPoint.y) >= Self.reverseTravelDistance
+        }
+    }
+}
+
+// MARK: - Revision-Pinned, Viewport-Anchored Drag Session State Machine
+
+nonisolated struct FocusDragSession: Equatable, Sendable {
+    struct CommitPlan: Equatable, Sendable {
+        let baseRevision: Int
+        let layout: HomeLayout
     }
 
-    private mutating func recordSwap(key: String, dragCenter: CGPoint, now: TimeInterval) {
-        lastSwapKey = key
-        lastSwapTime = now
-        lastSwapPoint = dragCenter
+    let token: UUID
+    let blockId: String
+    let startRevision: Int
+    let startLayout: HomeLayout
+    let startVisibleBlocks: [HomeBlock]
+    var order: [HomeBlock]
+    var grabOffset: CGSize?
+    var cardSize: CGSize = .zero
+    /// Finger location in `"focus-viewport"` coordinates (ScrollView viewport space).
+    /// Grid coordinates are always derived from `viewportFinger` + observed `scrollOffsetY`.
+    var viewportFinger: CGPoint?
+    var reorderEngine = FocusReorderEngine()
+
+    init(
+        token: UUID = UUID(),
+        blockId: String,
+        home: HomeLayoutState,
+        visibleBlocks: [HomeBlock]
+    ) {
+        self.token = token
+        self.blockId = blockId
+        self.startRevision = home.revision
+        self.startLayout = home.layout
+        self.startVisibleBlocks = visibleBlocks
+        self.order = visibleBlocks
+    }
+
+    static func gridPoint(
+        fromViewport viewportPoint: CGPoint,
+        scrollOffsetY: CGFloat,
+        horizontalPadding: CGFloat = FocusTileMetrics.gridHorizontalPadding,
+        topPadding: CGFloat = FocusTileMetrics.gridTopPadding
+    ) -> CGPoint {
+        CGPoint(
+            x: viewportPoint.x - horizontalPadding,
+            y: viewportPoint.y - topPadding + scrollOffsetY
+        )
+    }
+
+    func draggedOrigin(
+        scrollOffsetY: CGFloat,
+        horizontalPadding: CGFloat = FocusTileMetrics.gridHorizontalPadding,
+        topPadding: CGFloat = FocusTileMetrics.gridTopPadding
+    ) -> CGPoint? {
+        guard let finger = viewportFinger, let grabOffset else { return nil }
+        let gridPt = Self.gridPoint(
+            fromViewport: finger,
+            scrollOffsetY: scrollOffsetY,
+            horizontalPadding: horizontalPadding,
+            topPadding: topPadding
+        )
+        return CGPoint(x: gridPt.x - grabOffset.width, y: gridPt.y - grabOffset.height)
+    }
+
+    /// Updates finger position in viewport space and evaluates live swap.
+    /// Returns `true` if `order` changed.
+    mutating func updateMove(
+        startViewportPoint: CGPoint,
+        viewportPoint: CGPoint,
+        frames: [CGRect],
+        scrollOffsetY: CGFloat,
+        now: TimeInterval = 0
+    ) -> Bool {
+        if grabOffset == nil, let index = order.firstIndex(where: { $0.id == blockId }), frames.indices.contains(index) {
+            let startGrid = Self.gridPoint(fromViewport: startViewportPoint, scrollOffsetY: scrollOffsetY)
+            let frame = frames[index]
+            grabOffset = CGSize(width: startGrid.x - frame.minX, height: startGrid.y - frame.minY)
+            cardSize = frame.size
+        }
+        viewportFinger = viewportPoint
+        return evaluateSwap(frames: frames, scrollOffsetY: scrollOffsetY, now: now)
+    }
+
+    /// Re-evaluates swaps when observed scroll offset changes (edge auto-scroll or row repacking).
+    mutating func evaluateSwap(
+        frames: [CGRect],
+        scrollOffsetY: CGFloat,
+        now: TimeInterval = 0
+    ) -> Bool {
+        guard let origin = draggedOrigin(scrollOffsetY: scrollOffsetY),
+              let currentIndex = order.firstIndex(where: { $0.id == blockId })
+        else { return false }
+
+        let dragCenter = CGPoint(
+            x: origin.x + cardSize.width * 0.5,
+            y: origin.y + cardSize.height * 0.5
+        )
+        guard let destination = reorderEngine.targetIndex(
+            currentIndex: currentIndex,
+            blocks: order,
+            frames: frames,
+            dragCenter: dragCenter,
+            now: now
+        ) else { return false }
+
+        let moved = order.remove(at: currentIndex)
+        order.insert(moved, at: destination)
+        return true
+    }
+
+    /// Resolves the final drop location on successful gesture completion before committing.
+    mutating func resolveFinalDrop(
+        finalViewportPoint: CGPoint?,
+        framesProvider: ([HomeBlock]) -> [CGRect],
+        scrollOffsetY: CGFloat,
+        now: TimeInterval = 0
+    ) -> Bool {
+        if let finalViewportPoint {
+            viewportFinger = finalViewportPoint
+        }
+        var swappedAny = false
+        // Allow up to 2 hops in case a fast fling crossed a row right on release.
+        for _ in 0..<2 {
+            let frames = framesProvider(order)
+            if evaluateSwap(frames: frames, scrollOffsetY: scrollOffsetY, now: now) {
+                swappedAny = true
+            } else {
+                break
+            }
+        }
+        return swappedAny
+    }
+
+    /// Produces a save plan ONLY if the live revision still matches `startRevision`
+    /// and the visible order actually changed. Never writes against a newer revision.
+    func commitPlan(currentRevision: Int) -> CommitPlan? {
+        guard currentRevision == startRevision, order != startVisibleBlocks else { return nil }
+        return CommitPlan(baseRevision: startRevision, layout: startLayout.reordering(order))
+    }
+
+    /// True if a live layout refresh invalidated this in-flight drag.
+    func isInvalidated(byLiveRevision liveRevision: Int?) -> Bool {
+        liveRevision != startRevision
     }
 }
 
@@ -300,6 +503,7 @@ nonisolated enum FocusJiggle {
 struct FocusEditBadge: View {
     let symbol: String
     let label: String
+    let alignment: Alignment
     let theme: Theme
     let action: () -> Void
 
@@ -308,13 +512,14 @@ struct FocusEditBadge: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(theme.ink)
-                .frame(width: 26, height: 26)
+                .frame(width: FocusBadgeGeometry.visualSize, height: FocusBadgeGeometry.visualSize)
                 .background(.regularMaterial, in: .circle)
                 .overlay {
                     Circle().strokeBorder(theme.hairline, lineWidth: 0.75)
                 }
                 .shadow(color: .black.opacity(0.14), radius: 4, x: 0, y: 2)
-                .frame(width: 44, height: 44)
+                .padding(alignment == .topLeading ? .leading : .trailing, 1)
+                .frame(width: FocusBadgeGeometry.hitSize, height: FocusBadgeGeometry.hitSize, alignment: alignment)
                 .contentShape(.rect)
         }
         .accessibilityLabel(label)
@@ -330,6 +535,7 @@ struct FocusSignalCardView: View {
     let tint: Color
     let primaryValue: String
     let unit: String
+    var detail: String? = nil
     let subtitle: String
     let badge: String?
     let sparkline: [Double?]?
@@ -414,7 +620,7 @@ struct FocusSignalCardView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.72)
             }
         }
     }
@@ -448,6 +654,14 @@ struct FocusSignalCardView: View {
                 } else {
                     MiniBarSparkline(values: values, color: tint, highlightIndex: highlightIndex)
                 }
+            } else if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: wide ? .bottomTrailing : .leading)
+                    .multilineTextAlignment(wide ? .trailing : .leading)
             } else {
                 SignalQuietBaseline(color: tint, usesLineChart: usesLineChart)
             }
@@ -499,18 +713,22 @@ struct FocusEditableTile<Content: View>: View {
     let editing: Bool
     let busy: Bool
     let isDragged: Bool
+    let activeDragToken: UUID?
     let theme: Theme
     let remove: () -> Void
     let resize: () -> Void
     let accessibleMove: (Int) -> Void
-    let onDragLift: () -> Void
-    let onDragMove: (CGPoint, CGPoint) -> Void
-    let onDragEnd: () -> Void
+    let onDragLift: () -> UUID?
+    let onDragMove: (UUID, CGPoint, CGPoint) -> Void
+    let onDragCommit: (UUID, CGPoint?) -> Void
+    let onDragCancel: (UUID) -> Void
     @ViewBuilder let content: () -> Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @GestureState private var gestureActive = false
+    @State private var ownedToken: UUID?
+    @State private var invalidatedUntilRelease = false
 
     var body: some View {
         TimelineView(.animation(paused: !editing || isDragged || reduceMotion)) { timeline in
@@ -532,9 +750,23 @@ struct FocusEditableTile<Content: View>: View {
                 .animation(.easeInOut(duration: 0.22), value: editing)
         }
         .zIndex(isDragged ? 100 : (editing ? 2 : 1))
+        .onChange(of: activeDragToken) { _, liveToken in
+            // If the coordinator cancelled our drag (revision refresh, backgrounding,
+            // offline, or Done), invalidate this held finger until it lifts.
+            if let local = ownedToken, liveToken != local {
+                ownedToken = nil
+                invalidatedUntilRelease = true
+            }
+        }
         .onChange(of: gestureActive) { wasActive, nowActive in
-            if wasActive && !nowActive && isDragged {
-                onDragEnd()
+            if wasActive && !nowActive {
+                invalidatedUntilRelease = false
+                // Normal completion clears `ownedToken` synchronously inside `onEnded`.
+                // If `ownedToken` is still set here, the system interrupted/cancelled the gesture.
+                if let token = ownedToken {
+                    ownedToken = nil
+                    onDragCancel(token)
+                }
             }
         }
     }
@@ -562,7 +794,7 @@ struct FocusEditableTile<Content: View>: View {
                 Color.clear
                     .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
                     .gesture(dragGesture)
-                    .padding(.top, 14)
+                    .padding(.top, 20)
                     .accessibilityElement()
                     .accessibilityLabel("Move \(block.title)")
                     .accessibilityAdjustableAction { direction in
@@ -577,12 +809,18 @@ struct FocusEditableTile<Content: View>: View {
         }
         .overlay(alignment: .topLeading) {
             if editing {
-                FocusEditBadge(symbol: "minus", label: "Remove \(block.title)", theme: theme, action: remove)
-                    .offset(x: -12, y: -16)
-                    .opacity(isDragged ? 0 : 1)
-                    .disabled(busy)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-                    .zIndex(10)
+                FocusEditBadge(
+                    symbol: "minus",
+                    label: "Remove \(block.title)",
+                    alignment: .topLeading,
+                    theme: theme,
+                    action: remove
+                )
+                .offset(x: -FocusBadgeGeometry.horizontalOutset, y: -FocusBadgeGeometry.verticalOutset)
+                .opacity(isDragged ? 0 : 1)
+                .disabled(busy)
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+                .zIndex(10)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -590,10 +828,11 @@ struct FocusEditableTile<Content: View>: View {
                 FocusEditBadge(
                     symbol: block.resizeIcon,
                     label: "\(block.resizeLabel), \(block.title)",
+                    alignment: .topTrailing,
                     theme: theme,
                     action: resize
                 )
-                .offset(x: 12, y: -16)
+                .offset(x: FocusBadgeGeometry.horizontalOutset, y: -FocusBadgeGeometry.verticalOutset)
                 .opacity(isDragged ? 0 : 1)
                 .disabled(busy)
                 .transition(.scale(scale: 0.5).combined(with: .opacity))
@@ -605,32 +844,39 @@ struct FocusEditableTile<Content: View>: View {
 
     private var dragGesture: some Gesture {
         LongPressGesture(minimumDuration: 0.14)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("focus-grid")))
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("focus-viewport")))
             .updating($gestureActive) { value, state, _ in
                 if case .second(true, _) = value {
                     state = true
                 }
             }
             .onChanged { value in
-                guard editing && !busy else { return }
+                guard editing && !busy && !invalidatedUntilRelease else { return }
                 switch value {
                 case .first:
                     break
                 case let .second(true, drag):
-                    if !isDragged {
-                        onDragLift()
+                    if ownedToken == nil {
+                        ownedToken = onDragLift()
                     }
-                    if let drag {
-                        onDragMove(drag.startLocation, drag.location)
+                    if let token = ownedToken, let drag {
+                        onDragMove(token, drag.startLocation, drag.location)
                     }
                 case .second(false, _):
                     break
                 }
             }
-            .onEnded { _ in
-                if isDragged {
-                    onDragEnd()
+            .onEnded { value in
+                invalidatedUntilRelease = false
+                guard let token = ownedToken else { return }
+                ownedToken = nil
+                let finalLocation: CGPoint?
+                if case let .second(true, drag) = value {
+                    finalLocation = drag?.location
+                } else {
+                    finalLocation = nil
                 }
+                onDragCommit(token, finalLocation)
             }
     }
 }
@@ -798,9 +1044,9 @@ struct FocusSignalTile: View {
         let title = block.id == "sleep" ? block.title : (item?.shortTitle ?? block.title)
         let sample = signals?.sample(block.id, preview: previewToday != nil)
         let values = signals?.metrics.first { $0.key == block.id }?.days?.map(\.value)
-        let parts: (value: String, unit: String) = sample.map {
+        let parts: (value: String, unit: String, detail: String?) = sample.map {
             SignalCatalogItem.formatReadingParts(key: block.id, value: $0.value, value2: $0.value2, label: $0.label)
-        } ?? ("—", "")
+        } ?? ("—", "", nil)
         let subtitle = sample.map { reading in
             previewToday.map { galleryDate(reading.date, today: $0) } ?? "Today"
         } ?? (signals == nil ? "Unavailable" : "No data today")
@@ -811,6 +1057,7 @@ struct FocusSignalTile: View {
             tint: tint,
             primaryValue: parts.value,
             unit: parts.unit,
+            detail: parts.detail,
             subtitle: subtitle,
             badge: nil,
             sparkline: values,

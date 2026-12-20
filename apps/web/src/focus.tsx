@@ -145,9 +145,12 @@ function FocusCard({
         data-sorting={isSorting}
         data-dragging={isDragging}
         data-wide={compact(block) ? "false" : "true"}
-        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-[box-shadow,transform] duration-200 ${span} ${isDragging ? "z-10 shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"}`}
+        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-shadow duration-200 ${span} ${isDragging ? "z-10 shadow-menu" : "shadow-sm"}`}
       >
-        <div inert className="relative h-full">
+        <div
+          inert
+          className={`relative h-full transition-transform duration-150 motion-reduce:transition-none ${isDragging ? "motion-safe:scale-[1.02]" : ""}`}
+        >
           {children}
         </div>
         <button

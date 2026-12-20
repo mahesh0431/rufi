@@ -8,6 +8,7 @@ struct TodayScreen: View {
     let shell: Shell
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var editing = false
@@ -26,17 +27,14 @@ struct TodayScreen: View {
     // Live 120 Hz drag & layout state
     @State private var gridWidth: CGFloat = 0
     @State private var measuredHeights: [String: CGFloat] = [:]
-    @State private var activeDragId: String?
-    @State private var dragOrder: [HomeBlock]?
-    @State private var dragGrabOffset: CGSize?
-    @State private var draggedCardSize: CGSize = .zero
-    @State private var dragFingerLocation: CGPoint?
-    @State private var reorderEngine = FocusReorderEngine()
+    @State private var dragSession: FocusDragSession?
 
     // Scroll & edge auto-scroll state
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var scrollMetrics = ScrollMetrics.zero
     @State private var autoScrollTask: Task<Void, Never>?
+    @State private var autoScrollSessionToken: UUID?
+    @State private var autoScrollDriverID: UUID?
 
     private var now: Date { shell.clock }
 
@@ -61,7 +59,6 @@ struct TodayScreen: View {
     private static let focusSpring = Animation.spring(response: 0.36, dampingFraction: 0.82)
     private static let resizeSpring = Animation.spring(response: 0.38, dampingFraction: 0.82)
     private static let swapSpring = Animation.spring(response: 0.32, dampingFraction: 0.80)
-    private static let gridTopPadding: CGFloat = 12
 
     var body: some View {
         Group {
@@ -86,12 +83,13 @@ struct TodayScreen: View {
                     }
                     ScrollView {
                         dashboard(shown, home: home)
-                            .padding(.horizontal, 16)
-                            .padding(.top, Self.gridTopPadding)
+                            .padding(.horizontal, FocusTileMetrics.gridHorizontalPadding)
+                            .padding(.top, FocusTileMetrics.gridTopPadding)
                             .padding(.bottom, 24)
                     }
+                    .coordinateSpace(name: "focus-viewport")
                     .scrollPosition($scrollPosition)
-                    .scrollDisabled(activeDragId != nil)
+                    .scrollDisabled(dragSession != nil)
                     .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
                         ScrollMetrics(
                             offsetY: geo.contentOffset.y + geo.contentInsets.top,
@@ -99,7 +97,11 @@ struct TodayScreen: View {
                             contentHeight: geo.contentSize.height
                         )
                     } action: { _, next in
+                        let offsetChanged = abs(scrollMetrics.offsetY - next.offsetY) > 0.25
                         scrollMetrics = next
+                        if offsetChanged, dragSession != nil {
+                            evaluateLiveSwapAtObservedScroll()
+                        }
                     }
                     .onChange(of: shell.rootReselections[.focus]) { _, _ in
                         withAnimation(.snappy(duration: 0.3)) {
@@ -139,6 +141,16 @@ struct TodayScreen: View {
                 cancelActiveDrag()
             } else {
                 offlineResize = false
+            }
+        }
+        .onChange(of: shell.home?.revision) { _, newRevision in
+            if let session = dragSession, session.isInvalidated(byLiveRevision: newRevision) {
+                cancelActiveDrag()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                cancelActiveDrag()
             }
         }
         .onDisappear {
@@ -271,151 +283,138 @@ struct TodayScreen: View {
     }
 
     private var draggedOrigin: CGPoint? {
-        guard activeDragId != nil,
-              let finger = dragFingerLocation,
-              let grabOffset = dragGrabOffset
-        else { return nil }
-        return CGPoint(x: finger.x - grabOffset.width, y: finger.y - grabOffset.height)
+        dragSession?.draggedOrigin(scrollOffsetY: scrollMetrics.offsetY)
     }
 
-    private func beginDrag(blockId: String, visibleBlocks: [HomeBlock]) {
-        guard editing, !shell.homeBusy, !shell.away, activeDragId == nil else { return }
-        reorderEngine.reset()
-        dragOrder = visibleBlocks
-        dragGrabOffset = nil
-        draggedCardSize = .zero
-        dragFingerLocation = nil
+    private func beginDrag(blockId: String, visibleBlocks: [HomeBlock], home: HomeLayoutState) -> UUID? {
+        guard editing, !shell.homeBusy, !shell.away, dragSession == nil else { return nil }
+        let session = FocusDragSession(blockId: blockId, home: home, visibleBlocks: visibleBlocks)
         dragLiftTrigger += 1
         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-            activeDragId = blockId
+            dragSession = session
         }
+        return session.token
     }
 
-    private func updateDrag(blockId: String, startLocation: CGPoint, location: CGPoint) {
-        guard activeDragId == blockId, let currentBlocks = dragOrder else { return }
-        if dragGrabOffset == nil, let index = currentBlocks.firstIndex(where: { $0.id == blockId }) {
-            let frames = slotFrames(for: currentBlocks)
-            if frames.indices.contains(index) {
-                let frame = frames[index]
-                dragGrabOffset = CGSize(
-                    width: startLocation.x - frame.minX,
-                    height: startLocation.y - frame.minY
-                )
-                draggedCardSize = frame.size
-            }
-        }
-        dragFingerLocation = location
-        evaluateLiveSwap()
-        updateAutoScroll(fingerGridY: location.y)
-    }
-
-    private func evaluateLiveSwap() {
-        guard let blockId = activeDragId,
-              var currentBlocks = dragOrder,
-              let origin = draggedOrigin,
-              let currentIndex = currentBlocks.firstIndex(where: { $0.id == blockId })
-        else { return }
-
-        let frames = slotFrames(for: currentBlocks)
-        let dragCenter = CGPoint(
-            x: origin.x + draggedCardSize.width * 0.5,
-            y: origin.y + draggedCardSize.height * 0.5
-        )
-        let now = Date.timeIntervalSinceReferenceDate
-
-        if let destination = reorderEngine.targetIndex(
-            currentIndex: currentIndex,
-            blocks: currentBlocks,
+    private func updateDrag(token: UUID, startViewportPoint: CGPoint, viewportPoint: CGPoint) {
+        guard var session = dragSession, session.token == token else { return }
+        let frames = slotFrames(for: session.order)
+        let swapped = session.updateMove(
+            startViewportPoint: startViewportPoint,
+            viewportPoint: viewportPoint,
             frames: frames,
-            dragCenter: dragCenter,
-            now: now
-        ) {
-            let moved = currentBlocks.remove(at: currentIndex)
-            currentBlocks.insert(moved, at: destination)
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        )
+        if swapped {
             dragSwapTrigger += 1
             withAnimation(Self.swapSpring) {
-                dragOrder = currentBlocks
+                dragSession = session
+            }
+        } else {
+            dragSession = session
+        }
+        updateAutoScroll(viewportY: viewportPoint.y, owner: token)
+    }
+
+    private func evaluateLiveSwapAtObservedScroll() {
+        guard var session = dragSession else { return }
+        let frames = slotFrames(for: session.order)
+        if session.evaluateSwap(
+            frames: frames,
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        ) {
+            dragSwapTrigger += 1
+            withAnimation(Self.swapSpring) {
+                dragSession = session
             }
         }
     }
 
-    private func finishDrag(originalVisible: [HomeBlock], home: HomeLayoutState) {
-        autoScrollTask?.cancel()
-        autoScrollTask = nil
-        guard activeDragId != nil else { return }
-        let finalOrder = dragOrder
-        let changed = finalOrder != nil && finalOrder != originalVisible
+    private func commitDrag(token: UUID, finalViewportPoint: CGPoint?, home: HomeLayoutState) {
+        stopAutoScroll()
+        guard var session = dragSession, session.token == token else { return }
 
-        if changed, let finalOrder, !shell.away, !shell.homeBusy {
-            save(home.layout.reordering(finalOrder), home: home)
+        if session.resolveFinalDrop(
+            finalViewportPoint: finalViewportPoint,
+            framesProvider: { slotFrames(for: $0) },
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        ) {
+            dragSwapTrigger += 1
+        }
+
+        if let plan = session.commitPlan(currentRevision: home.revision), !shell.away, !shell.homeBusy {
+            shell.saveHome(plan.layout, baseRevision: plan.baseRevision)
         }
         settleTrigger += 1
         withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-            activeDragId = nil
-            dragOrder = nil
-            dragGrabOffset = nil
-            draggedCardSize = .zero
-            dragFingerLocation = nil
+            dragSession = nil
         }
-        reorderEngine.reset()
     }
 
-    private func cancelActiveDrag() {
+    private func cancelActiveDrag(matching token: UUID? = nil) {
+        if let token, dragSession?.token != token { return }
+        stopAutoScroll()
+        guard dragSession != nil else { return }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            dragSession = nil
+        }
+    }
+
+    private func stopAutoScroll() {
         autoScrollTask?.cancel()
         autoScrollTask = nil
-        guard activeDragId != nil || dragOrder != nil else { return }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-            activeDragId = nil
-            dragOrder = nil
-            dragGrabOffset = nil
-            draggedCardSize = .zero
-            dragFingerLocation = nil
-        }
-        reorderEngine.reset()
+        autoScrollSessionToken = nil
+        autoScrollDriverID = nil
     }
 
-    private func updateAutoScroll(fingerGridY: CGFloat) {
+    private func updateAutoScroll(viewportY: CGFloat, owner: UUID) {
         let maxScrollY = max(0, scrollMetrics.contentHeight - scrollMetrics.viewportHeight)
-        guard activeDragId != nil, maxScrollY > 8, scrollMetrics.viewportHeight > 0 else {
-            autoScrollTask?.cancel()
-            autoScrollTask = nil
+        guard dragSession?.token == owner, maxScrollY > 8, scrollMetrics.viewportHeight > 0 else {
+            stopAutoScroll()
             return
         }
-        let viewportY = fingerGridY + Self.gridTopPadding - scrollMetrics.offsetY
         let edgeZone: CGFloat = 64
         let nearTop = viewportY < edgeZone && scrollMetrics.offsetY > 1
         let nearBottom = viewportY > scrollMetrics.viewportHeight - edgeZone && scrollMetrics.offsetY < maxScrollY - 1
         guard nearTop || nearBottom else {
-            autoScrollTask?.cancel()
-            autoScrollTask = nil
+            stopAutoScroll()
             return
         }
 
-        if autoScrollTask == nil {
+        if autoScrollTask == nil || autoScrollSessionToken != owner {
+            autoScrollTask?.cancel()
+            let driverID = UUID()
+            autoScrollSessionToken = owner
+            autoScrollDriverID = driverID
             autoScrollTask = Task { @MainActor in
-                while !Task.isCancelled, activeDragId != nil {
+                defer {
+                    if autoScrollDriverID == driverID {
+                        autoScrollTask = nil
+                        autoScrollSessionToken = nil
+                        autoScrollDriverID = nil
+                    }
+                }
+                while !Task.isCancelled, let session = dragSession, session.token == owner {
                     let currentMax = max(0, scrollMetrics.contentHeight - scrollMetrics.viewportHeight)
-                    guard let finger = dragFingerLocation, currentMax > 8 else { break }
-                    let currentViewportY = finger.y + Self.gridTopPadding - scrollMetrics.offsetY
+                    guard let finger = session.viewportFinger, currentMax > 8 else { break }
                     let step: CGFloat
-                    if currentViewportY < edgeZone && scrollMetrics.offsetY > 1 {
-                        let factor = max(0, min(1, (edgeZone - currentViewportY) / edgeZone))
+                    if finger.y < edgeZone && scrollMetrics.offsetY > 1 {
+                        let factor = max(0, min(1, (edgeZone - finger.y) / edgeZone))
                         step = -(4 + factor * 10)
-                    } else if currentViewportY > scrollMetrics.viewportHeight - edgeZone && scrollMetrics.offsetY < currentMax - 1 {
-                        let factor = max(0, min(1, (currentViewportY - (scrollMetrics.viewportHeight - edgeZone)) / edgeZone))
+                    } else if finger.y > scrollMetrics.viewportHeight - edgeZone && scrollMetrics.offsetY < currentMax - 1 {
+                        let factor = max(0, min(1, (finger.y - (scrollMetrics.viewportHeight - edgeZone)) / edgeZone))
                         step = 4 + factor * 10
                     } else {
                         break
                     }
                     let targetY = max(0, min(currentMax, scrollMetrics.offsetY + step))
-                    let delta = targetY - scrollMetrics.offsetY
-                    if abs(delta) < 0.25 { break }
+                    if abs(targetY - scrollMetrics.offsetY) < 0.25 { break }
                     scrollPosition.scrollTo(y: targetY)
-                    dragFingerLocation = CGPoint(x: finger.x, y: finger.y + delta)
-                    evaluateLiveSwap()
                     try? await Task.sleep(for: .milliseconds(16))
                 }
-                autoScrollTask = nil
             }
         }
     }
@@ -423,7 +422,7 @@ struct TodayScreen: View {
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
         let layout = shell.pendingLayout ?? home.layout
         let visibleBlocks = layout.blocks.filter { visible($0, in: shown) }
-        let displayedBlocks = dragOrder ?? visibleBlocks
+        let displayedBlocks = dragSession?.order ?? visibleBlocks
 
         if displayedBlocks.isEmpty {
             if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
@@ -432,9 +431,9 @@ struct TodayScreen: View {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
             }
         } else {
-            FocusGridLayout(draggedId: activeDragId, draggedOrigin: draggedOrigin) {
+            FocusGridLayout(draggedId: dragSession?.blockId, draggedOrigin: draggedOrigin) {
                 ForEach(Array(displayedBlocks.enumerated()), id: \.element.id) { index, block in
-                    let isDragged = activeDragId == block.id
+                    let isDragged = dragSession?.blockId == block.id
                     FocusEditableTile(
                         block: block,
                         index: index,
@@ -442,6 +441,7 @@ struct TodayScreen: View {
                         editing: editing,
                         busy: shell.homeBusy || shell.away,
                         isDragged: isDragged,
+                        activeDragToken: dragSession?.token,
                         theme: theme,
                         remove: {
                             removeTrigger += 1
@@ -466,13 +466,16 @@ struct TodayScreen: View {
                             }
                         },
                         onDragLift: {
-                            beginDrag(blockId: block.id, visibleBlocks: visibleBlocks)
+                            beginDrag(blockId: block.id, visibleBlocks: visibleBlocks, home: home)
                         },
-                        onDragMove: { startLocation, location in
-                            updateDrag(blockId: block.id, startLocation: startLocation, location: location)
+                        onDragMove: { token, startViewportPoint, viewportPoint in
+                            updateDrag(token: token, startViewportPoint: startViewportPoint, viewportPoint: viewportPoint)
                         },
-                        onDragEnd: {
-                            finishDrag(originalVisible: visibleBlocks, home: home)
+                        onDragCommit: { token, finalViewportPoint in
+                            commitDrag(token: token, finalViewportPoint: finalViewportPoint, home: home)
+                        },
+                        onDragCancel: { token in
+                            cancelActiveDrag(matching: token)
                         }
                     ) {
                         card(block, shown: shown)
@@ -495,7 +498,6 @@ struct TodayScreen: View {
                     )
                 }
             }
-            .coordinateSpace(name: "focus-grid")
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { width in
@@ -503,7 +505,7 @@ struct TodayScreen: View {
                     gridWidth = width
                 }
             }
-            .animation(activeDragId != nil ? Self.swapSpring : Self.focusSpring, value: displayedBlocks)
+            .animation(dragSession != nil ? Self.swapSpring : Self.focusSpring, value: displayedBlocks)
         }
     }
 
