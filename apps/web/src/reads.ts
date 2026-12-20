@@ -605,6 +605,17 @@ export function useHome(personId: string) {
     );
   };
   const edit = useMutation({
+    onMutate: async (change) => {
+      if (!("layout" in change)) return;
+      await queries.cancelQueries({ queryKey });
+      const previous = queries.getQueryData<HomeLayoutState>(queryKey);
+      if (previous?.revision !== change.baseRevision) return;
+      queries.setQueryData<HomeLayoutState>(queryKey, {
+        ...previous,
+        layout: change.layout,
+      });
+      return previous;
+    },
     mutationFn: async (change: HomeEdit) => {
       const requestId = crypto.randomUUID();
       if ("layout" in change) {
@@ -626,13 +637,17 @@ export function useHome(personId: string) {
     onSuccess: (next) => {
       if (next) accept(next);
     },
-    onError: (error) => {
+    onError: (error, _change, previous) => {
       if (error instanceof ApiError && error.status === 409) {
         const conflict = Schema.decodeUnknownOption(
           Schema.Struct({ latest: HomeLayoutState }),
         )(error.body);
-        if (Option.isSome(conflict)) accept(conflict.value.latest);
+        if (Option.isSome(conflict)) {
+          accept(conflict.value.latest);
+          return;
+        }
       }
+      if (previous) accept(previous);
     },
     onSettled: () => homeChanged(personId),
   });

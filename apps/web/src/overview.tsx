@@ -6,7 +6,13 @@ import type { Person } from "@rufi/contracts";
 import type { HomeBlock } from "@rufi/contracts/home";
 import type { RecentChange } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRight, FileUp, MessageCircle, Plus } from "lucide-react";
+import {
+  ArrowUpRight,
+  FileUp,
+  MessageCircle,
+  Pencil,
+  Plus,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { AskRufi } from "./ask.tsx";
 import { dayLine, printedTime } from "./dates.ts";
@@ -82,10 +88,7 @@ export function OverviewPage({ person }: { person: Person }) {
     (dosesDay?.upcoming ?? false);
 
   const state = home.data;
-  const blocks =
-    edit.isPending && "layout" in edit.variables
-      ? edit.variables.layout.blocks
-      : (state?.layout.blocks ?? []);
+  const blocks = state?.layout.blocks ?? [];
   const save = (next: readonly HomeBlock[]) => {
     if (!state || edit.isPending) return;
     edit.mutate({
@@ -360,15 +363,28 @@ export function OverviewPage({ person }: { person: Person }) {
             </button>
           </>
         ) : (
-          <div>
-            <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
-              Focus
-            </h1>
-            <p className="mt-0.5 text-xs text-muted">
-              {formatDayShort(todayStr)}
-              {synced && ` · Last synced ${synced}`}
-            </p>
-          </div>
+          <>
+            <div>
+              <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
+                Focus
+              </h1>
+              <p className="mt-0.5 text-xs text-muted">
+                {formatDayShort(todayStr)}
+                {synced && ` · Last synced ${synced}`}
+              </p>
+            </div>
+            {state && (
+              <button
+                aria-label="Edit Focus"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted opacity-45 hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => {
+                  setEditing(true);
+                }}
+              >
+                <Pencil size={18} aria-hidden />
+              </button>
+            )}
+          </>
         )}
       </div>
       {adding && (
@@ -473,6 +489,18 @@ export function OverviewPage({ person }: { person: Person }) {
             remove={(block) => {
               save(blocks.filter((item) => blockKey(item) !== blockKey(block)));
             }}
+            resize={(block) => {
+              save(
+                blocks.map((item) =>
+                  item === block
+                    ? {
+                        ...block,
+                        size: block.size === "wide" ? "compact" : "wide",
+                      }
+                    : item,
+                ),
+              );
+            }}
             move={(from, to) => {
               const ordered = moveFocus(blocks, visible, from, to);
               if (ordered) save(ordered);
@@ -503,18 +531,6 @@ export function OverviewPage({ person }: { person: Person }) {
             }
           </FocusGrid>
         ))}
-      {state && !editing && (
-        <div className="mt-5 flex justify-center">
-          <button
-            className="rounded-full bg-surface px-4 py-1.5 text-xs font-medium text-muted hover:bg-side hover:text-ink"
-            onClick={() => {
-              setEditing(true);
-            }}
-          >
-            Edit
-          </button>
-        </div>
-      )}
     </div>
   );
 }

@@ -77,7 +77,7 @@ test("Focus opens signal details and Signals shows Day/Week/Month, Month Calenda
   }).analyze();
   expect(focusViolations.map((v) => v.id)).toEqual([]);
 
-  const edit = pulse.getByRole("button", { name: "Edit", exact: true });
+  const edit = pulse.getByRole("button", { name: "Edit Focus", exact: true });
   const add = pulse.getByRole("button", { name: "Add", exact: true });
   const done = pulse.getByRole("button", { name: "Done", exact: true });
   await edit.click();
@@ -708,6 +708,19 @@ test("single-source SignalDetailPage hides redundant Sources button, filter pill
   // 212 px sidebar + 800 px content pane = 1012 px total viewport width
   await page.setViewportSize({ width: 1012, height: 800 });
   await page.goto(rufi.link());
+  const pencil = page.getByRole("button", { name: "Edit Focus" });
+  const bell = page.getByRole("button", { name: /notification/i });
+  await expect(bell).toBeVisible();
+  await expect(pencil).toBeVisible();
+  const pencilBox = await pencil.boundingBox();
+  const focusBellBox = await bell.boundingBox();
+  expect(
+    pencilBox &&
+      focusBellBox &&
+      pencilBox.x + pencilBox.width <= focusBellBox.x,
+  ).toBe(true);
+  await pencil.click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   const origin = new URL(page.url()).origin;
   await page.goto(`${origin}/people/asha/signals/steps`);
 
@@ -724,7 +737,6 @@ test("single-source SignalDetailPage hides redundant Sources button, filter pill
   );
 
   // Floating Notifications bell must not overlap the top-right Ask Rufi button at 800 px pane width
-  const bell = page.getByRole("button", { name: /notification/i });
   const askButton = page.getByRole("button", { name: "Ask Rufi", exact: true });
   await expect(bell).toBeVisible();
   await expect(askButton).toBeVisible();

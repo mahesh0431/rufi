@@ -113,6 +113,7 @@ export function FocusSignal({
   const Icon = icons[key] ?? Activity;
   return (
     <SignalMetricCard
+      wide={block.size === "wide"}
       label={blockName(block)}
       dotClass={entry?.dotClass ?? "bg-chart-3"}
       icon={

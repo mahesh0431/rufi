@@ -383,6 +383,35 @@ body {
   }
 }
 
+/* Keep dnd-kit's translation independent of the edit rotation. */
+@keyframes focus-jiggle {
+  from {
+    rotate: -0.65deg;
+  }
+  to {
+    rotate: 0.65deg;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .focus-edit-card > [inert] {
+    animation: focus-jiggle 180ms ease-in-out infinite alternate;
+  }
+  .focus-edit-card:nth-child(even) > [inert] {
+    animation-delay: -180ms;
+  }
+  .focus-edit-card:nth-child(3n) > [inert] {
+    animation-delay: -95ms;
+  }
+  .focus-edit-card[data-sorting="true"] > [inert] {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-edit-card {
+    transition: none !important;
+  }
+}
+
 /* Seamless overlay-style scrollbars: transparent track with no boxed gutter
    or border, and a slim pill thumb that stays invisible at rest and gently
    tints on hover. */
