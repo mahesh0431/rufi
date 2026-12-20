@@ -57,6 +57,7 @@ nonisolated struct SparkPaths {
 struct SparkNodeView: View {
     let p: SparkProps, values: [Double?], scheme: ColorScheme
     let summary: String
+    var labels: [String]?
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 11
     var body: some View {
         let colors = p.colors.map { WidgetStyle.color($0, scheme: scheme) }
@@ -73,7 +74,7 @@ struct SparkNodeView: View {
                         .widgetAccentable()
                 }
             }.frame(height: p.height.map { CGFloat($0) })
-            if let labels = p.labels {
+            if let labels {
                 HStack(spacing: 0) {
                     ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
                         Text(label).font(.system(size: labelSize)).foregroundStyle(.secondary).frame(maxWidth: .infinity)

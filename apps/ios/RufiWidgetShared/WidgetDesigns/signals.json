@@ -162,7 +162,16 @@
                 "series": "$signals.today.stepsWeek",
                 "colors": ["indigo"],
                 "mode": "bars",
-                "summary": "7-day Steps, latest ${signals.today.steps:comma}"
+                "summary": "7-day Steps, latest ${signals.today.steps:comma}",
+                "labels": [
+                  "$signals.today.weekday0",
+                  "$signals.today.weekday1",
+                  "$signals.today.weekday2",
+                  "$signals.today.weekday3",
+                  "$signals.today.weekday4",
+                  "$signals.today.weekday5",
+                  "$signals.today.weekday6"
+                ]
               }
             ]
           }
@@ -215,7 +224,16 @@
                 "series": "$signals.today.sleepWeek",
                 "colors": ["accent"],
                 "mode": "area",
-                "summary": "7-day Sleep, latest ${signals.today.sleepText}"
+                "summary": "7-day Sleep, latest ${signals.today.sleepText}",
+                "labels": [
+                  "$signals.today.weekday0",
+                  "$signals.today.weekday1",
+                  "$signals.today.weekday2",
+                  "$signals.today.weekday3",
+                  "$signals.today.weekday4",
+                  "$signals.today.weekday5",
+                  "$signals.today.weekday6"
+                ]
               }
             ]
           }
@@ -268,7 +286,16 @@
                 "series": "$signals.today.restingHrWeek",
                 "colors": ["violet"],
                 "mode": "line",
-                "summary": "7-day Resting HR, latest ${signals.today.restingHr:int} bpm"
+                "summary": "7-day Resting HR, latest ${signals.today.restingHr:int} bpm",
+                "labels": [
+                  "$signals.today.weekday0",
+                  "$signals.today.weekday1",
+                  "$signals.today.weekday2",
+                  "$signals.today.weekday3",
+                  "$signals.today.weekday4",
+                  "$signals.today.weekday5",
+                  "$signals.today.weekday6"
+                ]
               }
             ]
           }
@@ -321,7 +348,16 @@
                 "series": "$signals.today.hrvWeek",
                 "colors": ["accent"],
                 "mode": "line",
-                "summary": "7-day HRV, latest ${signals.today.hrv:int} ms"
+                "summary": "7-day HRV, latest ${signals.today.hrv:int} ms",
+                "labels": [
+                  "$signals.today.weekday0",
+                  "$signals.today.weekday1",
+                  "$signals.today.weekday2",
+                  "$signals.today.weekday3",
+                  "$signals.today.weekday4",
+                  "$signals.today.weekday5",
+                  "$signals.today.weekday6"
+                ]
               }
             ]
           }

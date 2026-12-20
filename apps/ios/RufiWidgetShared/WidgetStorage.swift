@@ -14,7 +14,7 @@ nonisolated struct WidgetStorage: Sendable {
             .map { Self(directory: $0.appending(path: "Widgets", directoryHint: .isDirectory)) }
     }
 
-    var snapshotURL: URL { directory.appending(path: "widget_snapshot.json") }
+    private var snapshotURL: URL { directory.appending(path: "widget_snapshot.json") }
     private var stateURL: URL { directory.appending(path: "widget_ui_state.json") }
 
     func load() throws -> RufiWidgetSnapshot {
@@ -32,7 +32,7 @@ nonisolated struct WidgetStorage: Sendable {
         }
     }
 
-    func write(_ value: some Encodable, to file: URL) throws {
+    private func write(_ value: some Encodable, to file: URL) throws {
         var folder = directory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var flags = URLResourceValues()
@@ -61,6 +61,10 @@ nonisolated struct WidgetStorage: Sendable {
     }
 
     #if !RUFI_WIDGET_EXTENSION
+    func publish(_ snapshot: RufiWidgetSnapshot) throws {
+        try write(snapshot, to: snapshotURL)
+    }
+
     func clearAll() {
         try? FileManager.default.removeItem(at: snapshotURL)
         try? locked { try FileManager.default.removeItem(at: stateURL) }

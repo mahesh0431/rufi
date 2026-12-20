@@ -289,7 +289,8 @@ private struct RenderNodeView: View {
             }.frame(height: p.height ?? 8)
             .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
         case .sparkChart(let p):
-            SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme, summary: ctx.evalString(p.summary ?? "Chart"))
+            SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme,
+                          summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) })
         case .dotMatrix(let p):
             let vals = ctx.evalBoolSeries(p.values), sz = p.dotSize ?? 10, sp = p.spacing ?? 5
             let on = WidgetStyle.color(p.activeColor ?? "accent", scheme: scheme), off = WidgetStyle.color(p.inactiveColor ?? "border", scheme: scheme)
@@ -303,8 +304,13 @@ private struct RenderNodeView: View {
             Link(destination: route.runtimeURL) { RenderNodeView(node: ch, ctx: ctx, mode: mode) }
                 .buttonStyle(.plain)
         case .button(let act, let ch):
-            ActionButton(action: ctx.resolve(act), mode: mode) { RenderNodeView(node: ch, ctx: ctx, mode: mode) }
-                .accessibilityLabel(Text(ctx.evalString(act.label ?? "")), isEnabled: act.label != nil)
+            let selected = act.op == "setTab" && act.key.flatMap { ctx.local[$0] } == act.value
+            ActionButton(action: ctx.resolve(act), mode: mode) {
+                RenderNodeView(node: ch, ctx: ctx, mode: mode)
+                    .background(Capsule().fill(.secondary.opacity(selected ? 0.14 : 0)))
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(Text(ctx.evalString(act.label ?? "")), isEnabled: act.label != nil)
         case .doseAction:
             if let dose = ctx.dose { DoseControl(dose: dose, mode: mode) }
         }
@@ -318,39 +324,54 @@ private struct DoseControl: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        HStack(spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(dose.time).monospacedDigit().foregroundStyle(.secondary)
+                    Text(dose.label).fontWeight(.medium)
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(dose.name).fontWeight(.medium)
+                    Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+            control
+                .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state.rawValue), \(dose.status)")
+        }
+        .font(.caption).lineLimit(1)
+    }
+
+    @ViewBuilder private var control: some View {
         if let action = dose.action {
             switch mode {
             case .widgetKit(let id):
                 if let snapshot {
                     Button(intent: RunHealthHookIntent(id: id, snapshot: snapshot, dose: dose,
-                                                       accessibility: typeSize.isAccessibilitySize)) { row }
+                                                       accessibility: typeSize.isAccessibilitySize)) { label }
                         .buttonStyle(.plain)
                 }
             case .inApp(_, let run):
-                Button { run(action) } label: { row }.buttonStyle(.plain)
+                Button { run(action) } label: { label }.buttonStyle(.plain)
             }
-        } else { row }
+        } else { label }
     }
 
-    private var icon: String {
-        switch dose.state {
+    private var label: some View {
+        let icon = switch dose.state {
         case .open: "circle"
         case .taken: "checkmark.circle.fill"
         case .pending: "clock"
         case .skipped: "minus.circle"
         }
-    }
-
-    private var row: some View {
-        HStack(spacing: 6) {
-            Text(dose.time).monospacedDigit().foregroundStyle(.secondary)
-            Text(dose.label).fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
-            Label(dose.status, systemImage: icon)
-                .fontWeight(.semibold).widgetAccentable().fixedSize(horizontal: true, vertical: false)
+        return HStack(spacing: 4) {
+            Image(systemName: icon)
+            Text(dose.status)
         }
-        .font(.caption).lineLimit(1).frame(minHeight: 29).contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state.rawValue), \(dose.status)")
+        .fontWeight(.semibold).widgetAccentable().fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 52, minHeight: 29).contentShape(Rectangle())
     }
 }
 

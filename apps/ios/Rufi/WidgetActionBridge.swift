@@ -16,7 +16,7 @@ enum WidgetActionBridge {
             if widgets.current()?.ownerScope != shell.pairing.widgetScope { widgets.clearAll() }
             return
         }
-        if shell.today == nil { await shell.hydrate() }
+        if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
         guard !shell.ended, Pairing.saved() == shell.pairing else { return }
         guard (try? widgets.apply(intent, shell: shell)) == true else {
             widgets.publish(shell)
@@ -43,18 +43,25 @@ enum WidgetActionBridge {
 
 extension AppModel {
     func openWidgetURL(_ url: URL) {
-        guard case .open = stage, let route = WidgetRoute(incoming: url) else { return }
+        guard let route = WidgetRoute(incoming: url), let pairing = Pairing.saved() else { return }
         pendingWidgetRoute = route
+        pendingWidgetOwner = pairing.widgetScope
         consumeWidgetRoute()
     }
 
     func consumeWidgetRoute() {
         guard case .open(let shell) = stage, let route = pendingWidgetRoute else { return }
+        guard shell.pairing.widgetScope == pendingWidgetOwner else {
+            pendingWidgetRoute = nil
+            pendingWidgetOwner = nil
+            return
+        }
         if route.url.host == "chat", route.url.query != nil, (!shell.chat.loaded || shell.chat.readOnly) {
             shell.openChat()
             return
         }
         pendingWidgetRoute = nil
+        pendingWidgetOwner = nil
         Task { await shell.openWidgetRoute(route) }
     }
 }

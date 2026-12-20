@@ -9,7 +9,7 @@ nonisolated struct WidgetSpec: Codable, Sendable, Equatable, Identifiable {
     let root: RenderNode
 
     static let unavailable = WidgetSpec(id: "unavailable", title: "Rufi",
-        root: .text(TextProps(content: "Widget unavailable. Open Rufi.", role: "caption", lineLimit: 3)))
+        root: .text(TextProps(content: "Open Rufi", role: "caption", lineLimit: 3)))
 }
 
 nonisolated extension WidgetSpec {

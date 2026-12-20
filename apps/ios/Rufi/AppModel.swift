@@ -22,6 +22,7 @@ final class AppModel {
     let outbox: Outbox
     let widgets: WidgetSnapshotPublisher?
     var pendingWidgetRoute: WidgetRoute?
+    var pendingWidgetOwner: String?
     /// Messages sent while Rufi couldn't be reached; gone on unpairing.
     let pending = Pending()
     /// Apple Health sync for the pairing; none while unpaired.
@@ -55,6 +56,7 @@ final class AppModel {
             outbox.endPairing()
         }
         if let pairing {
+            if let snapshot = widgets?.current(), snapshot.ownerScope != pairing.widgetScope { widgets?.clearAll() }
             if let key {
                 reminders = newReminders(pairing, key)
                 health = newHealth(pairing, key)
@@ -118,7 +120,7 @@ final class AppModel {
     /// reminders in line with the Mac's plan, which lists them as logged.
     func refresh() async {
         if widgets != nil, case .open(let shell) = stage {
-            if shell.today == nil { await shell.hydrate() }
+            if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
             widgets?.publish(shell)
         }
         await sendUnsent()
@@ -250,6 +252,7 @@ final class AppModel {
 
     private func forget() {
         pendingWidgetRoute = nil
+        pendingWidgetOwner = nil
         widgets?.clearAll()
         Keychain.forget()
         Pairing.forget()

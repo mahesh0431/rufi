@@ -8,6 +8,7 @@ extension Pairing {
 /// Only the app publishes. All writes, including unpair, run in order. An intent
 /// reads after earlier writes and checks the live Outbox before appending.
 final class WidgetSnapshotPublisher {
+    static let pages: Set<OfflinePage> = [.today, .overview, .history, .device]
     private let storage: WidgetStorage
     private let writer = DispatchQueue(label: "Rufi.widgets", qos: .utility)
     private let reload: @Sendable (RufiWidgetKind?) -> Void
@@ -34,7 +35,7 @@ final class WidgetSnapshotPublisher {
             let signalsChanged = !sameDay || old?.signals != next.signals
             guard signalsChanged || old?.doses != next.doses || old?.comingUp != next.comingUp else { return }
             do {
-                try storage.write(next, to: storage.snapshotURL)
+                try storage.publish(next)
             } catch {
                 // Never leave an earlier actionable projection after a failed replacement.
                 storage.clearAll()
@@ -98,6 +99,11 @@ final class WidgetSnapshotPublisher {
         guard history != nil || device != nil else { return nil }
         let dates = (0...6).reversed().compactMap { Words.days(before: day, $0) }
         var fields: [String: WidgetValue] = [:]
+        for (index, date) in dates.enumerated() {
+            if let start = HealthDates.startOfLocalDate(date, in: .gmt) {
+                fields["weekday\(index)"] = .string(start.formatted(Date.FormatStyle(timeZone: .gmt).weekday(.narrow)))
+            }
+        }
         func number(_ n: Double?) -> WidgetValue { n.map(WidgetValue.number) ?? .null }
         func duration(_ minutes: Double?) -> WidgetValue {
             guard let minutes, let n = Int(exactly: minutes.rounded()) else { return .null }
@@ -158,7 +164,7 @@ final class WidgetSnapshotPublisher {
         }
         try shell.enqueueDose(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at, at: now)
         publish(shell, now: now)
-        _ = current()
+        writer.sync {} // The pending projection is on disk before the intent returns.
         return true
     }
 }
