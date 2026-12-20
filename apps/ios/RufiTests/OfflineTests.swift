@@ -227,8 +227,10 @@ struct OfflineTests {
         let live = shell()
         await live.adopt(home)
         live.saveHome(reordered, baseRevision: home.revision)
+        #expect(live.pendingLayout == reordered)
         let deadline = ContinuousClock.now + .seconds(2)
         while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(live.pendingLayout == nil)
         #expect(live.homeNotice != nil)
         live.clearFocusNotice()
         #expect(live.homeNotice == nil)
@@ -236,6 +238,25 @@ struct OfflineTests {
         let cold = shell()
         await cold.hydrate()
         #expect(cold.home?.layout.blocks == [HomeBlock(kind: "needs")])
+    }
+
+    @Test func failedFocusSaveDropsPendingLayoutAndOfflineChangesDoNotStart() async throws {
+        defer { clean() }
+        let live = shell()
+        let home = try JSONDecoder().decode(HomeLayoutState.self, from: Data(Self.fixture("home-layout").utf8))
+        await live.adopt(home)
+        StandInDoor.register(host: host) { _ in (500, "{}") }
+        var wide = home.layout
+        wide.blocks[4].size = "wide"
+        live.saveHome(wide, baseRevision: home.revision)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(live.pendingLayout == nil)
+        #expect(live.home == home)
+        #expect(live.homeNotice != nil && live.homeNoticeFor == nil)
+        live.lost()
+        live.saveHome(wide, baseRevision: home.revision)
+        #expect(!live.homeBusy && live.pendingLayout == nil)
     }
 
     @Test func disconnectWhileWarmingSignalsStopsTheQueue() async {
@@ -427,7 +448,7 @@ struct OfflineTests {
         defer { window.isHidden = true }
 
         func waitForUpdate(at source: SourceLocation = #_sourceLocation, _ ready: () -> Bool) async throws {
-            for _ in 0..<1_000 {
+            for _ in 0..<2_000 {
                 if ready() { return }
                 try await Task.sleep(for: .milliseconds(5))
             }

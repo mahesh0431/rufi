@@ -13,7 +13,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { X } from "lucide-react";
+import { Maximize2, Minimize2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { blockKey } from "./focus-order.ts";
 import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
@@ -60,6 +60,7 @@ type CardActions = {
   disabled: boolean;
   reorder: () => void;
   remove: (block: HomeBlock) => void;
+  resize: (block: Extract<HomeBlock, { kind: "signal" }>) => void;
   ask: (block: HomeBlock) => void;
 };
 
@@ -103,12 +104,16 @@ export function FocusGrid({
 const menuItem =
   "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
 
+const editBadge =
+  "absolute -top-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink";
+
 function FocusCard({
   block,
   editing,
   disabled,
   reorder,
   remove,
+  resize,
   ask,
   children,
 }: CardActions & {
@@ -123,16 +128,27 @@ function FocusCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: blockKey(block), disabled: !editing || disabled });
+    isSorting,
+  } = useSortable({
+    id: blockKey(block),
+    disabled: !editing || disabled,
+    transition: { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+  });
+  const resizeLabel = compact(block) ? "Make wide" : "Make compact";
+  const ResizeIcon = compact(block) ? Maximize2 : Minimize2;
   const span = compact(block) ? "" : "col-span-full";
   if (editing) {
     return (
       <div
         ref={setNodeRef}
         style={{ transform: CSS.Translate.toString(transform), transition }}
-        className={`relative min-w-0 ${span} ${isDragging ? "z-10 rounded-[14px] shadow-menu" : ""}`}
+        data-sorting={isSorting}
+        className={`focus-edit-card relative min-w-0 rounded-[14px] ${span} ${isDragging ? "z-10 shadow-menu motion-safe:scale-[1.015]" : ""}`}
       >
-        <div inert className="h-full">
+        <div
+          inert
+          className="relative h-full after:absolute after:inset-0 after:rounded-[14px] after:border-[1.5px] after:border-dashed after:border-accent/50"
+        >
           {children}
         </div>
         <button
@@ -141,7 +157,7 @@ function FocusCard({
           {...attributes}
           {...listeners}
           disabled={disabled}
-          className="absolute inset-0 cursor-grab touch-none rounded-[14px] border-[1.5px] border-dashed border-accent/50 active:cursor-grabbing"
+          className="absolute inset-0 cursor-grab touch-none rounded-[14px] active:cursor-grabbing"
         />
         <button
           aria-label={`Remove ${blockName(block)}`}
@@ -149,10 +165,22 @@ function FocusCard({
           onClick={() => {
             remove(block);
           }}
-          className="absolute -top-2 -left-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink"
+          className={`${editBadge} -left-2`}
         >
           <X size={14} aria-hidden />
         </button>
+        {block.kind === "signal" && (
+          <button
+            aria-label={`${resizeLabel}, ${blockName(block)}`}
+            disabled={disabled}
+            onClick={() => {
+              resize(block);
+            }}
+            className={`${editBadge} -right-2`}
+          >
+            <ResizeIcon size={14} aria-hidden />
+          </button>
+        )}
       </div>
     );
   }
@@ -175,6 +203,17 @@ function FocusCard({
             <ContextMenu.Item className={menuItem} onClick={reorder}>
               Edit Focus
             </ContextMenu.Item>
+            {block.kind === "signal" && (
+              <ContextMenu.Item
+                className={menuItem}
+                disabled={disabled}
+                onClick={() => {
+                  resize(block);
+                }}
+              >
+                {resizeLabel}
+              </ContextMenu.Item>
+            )}
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>

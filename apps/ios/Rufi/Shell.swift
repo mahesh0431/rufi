@@ -75,6 +75,7 @@ final class Shell {
     var searchRevision = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
+    private(set) var pendingLayout: HomeLayout?
     private(set) var homeNotice: String?
     private(set) var homeNoticeFor: String?
     /// Goes up when the pages drawn here should read again: Rufi is back.
@@ -202,6 +203,8 @@ final class Shell {
     }
 
     func saveHome(_ layout: HomeLayout, baseRevision: Int) {
+        guard !homeBusy, !away else { return }
+        pendingLayout = layout
         editHome(proposal: nil, conflictNotice: "Focus updated elsewhere") { [door, pairing] in
             try await door.saveHome(layout, baseRevision: baseRevision, for: pairing.person.id)
         }
@@ -231,7 +234,10 @@ final class Shell {
         homeNotice = nil
         homeNoticeFor = proposal
         Task {
-            defer { homeBusy = false }
+            defer {
+                pendingLayout = nil
+                homeBusy = false
+            }
             do {
                 switch try await write() {
                 case let .saved(next): await adopt(next)

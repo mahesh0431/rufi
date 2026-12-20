@@ -59,7 +59,9 @@ iOS can lock any app with Face ID or your passcode: touch and hold Rufi's icon o
 
 The four tabs are **Focus**, **Rufi**, **My Health** and **Settings**. Each keeps its place when you switch tabs. Tap the active tab to go back to its main page. If you’re already there, tapping **Rufi** jumps to the latest message and follows new replies. The other tabs scroll to the top. **My Health** shows your records, recorded signals and then **Files**. Search at the top or tap a signal to view it across **Day**, **Week**, **Month** and **Year**. **Settings** shows your connection to your Mac, Apple Health, Reminders, Appearance, chat options, AI sign-in status and Unpair.
 
-On **Focus**, tap **Edit** at the bottom or touch and hold a card and choose **Edit Focus**. Drag a card onto another to move it. Tap **−** to remove a card from Focus. Your record stays intact. Tap **Add** and choose a card preview to add it. Each change saves to your Mac. Tap **Done** when you finish.
+On **Focus**, tap the pencil at the top right or touch and hold a card and choose **Edit Focus**. Drag a card onto another to move it. Tap **−** to remove a card from Focus. Your record stays intact. Tap **Add** and choose a card preview to add it. Tap the arrows on a signal card to switch between one column and the full row. Each change saves to your Mac. Tap **Done** when you finish.
+
+You can also touch and hold a signal card and choose **Make wide** or **Make compact**. If your Mac is offline, reconnect before editing. If a change fails, Focus shows the last saved layout.
 
 Signal previews show the latest reading. Focus shows today’s values. Cards such as **Coming up** appear when there’s something to show.
 

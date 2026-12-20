@@ -55,7 +55,7 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await expect(
     page.getByRole("button", { name: "Ask Rufi", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Edit Focus", exact: true }).click();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page
     .getByRole("button", { name: "Ask Rufi to pin a lab or medicine" })
@@ -143,7 +143,7 @@ test("a stale removal restores the saved card and Done clears the conflict", asy
   await rufi.start();
   await page.goto(rufi.link());
   const main = page.getByRole("main");
-  await main.getByRole("button", { name: "Edit", exact: true }).click();
+  await main.getByRole("button", { name: "Edit Focus", exact: true }).click();
   await main.getByRole("button", { name: "Add", exact: true }).click();
   await page
     .getByRole("dialog")
@@ -172,4 +172,46 @@ test("a stale removal restores the saved card and Done clears the conflict", asy
   await expect(
     main.getByRole("region", { name: "Today's doses" }),
   ).toBeVisible();
+});
+
+test("signal resizing saves from either control and rolls back a failed save", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(`
+    INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
+    VALUES ('asha', 1, 'initial', '{"v":1,"blocks":[{"kind":"signal","metric":"steps"}]}', 'mac', '2026-10-05T00:00:00Z');
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+  const steps = page.getByRole("link", { name: /Steps/ });
+  await steps.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Make wide" }).click();
+  const edit = page.getByRole("button", { name: "Edit Focus" });
+  await edit.click();
+  const compact = page.getByRole("button", { name: "Make compact, Steps" });
+  const wide = page.getByRole("button", { name: "Make wide, Steps" });
+  await expect(compact).toBeEnabled();
+  await page.reload();
+  await edit.click();
+  const save = Promise.withResolvers<undefined>();
+  await page.route("**/home-layout", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await save.promise;
+    await route.fulfill({ status: 500, json: { error: "Failed" } });
+  });
+  await compact.click();
+  try {
+    await expect(wide).toBeDisabled();
+  } finally {
+    save.resolve(undefined);
+  }
+  await expect(compact).toBeEnabled();
+  await expect(page.getByText("Couldn’t update Focus")).toBeVisible();
+  await page.unroute("**/home-layout");
+  await compact.click();
+  await expect(wide).toBeEnabled();
+  await page.reload();
+  await steps.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Make wide" })).toBeVisible();
 });

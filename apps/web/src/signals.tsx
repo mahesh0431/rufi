@@ -332,7 +332,9 @@ export function SignalMetricCard({
   unit,
   footer,
   chart,
+  wide = false,
 }: {
+  wide?: boolean;
   label: string;
   dotClass: string;
   icon?: React.ReactNode;
@@ -342,7 +344,9 @@ export function SignalMetricCard({
   chart: React.ReactNode;
 }) {
   return (
-    <div className="flex h-full flex-col gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5">
+    <div
+      className={`h-full gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 ${wide && chart ? "grid grid-cols-[minmax(0,1fr)_min(45%,240px)] items-center gap-x-5" : "flex flex-col"}`}
+    >
       <div className="flex items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
         {icon ?? (
           <span
@@ -360,7 +364,13 @@ export function SignalMetricCard({
           </span>
         )}
       </div>
-      {chart}
+      {wide && chart ? (
+        <div className="col-start-2 row-span-3 row-start-1 [&_svg]:h-10">
+          {chart}
+        </div>
+      ) : (
+        chart
+      )}
       <div className="truncate text-[0.6875rem] text-muted">{footer}</div>
     </div>
   );
