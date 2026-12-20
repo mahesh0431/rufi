@@ -482,19 +482,36 @@ nonisolated struct FocusJiggle: Equatable {
 
 private struct Jiggle: ViewModifier {
     let motion: FocusJiggle?
-    @State private var forward = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var angle = 0.0
+    @State private var drift: CGFloat = 0
 
     func body(content: Content) -> some View {
-        let direction = forward ? 1.0 : -1.0
-        let drift = (motion?.drift ?? 0) * direction
         content
-            .rotationEffect(.degrees((motion?.degrees ?? 0) * direction))
+            .rotationEffect(.degrees(angle))
             .offset(x: drift, y: -drift)
-            .animation(motion.map {
-                .easeInOut(duration: $0.duration).repeatForever(autoreverses: true).delay($0.delay)
-            }, value: forward)
-            .onChange(of: motion, initial: true) { _, next in
-                if next == nil { forward = false } else { forward.toggle() }
+            .task(id: motion) {
+                guard let motion else {
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.01 : 0.16)) {
+                        angle = 0
+                        drift = 0
+                    }
+                    return
+                }
+
+                // Mount level, then ease into each card's first tilt before repeating.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let entrance = motion.duration / 2 + motion.delay
+                withAnimation(.easeInOut(duration: entrance)) {
+                    angle = -motion.degrees
+                    drift = -motion.drift
+                }
+                do { try await Task.sleep(for: .seconds(entrance)) } catch { return }
+                withAnimation(.easeInOut(duration: motion.duration).repeatForever(autoreverses: true)) {
+                    angle = motion.degrees
+                    drift = motion.drift
+                }
             }
     }
 }
@@ -504,8 +521,8 @@ private struct DragOffset: ViewModifier {
     let session: FocusDragSession?
 
     func body(content: Content) -> some View {
-        content.offset(session?.fingerTravel ?? .zero)
-            .transaction { if session != nil { $0.animation = nil } }
+        let travel = session?.fingerTravel ?? .zero
+        content.animation(nil) { $0.offset(travel) }
     }
 }
 
@@ -752,7 +769,7 @@ struct FocusEditableTile<Content: View>: View {
             .modifier(Jiggle(motion: jiggle))
             .scaleEffect(isDragged ? 1.04 : 1.0)
             .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: shadowY)
-            .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isDragged)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: isDragged)
             .animation(.easeInOut(duration: 0.22), value: editing)
             .modifier(DragOffset(session: drag))
             .onChange(of: activeDragToken) { _, liveToken in
@@ -792,17 +809,10 @@ struct FocusEditableTile<Content: View>: View {
 
     private var tileCore: some View {
         ZStack {
-            // Rasterize only the inert signal chart and text. Native controls and
-            // the material badges need the live backdrop.
-            Group {
-                if editing && block.kind == "signal" {
-                    content().drawingGroup()
-                } else {
-                    content()
-                }
-            }
-            .allowsHitTesting(!editing)
-            .accessibilityHidden(editing)
+            content()
+                .compositingGroup()
+                .allowsHitTesting(!editing)
+                .accessibilityHidden(editing)
             if editing {
                 Color.clear
                     .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))

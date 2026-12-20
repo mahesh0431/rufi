@@ -140,10 +140,16 @@ struct TodayScreen: View {
                 }
             }
         }
+        .task(id: settling?.token) {
+            // The drop can have zero travel while a previous slot swap is still animating.
+            guard let session = settling else { return }
+            do { try await Task.sleep(for: .milliseconds(480)) } catch { return }
+            if settling === session { settling = nil }
+        }
         .task(id: highlighted) {
             guard highlighted != nil else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            withAnimation(.easeOut(duration: 0.2)) { highlighted = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { highlighted = nil }
         }
         .onChange(of: shell.homeNotice) { _, notice in
             if notice != nil {
@@ -173,6 +179,7 @@ struct TodayScreen: View {
             pendingReveal = nil
             highlighted = nil
             cancelActiveDrag()
+            settling = nil
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
@@ -206,6 +213,7 @@ struct TodayScreen: View {
     private func finishEditing(haptic: Bool = true) {
         cancelActiveDrag()
         settling = nil
+        pendingReveal = nil
         highlighted = nil
         if haptic && editing { settleTrigger += 1 }
         withAnimation(Self.focusSpring) {
@@ -371,11 +379,9 @@ struct TodayScreen: View {
     }
 
     private func settle(_ session: FocusDragSession) {
-        settling = session
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.82), completionCriteria: .removed) {
+        withAnimation(reduceMotion ? nil : Self.focusSpring) {
+            settling = reduceMotion ? nil : session
             dragSession = nil
-        } completion: {
-            if settling === session { settling = nil }
         }
     }
 
