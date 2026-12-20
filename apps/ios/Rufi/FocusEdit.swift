@@ -110,26 +110,10 @@ nonisolated struct FocusBlockCompactKey: LayoutValueKey {
     static let defaultValue = false
 }
 
-nonisolated struct FocusBlockIDKey: LayoutValueKey {
-    static let defaultValue = ""
-}
-
-extension View {
-    func focusBlockLayout(id: String, compact: Bool) -> some View {
-        layoutValue(key: FocusBlockIDKey.self, value: id)
-            .layoutValue(key: FocusBlockCompactKey.self, value: compact)
-    }
-}
-
-/// Identity-preserving flat 2-column layout for Focus so every reorder, resize,
-/// add, and removal animates smoothly on a spring without recreating rows.
-/// When a card is actively dragged, its slot stays reserved for neighbors while
-/// the dragged card itself is placed directly at `draggedOrigin` at 120 Hz.
+/// Layout only knows about slots. The lifted tile follows the finger independently.
 nonisolated struct FocusGridLayout: Layout {
     var columnSpacing: CGFloat = FocusTileMetrics.columnSpacing
     var rowSpacing: CGFloat = FocusTileMetrics.rowSpacing
-    var draggedId: String?
-    var draggedOrigin: CGPoint?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 0
@@ -140,14 +124,8 @@ nonisolated struct FocusGridLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let placement = measure(subviews: subviews, width: bounds.width)
         for (subview, frame) in zip(subviews, placement.frames) {
-            let origin: CGPoint
-            if let draggedId, let draggedOrigin, subview[FocusBlockIDKey.self] == draggedId {
-                origin = CGPoint(x: bounds.minX + draggedOrigin.x, y: bounds.minY + draggedOrigin.y)
-            } else {
-                origin = CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY)
-            }
             subview.place(
-                at: origin,
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: frame.width, height: frame.height)
             )
@@ -321,7 +299,8 @@ nonisolated struct FocusReorderEngine: Equatable, Sendable {
 
 // MARK: - Revision-Pinned, Viewport-Anchored Drag Session State Machine
 
-nonisolated struct FocusDragSession: Equatable, Sendable {
+@Observable
+final class FocusDragSession {
     struct CommitPlan: Equatable, Sendable {
         let baseRevision: Int
         let layout: HomeLayout
@@ -333,12 +312,14 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
     let startLayout: HomeLayout
     let startVisibleBlocks: [HomeBlock]
     var order: [HomeBlock]
-    var grabOffset: CGSize?
-    var cardSize: CGSize = .zero
+    private(set) var fingerTravel: CGSize = .zero
+    @ObservationIgnored private var liftOrigin: CGPoint?
+    @ObservationIgnored var grabOffset: CGSize?
+    @ObservationIgnored var cardSize: CGSize = .zero
     /// Finger location in `"focus-viewport"` coordinates (ScrollView viewport space).
     /// Grid coordinates are always derived from `viewportFinger` + observed `scrollOffsetY`.
-    var viewportFinger: CGPoint?
-    var reorderEngine = FocusReorderEngine()
+    @ObservationIgnored var viewportFinger: CGPoint?
+    @ObservationIgnored var reorderEngine = FocusReorderEngine()
 
     init(
         token: UUID = UUID(),
@@ -381,9 +362,20 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
         return CGPoint(x: gridPt.x - grabOffset.width, y: gridPt.y - grabOffset.height)
     }
 
-    /// Updates finger position in viewport space and evaluates live swap.
-    /// Returns `true` if `order` changed.
-    mutating func updateMove(
+    // Hold finger travel fixed on release. Only the grid offset springs home,
+    // so two independent springs can't push the card past its destination.
+    var settleCorrection: CGSize {
+        CGSize(width: -fingerTravel.width, height: -fingerTravel.height)
+    }
+
+    /// Apply the inverse displacement in the same transaction as the slot change.
+    func slotCorrection(in frames: [CGRect]) -> CGSize {
+        guard let liftOrigin, let index = order.firstIndex(where: { $0.id == blockId }), frames.indices.contains(index)
+        else { return .zero }
+        return CGSize(width: liftOrigin.x - frames[index].minX, height: liftOrigin.y - frames[index].minY)
+    }
+
+    func updateMove(
         startViewportPoint: CGPoint,
         viewportPoint: CGPoint,
         frames: [CGRect],
@@ -394,6 +386,7 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
             let startGrid = Self.gridPoint(fromViewport: startViewportPoint, scrollOffsetY: scrollOffsetY)
             let frame = frames[index]
             grabOffset = CGSize(width: startGrid.x - frame.minX, height: startGrid.y - frame.minY)
+            liftOrigin = frame.origin
             cardSize = frame.size
         }
         viewportFinger = viewportPoint
@@ -401,7 +394,7 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
     }
 
     /// Re-evaluates swaps when observed scroll offset changes (edge auto-scroll or row repacking).
-    mutating func evaluateSwap(
+    func evaluateSwap(
         frames: [CGRect],
         scrollOffsetY: CGFloat,
         now: TimeInterval = 0
@@ -410,6 +403,9 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
               let currentIndex = order.firstIndex(where: { $0.id == blockId })
         else { return false }
 
+        if let liftOrigin {
+            fingerTravel = CGSize(width: origin.x - liftOrigin.x, height: origin.y - liftOrigin.y)
+        }
         let dragCenter = CGPoint(
             x: origin.x + cardSize.width * 0.5,
             y: origin.y + cardSize.height * 0.5
@@ -428,7 +424,7 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
     }
 
     /// Resolves the final drop location on successful gesture completion before committing.
-    mutating func resolveFinalDrop(
+    func resolveFinalDrop(
         finalViewportPoint: CGPoint?,
         framesProvider: ([HomeBlock]) -> [CGRect],
         scrollOffsetY: CGFloat,
@@ -465,36 +461,68 @@ nonisolated struct FocusDragSession: Equatable, Sendable {
 
 // MARK: - Authentic SpringBoard Size-Proportional Jiggle Physics
 
-nonisolated enum FocusJiggle {
-    static let compactMaxDegrees: Double = 1.15
-    static let wideMaxDegrees: Double = 0.35
+nonisolated struct FocusJiggle: Equatable {
+    let degrees: Double
+    let drift: CGFloat
+    let duration: TimeInterval
+    let delay: TimeInterval
 
-    static func stableHash(_ id: String) -> UInt64 {
+    init(id: String, compact: Bool) {
         var hash: UInt64 = 14_695_981_039_346_656_037
         for byte in id.utf8 {
             hash ^= UInt64(byte)
             hash &*= 1_099_511_628_211
         }
-        return hash
+        degrees = compact ? 1.15 : 0.35
+        drift = compact ? 0.5 : 0.35
+        duration = .pi / (18 + Double(hash % 5) * 0.65)
+        delay = duration * Double(hash % 360) / 180
     }
+}
 
-    /// Continuous organic per-card wobble seeded from `id`. Compact tiles wobble
-    /// `±1.15°` and wide/essential cards wobble `±0.35°` so outer corner travel stays uniform.
-    static func motion(for id: String, compact: Bool, at time: TimeInterval) -> (degrees: Double, dx: CGFloat, dy: CGFloat) {
-        let h = stableHash(id)
-        let rotFreq = 18.0 + Double(h % 5) * 0.65
-        let rotPhase = Double(h % 360) * .pi / 180.0
-        let driftXFreq = 10.5 + Double((h / 7) % 5) * 0.45
-        let driftYFreq = 12.2 + Double((h / 13) % 5) * 0.45
-        let driftPhase = Double((h / 19) % 360) * .pi / 180.0
+private struct Jiggle: ViewModifier {
+    let motion: FocusJiggle?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var angle = 0.0
+    @State private var drift: CGFloat = 0
 
-        let maxAngle = compact ? compactMaxDegrees : wideMaxDegrees
-        let maxDrift: Double = compact ? 0.5 : 0.35
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(angle))
+            .offset(x: drift, y: -drift)
+            .task(id: motion) {
+                guard let motion else {
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.01 : 0.16)) {
+                        angle = 0
+                        drift = 0
+                    }
+                    return
+                }
 
-        let degrees = sin(time * rotFreq + rotPhase) * maxAngle
-        let dx = CGFloat(sin(time * driftXFreq + driftPhase) * maxDrift)
-        let dy = CGFloat(cos(time * driftYFreq + driftPhase) * maxDrift)
-        return (degrees, dx, dy)
+                // Mount level, then ease into each card's first tilt before repeating.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let entrance = motion.duration / 2 + motion.delay
+                withAnimation(.easeInOut(duration: entrance)) {
+                    angle = -motion.degrees
+                    drift = -motion.drift
+                }
+                do { try await Task.sleep(for: .seconds(entrance)) } catch { return }
+                withAnimation(.easeInOut(duration: motion.duration).repeatForever(autoreverses: true)) {
+                    angle = motion.degrees
+                    drift = motion.drift
+                }
+            }
+    }
+}
+
+/// Only this modifier observes the per-move offset, keeping the card and grid out of the update.
+private struct DragOffset: ViewModifier {
+    let session: FocusDragSession?
+
+    func body(content: Content) -> some View {
+        let travel = session?.fingerTravel ?? .zero
+        content.animation(nil) { $0.offset(travel) }
     }
 }
 
@@ -712,7 +740,9 @@ struct FocusEditableTile<Content: View>: View {
     let totalCount: Int
     let editing: Bool
     let busy: Bool
-    let isDragged: Bool
+    let drag: FocusDragSession?
+    let settling: Bool
+    let highlighted: Bool
     let activeDragToken: UUID?
     let theme: Theme
     let remove: () -> Void
@@ -730,45 +760,37 @@ struct FocusEditableTile<Content: View>: View {
     @State private var ownedToken: UUID?
     @State private var invalidatedUntilRelease = false
 
-    var body: some View {
-        TimelineView(.animation(paused: !editing || isDragged || reduceMotion)) { timeline in
-            let wobble = (editing && !isDragged && !reduceMotion)
-                ? FocusJiggle.motion(for: block.id, compact: block.compact, at: timeline.date.timeIntervalSinceReferenceDate)
-                : (degrees: 0.0, dx: 0.0, dy: 0.0)
+    private var isDragged: Bool { drag != nil && !settling }
 
-            tileCore
-                .rotationEffect(.degrees(wobble.degrees))
-                .offset(x: wobble.dx, y: wobble.dy)
-                .scaleEffect(isDragged ? 1.04 : 1.0)
-                .shadow(
-                    color: .black.opacity(shadowOpacity),
-                    radius: shadowRadius,
-                    x: 0,
-                    y: shadowY
-                )
-                .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isDragged)
-                .animation(.easeInOut(duration: 0.22), value: editing)
-        }
-        .zIndex(isDragged ? 100 : (editing ? 2 : 1))
-        .onChange(of: activeDragToken) { _, liveToken in
-            // If the coordinator cancelled our drag (revision refresh, backgrounding,
-            // offline, or Done), invalidate this held finger until it lifts.
-            if let local = ownedToken, liveToken != local {
-                ownedToken = nil
-                invalidatedUntilRelease = true
-            }
-        }
-        .onChange(of: gestureActive) { wasActive, nowActive in
-            if wasActive && !nowActive {
-                invalidatedUntilRelease = false
-                // Normal completion clears `ownedToken` synchronously inside `onEnded`.
-                // If `ownedToken` is still set here, the system interrupted/cancelled the gesture.
-                if let token = ownedToken {
+    var body: some View {
+        let jiggle = editing && !isDragged && !settling && !reduceMotion
+            ? FocusJiggle(id: block.id, compact: block.compact) : nil
+        tileCore
+            .modifier(Jiggle(motion: jiggle))
+            .scaleEffect(isDragged ? 1.04 : 1.0)
+            .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: shadowY)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: isDragged)
+            .animation(.easeInOut(duration: 0.22), value: editing)
+            .modifier(DragOffset(session: drag))
+            .onChange(of: activeDragToken) { _, liveToken in
+                // If the coordinator cancelled our drag (revision refresh, backgrounding,
+                // offline, or Done), invalidate this held finger until it lifts.
+                if let local = ownedToken, liveToken != local {
                     ownedToken = nil
-                    onDragCancel(token)
+                    invalidatedUntilRelease = true
                 }
             }
-        }
+            .onChange(of: gestureActive) { wasActive, nowActive in
+                if wasActive && !nowActive {
+                    invalidatedUntilRelease = false
+                    // Normal completion clears `ownedToken` synchronously inside `onEnded`.
+                    // If `ownedToken` is still set here, the system interrupted/cancelled the gesture.
+                    if let token = ownedToken {
+                        ownedToken = nil
+                        onDragCancel(token)
+                    }
+                }
+            }
     }
 
     private var shadowOpacity: Double {
@@ -788,6 +810,7 @@ struct FocusEditableTile<Content: View>: View {
     private var tileCore: some View {
         ZStack {
             content()
+                .compositingGroup()
                 .allowsHitTesting(!editing)
                 .accessibilityHidden(editing)
             if editing {
@@ -805,6 +828,13 @@ struct FocusEditableTile<Content: View>: View {
                         }
                     }
                     .zIndex(1)
+            }
+        }
+        .overlay {
+            if highlighted {
+                RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius)
+                    .strokeBorder(theme.accent.opacity(0.65), lineWidth: 2)
+                    .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .topLeading) {

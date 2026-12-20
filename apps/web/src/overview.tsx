@@ -45,6 +45,16 @@ export function OverviewPage({ person }: { person: Person }) {
   const { home, edit, conflict } = useHome(person.id);
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<ReturnType<typeof blockKey>>();
+  useEffect(() => {
+    if (!added) return;
+    const timeout = setTimeout(() => {
+      setAdded(undefined);
+    }, 1000);
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [added]);
   const askToChange = (draft: string) => {
     setAdding(false);
     setEditing(false);
@@ -91,10 +101,17 @@ export function OverviewPage({ person }: { person: Person }) {
   const blocks = state?.layout.blocks ?? [];
   const save = (next: readonly HomeBlock[]) => {
     if (!state || edit.isPending) return;
-    edit.mutate({
-      baseRevision: state.revision,
-      layout: { ...state.layout, blocks: next },
-    });
+    edit.mutate(
+      {
+        baseRevision: state.revision,
+        layout: { ...state.layout, blocks: next },
+      },
+      {
+        onError: () => {
+          setAdded(undefined);
+        },
+      },
+    );
   };
   const cards = {
     doses: showDoses && (
@@ -355,6 +372,7 @@ export function OverviewPage({ person }: { person: Person }) {
               className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent shadow-sm transition-colors hover:bg-accent-hover"
               disabled={edit.isPending}
               onClick={() => {
+                setAdded(undefined);
                 setEditing(false);
                 edit.reset();
               }}
@@ -405,6 +423,7 @@ export function OverviewPage({ person }: { person: Person }) {
           }}
           add={(block) => {
             setAdding(false);
+            setAdded(blockKey(block));
             save([...blocks, block]);
           }}
           ask={() => {
@@ -478,6 +497,7 @@ export function OverviewPage({ person }: { person: Person }) {
         ) : (
           <FocusGrid
             visible={visible}
+            added={added}
             editing={editing}
             disabled={edit.isPending}
             reorder={() => {

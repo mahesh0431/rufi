@@ -155,6 +155,7 @@ export function SignalMetricCard({
   icon,
   value,
   unit,
+  detail,
   footer,
   chart,
   wide = false,
@@ -165,6 +166,7 @@ export function SignalMetricCard({
   icon?: React.ReactNode;
   value: string;
   unit?: string;
+  detail?: string;
   footer: string;
   chart: React.ReactNode;
 }) {
@@ -203,6 +205,7 @@ export function SignalMetricCard({
       <div
         className={`min-w-0 truncate text-[0.6875rem] text-muted ${wide ? "" : "mt-auto"}`}
       >
+        {detail && `${detail} · `}
         {footer}
       </div>
     </div>

@@ -256,6 +256,19 @@ test("Mac Focus edit wrapper keeps transform un-transitioned and keeps long sign
 
   await page.getByRole("button", { name: "Edit Focus", exact: true }).click();
   const handle = page.getByRole("button", { name: "Move Steps", exact: true });
+  const cards = page.locator(".focus-edit-card");
+  expect(
+    await cards.evaluateAll((items) =>
+      items.some((item) =>
+        item
+          .getAnimations({ subtree: true })
+          .some(
+            (animation) =>
+              animation.effect?.getTiming().iterations === Infinity,
+          ),
+      ),
+    ),
+  ).toBe(false);
   const handleBox = await handle.boundingBox();
   const cx = (handleBox?.x ?? 0) + (handleBox?.width ?? 0) / 2;
   const cy = (handleBox?.y ?? 0) + (handleBox?.height ?? 0) / 2;
@@ -270,3 +283,78 @@ test("Mac Focus edit wrapper keeps transform un-transitioned and keeps long sign
   await page.mouse.up();
   expect(transitionProp).toBe("box-shadow");
 });
+
+for (const [rate, qualifier, bpm, motion] of [
+  ["low", "Low HR", "NULL", "no-preference"],
+  ["high", "High HR", "135", "reduce"],
+] as const) {
+  test(`adding an ECG reveals the card and keeps ${qualifier} visible at Larger text`, async ({
+    page,
+    rufi,
+  }) => {
+    const now = new Date();
+    const ms = String(now.getTime());
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const blocks = [
+      "steps",
+      "weight",
+      "resting_heart_rate",
+      "heart_rate",
+      "spo2",
+      "body_fat",
+      "active_energy",
+      "exercise_minutes",
+    ].map((metric) => ({ kind: "signal", metric }));
+    await rufi.family(`
+      INSERT INTO settings (key, value) VALUES ('text_size', 'larger');
+      INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
+        VALUES ('watch', 'asha', 'apple_health', 'iPhone', '${now.toISOString()}', '${now.toISOString()}', '${zone}');
+      INSERT INTO device_readings (person_id, system, external_id, source_id, metric, start_ms, end_ms, value, label, producer_id, producer_name)
+        VALUES ('asha', 'apple_health', 'ecg-1', 'watch', 'ecg', ${ms}, ${ms}, ${bpm}, 'inconclusive_${rate}_heart_rate', 'com.apple.watch', 'Apple Watch');
+      INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
+        VALUES ('asha', 1, 'initial', '${JSON.stringify({ v: 1, blocks })}', 'mac', '${now.toISOString()}');
+    `);
+    await rufi.start();
+    await page.setViewportSize({ width: 920, height: 550 });
+    await page.emulateMedia({ reducedMotion: motion });
+    await page.goto(rufi.link());
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-text-size",
+      "larger",
+    );
+    await page.getByRole("button", { name: "Edit Focus" }).click();
+    await expect(
+      page.getByRole("button", { name: "Move Exercise minutes", exact: true }),
+    ).not.toBeInViewport();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const gallery = page.getByRole("dialog");
+    const preview = gallery.getByRole("button", { name: /ECG/ });
+    const label = page.getByText(qualifier, { exact: true });
+    await expect(preview).toContainText("Inconclusive");
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await preview.click();
+    const move = page.getByRole("button", { name: "Move ECG", exact: true });
+    const card = move.locator("..");
+    await expect(card).toHaveClass(/ring-2/);
+    await expect(gallery).toHaveCount(0);
+    // A card can be in the viewport with its bottom still behind the chat bar.
+    await expect
+      .poll(() =>
+        move.evaluate((element) => {
+          const { right, bottom } = element.getBoundingClientRect();
+          return document.elementFromPoint(right - 16, bottom - 16) === element;
+        }),
+      )
+      .toBe(true);
+    await expect(card).toContainText("Inconclusive");
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await expect(card).not.toHaveClass(/ring-2/);
+    await expect(
+      page.getByRole("button", { name: "Done", exact: true }),
+    ).toBeEnabled();
+  });
+}

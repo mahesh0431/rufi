@@ -66,11 +66,13 @@ type CardActions = {
 
 export function FocusGrid({
   visible,
+  added,
   move,
   children,
   ...actions
 }: CardActions & {
   visible: readonly HomeBlock[];
+  added?: ReturnType<typeof blockKey>;
   move: (from: string, to: string) => void;
   children: (block: HomeBlock) => ReactNode;
 }) {
@@ -91,7 +93,12 @@ export function FocusGrid({
       <SortableContext items={visible.map(blockKey)}>
         <div className="grid grid-cols-1 gap-3.5 @[440px]:grid-cols-2">
           {visible.map((block) => (
-            <FocusCard key={blockKey(block)} block={block} {...actions}>
+            <FocusCard
+              key={blockKey(block)}
+              block={block}
+              highlighted={blockKey(block) === added}
+              {...actions}
+            >
               {children(block)}
             </FocusCard>
           ))}
@@ -105,10 +112,20 @@ const menuItem =
   "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
 
 const editBadge =
-  "absolute -top-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface/85 text-ink shadow-sm backdrop-blur-md transition-[transform,background-color] duration-150 hover:scale-105 hover:bg-surface";
+  "absolute -top-1.5 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm transition-colors hover:bg-side";
+
+function revealCard(card: HTMLDivElement | null) {
+  if (!card) return;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  card.scrollIntoView({
+    behavior: reducedMotion ? "auto" : "smooth",
+    block: "nearest",
+  });
+}
 
 function FocusCard({
   block,
+  highlighted,
   editing,
   disabled,
   reorder,
@@ -118,6 +135,7 @@ function FocusCard({
   children,
 }: CardActions & {
   block: HomeBlock;
+  highlighted: boolean;
   children: ReactNode;
 }) {
   const {
@@ -128,7 +146,6 @@ function FocusCard({
     transform,
     transition,
     isDragging,
-    isSorting,
   } = useSortable({
     id: blockKey(block),
     disabled: !editing || disabled,
@@ -142,47 +159,47 @@ function FocusCard({
       <div
         ref={setNodeRef}
         style={{ transform: CSS.Translate.toString(transform), transition }}
-        data-sorting={isSorting}
         data-dragging={isDragging}
-        data-wide={compact(block) ? "false" : "true"}
-        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-shadow duration-200 ${span} ${isDragging ? "z-10 shadow-menu" : "shadow-sm"}`}
+        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-shadow duration-200 motion-reduce:transition-none! ${span} ${isDragging ? "z-10" : ""}`}
       >
         <div
-          inert
-          className={`relative h-full transition-transform duration-150 motion-reduce:transition-none ${isDragging ? "motion-safe:scale-[1.02]" : ""}`}
+          ref={highlighted ? revealCard : undefined}
+          className={`relative h-full scroll-mt-16 scroll-mb-20 rounded-[14px] transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
         >
-          {children}
-        </div>
-        <button
-          ref={setActivatorNodeRef}
-          aria-label={`Move ${blockName(block)}`}
-          {...attributes}
-          {...listeners}
-          disabled={disabled}
-          className="absolute inset-0 cursor-grab touch-none rounded-[14px] active:cursor-grabbing"
-        />
-        <button
-          aria-label={`Remove ${blockName(block)}`}
-          disabled={disabled}
-          onClick={() => {
-            remove(block);
-          }}
-          className={`${editBadge} -left-2`}
-        >
-          <X size={14} aria-hidden />
-        </button>
-        {block.kind === "signal" && (
+          <div inert className="h-full">
+            {children}
+          </div>
           <button
-            aria-label={`${resizeLabel}, ${blockName(block)}`}
+            ref={setActivatorNodeRef}
+            aria-label={`Move ${blockName(block)}`}
+            {...attributes}
+            {...listeners}
+            disabled={disabled}
+            className="absolute inset-0 cursor-grab touch-none rounded-[14px] active:cursor-grabbing"
+          />
+          <button
+            aria-label={`Remove ${blockName(block)}`}
             disabled={disabled}
             onClick={() => {
-              resize(block);
+              remove(block);
             }}
-            className={`${editBadge} -right-2`}
+            className={`${editBadge} -left-1.5`}
           >
-            <ResizeIcon size={14} aria-hidden />
+            <X size={14} aria-hidden />
           </button>
-        )}
+          {block.kind === "signal" && (
+            <button
+              aria-label={`${resizeLabel}, ${blockName(block)}`}
+              disabled={disabled}
+              onClick={() => {
+                resize(block);
+              }}
+              className={`${editBadge} -right-1.5`}
+            >
+              <ResizeIcon size={14} aria-hidden />
+            </button>
+          )}
+        </div>
       </div>
     );
   }
