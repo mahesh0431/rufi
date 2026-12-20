@@ -8,18 +8,46 @@ struct TodayScreen: View {
     let shell: Shell
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var editing = false
     @State private var adding = false
-    @State private var removals = 0
     @State private var offlineResize = false
     @State private var doseProblem: String?
+
+    // Haptic choreography triggers
+    @State private var editEnteredTrigger = 0
+    @State private var dragLiftTrigger = 0
+    @State private var dragSwapTrigger = 0
+    @State private var resizeTrigger = 0
+    @State private var removeTrigger = 0
+    @State private var settleTrigger = 0
+
+    // Live 120 Hz drag & layout state
+    @State private var gridWidth: CGFloat = 0
+    @State private var measuredHeights: [String: CGFloat] = [:]
+    @State private var dragSession: FocusDragSession?
+
+    // Scroll & edge auto-scroll state
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var scrollMetrics = ScrollMetrics.zero
+    @State private var autoScrollTask: Task<Void, Never>?
+    @State private var autoScrollSessionToken: UUID?
+    @State private var autoScrollDriverID: UUID?
+
     private var now: Date { shell.clock }
 
     private var history: HealthHistory { shell.history }
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
+
+    private struct ScrollMetrics: Equatable {
+        let offsetY: CGFloat
+        let viewportHeight: CGFloat
+        let contentHeight: CGFloat
+        static let zero = ScrollMetrics(offsetY: 0, viewportHeight: 0, contentHeight: 0)
+    }
 
     private var signals: FocusSignals? {
         guard let device = shell.device, let zone = TimeZone(identifier: device.overview.reportingZone),
@@ -28,50 +56,79 @@ struct TodayScreen: View {
     }
     private var day: DaySummary? { history.daysByDate[HealthDates.localDate(of: now, in: history.zone)] }
 
-    private static let topAnchorID = "focus-top"
+    private static let focusSpring = Animation.spring(response: 0.36, dampingFraction: 0.82)
+    private static let resizeSpring = Animation.spring(response: 0.38, dampingFraction: 0.82)
+    private static let swapSpring = Animation.spring(response: 0.32, dampingFraction: 0.80)
 
     var body: some View {
         Group {
             if let shown = shell.overview, let home = shell.home {
                 VStack(spacing: 0) {
-                    if editing { editControls }
+                    topBar
                     if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
-                        Text(notice).font(.footnote).foregroundStyle(theme.ink).padding(.top, 4)
+                        Text(notice)
+                            .font(.footnote)
+                            .foregroundStyle(theme.ink)
+                            .padding(.top, 2)
+                            .padding(.bottom, 4)
+                            .transition(.opacity)
                     }
                     if shell.away && (editing || offlineResize) {
-                        Text("Connect to edit Focus").font(.footnote).foregroundStyle(theme.muted).padding(.top, 4)
+                        Text("Connect to edit Focus")
+                            .font(.footnote)
+                            .foregroundStyle(theme.muted)
+                            .padding(.top, 2)
+                            .padding(.bottom, 4)
+                            .transition(.opacity)
                     }
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                if !editing { header }
-                                dashboard(shown, home: home)
-                            }
-                            .id(Self.topAnchorID)
-                            .padding(.horizontal, 16)
-                            .padding(.top, editing ? 14 : 8)
-                            .padding(.bottom, 20)
+                    ScrollView {
+                        dashboard(shown, home: home)
+                            .padding(.horizontal, FocusTileMetrics.gridHorizontalPadding)
+                            .padding(.top, FocusTileMetrics.gridTopPadding)
+                            .padding(.bottom, 24)
+                    }
+                    .coordinateSpace(name: "focus-viewport")
+                    .scrollPosition($scrollPosition)
+                    .scrollDisabled(dragSession != nil)
+                    .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+                        ScrollMetrics(
+                            offsetY: geo.contentOffset.y + geo.contentInsets.top,
+                            viewportHeight: geo.containerSize.height,
+                            contentHeight: geo.contentSize.height
+                        )
+                    } action: { _, next in
+                        let offsetChanged = abs(scrollMetrics.offsetY - next.offsetY) > 0.25
+                        scrollMetrics = next
+                        if offsetChanged, dragSession != nil {
+                            evaluateLiveSwapAtObservedScroll()
                         }
-                        .onChange(of: shell.rootReselections[.focus]) { _, _ in
-                            withAnimation(.snappy(duration: 0.3)) {
-                                proxy.scrollTo(Self.topAnchorID, anchor: .top)
-                            }
+                    }
+                    .onChange(of: shell.rootReselections[.focus]) { _, _ in
+                        withAnimation(.snappy(duration: 0.3)) {
+                            scrollPosition.scrollTo(edge: .top)
                         }
                     }
                 }
                 .sheet(isPresented: $adding) {
                     FocusGallery(shell: shell, shown: shown, layout: home.layout) { block in
                         adding = false
-                        save(HomeLayout(blocks: home.layout.blocks + [block]), home: home)
+                        withAnimation(Self.focusSpring) {
+                            save(HomeLayout(blocks: home.layout.blocks + [block]), home: home)
+                        }
                     } ask: {
                         adding = false
                         askToChange()
                     }
                 }
-                .sensoryFeedback(.impact(weight: .light), trigger: removals)
+                .sensoryFeedback(.impact(weight: .medium), trigger: editEnteredTrigger)
+                .sensoryFeedback(.impact(weight: .medium), trigger: dragLiftTrigger)
+                .sensoryFeedback(.selection, trigger: dragSwapTrigger)
+                .sensoryFeedback(.impact(weight: .light), trigger: resizeTrigger)
+                .sensoryFeedback(.impact(flexibility: .rigid), trigger: removeTrigger)
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: settleTrigger)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    header.padding(.horizontal, 16).padding(.top, 8)
+                    header.padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 6)
                     Waiting(shell: shell, problem: shell.pageProblems[.overview] ?? shell.pageProblems[.home])
                         .themed(theme)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,23 +136,52 @@ struct TodayScreen: View {
             }
         }
         .onChange(of: shell.away) { _, away in
-            if away { adding = false }
-            else { offlineResize = false }
+            if away {
+                adding = false
+                cancelActiveDrag()
+            } else {
+                offlineResize = false
+            }
+        }
+        .onChange(of: shell.home?.revision) { _, newRevision in
+            if let session = dragSession, session.isInvalidated(byLiveRevision: newRevision) {
+                cancelActiveDrag()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                cancelActiveDrag()
+            }
+        }
+        .onDisappear {
+            cancelActiveDrag()
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await shell.refreshPages() }
     }
 
+    private func enterEditing() {
+        guard !editing else { return }
+        editEnteredTrigger += 1
+        withAnimation(Self.focusSpring) {
+            editing = true
+        }
+    }
+
     private func askToChange(_ block: HomeBlock? = nil) {
-        finishEditing()
+        finishEditing(haptic: false)
         shell.chat.append(block.map { "Change \($0.title) on my Focus" } ?? "Pin a lab or medicine to my Focus", [])
         shell.openChat(focus: true)
     }
 
-    private func finishEditing() {
-        editing = false
-        offlineResize = false
+    private func finishEditing(haptic: Bool = true) {
+        cancelActiveDrag()
+        if haptic && editing { settleTrigger += 1 }
+        withAnimation(Self.focusSpring) {
+            editing = false
+            offlineResize = false
+        }
         shell.clearFocusNotice()
     }
 
@@ -111,7 +197,28 @@ struct TodayScreen: View {
         var layout = home.layout
         guard let index = layout.blocks.firstIndex(of: block) else { return }
         layout.blocks[index].size = block.compact ? "wide" : "compact"
-        save(layout, home: home)
+        resizeTrigger += 1
+        withAnimation(Self.resizeSpring) {
+            save(layout, home: home)
+        }
+    }
+
+    /// Fixed-height top bar so entering/exiting edit mode crossfades smoothly with 0 pt vertical shift.
+    private var topBar: some View {
+        ZStack {
+            if editing {
+                editControls
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else {
+                header
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .animation(Self.focusSpring, value: editing)
     }
 
     private var editControls: some View {
@@ -127,14 +234,12 @@ struct TodayScreen: View {
         .buttonBorderShape(.capsule)
         .font(.subheadline.weight(.semibold))
         .tint(theme.accent)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
         .disabled(shell.homeBusy)
     }
 
     @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
         Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
-        Button("Edit Focus", systemImage: "pencil") { editing = true }
+        Button("Edit Focus", systemImage: "pencil") { enterEditing() }
         if block.kind == "signal", let home = shell.home {
             Button(block.resizeLabel, systemImage: block.resizeIcon) { resize(block, home: home) }
                 .disabled(shell.homeBusy)
@@ -164,41 +269,243 @@ struct TodayScreen: View {
             || (signals?.metrics.contains { $0.latest != nil } ?? false)
     }
 
+    private func slotFrames(for blocks: [HomeBlock]) -> [CGRect] {
+        let items: [FocusGridGeometry.Item] = blocks.map { block in
+            let height: CGFloat
+            if block.kind == "signal" {
+                height = block.compact ? FocusTileMetrics.compactHeight : FocusTileMetrics.wideHeight
+            } else {
+                height = measuredHeights[block.id] ?? FocusTileMetrics.compactHeight
+            }
+            return FocusGridGeometry.Item(isCompact: block.compact, height: height)
+        }
+        return FocusGridGeometry.layout(items: items, width: gridWidth).frames
+    }
+
+    private var draggedOrigin: CGPoint? {
+        dragSession?.draggedOrigin(scrollOffsetY: scrollMetrics.offsetY)
+    }
+
+    private func beginDrag(blockId: String, visibleBlocks: [HomeBlock], home: HomeLayoutState) -> UUID? {
+        guard editing, !shell.homeBusy, !shell.away, dragSession == nil else { return nil }
+        let session = FocusDragSession(blockId: blockId, home: home, visibleBlocks: visibleBlocks)
+        dragLiftTrigger += 1
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+            dragSession = session
+        }
+        return session.token
+    }
+
+    private func updateDrag(token: UUID, startViewportPoint: CGPoint, viewportPoint: CGPoint) {
+        guard var session = dragSession, session.token == token else { return }
+        let frames = slotFrames(for: session.order)
+        let swapped = session.updateMove(
+            startViewportPoint: startViewportPoint,
+            viewportPoint: viewportPoint,
+            frames: frames,
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        )
+        if swapped {
+            dragSwapTrigger += 1
+            withAnimation(Self.swapSpring) {
+                dragSession = session
+            }
+        } else {
+            dragSession = session
+        }
+        updateAutoScroll(viewportY: viewportPoint.y, owner: token)
+    }
+
+    private func evaluateLiveSwapAtObservedScroll() {
+        guard var session = dragSession else { return }
+        let frames = slotFrames(for: session.order)
+        if session.evaluateSwap(
+            frames: frames,
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        ) {
+            dragSwapTrigger += 1
+            withAnimation(Self.swapSpring) {
+                dragSession = session
+            }
+        }
+    }
+
+    private func commitDrag(token: UUID, finalViewportPoint: CGPoint?, home: HomeLayoutState) {
+        stopAutoScroll()
+        guard var session = dragSession, session.token == token else { return }
+
+        if session.resolveFinalDrop(
+            finalViewportPoint: finalViewportPoint,
+            framesProvider: { slotFrames(for: $0) },
+            scrollOffsetY: scrollMetrics.offsetY,
+            now: Date.timeIntervalSinceReferenceDate
+        ) {
+            dragSwapTrigger += 1
+        }
+
+        if let plan = session.commitPlan(currentRevision: home.revision), !shell.away, !shell.homeBusy {
+            shell.saveHome(plan.layout, baseRevision: plan.baseRevision)
+        }
+        settleTrigger += 1
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+            dragSession = nil
+        }
+    }
+
+    private func cancelActiveDrag(matching token: UUID? = nil) {
+        if let token, dragSession?.token != token { return }
+        stopAutoScroll()
+        guard dragSession != nil else { return }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            dragSession = nil
+        }
+    }
+
+    private func stopAutoScroll() {
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        autoScrollSessionToken = nil
+        autoScrollDriverID = nil
+    }
+
+    private func updateAutoScroll(viewportY: CGFloat, owner: UUID) {
+        let maxScrollY = max(0, scrollMetrics.contentHeight - scrollMetrics.viewportHeight)
+        guard dragSession?.token == owner, maxScrollY > 8, scrollMetrics.viewportHeight > 0 else {
+            stopAutoScroll()
+            return
+        }
+        let edgeZone: CGFloat = 64
+        let nearTop = viewportY < edgeZone && scrollMetrics.offsetY > 1
+        let nearBottom = viewportY > scrollMetrics.viewportHeight - edgeZone && scrollMetrics.offsetY < maxScrollY - 1
+        guard nearTop || nearBottom else {
+            stopAutoScroll()
+            return
+        }
+
+        if autoScrollTask == nil || autoScrollSessionToken != owner {
+            autoScrollTask?.cancel()
+            let driverID = UUID()
+            autoScrollSessionToken = owner
+            autoScrollDriverID = driverID
+            autoScrollTask = Task { @MainActor in
+                defer {
+                    if autoScrollDriverID == driverID {
+                        autoScrollTask = nil
+                        autoScrollSessionToken = nil
+                        autoScrollDriverID = nil
+                    }
+                }
+                while !Task.isCancelled, let session = dragSession, session.token == owner {
+                    let currentMax = max(0, scrollMetrics.contentHeight - scrollMetrics.viewportHeight)
+                    guard let finger = session.viewportFinger, currentMax > 8 else { break }
+                    let step: CGFloat
+                    if finger.y < edgeZone && scrollMetrics.offsetY > 1 {
+                        let factor = max(0, min(1, (edgeZone - finger.y) / edgeZone))
+                        step = -(4 + factor * 10)
+                    } else if finger.y > scrollMetrics.viewportHeight - edgeZone && scrollMetrics.offsetY < currentMax - 1 {
+                        let factor = max(0, min(1, (finger.y - (scrollMetrics.viewportHeight - edgeZone)) / edgeZone))
+                        step = 4 + factor * 10
+                    } else {
+                        break
+                    }
+                    let targetY = max(0, min(currentMax, scrollMetrics.offsetY + step))
+                    if abs(targetY - scrollMetrics.offsetY) < 0.25 { break }
+                    scrollPosition.scrollTo(y: targetY)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
         let layout = shell.pendingLayout ?? home.layout
-        let blocks = layout.blocks.filter { visible($0, in: shown) }
-        let rows = HomeBlock.rows(blocks)
-        if rows.isEmpty {
+        let visibleBlocks = layout.blocks.filter { visible($0, in: shown) }
+        let displayedBlocks = dragSession?.order ?? visibleBlocks
+
+        if displayedBlocks.isEmpty {
             if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
                 emptyFirstRunCard
             } else {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
             }
         } else {
-            ForEach(rows, id: \.self) { row in
-                HStack(alignment: .top, spacing: 11) {
-                    ForEach(row) { block in
-                        let content = card(block, shown: shown)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if editing {
-                            content.modifier(FocusEdit(block: block, blocks: blocks, theme: theme,
-                                                       revision: home.revision, busy: shell.homeBusy || shell.away) {
-                                removals += 1
+            FocusGridLayout(draggedId: dragSession?.blockId, draggedOrigin: draggedOrigin) {
+                ForEach(Array(displayedBlocks.enumerated()), id: \.element.id) { index, block in
+                    let isDragged = dragSession?.blockId == block.id
+                    FocusEditableTile(
+                        block: block,
+                        index: index,
+                        totalCount: displayedBlocks.count,
+                        editing: editing,
+                        busy: shell.homeBusy || shell.away,
+                        isDragged: isDragged,
+                        activeDragToken: dragSession?.token,
+                        theme: theme,
+                        remove: {
+                            removeTrigger += 1
+                            withAnimation(Self.focusSpring) {
                                 save(HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id }), home: home)
-                            } resize: {
-                                resize(block, home: home)
-                            } move: { moved in
+                            }
+                        },
+                        resize: {
+                            resize(block, home: home)
+                        },
+                        accessibleMove: { destination in
+                            var moved = visibleBlocks
+                            guard let source = moved.firstIndex(where: { $0.id == block.id }),
+                                  moved.indices.contains(destination),
+                                  source != destination
+                            else { return }
+                            let item = moved.remove(at: source)
+                            moved.insert(item, at: destination)
+                            dragSwapTrigger += 1
+                            withAnimation(Self.focusSpring) {
                                 save(home.layout.reordering(moved), home: home)
-                            })
-                        } else {
-                            content.contextMenu { focusActions(block) }
+                            }
+                        },
+                        onDragLift: {
+                            beginDrag(blockId: block.id, visibleBlocks: visibleBlocks, home: home)
+                        },
+                        onDragMove: { token, startViewportPoint, viewportPoint in
+                            updateDrag(token: token, startViewportPoint: startViewportPoint, viewportPoint: viewportPoint)
+                        },
+                        onDragCommit: { token, finalViewportPoint in
+                            commitDrag(token: token, finalViewportPoint: finalViewportPoint, home: home)
+                        },
+                        onDragCancel: { token in
+                            cancelActiveDrag(matching: token)
+                        }
+                    ) {
+                        card(block, shown: shown)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contextMenu { focusActions(block) }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { height in
+                        if block.kind != "signal", abs((measuredHeights[block.id] ?? 0) - height) > 0.5 {
+                            measuredHeights[block.id] = height
                         }
                     }
-                    if row.count == 1, row[0].compact {
-                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                    }
+                    .focusBlockLayout(id: block.id, compact: block.compact)
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.88).combined(with: .opacity),
+                            removal: .scale(scale: 0.72).combined(with: .opacity)
+                        )
+                    )
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { width in
+                if abs(gridWidth - width) > 0.5 {
+                    gridWidth = width
+                }
+            }
+            .animation(dragSession != nil ? Self.swapSpring : Self.focusSpring, value: displayedBlocks)
         }
     }
 
@@ -236,7 +543,7 @@ struct TodayScreen: View {
             }
             Spacer(minLength: 8)
             if shell.home != nil && shell.overview != nil {
-                Button { editing = true } label: {
+                Button { enterEditing() } label: {
                     Image(systemName: "pencil")
                         .font(.title3)
                         .foregroundStyle(theme.muted.opacity(0.5))
@@ -304,8 +611,13 @@ struct TodayScreen: View {
                     month: history.months.last?.id ?? ""
                 )
             } label: {
-                HealthBentoCardView(display: history.bentoDisplay(for: metric, day: day),
-                                    theme: theme, dark: colorScheme == .dark, wide: !block.compact)
+                HealthBentoCardView(
+                    display: history.bentoDisplay(for: metric, day: day),
+                    theme: theme,
+                    dark: colorScheme == .dark,
+                    wide: !block.compact,
+                    editing: editing
+                )
             }
             .buttonStyle(.plain)
         } else {
@@ -316,7 +628,7 @@ struct TodayScreen: View {
                     shell.openSignals()
                 }
             } label: {
-                FocusSignalTile(block: block, signals: signals, theme: theme)
+                FocusSignalTile(block: block, signals: signals, theme: theme, editing: editing)
             }
             .buttonStyle(.plain)
         }
@@ -482,79 +794,25 @@ struct HealthBentoCardView: View {
     let dark: Bool
     var previewDate: String?
     var wide = false
+    var editing = false
 
     var body: some View {
-        let tint = display.metric.color(dark: dark)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                IconBadge(symbol: display.metric.symbol, tint: tint, size: 28)
-                Text(display.metric.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 2)
-                if previewDate == nil {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(theme.muted.opacity(0.55))
-                }
-            }
-
-            let layout = wide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            layout {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(display.primaryValue)
-                        .font(.system(size: 24, weight: .bold).monospacedDigit())
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if !display.unit.isEmpty {
-                        Text(display.unit)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(theme.muted)
-                    }
-                }
-
-                Group {
-                    if display.metric.usesLineChart {
-                        MiniLineSparkline(values: display.sparkline, color: tint, cardFill: theme.card)
-                    } else {
-                        MiniBarSparkline(
-                            values: display.sparkline,
-                            color: tint,
-                            highlightIndex: display.highlightIndex
-                        )
-                    }
-                }
-                .frame(maxWidth: wide ? 180 : .infinity)
-                .frame(height: wide ? 38 : 30)
-            }
-            .padding(.top, 1)
-
-            HStack(spacing: 4) {
-                Text(previewDate ?? display.subtitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(theme.muted)
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if previewDate == nil, let badge = display.badge, !badge.isEmpty {
-                    Text(badge)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(theme.accentInk)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(theme.accentSoft, in: .capsule)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 13)
-        .padding(.vertical, 12)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        FocusSignalCardView(
+            title: display.metric.title,
+            symbol: display.metric.symbol,
+            tint: display.metric.color(dark: dark),
+            primaryValue: display.primaryValue,
+            unit: display.unit,
+            subtitle: previewDate ?? display.subtitle,
+            badge: previewDate == nil ? display.badge : nil,
+            sparkline: display.sparkline,
+            usesLineChart: display.metric.usesLineChart,
+            highlightIndex: display.highlightIndex,
+            wide: wide,
+            showChevron: previewDate == nil,
+            editing: editing,
+            theme: theme
+        )
     }
 }
 

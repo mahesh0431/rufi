@@ -257,4 +257,336 @@ extension RecordTests {
         #expect(preview.appliedRevision == 5)
         #expect(preview.diffSummary.changes(for: HomeBlock(kind: "doses")) == ["Added"])
     }
+
+    @Test func focusGridGeometryPairsCompactTilesAndKeepsUniformHeights() {
+        let items: [FocusGridGeometry.Item] = [
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+            .init(isCompact: false, height: FocusTileMetrics.wideHeight),
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+        ]
+        let placement = FocusGridGeometry.layout(items: items, width: 361)
+        let colWidth: CGFloat = (361 - FocusTileMetrics.columnSpacing) / 2
+        #expect(placement.frames.count == 4)
+        // Lone compact stays in left column; wide card starts on next row rather than moving ahead.
+        #expect(placement.frames[0] == CGRect(x: 0, y: 0, width: colWidth, height: 148))
+        #expect(placement.frames[1] == CGRect(x: 0, y: 160, width: 361, height: 116))
+        // Adjacent compact tiles share the next row at equal height and spacing.
+        #expect(placement.frames[2] == CGRect(x: 0, y: 288, width: colWidth, height: 148))
+        #expect(placement.frames[3] == CGRect(x: colWidth + 11, y: 288, width: colWidth, height: 148))
+        #expect(placement.totalHeight == 436)
+    }
+
+    @Test func focusReorderEnginePreventsTallCardOscillationAndSupportsEmptyRightSlot() {
+        var engine = FocusReorderEngine()
+        let needs = HomeBlock(kind: "needs")
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+
+        // Tall card (300 pt) above two compact cards (148 pt).
+        let blocks = [needs, steps, spo2]
+        let items: [FocusGridGeometry.Item] = [
+            .init(isCompact: false, height: 300),
+            .init(isCompact: true, height: 148),
+            .init(isCompact: true, height: 148),
+        ]
+        let frames = FocusGridGeometry.layout(items: items, width: 361).frames
+
+        // Entering bottom edge of tall card does not swap prematurely (would oscillate).
+        let premature = engine.targetIndex(
+            currentIndex: 1,
+            blocks: blocks,
+            frames: frames,
+            dragCenter: CGPoint(x: 80, y: 260),
+            now: 1.0
+        )
+        #expect(premature == nil)
+
+        // Crossing past the anti-oscillation threshold swaps Steps to index 0.
+        let swapPoint = CGPoint(x: 80, y: 100)
+        let swapped = engine.targetIndex(
+            currentIndex: 1,
+            blocks: blocks,
+            frames: frames,
+            dragCenter: swapPoint,
+            now: 1.0
+        )
+        #expect(swapped == 0)
+
+        // Immediately after swap, at the exact same finger point, Steps stays at index 0 with zero bounce.
+        let afterBlocks = [steps, needs, spo2]
+        let afterItems: [FocusGridGeometry.Item] = [
+            .init(isCompact: true, height: 148),
+            .init(isCompact: false, height: 300),
+            .init(isCompact: true, height: 148),
+        ]
+        let afterFrames = FocusGridGeometry.layout(items: afterItems, width: 361).frames
+        let bounce = engine.targetIndex(
+            currentIndex: 0,
+            blocks: afterBlocks,
+            frames: afterFrames,
+            dragCenter: swapPoint,
+            now: 1.5
+        )
+        #expect(bounce == nil)
+
+        // Dragging a compact tile into the empty right-hand slot beside a lone compact tile places it right beside it.
+        var rightEngine = FocusReorderEngine()
+        let rightSlotTarget = rightEngine.targetIndex(
+            currentIndex: 2,
+            blocks: afterBlocks,
+            frames: afterFrames,
+            dragCenter: CGPoint(x: 270, y: 74),
+            now: 2.0
+        )
+        #expect(rightSlotTarget == 1)
+    }
+
+    @Test func focusReorderEngineDownwardPastTallCardDoesNotOscillate() {
+        var engine = FocusReorderEngine()
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let needs = HomeBlock(kind: "needs")
+        let blocks = [steps, needs]
+        let frames = FocusGridGeometry.layout(
+            items: [.init(isCompact: true, height: 148), .init(isCompact: false, height: 300)],
+            width: 361
+        ).frames
+
+        // Just entering top of Needs you does not trigger premature swap.
+        #expect(engine.targetIndex(currentIndex: 0, blocks: blocks, frames: frames, dragCenter: CGPoint(x: 80, y: 200), now: 1.0) == nil)
+        // Crossing lower threshold swaps cleanly to index 1.
+        let swapPoint = CGPoint(x: 80, y: 370)
+        #expect(engine.targetIndex(currentIndex: 0, blocks: blocks, frames: frames, dragCenter: swapPoint, now: 1.0) == 1)
+        // After swap, holding finger at same spot does not bounce back.
+        let swappedFrames = FocusGridGeometry.layout(
+            items: [.init(isCompact: false, height: 300), .init(isCompact: true, height: 148)],
+            width: 361
+        ).frames
+        #expect(engine.targetIndex(currentIndex: 1, blocks: [needs, steps], frames: swappedFrames, dragCenter: swapPoint, now: 1.5) == nil)
+    }
+
+    @Test func focusJiggleIsSizeProportionalAndSignalReadingPartsSplitCleanly() {
+        for t in stride(from: 0.0, through: 2.0, by: 0.05) {
+            let compact = FocusJiggle.motion(for: "steps", compact: true, at: t)
+            let wide = FocusJiggle.motion(for: "needs", compact: false, at: t)
+            #expect(abs(compact.degrees) <= FocusJiggle.compactMaxDegrees + 0.001)
+            #expect(abs(wide.degrees) <= FocusJiggle.wideMaxDegrees + 0.001)
+        }
+        let a = FocusJiggle.motion(for: "steps", compact: true, at: 0.37)
+        let b = FocusJiggle.motion(for: "spo2", compact: true, at: 0.37)
+        #expect(a.degrees != b.degrees)
+
+        let spo2 = SignalCatalogItem.formatReadingParts(key: "spo2", value: 98)
+        #expect(spo2.value == "98" && spo2.unit == "%" && spo2.detail == nil)
+        let bp = SignalCatalogItem.formatReadingParts(key: "blood_pressure", value: 118, value2: 76)
+        #expect(bp.value == "118/76" && bp.unit == "mmHg" && bp.detail == nil)
+        let workout = SignalCatalogItem.formatReadingParts(key: "workout", value: nil, label: "30m · Running")
+        #expect(workout.value == "30m" && workout.unit == "Running" && workout.detail == nil)
+
+        // Canonical HealthKit ECG keys keep their distinguishing qualifier visible.
+        let ecgLow = SignalCatalogItem.formatReadingParts(key: "ecg", value: 46, label: "inconclusive_low_heart_rate")
+        #expect(ecgLow.value == "46" && ecgLow.unit == "bpm" && ecgLow.detail == "Inconclusive (low HR)")
+        let ecgHigh = SignalCatalogItem.formatReadingParts(key: "ecg", value: 152, label: "inconclusive_high_heart_rate")
+        #expect(ecgHigh.value == "152" && ecgHigh.unit == "bpm" && ecgHigh.detail == "Inconclusive (high HR)")
+        let ecgLowNoBpm = SignalCatalogItem.formatReadingParts(key: "ecg", value: nil, label: "inconclusive_low_heart_rate")
+        #expect(ecgLowNoBpm.value == "Low HR" && ecgLowNoBpm.detail == "Inconclusive")
+        let ecgHighNoBpm = SignalCatalogItem.formatReadingParts(key: "ecg", value: nil, label: "inconclusive_high_heart_rate")
+        #expect(ecgHighNoBpm.value == "High HR" && ecgHighNoBpm.detail == "Inconclusive")
+
+        // High and low heart-rate alerts preserve the threshold qualifier.
+        let highAlert = SignalCatalogItem.formatReadingParts(key: "high_heart_rate_alert", value: 120)
+        #expect(highAlert.value == "> 120" && highAlert.unit == "bpm threshold")
+        let lowAlert = SignalCatalogItem.formatReadingParts(key: "low_heart_rate_alert", value: 45)
+        #expect(lowAlert.value == "< 45" && lowAlert.unit == "bpm threshold")
+    }
+
+    @Test func focusReorderEngineEliminatesCompactWideFixedPointOscillation() {
+        var engine = FocusReorderEngine()
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let hrv = HomeBlock(kind: "signal", metric: "hrv_sdnn", size: "wide")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+
+        func framesFor(_ blocks: [HomeBlock]) -> [CGRect] {
+            let items = blocks.map {
+                FocusGridGeometry.Item(
+                    isCompact: $0.compact,
+                    height: $0.compact ? FocusTileMetrics.compactHeight : FocusTileMetrics.wideHeight
+                )
+            }
+            return FocusGridGeometry.layout(items: items, width: 361).frames
+        }
+
+        var blocks = [steps, hrv, spo2]
+        let fixedPoint = CGPoint(x: 80, y: 220)
+
+        // First evaluation swaps SpO2 upward from index 2 to index 1 (pairing with Steps above HRV).
+        let first = engine.targetIndex(
+            currentIndex: 2,
+            blocks: blocks,
+            frames: framesFor(blocks),
+            dragCenter: fixedPoint,
+            now: 0.0
+        )
+        #expect(first == 1)
+        let moved = blocks.remove(at: 2)
+        blocks.insert(moved, at: 1)
+
+        // Repeated evaluations at the exact same point (even after >350ms intervals) must NEVER oscillate back.
+        for step in 1...6 {
+            let next = engine.targetIndex(
+                currentIndex: 1,
+                blocks: blocks,
+                frames: framesFor(blocks),
+                dragCenter: fixedPoint,
+                now: Double(step) * 0.35
+            )
+            #expect(next == nil)
+        }
+
+        // Deliberate downward drag across the reverse boundary reverses back to index 2 cleanly.
+        let deliberateReverse = engine.targetIndex(
+            currentIndex: 1,
+            blocks: blocks,
+            frames: framesFor(blocks),
+            dragCenter: CGPoint(x: 80, y: 250),
+            now: 2.5
+        )
+        #expect(deliberateReverse == 2)
+    }
+
+    @Test func focusReorderEngineAndSessionResolveFastTwoRowDrop() {
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+        let sleep = HomeBlock(kind: "signal", metric: "sleep")
+        let home = HomeLayoutState(
+            revision: 4,
+            layout: HomeLayout(blocks: [steps, spo2, sleep]),
+            isDefault: false,
+            canUndo: false
+        )
+
+        func framesFor(_ blocks: [HomeBlock]) -> [CGRect] {
+            FocusGridGeometry.layout(
+                items: blocks.map { .init(isCompact: $0.compact, height: FocusTileMetrics.compactHeight) },
+                width: 361
+            ).frames
+        }
+
+        // Fast 2-row drag (0 -> 1 -> 2 within 80ms) must not be swallowed by any global cooldown.
+        var engine = FocusReorderEngine()
+        var order = [steps, spo2, sleep]
+        let hop1 = engine.targetIndex(currentIndex: 0, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 275, y: 74), now: 1.0)
+        #expect(hop1 == 1)
+        order.insert(order.remove(at: 0), at: 1)
+        let hop2 = engine.targetIndex(currentIndex: 1, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 80, y: 234), now: 1.08)
+        #expect(hop2 == 2)
+
+        // Final drop resolution resolves a fast release directly on drop with no extra move event.
+        var session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2, sleep])
+        let startViewport = CGPoint(x: 16 + 87.5, y: FocusTileMetrics.gridTopPadding + 74)
+        _ = session.updateMove(
+            startViewportPoint: startViewport,
+            viewportPoint: CGPoint(x: 16 + 275, y: FocusTileMetrics.gridTopPadding + 74),
+            frames: framesFor(session.order),
+            scrollOffsetY: 0,
+            now: 1.0
+        )
+        #expect(session.order == [spo2, steps, sleep])
+        let droppedSwap = session.resolveFinalDrop(
+            finalViewportPoint: CGPoint(x: 16 + 80, y: FocusTileMetrics.gridTopPadding + 234),
+            framesProvider: framesFor,
+            scrollOffsetY: 0,
+            now: 1.05
+        )
+        #expect(droppedSwap)
+        #expect(session.order == [spo2, sleep, steps])
+        let plan = session.commitPlan(currentRevision: 4)
+        #expect(plan?.baseRevision == 4)
+        #expect(plan?.layout.blocks == [spo2, sleep, steps])
+    }
+
+    @Test func focusDragSessionCancelsOnRemoteRevisionRefreshAndPreservesHiddenBlocks() {
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+        let sleep = HomeBlock(kind: "signal", metric: "sleep")
+        let hidden = HomeBlock(kind: "upcoming")
+        let startHome = HomeLayoutState(
+            revision: 7,
+            layout: HomeLayout(blocks: [steps, hidden, spo2, sleep]),
+            isDefault: false,
+            canUndo: false
+        )
+        var session = FocusDragSession(blockId: "spo2", home: startHome, visibleBlocks: [steps, spo2, sleep])
+        // Simulate swapping SpO2 ahead of Steps before a remote device removes SpO2 at revision 8.
+        session.order = [spo2, steps, sleep]
+
+        // Remote refresh bumped revision from 7 -> 8: session is invalidated and commits ZERO writes.
+        #expect(session.isInvalidated(byLiveRevision: 8))
+        #expect(session.commitPlan(currentRevision: 8) == nil)
+
+        // When no remote change occurred (revision still 7), commit saves against baseRevision 7 and keeps hidden blocks.
+        #expect(!session.isInvalidated(byLiveRevision: 7))
+        let plan = session.commitPlan(currentRevision: 7)
+        #expect(plan?.baseRevision == 7)
+        #expect(plan?.layout.blocks == [spo2, hidden, steps, sleep])
+    }
+
+    @Test func focusDragSessionUnchangedOrInterruptedProducesZeroWritesAndTracksObservedScroll() {
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+        let home = HomeLayoutState(
+            revision: 2,
+            layout: HomeLayout(blocks: [steps, spo2]),
+            isDefault: false,
+            canUndo: false
+        )
+        var session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2])
+        // Unchanged drop yields zero writes.
+        #expect(session.commitPlan(currentRevision: 2) == nil)
+
+        let frames = FocusGridGeometry.layout(
+            items: [.init(isCompact: true, height: 148), .init(isCompact: true, height: 148)],
+            width: 361
+        ).frames
+        let fingerViewport = CGPoint(x: 16 + 80, y: FocusTileMetrics.gridTopPadding + 70)
+        _ = session.updateMove(
+            startViewportPoint: fingerViewport,
+            viewportPoint: fingerViewport,
+            frames: frames,
+            scrollOffsetY: 0
+        )
+        #expect(session.draggedOrigin(scrollOffsetY: 0) == CGPoint(x: 0, y: 0))
+        // Observed offset moves to 100 and stays delayed/clamped at 100 -> origin stays strictly anchored at y=100 (zero drift).
+        #expect(session.draggedOrigin(scrollOffsetY: 100) == CGPoint(x: 0, y: 100))
+        // When observed offset clamps back to 60 after row repacking, origin follows observed offset directly.
+        #expect(session.draggedOrigin(scrollOffsetY: 60) == CGPoint(x: 0, y: 60))
+    }
+
+    @Test func focusEditBadgeHitRectsStayDisjointAcrossGutterAndRows() {
+        let placement = FocusGridGeometry.layout(
+            items: [
+                .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+                .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+                .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+            ],
+            width: 361
+        )
+        let leftCard = placement.frames[0]
+        let rightCard = placement.frames[1]
+        let row2Left = placement.frames[2]
+
+        let leftResize = FocusBadgeGeometry.resizeHitRect(for: leftCard)
+        let rightRemove = FocusBadgeGeometry.removeHitRect(for: rightCard)
+        let row2Remove = FocusBadgeGeometry.removeHitRect(for: row2Left)
+
+        #expect(leftResize.size == CGSize(width: 44, height: 44))
+        #expect(rightRemove.size == CGSize(width: 44, height: 44))
+        // Strictly disjoint across the 11 pt gutter with margin for simultaneous opposite ±1.15° + 0.5 pt wobble (~4 pt).
+        #expect(!leftResize.intersects(rightRemove))
+        #expect(rightRemove.minX - leftResize.maxX >= 7)
+        // First row top hit rect stays strictly inside the scroll top inset even under wobble.
+        #expect(FocusTileMetrics.gridTopPadding + rightRemove.minY >= 8)
+        // Second row top hit rect stays strictly clear of first row bottom edge across the 12 pt row gap.
+        #expect(row2Remove.minY - leftCard.maxY >= 6)
+    }
 }

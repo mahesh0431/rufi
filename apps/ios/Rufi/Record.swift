@@ -799,8 +799,8 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         switch raw {
         case "sinus_rhythm": return "Sinus rhythm"
         case "atrial_fibrillation": return "Atrial fibrillation"
-        case "inconclusive_low_hr": return "Inconclusive (low HR)"
-        case "inconclusive_high_hr": return "Inconclusive (high HR)"
+        case "inconclusive_low_hr", "inconclusive_low_heart_rate": return "Inconclusive (low HR)"
+        case "inconclusive_high_hr", "inconclusive_high_heart_rate": return "Inconclusive (high HR)"
         case "inconclusive_poor_reading": return "Poor reading"
         case "inconclusive_other": return "Inconclusive"
         case "preprandial": return "Before meal"
@@ -911,6 +911,102 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
             return formatWhole(value).map { "\($0) mg/dL" } ?? "–"
         default:
             return formatDecimal(value) ?? "–"
+        }
+    }
+
+    /// Splits a reading into its hero value, secondary unit, and optional event detail
+    /// so all 25 Focus signal tiles share identical typography (`24 pt bold` + `12.5 pt semibold`)
+    /// while preserving full clinical qualifiers for ECG and heart-rate alert thresholds.
+    static func formatReadingParts(
+        key: String,
+        value: Double?,
+        value2: Double? = nil,
+        label: String? = nil
+    ) -> (value: String, unit: String, detail: String?) {
+        if key == "workout" {
+            let text = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { return ("Recorded", "", nil) }
+            let pieces = text.components(separatedBy: " · ")
+            if pieces.count >= 2 {
+                return (pieces[0], pieces.dropFirst().joined(separator: " · "), nil)
+            }
+            return (text, "", nil)
+        }
+        if key == "sleep" {
+            guard let value, let rounded = safeRoundedInt(value), rounded >= 0 else { return ("–", "", nil) }
+            return (String(format: "%dh %02dm", rounded / 60, rounded % 60), "", nil)
+        }
+        if key == "blood_pressure" {
+            guard let value, let sys = safeRoundedInt(value) else { return ("–", "", nil) }
+            if let value2, let dia = safeRoundedInt(value2) {
+                return ("\(sys)/\(dia)", "mmHg", nil)
+            }
+            return ("\(sys)", "mmHg", nil)
+        }
+        if key == "ecg" {
+            let cls = formatEventLabel(label)
+            if let value, let bpm = formatWhole(value) {
+                return cls.isEmpty ? (bpm, "bpm", nil) : (bpm, "bpm", cls)
+            }
+            switch label {
+            case "inconclusive_low_hr", "inconclusive_low_heart_rate":
+                return ("Low HR", "", "Inconclusive")
+            case "inconclusive_high_hr", "inconclusive_high_heart_rate":
+                return ("High HR", "", "Inconclusive")
+            default:
+                return (cls.isEmpty ? "Recorded" : cls, "", nil)
+            }
+        }
+        if key == "high_heart_rate_alert" || key == "low_heart_rate_alert" {
+            if let value, let bpm = formatWhole(value) {
+                let op = key == "high_heart_rate_alert" ? ">" : "<"
+                return ("\(op) \(bpm)", "bpm threshold", nil)
+            }
+            let text = formatEventLabel(label)
+            if !text.isEmpty { return (text, "", nil) }
+            return (key == "high_heart_rate_alert" ? "High heart rate" : "Low heart rate", "", nil)
+        }
+        if key == "irregular_rhythm_alert" || key == "hypertension_alert" {
+            if let value, let bpm = formatWhole(value) { return (bpm, "bpm", nil) }
+            let text = formatEventLabel(label)
+            return (text.isEmpty ? "Recorded" : text, "", nil)
+        }
+        guard let value, value.isFinite else { return ("–", "", nil) }
+        switch key {
+        case "steps":
+            return (formatWhole(value, grouped: true) ?? "–", "", nil)
+        case "active_energy":
+            return (formatWhole(value, grouped: true) ?? "–", "kcal", nil)
+        case "exercise_minutes":
+            return (formatWhole(value) ?? "–", "min", nil)
+        case "flights_climbed":
+            guard let n = safeRoundedInt(value) else { return ("–", "", nil) }
+            return ("\(n)", n == 1 ? "flight" : "flights", nil)
+        case "distance_walking_running":
+            if value >= 1000 {
+                return (formatDecimal(value / 1000.0, decimals: 2) ?? "–", "km", nil)
+            }
+            return (formatWhole(value) ?? "–", "m", nil)
+        case "heart_rate", "resting_heart_rate", "walking_heart_rate_average":
+            return (formatWhole(value) ?? "–", "bpm", nil)
+        case "hrv_sdnn":
+            return (formatWhole(value) ?? "–", "ms", nil)
+        case "spo2":
+            return (formatWhole(value) ?? "–", "%", nil)
+        case "respiratory_rate":
+            return (formatDecimal(value) ?? "–", "/min", nil)
+        case "vo2_max":
+            return (formatDecimal(value) ?? "–", "mL/kg/min", nil)
+        case "wrist_temperature":
+            return (formatDecimal(value) ?? "–", "°C", nil)
+        case "weight":
+            return (formatDecimal(value) ?? "–", "kg", nil)
+        case "body_fat", "afib_burden":
+            return (formatDecimal(value) ?? "–", "%", nil)
+        case "blood_glucose":
+            return (formatWhole(value) ?? "–", "mg/dL", nil)
+        default:
+            return (formatDecimal(value) ?? "–", "", nil)
         }
     }
 

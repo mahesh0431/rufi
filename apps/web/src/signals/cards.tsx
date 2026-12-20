@@ -12,6 +12,33 @@ export function MiniChart({
   const h = 24;
   const present = values.filter((v): v is number => v !== null);
   if (present.length === 0) {
+    if (kind === "bars") {
+      const count = 7;
+      const gap = 3;
+      const bw = (w - gap * (count - 1)) / count;
+      return (
+        <svg
+          width="100%"
+          height={h}
+          viewBox={`0 0 ${String(w)} ${String(h)}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {Array.from({ length: count }, (_, idx) => (
+            <rect
+              key={idx}
+              x={(idx * (bw + gap)).toFixed(1)}
+              y={h - 3.5}
+              width={bw.toFixed(1)}
+              height={3.5}
+              rx={1.75}
+              fill={colorVar}
+              opacity={0.16}
+            />
+          ))}
+        </svg>
+      );
+    }
     return (
       <svg
         width="100%"
@@ -25,9 +52,10 @@ export function MiniChart({
           y1={h - 4}
           x2={w - 2}
           y2={h - 4}
-          stroke="var(--line)"
-          strokeWidth="1.5"
-          strokeDasharray="3 3"
+          stroke={colorVar}
+          strokeWidth="2"
+          strokeLinecap="round"
+          opacity={0.18}
         />
       </svg>
     );
@@ -140,11 +168,12 @@ export function SignalMetricCard({
   footer: string;
   chart: React.ReactNode;
 }) {
+  const fullReading = unit !== undefined ? `${value} ${unit}` : value;
   return (
     <div
-      className={`h-full gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 ${wide && chart ? "grid grid-cols-[minmax(0,1fr)_min(45%,240px)] items-center gap-x-5" : "flex flex-col"}`}
+      className={`gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200 ${wide ? "grid h-[6rem] grid-cols-[minmax(0,1fr)_min(45%,240px)] grid-rows-[auto_1fr_auto] items-center gap-x-5" : "flex h-[7.5rem] flex-col"}`}
     >
-      <div className="flex items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
+      <div className="flex min-w-0 items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
         {icon ?? (
           <span
             aria-hidden
@@ -153,22 +182,29 @@ export function SignalMetricCard({
         )}
         <span className="truncate">{label}</span>
       </div>
-      <div className="text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums">
-        {value}
+      <div
+        title={fullReading}
+        className="flex min-w-0 items-baseline gap-1 text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums"
+      >
+        <span className="min-w-0 truncate">{value}</span>
         {unit !== undefined && (
-          <span className="ml-1 text-[0.6875rem] font-semibold text-muted">
+          <span className="max-w-[48%] shrink-0 truncate text-[0.6875rem] font-semibold text-muted">
             {unit}
           </span>
         )}
       </div>
-      {wide && chart ? (
+      {wide ? (
         <div className="col-start-2 row-span-3 row-start-1 [&_svg]:h-10">
           {chart}
         </div>
       ) : (
-        chart
+        <div className="h-6 shrink-0">{chart}</div>
       )}
-      <div className="truncate text-[0.6875rem] text-muted">{footer}</div>
+      <div
+        className={`min-w-0 truncate text-[0.6875rem] text-muted ${wide ? "" : "mt-auto"}`}
+      >
+        {footer}
+      </div>
     </div>
   );
 }

@@ -338,12 +338,12 @@ export function OverviewPage({ person }: { person: Person }) {
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
       <div
-        className={`mb-4 flex items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page py-2" : ""}`}
+        className={`mb-4 flex min-h-[48px] items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page/90 py-1 backdrop-blur-md" : ""}`}
       >
         {editing ? (
           <>
             <button
-              className="flex items-center gap-1 rounded-full bg-surface px-4 py-2 font-semibold text-accent-ink hover:bg-side"
+              className="flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 font-semibold text-accent-ink shadow-sm transition-colors hover:bg-side"
               disabled={edit.isPending}
               onClick={() => {
                 setAdding(true);
@@ -352,7 +352,7 @@ export function OverviewPage({ person }: { person: Person }) {
               <Plus size={ICON} aria-hidden /> Add
             </button>
             <button
-              className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent hover:bg-accent-hover"
+              className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent shadow-sm transition-colors hover:bg-accent-hover"
               disabled={edit.isPending}
               onClick={() => {
                 setEditing(false);
@@ -376,7 +376,7 @@ export function OverviewPage({ person }: { person: Person }) {
             {state && (
               <button
                 aria-label="Edit Focus"
-                className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted opacity-45 hover:opacity-100 focus-visible:opacity-100"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted opacity-45 transition-opacity hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => {
                   setEditing(true);
                 }}

@@ -215,3 +215,58 @@ test("signal resizing saves from either control and rolls back a failed save", a
   await steps.click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Make wide" })).toBeVisible();
 });
+
+test("Mac Focus edit wrapper keeps transform un-transitioned and keeps long signal cards uniform height", async ({
+  page,
+  rufi,
+}) => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const startMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    8,
+    0,
+    0,
+  ).getTime();
+  await rufi.family(`
+    INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
+      VALUES ('src-mac-1', 'asha', 'apple_health', 'Asha''s iPhone', '${now.toISOString()}', '${now.toISOString()}', '${zone}');
+    INSERT INTO device_summaries (person_id, source_id, metric, grain, start_ms, end_ms, local_date, sum, avg)
+      VALUES ('asha', 'src-mac-1', 'steps', 'day', ${String(startMs)}, ${String(startMs + 3_600_000)}, '${today}', 8420, NULL);
+    INSERT INTO device_workouts (person_id, system, external_id, source_id, activity, start_ms, end_ms, duration_s, producer_id, producer_name)
+      VALUES ('asha', 'apple_health', 'wk-long', 'src-mac-1', 'functional_strength', ${String(startMs)}, ${String(startMs + 2700_000)}, 2700, 'com.apple.watch', 'Apple Watch');
+    INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
+      VALUES ('asha', 1, 'initial', '{"v":1,"blocks":[{"kind":"signal","metric":"steps"},{"kind":"signal","metric":"workout"}]}', 'mac', '2026-10-05T00:00:00Z');
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+
+  const stepsBox = await page
+    .getByRole("link", { name: /Steps/ })
+    .boundingBox();
+  const workoutBox = await page
+    .getByRole("link", { name: /Workouts/ })
+    .boundingBox();
+  expect(Math.round(stepsBox?.height ?? 0)).toBe(120);
+  expect(Math.round(workoutBox?.height ?? 0)).toBe(120);
+
+  await page.getByRole("button", { name: "Edit Focus", exact: true }).click();
+  const handle = page.getByRole("button", { name: "Move Steps", exact: true });
+  const handleBox = await handle.boundingBox();
+  const cx = (handleBox?.x ?? 0) + (handleBox?.width ?? 0) / 2;
+  const cy = (handleBox?.y ?? 0) + (handleBox?.height ?? 0) / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 16, cy, { steps: 3 });
+  const activeCard = page.locator('.focus-edit-card[data-dragging="true"]');
+  await expect(activeCard).toHaveCount(1);
+  const transitionProp = await activeCard.evaluate(
+    (el) => getComputedStyle(el).transitionProperty,
+  );
+  await page.mouse.up();
+  expect(transitionProp).toBe("box-shadow");
+});

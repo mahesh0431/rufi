@@ -383,8 +383,8 @@ body {
   }
 }
 
-/* Keep dnd-kit's translation independent of the edit rotation. */
-@keyframes focus-jiggle {
+/* Keep dnd-kit's translation independent of size-proportional edit rotation. */
+@keyframes focus-jiggle-compact {
   from {
     rotate: -0.65deg;
   }
@@ -392,9 +392,20 @@ body {
     rotate: 0.65deg;
   }
 }
+@keyframes focus-jiggle-wide {
+  from {
+    rotate: -0.22deg;
+  }
+  to {
+    rotate: 0.22deg;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .focus-edit-card > [inert] {
-    animation: focus-jiggle 180ms ease-in-out infinite alternate;
+  .focus-edit-card[data-wide="false"] > [inert] {
+    animation: focus-jiggle-compact 185ms ease-in-out infinite alternate;
+  }
+  .focus-edit-card[data-wide="true"] > [inert] {
+    animation: focus-jiggle-wide 195ms ease-in-out infinite alternate;
   }
   .focus-edit-card:nth-child(even) > [inert] {
     animation-delay: -180ms;
@@ -402,7 +413,7 @@ body {
   .focus-edit-card:nth-child(3n) > [inert] {
     animation-delay: -95ms;
   }
-  .focus-edit-card[data-sorting="true"] > [inert] {
+  .focus-edit-card:is([data-sorting="true"], [data-dragging="true"]) > [inert] {
     animation-play-state: paused;
   }
 }

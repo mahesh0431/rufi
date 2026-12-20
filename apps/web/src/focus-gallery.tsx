@@ -131,14 +131,11 @@ export function FocusSignal({
           : (empty ?? "No data today")
       }
       chart={
-        days &&
-        entry && (
-          <MiniChart
-            values={days.map((d) => d.value)}
-            colorVar={entry.chartVar}
-            kind={entry.chartKind}
-          />
-        )
+        <MiniChart
+          values={days ? days.map((d) => d.value) : []}
+          colorVar={entry?.chartVar ?? "var(--chart-3)"}
+          kind={entry?.chartKind ?? "line"}
+        />
       }
     />
   );
@@ -164,7 +161,7 @@ export function FocusGallery({
   if (data?.recentWorkouts.length) recorded.push("workout");
   const { essentials, signals } = availableFocus(blocks, recorded);
   const badge = (
-    <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent">
+    <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent shadow-sm">
       <Plus size={14} aria-hidden />
     </span>
   );
