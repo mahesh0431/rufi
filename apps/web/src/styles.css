@@ -383,46 +383,6 @@ body {
   }
 }
 
-/* Keep dnd-kit's translation independent of size-proportional edit rotation. */
-@keyframes focus-jiggle-compact {
-  from {
-    rotate: -0.65deg;
-  }
-  to {
-    rotate: 0.65deg;
-  }
-}
-@keyframes focus-jiggle-wide {
-  from {
-    rotate: -0.22deg;
-  }
-  to {
-    rotate: 0.22deg;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .focus-edit-card[data-wide="false"] > [inert] {
-    animation: focus-jiggle-compact 185ms ease-in-out infinite alternate;
-  }
-  .focus-edit-card[data-wide="true"] > [inert] {
-    animation: focus-jiggle-wide 195ms ease-in-out infinite alternate;
-  }
-  .focus-edit-card:nth-child(even) > [inert] {
-    animation-delay: -180ms;
-  }
-  .focus-edit-card:nth-child(3n) > [inert] {
-    animation-delay: -95ms;
-  }
-  .focus-edit-card:is([data-sorting="true"], [data-dragging="true"]) > [inert] {
-    animation-play-state: paused;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .focus-edit-card {
-    transition: none !important;
-  }
-}
-
 /* Seamless overlay-style scrollbars: transparent track with no boxed gutter
    or border, and a slim pill thumb that stays invisible at rest and gently
    tints on hover. */

@@ -22,6 +22,7 @@ import {
 import { availableFocus } from "./focus-order.ts";
 import { blockName } from "./focus.tsx";
 import {
+  ecgRateQualifier,
   formatSignalNumber,
   localDatePart,
   signalCatalogFor,
@@ -88,9 +89,18 @@ export function focusReading(
     latest &&
     (preview || (metric.kind === "reading" && latest.date === data?.today))
   ) {
+    const reading = formatSignalNumber(
+      key,
+      latest.value,
+      latest.value2,
+      latest.label,
+    );
+    const qualifier =
+      key === "ecg" ? ecgRateQualifier(latest.label) : undefined;
     return {
       date: latest.date,
-      ...formatSignalNumber(key, latest.value, latest.value2, latest.label),
+      ...reading,
+      ...(qualifier && { value: qualifier.short, detail: "Inconclusive" }),
     };
   }
 }
@@ -123,6 +133,7 @@ export function FocusSignal({
       }
       value={sample?.value ?? "—"}
       unit={sample?.unit}
+      detail={sample && "detail" in sample ? sample.detail : undefined}
       footer={
         sample
           ? preview

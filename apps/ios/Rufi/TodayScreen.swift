@@ -8,11 +8,14 @@ struct TodayScreen: View {
     let shell: Shell
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var editing = false
     @State private var adding = false
+    @State private var pendingReveal: String?
+    @State private var highlighted: String?
     @State private var offlineResize = false
     @State private var doseProblem: String?
 
@@ -28,6 +31,7 @@ struct TodayScreen: View {
     @State private var gridWidth: CGFloat = 0
     @State private var measuredHeights: [String: CGFloat] = [:]
     @State private var dragSession: FocusDragSession?
+    @State private var settling: FocusDragSession?
 
     // Scroll & edge auto-scroll state
     @State private var scrollPosition = ScrollPosition(edge: .top)
@@ -109,10 +113,11 @@ struct TodayScreen: View {
                         }
                     }
                 }
-                .sheet(isPresented: $adding) {
+                .sheet(isPresented: $adding, onDismiss: revealAddedCard) {
                     FocusGallery(shell: shell, shown: shown, layout: home.layout) { block in
+                        pendingReveal = visible(block, in: shown) ? block.id : nil
                         adding = false
-                        withAnimation(Self.focusSpring) {
+                        withAnimation(reduceMotion ? nil : Self.focusSpring) {
                             save(HomeLayout(blocks: home.layout.blocks + [block]), home: home)
                         }
                     } ask: {
@@ -135,6 +140,17 @@ struct TodayScreen: View {
                 }
             }
         }
+        .task(id: highlighted) {
+            guard highlighted != nil else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            withAnimation(.easeOut(duration: 0.2)) { highlighted = nil }
+        }
+        .onChange(of: shell.homeNotice) { _, notice in
+            if notice != nil {
+                pendingReveal = nil
+                highlighted = nil
+            }
+        }
         .onChange(of: shell.away) { _, away in
             if away {
                 adding = false
@@ -154,11 +170,23 @@ struct TodayScreen: View {
             }
         }
         .onDisappear {
+            pendingReveal = nil
+            highlighted = nil
             cancelActiveDrag()
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await shell.refreshPages() }
+    }
+
+    private func revealAddedCard() {
+        guard let id = pendingReveal else { return }
+        // A gallery pick is appended, including when it fills the last half-row.
+        withAnimation(reduceMotion ? nil : Self.focusSpring) {
+            pendingReveal = nil
+            highlighted = id
+            scrollPosition.scrollTo(edge: .bottom)
+        }
     }
 
     private func enterEditing() {
@@ -177,6 +205,8 @@ struct TodayScreen: View {
 
     private func finishEditing(haptic: Bool = true) {
         cancelActiveDrag()
+        settling = nil
+        highlighted = nil
         if haptic && editing { settleTrigger += 1 }
         withAnimation(Self.focusSpring) {
             editing = false
@@ -282,13 +312,10 @@ struct TodayScreen: View {
         return FocusGridGeometry.layout(items: items, width: gridWidth).frames
     }
 
-    private var draggedOrigin: CGPoint? {
-        dragSession?.draggedOrigin(scrollOffsetY: scrollMetrics.offsetY)
-    }
-
     private func beginDrag(blockId: String, visibleBlocks: [HomeBlock], home: HomeLayoutState) -> UUID? {
         guard editing, !shell.homeBusy, !shell.away, dragSession == nil else { return nil }
         let session = FocusDragSession(blockId: blockId, home: home, visibleBlocks: visibleBlocks)
+        settling = nil
         dragLiftTrigger += 1
         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
             dragSession = session
@@ -297,7 +324,7 @@ struct TodayScreen: View {
     }
 
     private func updateDrag(token: UUID, startViewportPoint: CGPoint, viewportPoint: CGPoint) {
-        guard var session = dragSession, session.token == token else { return }
+        guard let session = dragSession, session.token == token else { return }
         let frames = slotFrames(for: session.order)
         let swapped = session.updateMove(
             startViewportPoint: startViewportPoint,
@@ -306,35 +333,20 @@ struct TodayScreen: View {
             scrollOffsetY: scrollMetrics.offsetY,
             now: Date.timeIntervalSinceReferenceDate
         )
-        if swapped {
-            dragSwapTrigger += 1
-            withAnimation(Self.swapSpring) {
-                dragSession = session
-            }
-        } else {
-            dragSession = session
-        }
+        if swapped { dragSwapTrigger += 1 }
         updateAutoScroll(viewportY: viewportPoint.y, owner: token)
     }
 
     private func evaluateLiveSwapAtObservedScroll() {
-        guard var session = dragSession else { return }
+        guard let session = dragSession else { return }
         let frames = slotFrames(for: session.order)
-        if session.evaluateSwap(
-            frames: frames,
-            scrollOffsetY: scrollMetrics.offsetY,
-            now: Date.timeIntervalSinceReferenceDate
-        ) {
-            dragSwapTrigger += 1
-            withAnimation(Self.swapSpring) {
-                dragSession = session
-            }
-        }
+        let swapped = session.evaluateSwap(frames: frames, scrollOffsetY: scrollMetrics.offsetY)
+        if swapped { dragSwapTrigger += 1 }
     }
 
     private func commitDrag(token: UUID, finalViewportPoint: CGPoint?, home: HomeLayoutState) {
         stopAutoScroll()
-        guard var session = dragSession, session.token == token else { return }
+        guard let session = dragSession, session.token == token else { return }
 
         if session.resolveFinalDrop(
             finalViewportPoint: finalViewportPoint,
@@ -349,17 +361,21 @@ struct TodayScreen: View {
             shell.saveHome(plan.layout, baseRevision: plan.baseRevision)
         }
         settleTrigger += 1
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-            dragSession = nil
-        }
+        settle(session)
     }
 
     private func cancelActiveDrag(matching token: UUID? = nil) {
         if let token, dragSession?.token != token { return }
         stopAutoScroll()
-        guard dragSession != nil else { return }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+        if let session = dragSession { settle(session) }
+    }
+
+    private func settle(_ session: FocusDragSession) {
+        settling = session
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.82), completionCriteria: .removed) {
             dragSession = nil
+        } completion: {
+            if settling === session { settling = nil }
         }
     }
 
@@ -423,6 +439,9 @@ struct TodayScreen: View {
         let layout = shell.pendingLayout ?? home.layout
         let visibleBlocks = layout.blocks.filter { visible($0, in: shown) }
         let displayedBlocks = dragSession?.order ?? visibleBlocks
+        // Keep this offset on the grid item so it shares the slot's spring.
+        let correction = dragSession?.slotCorrection(in: slotFrames(for: displayedBlocks))
+            ?? settling?.settleCorrection ?? .zero
 
         if displayedBlocks.isEmpty {
             if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
@@ -431,16 +450,19 @@ struct TodayScreen: View {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
             }
         } else {
-            FocusGridLayout(draggedId: dragSession?.blockId, draggedOrigin: draggedOrigin) {
+            FocusGridLayout() {
                 ForEach(Array(displayedBlocks.enumerated()), id: \.element.id) { index, block in
                     let isDragged = dragSession?.blockId == block.id
+                    let isSettling = settling?.blockId == block.id
                     FocusEditableTile(
                         block: block,
                         index: index,
                         totalCount: displayedBlocks.count,
                         editing: editing,
                         busy: shell.homeBusy || shell.away,
-                        isDragged: isDragged,
+                        drag: isDragged ? dragSession : (isSettling ? settling : nil),
+                        settling: isSettling,
+                        highlighted: highlighted == block.id,
                         activeDragToken: dragSession?.token,
                         theme: theme,
                         remove: {
@@ -489,13 +511,16 @@ struct TodayScreen: View {
                             measuredHeights[block.id] = height
                         }
                     }
-                    .focusBlockLayout(id: block.id, compact: block.compact)
+                    .scaleEffect(pendingReveal == block.id && !reduceMotion ? 0.9 : 1)
+                    .layoutValue(key: FocusBlockCompactKey.self, value: block.compact)
                     .transition(
                         .asymmetric(
                             insertion: .scale(scale: 0.88).combined(with: .opacity),
                             removal: .scale(scale: 0.72).combined(with: .opacity)
                         )
                     )
+                    .offset(isDragged || isSettling ? correction : .zero)
+                    .zIndex(isDragged ? 100 : (isSettling ? 90 : 2))
                 }
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -505,7 +530,7 @@ struct TodayScreen: View {
                     gridWidth = width
                 }
             }
-            .animation(dragSession != nil ? Self.swapSpring : Self.focusSpring, value: displayedBlocks)
+            .animation(reduceMotion ? nil : (dragSession != nil ? Self.swapSpring : Self.focusSpring), value: displayedBlocks)
         }
     }
 

@@ -84,7 +84,7 @@ A page with nothing on it yet, such as Documents or Follow-ups in a new record, 
 
 ### Customize Focus
 
-Choose the pencil at the top right or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see previews of the other cards and your recorded signals. Click a preview to add it. Each change saves immediately. Choose **Done** to finish.
+Choose the pencil at the top right or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see previews of the other cards and your recorded signals. Click a preview to add it. Focus scrolls the new card into view and briefly outlines it. Each change saves immediately. Choose **Done** to finish.
 
 Use the arrows at the top right of a signal card to switch between one column and the full row. You can also right-click the card and choose **Make wide** or **Make compact**.
 

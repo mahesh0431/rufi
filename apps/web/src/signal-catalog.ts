@@ -494,19 +494,29 @@ export function formatSystemLabel(system: string): string {
   }
 }
 
+export function ecgRateQualifier(label: string | null | undefined) {
+  if (!label) return;
+  switch (label) {
+    case "inconclusive_low_hr":
+    case "inconclusive_low_heart_rate":
+      return { short: "Low HR", full: "Inconclusive (low HR)" };
+    case "inconclusive_high_hr":
+    case "inconclusive_high_heart_rate":
+      return { short: "High HR", full: "Inconclusive (high HR)" };
+    default:
+      return undefined;
+  }
+}
+
 function formatEventLabel(label: string | null | undefined): string {
   if (!label) return "";
+  const qualifier = ecgRateQualifier(label);
+  if (qualifier) return qualifier.full;
   switch (label) {
     case "sinus_rhythm":
       return "Sinus rhythm";
     case "atrial_fibrillation":
       return "Atrial fibrillation";
-    case "inconclusive_low_hr":
-    case "inconclusive_low_heart_rate":
-      return "Inconclusive (low HR)";
-    case "inconclusive_high_hr":
-    case "inconclusive_high_heart_rate":
-      return "Inconclusive (high HR)";
     case "inconclusive_poor_reading":
       return "Poor reading";
     case "inconclusive_other":

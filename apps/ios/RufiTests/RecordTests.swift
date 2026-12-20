@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Rufi
 
@@ -366,15 +367,11 @@ extension RecordTests {
     }
 
     @Test func focusJiggleIsSizeProportionalAndSignalReadingPartsSplitCleanly() {
-        for t in stride(from: 0.0, through: 2.0, by: 0.05) {
-            let compact = FocusJiggle.motion(for: "steps", compact: true, at: t)
-            let wide = FocusJiggle.motion(for: "needs", compact: false, at: t)
-            #expect(abs(compact.degrees) <= FocusJiggle.compactMaxDegrees + 0.001)
-            #expect(abs(wide.degrees) <= FocusJiggle.wideMaxDegrees + 0.001)
-        }
-        let a = FocusJiggle.motion(for: "steps", compact: true, at: 0.37)
-        let b = FocusJiggle.motion(for: "spo2", compact: true, at: 0.37)
-        #expect(a.degrees != b.degrees)
+        let compact = FocusJiggle(id: "steps", compact: true)
+        let wide = FocusJiggle(id: "needs", compact: false)
+        #expect(compact.degrees == 1.15 && wide.degrees == 0.35)
+        #expect(compact == FocusJiggle(id: "steps", compact: true))
+        #expect(compact.delay != FocusJiggle(id: "spo2", compact: true).delay)
 
         let spo2 = SignalCatalogItem.formatReadingParts(key: "spo2", value: 98)
         #expect(spo2.value == "98" && spo2.unit == "%" && spo2.detail == nil)
@@ -482,7 +479,7 @@ extension RecordTests {
         #expect(hop2 == 2)
 
         // Final drop resolution resolves a fast release directly on drop with no extra move event.
-        var session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2, sleep])
+        let session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2, sleep])
         let startViewport = CGPoint(x: 16 + 87.5, y: FocusTileMetrics.gridTopPadding + 74)
         _ = session.updateMove(
             startViewportPoint: startViewport,
@@ -505,6 +502,30 @@ extension RecordTests {
         #expect(plan?.layout.blocks == [spo2, sleep, steps])
     }
 
+    @Test func focusDragKeepsTheGrabPointThroughASwapAndScrollWithoutReorderingAgain() {
+        let blocks = [HomeBlock(kind: "signal", metric: "steps"), HomeBlock(kind: "signal", metric: "spo2")]
+        let home = HomeLayoutState(revision: 1, layout: HomeLayout(blocks: blocks), isDefault: false, canUndo: false)
+        let session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: blocks)
+        let frames = FocusGridGeometry.layout(items: blocks.map { _ in .init(isCompact: true, height: 148) }, width: 361).frames
+        let start = CGPoint(x: 16 + 60, y: 14 + 70)
+        let end = CGPoint(x: 16 + 275, y: 14 + 70)
+        let swapped = session.updateMove(startViewportPoint: start, viewportPoint: end, frames: frames, scrollOffsetY: 0)
+        #expect(swapped)
+
+        withObservationTracking {
+            _ = session.order
+        } onChange: {
+            Issue.record("Finger travel invalidated the grid order")
+        }
+        _ = session.evaluateSwap(frames: frames, scrollOffsetY: 36)
+        let correction = session.slotCorrection(in: frames)
+        let travel = session.fingerTravel
+        #expect(frames[1].minX + correction.width + travel.width + 60 == 275)
+        #expect(frames[1].minY + correction.height + travel.height + 70 - 36 == 70)
+        #expect(session.settleCorrection.width + travel.width == 0)
+        #expect(session.settleCorrection.height + travel.height == 0)
+    }
+
     @Test func focusDragSessionCancelsOnRemoteRevisionRefreshAndPreservesHiddenBlocks() {
         let steps = HomeBlock(kind: "signal", metric: "steps")
         let spo2 = HomeBlock(kind: "signal", metric: "spo2")
@@ -516,7 +537,7 @@ extension RecordTests {
             isDefault: false,
             canUndo: false
         )
-        var session = FocusDragSession(blockId: "spo2", home: startHome, visibleBlocks: [steps, spo2, sleep])
+        let session = FocusDragSession(blockId: "spo2", home: startHome, visibleBlocks: [steps, spo2, sleep])
         // Simulate swapping SpO2 ahead of Steps before a remote device removes SpO2 at revision 8.
         session.order = [spo2, steps, sleep]
 
@@ -540,7 +561,7 @@ extension RecordTests {
             isDefault: false,
             canUndo: false
         )
-        var session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2])
+        let session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2])
         // Unchanged drop yields zero writes.
         #expect(session.commitPlan(currentRevision: 2) == nil)
 
