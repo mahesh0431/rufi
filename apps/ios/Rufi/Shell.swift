@@ -15,6 +15,7 @@ final class Shell {
     let pairing: Pairing
     /// Dose logs not on the Mac yet: Today's and the reminders'.
     let outbox: Outbox
+    let widgets: WidgetSnapshotPublisher?
     /// Sends the dose logs waiting, then brings the reminders in line.
     let refresh: () -> Void
     let door: Door
@@ -122,7 +123,7 @@ final class Shell {
     var originalProblem: String?
 
     init(pairing: Pairing, key: String, theme: Theme, pending: Pending, outbox: Outbox,
-         cache: ChatCache? = .shared, offline: OfflineStore? = nil,
+         widgets: WidgetSnapshotPublisher? = nil, cache: ChatCache? = .shared, offline: OfflineStore? = nil,
          protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
          seen: @escaping () -> Bool,
          refresh: @escaping () -> Void, unpaired: @escaping () -> Void) {
@@ -130,6 +131,7 @@ final class Shell {
         self.offline = offline ?? OfflineStore(pairing)
         self.protectedDataAvailable = protectedDataAvailable
         self.outbox = outbox
+        self.widgets = widgets
         self.refresh = refresh
         self.theme = theme
         self.pending = pending
@@ -140,6 +142,11 @@ final class Shell {
         chat = ChatModel(door: door, person: pairing.person.id, pending: pending, cache: cache, pairing: pairing,
                          providers: providers)
         self.navigator = Navigator(person: pairing.person.id, at: .focus)
+        if let widgets {
+            outbox.didWrite = { [weak self] in
+                if let self { widgets.publish(self) }
+            }
+        }
         chat.lost = { [weak self] in self?.lost() }
         chat.reached = { [weak self] in
             guard let self, self.away || self.problem != nil || !self.compatible else { return }
@@ -450,15 +457,8 @@ final class Shell {
     /// waits there, Pending. Why it couldn't be kept, in a few words.
     func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String) async -> String? {
         guard !ended else { return nil }
-        // As the Mac takes an instant: "2026-11-02T15:32:00.000Z".
-        let instant = ISO8601DateFormatter()
-        instant.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let now = instant.string(from: .now)
-        let log = UnsentLog(id: UUID().uuidString.lowercased(), made: .init(pairing), medicine: medicine.id,
-                            label: [medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "),
-                            doseAt: doseAt, state: state, loggedAt: now, takenAt: state == .taken ? now : nil)
         do {
-            try outbox.add([log])
+            try enqueueDose(state, medicine: medicine, doseAt: doseAt, at: .now)
         } catch {
             return "Rufi couldn't keep that. Try again."
         }
@@ -469,6 +469,14 @@ final class Shell {
         }
         changed(.doses)
         return nil
+    }
+
+    func enqueueDose(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, at date: Date) throws {
+        let now = HealthDates.isoUTC(date)
+        let log = UnsentLog(id: UUID().uuidString.lowercased(), made: .init(pairing), medicine: medicine.id,
+                            label: [medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "),
+                            doseAt: doseAt, state: state, loggedAt: now, takenAt: state == .taken ? now : nil)
+        try outbox.add([log])
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.

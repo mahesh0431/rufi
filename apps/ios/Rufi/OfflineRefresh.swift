@@ -29,6 +29,7 @@ extension Shell {
         guard !ended else { return }
         pages.merge(saved) { live, _ in live }
         savedAt.merge(saved.mapValues(\.at)) { live, _ in live }
+        widgets?.publish(self)
     }
 
     func end() {
@@ -177,6 +178,7 @@ extension Shell {
         }
         pages[page] = snapshot
         pageProblems[page] = nil
+        if [.today, .overview, .history, .device].contains(page) { widgets?.publish(self) }
         let saved = await offline.save(data, for: page)
         guard !ended else { return false }
         if saved { savedAt[page] = snapshot.at }

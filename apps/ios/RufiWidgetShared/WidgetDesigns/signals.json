@@ -1,0 +1,332 @@
+{
+  "id": "signals",
+  "title": "Health Signals",
+  "widgetURL": "rufi://signals",
+  "defaultLocalState": {
+    "tab": "steps"
+  },
+  "root": {
+    "type": "vstack",
+    "spacing": 1,
+    "children": [
+      {
+        "type": "hstack",
+        "spacing": 1,
+        "children": [
+          {
+            "type": "button",
+            "action": {
+              "kind": "local",
+              "op": "setTab",
+              "key": "tab",
+              "value": "steps",
+              "label": "Steps"
+            },
+            "child": {
+              "type": "hstack",
+              "spacing": 4,
+              "children": [
+                {
+                  "type": "text",
+                  "content": "Steps",
+                  "role": "caption",
+                  "weight": "semibold",
+                  "color": "if($local.tab == 'steps', 'accent', 'secondary')"
+                }
+              ],
+              "height": 30,
+              "flex": true
+            }
+          },
+          {
+            "type": "button",
+            "action": {
+              "kind": "local",
+              "op": "setTab",
+              "key": "tab",
+              "value": "sleep",
+              "label": "Sleep"
+            },
+            "child": {
+              "type": "hstack",
+              "spacing": 4,
+              "children": [
+                {
+                  "type": "text",
+                  "content": "Sleep",
+                  "role": "caption",
+                  "weight": "semibold",
+                  "color": "if($local.tab == 'sleep', 'accent', 'secondary')"
+                }
+              ],
+              "height": 30,
+              "flex": true
+            }
+          },
+          {
+            "type": "button",
+            "action": {
+              "kind": "local",
+              "op": "setTab",
+              "key": "tab",
+              "value": "resting_heart_rate",
+              "label": "Resting HR"
+            },
+            "child": {
+              "type": "hstack",
+              "spacing": 4,
+              "children": [
+                {
+                  "type": "text",
+                  "content": "Resting HR",
+                  "role": "caption",
+                  "weight": "semibold",
+                  "color": "if($local.tab == 'resting_heart_rate', 'accent', 'secondary')"
+                }
+              ],
+              "height": 30,
+              "flex": true
+            }
+          },
+          {
+            "type": "button",
+            "action": {
+              "kind": "local",
+              "op": "setTab",
+              "key": "tab",
+              "value": "hrv_sdnn",
+              "label": "HRV"
+            },
+            "child": {
+              "type": "hstack",
+              "spacing": 4,
+              "children": [
+                {
+                  "type": "text",
+                  "content": "HRV",
+                  "role": "caption",
+                  "weight": "semibold",
+                  "color": "if($local.tab == 'hrv_sdnn', 'accent', 'secondary')"
+                }
+              ],
+              "height": 30,
+              "flex": true
+            }
+          }
+        ]
+      },
+      {
+        "type": "when",
+        "expr": "$local.tab == 'steps'",
+        "child": {
+          "type": "link",
+          "url": "rufi://signal/steps",
+          "child": {
+            "type": "vstack",
+            "spacing": 4,
+            "children": [
+              {
+                "type": "hstack",
+                "spacing": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "${signals.today.steps:comma}",
+                    "role": "title2",
+                    "weight": "bold",
+                    "color": "primary",
+                    "design": "rounded"
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.stepsAvg:comma}",
+                    "role": "caption",
+                    "weight": "medium",
+                    "color": "secondary"
+                  },
+                  {
+                    "type": "icon",
+                    "name": "chevron.forward",
+                    "size": 11,
+                    "color": "accent",
+                    "decorative": true
+                  }
+                ]
+              },
+              {
+                "type": "sparkChart",
+                "series": "$signals.today.stepsWeek",
+                "colors": ["indigo"],
+                "mode": "bars",
+                "summary": "7-day Steps, latest ${signals.today.steps:comma}"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$local.tab == 'sleep'",
+        "child": {
+          "type": "link",
+          "url": "rufi://signal/sleep",
+          "child": {
+            "type": "vstack",
+            "spacing": 4,
+            "children": [
+              {
+                "type": "hstack",
+                "spacing": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "$signals.today.sleepText",
+                    "role": "title2",
+                    "weight": "bold",
+                    "color": "primary",
+                    "design": "rounded"
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.sleepAvgText}",
+                    "role": "caption",
+                    "weight": "medium",
+                    "color": "secondary"
+                  },
+                  {
+                    "type": "icon",
+                    "name": "chevron.forward",
+                    "size": 11,
+                    "color": "accent",
+                    "decorative": true
+                  }
+                ]
+              },
+              {
+                "type": "sparkChart",
+                "series": "$signals.today.sleepWeek",
+                "colors": ["accent"],
+                "mode": "area",
+                "summary": "7-day Sleep, latest ${signals.today.sleepText}"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$local.tab == 'resting_heart_rate'",
+        "child": {
+          "type": "link",
+          "url": "rufi://signal/resting_heart_rate",
+          "child": {
+            "type": "vstack",
+            "spacing": 4,
+            "children": [
+              {
+                "type": "hstack",
+                "spacing": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "${signals.today.restingHr:int} bpm",
+                    "role": "title2",
+                    "weight": "bold",
+                    "color": "primary",
+                    "design": "rounded"
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.restingHrAvg:int} bpm",
+                    "role": "caption",
+                    "weight": "medium",
+                    "color": "secondary"
+                  },
+                  {
+                    "type": "icon",
+                    "name": "chevron.forward",
+                    "size": 11,
+                    "color": "accent",
+                    "decorative": true
+                  }
+                ]
+              },
+              {
+                "type": "sparkChart",
+                "series": "$signals.today.restingHrWeek",
+                "colors": ["violet"],
+                "mode": "line",
+                "summary": "7-day Resting HR, latest ${signals.today.restingHr:int} bpm"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$local.tab == 'hrv_sdnn'",
+        "child": {
+          "type": "link",
+          "url": "rufi://signal/hrv_sdnn",
+          "child": {
+            "type": "vstack",
+            "spacing": 4,
+            "children": [
+              {
+                "type": "hstack",
+                "spacing": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "${signals.today.hrv:int} ms",
+                    "role": "title2",
+                    "weight": "bold",
+                    "color": "primary",
+                    "design": "rounded"
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.hrvAvg:int} ms",
+                    "role": "caption",
+                    "weight": "medium",
+                    "color": "secondary"
+                  },
+                  {
+                    "type": "icon",
+                    "name": "chevron.forward",
+                    "size": 11,
+                    "color": "accent",
+                    "decorative": true
+                  }
+                ]
+              },
+              {
+                "type": "sparkChart",
+                "series": "$signals.today.hrvWeek",
+                "colors": ["accent"],
+                "mode": "line",
+                "summary": "7-day HRV, latest ${signals.today.hrv:int} ms"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

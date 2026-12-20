@@ -1,0 +1,12 @@
+{
+  "id": "sleep-inline",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "text",
+    "content": "Sleep ${signals.today.sleepText}",
+    "role": "caption",
+    "weight": "medium",
+    "color": "primary"
+  }
+}

@@ -1,0 +1,498 @@
+import AppIntents
+import WidgetKit
+import SwiftUI
+
+private nonisolated struct LiquidWaveShape: Shape, Sendable {
+    var fraction, phase, amplitude: Double
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(fraction, phase) }
+        set { fraction = newValue.first; phase = newValue.second }
+    }
+    func path(in rect: CGRect) -> Path {
+        let y0 = rect.maxY - min(max(fraction, 0), 1) * rect.height
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY)); p.addLine(to: CGPoint(x: rect.minX, y: y0))
+        for s in 0...28 {
+            let t = Double(s) / 28
+            let w = amplitude > 0 ? sin(t * .pi * 2.2 + phase) * amplitude + cos(t * .pi * 1.4 - phase * 0.7) * (amplitude * 0.45) : 0
+            p.addLine(to: CGPoint(x: rect.minX + t * rect.width, y: y0 + w))
+        }
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY)); p.closeSubpath()
+        return p
+    }
+}
+
+// MARK: - Style Tokens & Mode
+
+nonisolated enum WidgetRenderMode: Sendable {
+    case widgetKit(widgetId: String)
+    case inApp(focus: Bool, onAction: @MainActor @Sendable (WidgetAction) -> Void)
+
+    var isFocus: Bool { if case .inApp(let focus, _) = self { focus } else { false } }
+    var isWidgetKit: Bool { if case .widgetKit = self { true } else { false } }
+}
+
+enum WidgetStyle {
+    static func color(_ token: String?, scheme: ColorScheme) -> Color {
+        guard let token, !token.isEmpty else { return .primary }
+        let pair = token.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        let raw = String(pair[scheme == .dark && pair.count == 2 ? 1 : 0])
+        if raw.hasPrefix("#") {
+            let s = raw.dropFirst()
+            guard [6, 8].contains(s.utf8.count), let v = UInt64(s, radix: 16) else { return .primary }
+            if s.count == 8 { return Color(red: Double((v >> 24) & 255) / 255, green: Double((v >> 16) & 255) / 255, blue: Double((v >> 8) & 255) / 255, opacity: Double(v & 255) / 255) }
+            return Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
+        }
+        return switch raw {
+        case "primary": .primary; case "secondary": .secondary; case "tertiary": Color(UIColor.tertiaryLabel)
+        case "surface": color("#ffffff|#1a1a1e", scheme: scheme)
+        case "surfaceElevated": color("#f5f6f8|#16161a", scheme: scheme)
+        case "border": color("#e5e7eb|#2d2d34", scheme: scheme)
+        case "accent": color("#1f7a8c|#5ac8d8", scheme: scheme)
+        case "soft": color("#e4f3f6|#14333a", scheme: scheme)
+        case "indigo": color("#4f46e5|#818cf8", scheme: scheme)
+        case "violet": color("#7c4d94|#b88cce", scheme: scheme)
+        case "clear": .clear
+        default: .accentColor
+        }
+    }
+
+    static func fill(_ spec: FillSpec?, scheme: ColorScheme) -> AnyShapeStyle {
+        guard let spec else { return AnyShapeStyle(.clear) }
+        if let cols = spec.colors, !cols.isEmpty {
+            let resolved = cols.map { color($0, scheme: scheme) }
+            if spec.radial == true { return AnyShapeStyle(RadialGradient(colors: resolved, center: .center, startRadius: 0, endRadius: 48)) }
+            if spec.angular == true { return AnyShapeStyle(AngularGradient(colors: resolved, center: .center)) }
+            let r = (spec.angle ?? 135) * .pi / 180
+            return AnyShapeStyle(LinearGradient(colors: resolved, startPoint: UnitPoint(x: 0.5 - cos(r) * 0.5, y: 0.5 - sin(r) * 0.5), endPoint: UnitPoint(x: 0.5 + cos(r) * 0.5, y: 0.5 + sin(r) * 0.5)))
+        }
+        return AnyShapeStyle(color(spec.color, scheme: scheme))
+    }
+
+    static func font(role: String?, size: Double?, weight: String?, design: String?) -> Font {
+        let w: Font.Weight = switch weight { case "ultraLight": .ultraLight; case "light": .light; case "medium": .medium; case "semibold": .semibold; case "bold": .bold; case "heavy": .heavy; case "black": .black; default: .regular }
+        let d: Font.Design = switch design { case "rounded": .rounded; case "monospaced": .monospaced; case "serif": .serif; default: .default }
+        if let size { return .system(size: size, weight: w, design: d) }
+        let s: Font.TextStyle = switch role { case "largeTitle": .largeTitle; case "title": .title; case "title2": .title2; case "title3": .title3; case "headline": .headline; case "subheadline": .subheadline; case "callout": .callout; case "footnote": .footnote; case "caption": .caption; case "caption2": .caption2; default: .body }
+        return .system(s, design: d, weight: w)
+    }
+
+    static func hAlign(_ s: String?) -> HorizontalAlignment { s == "leading" ? .leading : s == "trailing" ? .trailing : .center }
+    static func vAlign(_ s: String?) -> VerticalAlignment { s == "top" ? .top : s == "bottom" ? .bottom : .center }
+    static func align(_ s: String?) -> Alignment {
+        switch s { case "topLeading": .topLeading; case "top": .top; case "topTrailing": .topTrailing; case "leading": .leading; case "trailing": .trailing; case "bottomLeading": .bottomLeading; case "bottom": .bottom; case "bottomTrailing": .bottomTrailing; default: .center }
+    }
+}
+
+// MARK: - Zero-AnyView Recursive SwiftUI Renderer
+
+struct RufiWidgetView: View {
+    let spec: WidgetSpec
+    let providers: [String: WidgetValue]
+    let localState: [String: String]
+    let mode: WidgetRenderMode
+    @Environment(\.colorScheme) private var scheme
+
+    init(spec: WidgetSpec, providers: [String: WidgetValue], localState: [String: String], mode: WidgetRenderMode) {
+        self.spec = spec; self.providers = providers; self.localState = localState; self.mode = mode
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.redactionReasons) private var redaction
+    @Environment(\.previewTint) private var previewTint
+
+    var body: some View {
+        if let route = spec.widgetURL, !redaction.contains(.privacy) {
+            content.widgetURL(mode.isWidgetKit ? route.runtimeURL : nil)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        Group {
+            if redaction.contains(.privacy) {
+                Label("Rufi", systemImage: "lock.fill").font(.caption)
+            } else {
+                let context = ExprContext(providers: providers, local: localState, isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
+                if spec.root.hasContent(in: context) {
+                    RenderNodeView(node: spec.root, ctx: context, mode: mode)
+                        .privacySensitive()
+                } else {
+                    VStack(spacing: 3) {
+                        Text(spec.title).font(.caption.bold())
+                        Text("No data").font(.caption2)
+                    }.privacySensitive()
+                }
+            }
+        }
+        .transaction { transaction in
+            if reduceMotion {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+        }
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if !mode.isWidgetKit, previewTint == nil, let bg = spec.background {
+                Rectangle().fill(WidgetStyle.fill(bg, scheme: scheme))
+            }
+        }
+    }
+}
+
+nonisolated extension RenderNode {
+    func hasContent(in context: ExprContext) -> Bool {
+        switch self {
+        case .spacer, .divider: return false
+        case .when(let condition, let child):
+            return context.evalBool(condition) && child.hasContent(in: context)
+        case .scroll(_, let child):
+            return child.inViewport(focus: context.isFocus).hasContent(in: context)
+        case .forEach(let props, let child):
+            return props.emptyText != nil || context.rows(props).contains { row in
+                child.hasContent(in: context.binding(row.fields))
+            }
+        case .card(_, let child), .button(_, let child), .link(_, let child): return child.hasContent(in: context)
+        case .vstack(_, let nodes), .hstack(_, let nodes), .zstack(_, let nodes), .grid(_, _, let nodes):
+            return nodes.contains { $0.hasContent(in: context) }
+        default: return true
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var widgetSnapshot: RufiWidgetSnapshot? = nil
+    @Entry var previewTint: Color? = nil
+}
+
+private struct RenderNodeView: View {
+    let node: RenderNode, ctx: ExprContext, mode: WidgetRenderMode
+    var listAxis: ScrollProps.Axis = .vertical
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.previewTint) private var previewTint
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        switch node {
+        case .vstack(let p, let kids):
+            VStack(alignment: WidgetStyle.hAlign(p.alignment), spacing: p.spacing ?? 6) {
+                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+            }.applyLayout(p)
+        case .hstack(let p, let kids):
+            HStack(alignment: WidgetStyle.vAlign(p.alignment), spacing: p.spacing ?? 6) {
+                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+            }.applyLayout(p)
+        case .zstack(let p, let kids):
+            ZStack(alignment: WidgetStyle.align(p.alignment)) {
+                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+            }.applyLayout(p)
+        case .grid(let cols, let sp, let kids):
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: sp ?? 6), count: min(12, max(1, cols ?? 2))), spacing: sp ?? 6) {
+                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+            }
+        case .card(let p, let ch):
+            let r = p.cornerRadius ?? 14
+            RenderNodeView(node: ch, ctx: ctx, mode: mode)
+                .padding(.horizontal, p.paddingH ?? p.padding ?? 12).padding(.vertical, p.paddingV ?? p.padding ?? 10)
+                .frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) }, alignment: WidgetStyle.align(p.alignment))
+                .frame(maxWidth: p.flex == true ? .infinity : nil, alignment: WidgetStyle.align(p.alignment))
+                .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(WidgetStyle.fill(p.fill, scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.18))
+                .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(WidgetStyle.color(p.stroke, scheme: scheme), lineWidth: p.strokeWidth ?? (p.stroke == nil ? 0 : 1)))
+                .shadow(color: .black.opacity(p.shadowRadius != nil ? 0.14 : 0), radius: p.shadowRadius ?? 0, y: 4)
+        case .scroll(let p, let child):
+            let content = RenderNodeView(node: child.inViewport(focus: mode.isFocus), ctx: ctx,
+                                         mode: mode, listAxis: p.axis ?? .vertical)
+            if mode.isFocus {
+                ScrollView(p.axis == .horizontal ? .horizontal : .vertical) { content }
+                    .scrollIndicators(p.showsIndicators == false ? .hidden : .automatic)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: p.maxHeight.map { CGFloat($0) }, alignment: .topLeading)
+            } else {
+                content.frame(maxWidth: .infinity, maxHeight: p.maxHeight.map { CGFloat($0) },
+                              alignment: p.axis == .horizontal ? .top : .topLeading)
+                    .clipped()
+            }
+        case .forEach(let p, let tmpl):
+            ListNodeView(props: p, template: tmpl, page: ctx.page(p), ctx: ctx, mode: mode, axis: listAxis)
+        case .when(let ex, let ch):
+            if ctx.evalBool(ex) { RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+        case .spacer(let m):
+            Spacer(minLength: m.map { CGFloat($0) })
+        case .divider(let col, let op):
+            Rectangle().fill(WidgetStyle.color(col ?? "border", scheme: scheme).opacity(op ?? 1)).frame(height: 1)
+        case .text(let p):
+            Text(ctx.evalString(p.content))
+                .font(WidgetStyle.font(role: p.role, size: p.size.map { $0 * scale }, weight: p.weight, design: p.design))
+                .tracking(p.tracking ?? 0).lineLimit(p.lineLimit ?? 1)
+                .foregroundStyle(previewTint ?? WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme))
+
+        case .rollingNumber(let p):
+            let v = ctx.evalDoubleOptional(p.value)
+            let integer = v.flatMap { Int(exactly: $0.rounded()) }
+            let str = (integer.map { p.grouped == true ? $0.formatted() : String($0) } ?? "—") + (p.suffix ?? "")
+            Text(str).monospacedDigit().font(WidgetStyle.font(role: nil, size: (p.size ?? 24) * scale, weight: p.weight ?? "bold", design: p.design ?? "rounded"))
+                .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary))
+                .contentTransition(.numericText(value: v ?? 0)).animation(.snappy(duration: 0.35), value: v)
+
+        case .timerText(let p):
+            let raw = ctx.evalString(p.date)
+            let dt = (try? Date(raw, strategy: .iso8601)) ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            let st: Text.DateStyle = p.style == "timer" ? .timer : p.style == "offset" ? .offset : .relative
+            (dt.map { Text($0, style: st) } ?? Text("—")).font(WidgetStyle.font(role: nil, size: (p.size ?? 12) * scale, weight: p.weight ?? "semibold", design: p.design ?? "monospaced"))
+                .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary))
+        case .icon(let p):
+            IconNodeView(p: p, ctx: ctx, scheme: scheme)
+                .widgetAccentable()
+                .accessibilityHidden(p.decorative == true)
+        case .badge(let p):
+            HStack(spacing: 4) {
+                if let ic = p.icon { Image(systemName: ctx.evalString(ic)).font(.system(size: 11 * scale, weight: .bold)) }
+                Text(ctx.evalString(p.text)).font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.textColor.map { ctx.evalString($0) }, scheme: scheme) : .primary))
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: p.cornerRadius ?? 999, style: .continuous).fill(WidgetStyle.color(p.fill.map { ctx.evalString($0) } ?? "soft", scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.2))
+        case .shape(let p):
+            ShapeNodeView(p: p, ctx: ctx, scheme: scheme)
+        case .vectorPath(let p):
+            let s = NormalizedVectorPath(pathData: p.path)
+            ZStack {
+                if let f = p.fill { s.fill(WidgetStyle.fill(f, scheme: scheme)) }
+                if let st = p.stroke { s.stroke(WidgetStyle.color(st, scheme: scheme), style: StrokeStyle(lineWidth: p.lineWidth ?? 2, lineCap: .round, lineJoin: .round)) }
+            }.frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
+        case .silhouetteFill(let p):
+            SilhouetteNodeView(p: p, fraction: min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1), inFocus: mode.isFocus, scheme: scheme)
+        case .ringGauge(let p):
+            let frac = min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1), lw = p.thickness ?? 12
+            let cols = p.colors.map { previewTint ?? WidgetStyle.color($0, scheme: scheme) }, base = cols.first ?? .cyan
+            ZStack {
+                Circle().stroke(previewTint?.opacity(0.18) ?? WidgetStyle.color(p.trackColor, scheme: scheme).opacity(p.trackColor == nil ? 0.16 : 1), lineWidth: lw)
+                Circle().trim(from: 0, to: frac)
+                    .stroke(AngularGradient(colors: cols + [base], center: .center), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                    .widgetAccentable().rotationEffect(.degrees(-90)).shadow(color: previewTint == nil && (p.glow ?? true) ? base.opacity(0.45) : .clear, radius: 4)
+                    .animation(.spring(response: 0.55, dampingFraction: 0.8), value: frac)
+            }.frame(width: p.size ?? 88, height: p.size ?? 88)
+            .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
+        case .progressBar(let p):
+            let frac = min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: p.cornerRadius ?? 999).fill(WidgetStyle.color(p.trackColor ?? "border", scheme: scheme))
+                    RoundedRectangle(cornerRadius: p.cornerRadius ?? 999)
+                        .fill(LinearGradient(colors: p.colors.map { previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color($0, scheme: scheme) : .primary) }, startPoint: .leading, endPoint: .trailing))
+                        .widgetAccentable().frame(width: max(0, g.size.width * frac)).animation(.spring(response: 0.45, dampingFraction: 0.8), value: frac)
+                }
+            }.frame(height: p.height ?? 8)
+            .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
+        case .sparkChart(let p):
+            SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme, summary: ctx.evalString(p.summary ?? "Chart"))
+        case .dotMatrix(let p):
+            let vals = ctx.evalBoolSeries(p.values), sz = p.dotSize ?? 10, sp = p.spacing ?? 5
+            let on = WidgetStyle.color(p.activeColor ?? "accent", scheme: scheme), off = WidgetStyle.color(p.inactiveColor ?? "border", scheme: scheme)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(sz), spacing: sp), count: min(12, max(1, p.columns ?? 7))), alignment: .leading, spacing: sp) {
+                ForEach(Array(vals.enumerated()), id: \.offset) { _, sample in
+                    let active = sample == true
+                    Circle().fill(active ? on : off).widgetAccentable(active).opacity(sample == nil ? 0 : (active || renderingMode == .fullColor ? 1 : 0.2)).frame(width: sz, height: sz).shadow(color: active ? on.opacity(0.35) : .clear, radius: 2)
+                }
+            }
+        case .link(let route, let ch):
+            Link(destination: route.runtimeURL) { RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+                .buttonStyle(.plain)
+        case .button(let act, let ch):
+            ActionButton(action: ctx.resolve(act), mode: mode) { RenderNodeView(node: ch, ctx: ctx, mode: mode) }
+                .accessibilityLabel(Text(ctx.evalString(act.label ?? "")), isEnabled: act.label != nil)
+        case .doseAction:
+            if let dose = ctx.dose { DoseControl(dose: dose, mode: mode) }
+        }
+    }
+}
+
+private struct DoseControl: View {
+    let dose: WidgetDose
+    let mode: WidgetRenderMode
+    @Environment(\.widgetSnapshot) private var snapshot
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let action = dose.action {
+            switch mode {
+            case .widgetKit(let id):
+                if let snapshot {
+                    Button(intent: RunHealthHookIntent(id: id, snapshot: snapshot, dose: dose,
+                                                       accessibility: typeSize.isAccessibilitySize)) { row }
+                        .buttonStyle(.plain)
+                }
+            case .inApp(_, let run):
+                Button { run(action) } label: { row }.buttonStyle(.plain)
+            }
+        } else { row }
+    }
+
+    private var icon: String {
+        switch dose.state {
+        case .open: "circle"
+        case .taken: "checkmark.circle.fill"
+        case .pending: "clock"
+        case .skipped: "minus.circle"
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 6) {
+            Text(dose.time).monospacedDigit().foregroundStyle(.secondary)
+            Text(dose.label).fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
+            Label(dose.status, systemImage: icon)
+                .fontWeight(.semibold).widgetAccentable().fixedSize(horizontal: true, vertical: false)
+        }
+        .font(.caption).lineLimit(1).frame(minHeight: 29).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state.rawValue), \(dose.status)")
+    }
+}
+
+// MARK: - Focused Subviews
+
+private struct ListNodeView: View {
+    let props: ForEachProps, template: RenderNode, page: ExprContext.Page
+    let ctx: ExprContext, mode: WidgetRenderMode, axis: ScrollProps.Axis
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        VStack(spacing: 2) {
+            if page.rows.isEmpty, let empty = props.emptyText {
+                Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.secondary)
+            }
+            if page.overflowCount > 0 {
+                Text("+\(page.overflowCount) more").font(.caption)
+            }
+            if axis == .horizontal {
+                HStack(spacing: props.spacing ?? 6) { rows }
+            } else {
+                VStack(alignment: .leading, spacing: props.spacing ?? 6) { rows }
+            }
+            if let key = props.pageKey, page.last > 0 {
+                Spacer(minLength: 0)
+                let arrows = page.arrows(key: key)
+                HStack(spacing: 8) {
+                    arrow(arrows[0], next: false, disabled: page.index == 0)
+                    Text("\(page.index + 1) / \(page.last + 1)")
+                        .font(.caption2.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.secondary)
+                    arrow(arrows[1], next: true, disabled: page.index == page.last)
+                }
+            }
+        }
+    }
+
+    private var rows: some View {
+        ForEach(page.rows) { row in
+            RenderNodeView(node: template, ctx: ctx.binding(row.fields), mode: mode)
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: page.rows.map(\.id))
+    }
+
+    private func arrow(_ action: WidgetAction, next: Bool, disabled: Bool) -> some View {
+        ActionButton(action: action, mode: mode) {
+            Image(systemName: next ? "chevron.forward" : "chevron.backward")
+                .font(.caption2.bold())
+                .frame(width: 44, height: 32).contentShape(Rectangle())
+                .background(.secondary.opacity(0.12), in: Capsule())
+        }
+        .accessibilityLabel(next ? "Next page" : "Previous page")
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+    }
+}
+
+private struct ActionButton<Label: View>: View {
+    @Environment(\.widgetSnapshot) private var snapshot
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let action: WidgetAction, mode: WidgetRenderMode
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        switch mode {
+        case .widgetKit(let wid):
+            Button(intent: SetWidgetUIStateIntent(id: wid, action: action, owner: snapshot?.ownerScope ?? "",
+                                                  accessibility: typeSize.isAccessibilitySize)) { label() }.buttonStyle(.plain)
+        case .inApp(_, let onAction):
+            Button { onAction(action) } label: { label() }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct IconNodeView: View {
+    @ScaledMetric private var scale: CGFloat = 1
+    @Environment(\.previewTint) private var previewTint
+    let p: IconProps, ctx: ExprContext, scheme: ColorScheme
+    var body: some View {
+        let primary = previewTint ?? WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme)
+        let img = Image(systemName: ctx.evalString(p.name), variableValue: p.variableValue.flatMap { ctx.evalDoubleOptional($0) }.map { min(max($0, 0), 1) })
+            .symbolVariableValueMode(p.variableDraw == true ? .draw : nil)
+            .font(WidgetStyle.font(role: nil, size: (p.size ?? 16) * scale, weight: p.weight ?? "semibold", design: nil))
+        switch p.renderingMode {
+        case "hierarchical": img.symbolRenderingMode(.hierarchical).foregroundStyle(primary)
+        case "palette": img.symbolRenderingMode(.palette).foregroundStyle(primary, WidgetStyle.color(p.secondaryColor.map { ctx.evalString($0) } ?? "secondary", scheme: scheme))
+        case "multicolor": img.symbolRenderingMode(.multicolor)
+        default: img.symbolRenderingMode(.monochrome).foregroundStyle(primary)
+        }
+    }
+}
+
+private struct SilhouetteNodeView: View {
+    @Environment(\.scenePhase) private var phase
+    let p: SilhouetteProps, fraction: Double, inFocus: Bool, scheme: ColorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    var body: some View {
+        let outline = NormalizedVectorPath(pathData: p.path)
+        let grad = LinearGradient(colors: p.colors.map { WidgetStyle.color($0, scheme: scheme) }, startPoint: .top, endPoint: .bottom)
+        ZStack {
+            outline.fill(WidgetStyle.color(p.emptyColor ?? "surfaceElevated", scheme: scheme))
+                .opacity(renderingMode == .fullColor ? 1 : 0.18)
+            GeometryReader { proxy in
+                let bounds = outline.path(in: CGRect(origin: .zero, size: proxy.size)).boundingRect
+                if phase == .active && inFocus && !reducedMotion && p.animateWave == true {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                        LiquidWaveShape(fraction: fraction, phase: timeline.date.timeIntervalSinceReferenceDate * 2.4,
+                                        amplitude: (0.03...0.97).contains(fraction) ? 2.4 : 0)
+                            .fill(grad)
+                    }
+                    .frame(width: bounds.width, height: bounds.height)
+                    .offset(x: bounds.minX, y: bounds.minY)
+                } else {
+                    Rectangle().fill(grad)
+                        .frame(width: bounds.width, height: bounds.height * fraction)
+                        .offset(x: bounds.minX, y: bounds.maxY - bounds.height * fraction)
+                }
+            }
+            .clipShape(outline)
+            .widgetAccentable()
+            outline.fill(LinearGradient(colors: [.white.opacity(0.28), .clear, .clear], startPoint: .leading, endPoint: .trailing)).blendMode(.overlay)
+            outline.stroke(WidgetStyle.color(p.stroke ?? "border", scheme: scheme), style: StrokeStyle(lineWidth: p.strokeWidth ?? 2, lineCap: .round, lineJoin: .round))
+        }.frame(width: p.width ?? 68, height: p.height ?? 92)
+    }
+}
+
+private struct ShapeNodeView: View {
+    let p: ShapeProps, ctx: ExprContext, scheme: ColorScheme
+    var body: some View {
+        let to = p.trimTo.map { min(max(ctx.evalDoubleOptional($0) ?? 0, 0), 1) } ?? 1, from = p.trimFrom ?? 0
+        let fill = WidgetStyle.fill(p.fill, scheme: scheme), st = WidgetStyle.color(p.stroke, scheme: scheme), lw = p.lineWidth ?? 0
+        Group {
+            if p.kind == "circle" { Circle().trim(from: from, to: to).fill(fill).overlay(Circle().trim(from: from, to: to).stroke(st, lineWidth: lw)) }
+            else if p.kind == "capsule" { Capsule().fill(fill).overlay(Capsule().stroke(st, lineWidth: lw)) }
+            else { let r = p.cornerRadius ?? 8; RoundedRectangle(cornerRadius: r, style: .continuous).fill(fill).overlay(RoundedRectangle(cornerRadius: r, style: .continuous).stroke(st, lineWidth: lw)) }
+        }.frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
+    }
+}
+
+private extension View {
+    @ViewBuilder func applyLayout(_ p: LayoutProps) -> some View {
+        self.padding(.horizontal, p.paddingH ?? p.padding ?? 0).padding(.vertical, p.paddingV ?? p.padding ?? 0)
+            .frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
+            .frame(maxWidth: p.flex == true ? .infinity : nil, alignment: WidgetStyle.align(p.alignment))
+    }
+}

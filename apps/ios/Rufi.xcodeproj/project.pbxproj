@@ -10,6 +10,7 @@
 		5EED0A00000000000000B003 /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED0A00000000000000B002 /* MarkdownUI */; };
 		5EED0A00000000000000B006 /* cmark-gfm in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED0A00000000000000B005 /* cmark-gfm */; };
 		5EED0A00000000000000B008 /* cmark-gfm-extensions in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED0A00000000000000B007 /* cmark-gfm-extensions */; };
+		B53000000000000000000007 /* RufiWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B53000000000000000000003; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -20,12 +21,26 @@
 			remoteGlobalIDString = D2A57DC1D883FD21FB995169;
 			remoteInfo = Rufi;
 		};
+		B53000000000000000000008 = {isa = PBXContainerItemProxy; containerPortal = 46F86FAA6BBF9AC94A7E4595; proxyType = 1; remoteGlobalIDString = B53000000000000000000006; remoteInfo = RufiWidgets; };
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B53000000000000000000004 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (B53000000000000000000007 /* RufiWidgets.appex in Embed App Extensions */, );
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		D116B4EECC28EA0ABC228880 /* Rufi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rufi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		189F21D5D46844EF912CF31E /* RufiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RufiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5EED0A0000000000000000A1 /* Rufi Seed.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Rufi Seed.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B53000000000000000000003 /* RufiWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RufiWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -44,6 +59,8 @@
 			path = RufiSeed;
 			sourceTree = "<group>";
 		};
+		B53000000000000000000001 /* RufiWidgetShared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = RufiWidgetShared; sourceTree = "<group>"; };
+		B53000000000000000000002 /* RufiWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = RufiWidgets; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,6 +88,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B53000000000000000000011 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -78,6 +96,8 @@
 			isa = PBXGroup;
 			children = (
 				378C8C307F96C89C70AB1AD7 /* Rufi */,
+				B53000000000000000000001 /* RufiWidgetShared */,
+				B53000000000000000000002 /* RufiWidgets */,
 				5244435607A3CE9487AC8E7A /* RufiTests */,
 				5EED0A0000000000000000A2 /* RufiSeed */,
 				86024CAD1E83101D97359D73 /* Products */,
@@ -88,6 +108,7 @@
 			isa = PBXGroup;
 			children = (
 				D116B4EECC28EA0ABC228880 /* Rufi.app */,
+				B53000000000000000000003 /* RufiWidgets.appex */,
 				189F21D5D46844EF912CF31E /* RufiTests.xctest */,
 				5EED0A0000000000000000A1 /* Rufi Seed.app */,
 			);
@@ -104,13 +125,16 @@
 				3EBDE145D3A01B05A7265DD1 /* Sources */,
 				091B9C89C84CC2621A27D143 /* Frameworks */,
 				EDBD2268FE58795C9F8E522E /* Resources */,
+				B53000000000000000000004 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B53000000000000000000005 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				378C8C307F96C89C70AB1AD7 /* Rufi */,
+				B53000000000000000000001 /* RufiWidgetShared */,
 			);
 			name = Rufi;
 			packageProductDependencies = (
@@ -167,6 +191,19 @@
 			productReference = 5EED0A0000000000000000A1 /* Rufi Seed.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B53000000000000000000006 /* RufiWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B53000000000000000000009;
+			buildPhases = (B53000000000000000000010 /* Sources */, B53000000000000000000011 /* Frameworks */, B53000000000000000000012 /* Resources */, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (B53000000000000000000001 /* RufiWidgetShared */, B53000000000000000000002 /* RufiWidgets */, );
+			name = RufiWidgets;
+			packageProductDependencies = ();
+			productName = RufiWidgets;
+			productReference = B53000000000000000000003;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -207,6 +244,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				B53000000000000000000006 /* RufiWidgets */,
 				D2A57DC1D883FD21FB995169 /* Rufi */,
 				B61A6D542F9036550BA9C401 /* RufiTests */,
 				5EED0A0000000000000000A6 /* RufiSeed */,
@@ -236,6 +274,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B53000000000000000000012 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -260,6 +299,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B53000000000000000000010 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -268,6 +308,7 @@
 			target = D2A57DC1D883FD21FB995169 /* Rufi */;
 			targetProxy = 431387EB7262E1CFC79B125E /* PBXContainerItemProxy */;
 		};
+		B53000000000000000000005 = {isa = PBXTargetDependency; target = B53000000000000000000006; targetProxy = B53000000000000000000008; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -343,10 +384,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				ENABLE_PREVIEWS = YES;
-				CODE_SIGN_ENTITLEMENTS = Rufi.entitlements;
+				RUFI_URL_SCHEME = "rufi-dev";
+				CODE_SIGN_ENTITLEMENTS = RufiDev.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Rufi-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Dev";
@@ -376,10 +418,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				ENABLE_PREVIEWS = YES;
-				CODE_SIGN_ENTITLEMENTS = Rufi.entitlements;
+				RUFI_URL_SCHEME = rufi;
+				CODE_SIGN_ENTITLEMENTS = "Rufi.entitlements";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Rufi-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Rufi;
@@ -409,10 +452,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				ENABLE_PREVIEWS = YES;
-				CODE_SIGN_ENTITLEMENTS = Rufi.entitlements;
+				RUFI_URL_SCHEME = "rufi-dev";
+				CODE_SIGN_ENTITLEMENTS = RufiDev.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Rufi-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Dev";
@@ -441,7 +485,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1;
@@ -460,7 +504,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1;
@@ -479,7 +523,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = W8CB6Y6LAF;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1;
@@ -499,7 +543,7 @@
 				CODE_SIGN_ENTITLEMENTS = RufiSeed.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Seed";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Rufi Seed writes fictional health data into this Simulator's Apple Health.";
@@ -530,7 +574,7 @@
 				CODE_SIGN_ENTITLEMENTS = RufiSeed.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Seed";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Rufi Seed writes fictional health data into this Simulator's Apple Health.";
@@ -561,7 +605,7 @@
 				CODE_SIGN_ENTITLEMENTS = RufiSeed.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Seed";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Rufi Seed writes fictional health data into this Simulator's Apple Health.";
@@ -582,6 +626,84 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Dev;
+		};
+		B53000000000000000000013 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RufiWidgetsDev.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 53;
+				DEVELOPMENT_TEAM = W8CB6Y6LAF;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "RufiWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Widgets";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maheshpalavalli.rufi.dev.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RUFI_WIDGET_EXTENSION";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B53000000000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RufiWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 53;
+				DEVELOPMENT_TEAM = W8CB6Y6LAF;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "RufiWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Widgets";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maheshpalavalli.rufi.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RUFI_WIDGET_EXTENSION";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		B53000000000000000000015 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RufiWidgetsDev.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 53;
+				DEVELOPMENT_TEAM = W8CB6Y6LAF;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "RufiWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Rufi Widgets";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maheshpalavalli.rufi.dev.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RUFI_WIDGET_EXTENSION";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Dev;
@@ -629,6 +751,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		B53000000000000000000009 /* RufiWidgets */ = {isa = XCConfigurationList; buildConfigurations = (B53000000000000000000013, B53000000000000000000014, B53000000000000000000015, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
