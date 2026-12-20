@@ -914,6 +914,89 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Splits a reading into its hero value and secondary unit so all 25 Focus
+    /// signal tiles share identical typography (`24 pt bold` + `12.5 pt semibold`).
+    static func formatReadingParts(key: String, value: Double?, value2: Double? = nil, label: String? = nil) -> (value: String, unit: String) {
+        if key == "workout" {
+            let text = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { return ("Recorded", "") }
+            let pieces = text.components(separatedBy: " · ")
+            if pieces.count >= 2 {
+                return (pieces[0], pieces.dropFirst().joined(separator: " · "))
+            }
+            return (text, "")
+        }
+        if key == "sleep" {
+            guard let value, let rounded = safeRoundedInt(value), rounded >= 0 else { return ("–", "") }
+            return (String(format: "%dh %02dm", rounded / 60, rounded % 60), "")
+        }
+        if key == "blood_pressure" {
+            guard let value, let sys = safeRoundedInt(value) else { return ("–", "") }
+            if let value2, let dia = safeRoundedInt(value2) {
+                return ("\(sys)/\(dia)", "mmHg")
+            }
+            return ("\(sys)", "mmHg")
+        }
+        if key == "ecg" {
+            let cls = formatEventLabel(label)
+            if let value, let bpm = formatWhole(value) {
+                return cls.isEmpty ? (bpm, "bpm") : (cls, "\(bpm) bpm")
+            }
+            return (cls.isEmpty ? "Recorded" : cls, "")
+        }
+        if key == "high_heart_rate_alert" || key == "low_heart_rate_alert" {
+            if let value, let bpm = formatWhole(value) {
+                let op = key == "high_heart_rate_alert" ? ">" : "<"
+                return ("\(op) \(bpm)", "bpm")
+            }
+            let text = formatEventLabel(label)
+            if !text.isEmpty { return (text, "") }
+            return (key == "high_heart_rate_alert" ? "High HR" : "Low HR", "")
+        }
+        if key == "irregular_rhythm_alert" || key == "hypertension_alert" {
+            if let value, let bpm = formatWhole(value) { return (bpm, "bpm") }
+            let text = formatEventLabel(label)
+            return (text.isEmpty ? "Recorded" : text, "")
+        }
+        guard let value, value.isFinite else { return ("–", "") }
+        switch key {
+        case "steps":
+            return (formatWhole(value, grouped: true) ?? "–", "")
+        case "active_energy":
+            return (formatWhole(value, grouped: true) ?? "–", "kcal")
+        case "exercise_minutes":
+            return (formatWhole(value) ?? "–", "min")
+        case "flights_climbed":
+            guard let n = safeRoundedInt(value) else { return ("–", "") }
+            return ("\(n)", n == 1 ? "flight" : "flights")
+        case "distance_walking_running":
+            if value >= 1000 {
+                return (formatDecimal(value / 1000.0, decimals: 2) ?? "–", "km")
+            }
+            return (formatWhole(value) ?? "–", "m")
+        case "heart_rate", "resting_heart_rate", "walking_heart_rate_average":
+            return (formatWhole(value) ?? "–", "bpm")
+        case "hrv_sdnn":
+            return (formatWhole(value) ?? "–", "ms")
+        case "spo2":
+            return (formatWhole(value) ?? "–", "%")
+        case "respiratory_rate":
+            return (formatDecimal(value) ?? "–", "/min")
+        case "vo2_max":
+            return (formatDecimal(value) ?? "–", "mL/kg/min")
+        case "wrist_temperature":
+            return (formatDecimal(value) ?? "–", "°C")
+        case "weight":
+            return (formatDecimal(value) ?? "–", "kg")
+        case "body_fat", "afib_burden":
+            return (formatDecimal(value) ?? "–", "%")
+        case "blood_glucose":
+            return (formatWhole(value) ?? "–", "mg/dL")
+        default:
+            return (formatDecimal(value) ?? "–", "")
+        }
+    }
+
     static func readingContextTags(key: String, reading: DeviceReadingItem) -> [String] {
         var tags: [String] = []
         if key == "blood_glucose", let label = reading.label, !label.isEmpty {

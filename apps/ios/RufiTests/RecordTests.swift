@@ -257,4 +257,130 @@ extension RecordTests {
         #expect(preview.appliedRevision == 5)
         #expect(preview.diffSummary.changes(for: HomeBlock(kind: "doses")) == ["Added"])
     }
+
+    @Test func focusGridGeometryPairsCompactTilesAndKeepsUniformHeights() {
+        let items: [FocusGridGeometry.Item] = [
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+            .init(isCompact: false, height: FocusTileMetrics.wideHeight),
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+            .init(isCompact: true, height: FocusTileMetrics.compactHeight),
+        ]
+        let placement = FocusGridGeometry.layout(items: items, width: 361)
+        let colWidth: CGFloat = (361 - FocusTileMetrics.columnSpacing) / 2
+        #expect(placement.frames.count == 4)
+        // Lone compact stays in left column; wide card starts on next row rather than moving ahead.
+        #expect(placement.frames[0] == CGRect(x: 0, y: 0, width: colWidth, height: 148))
+        #expect(placement.frames[1] == CGRect(x: 0, y: 160, width: 361, height: 116))
+        // Adjacent compact tiles share the next row at equal height and spacing.
+        #expect(placement.frames[2] == CGRect(x: 0, y: 288, width: colWidth, height: 148))
+        #expect(placement.frames[3] == CGRect(x: colWidth + 11, y: 288, width: colWidth, height: 148))
+        #expect(placement.totalHeight == 436)
+    }
+
+    @Test func focusReorderEnginePreventsTallCardOscillationAndSupportsEmptyRightSlot() {
+        var engine = FocusReorderEngine()
+        let needs = HomeBlock(kind: "needs")
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let spo2 = HomeBlock(kind: "signal", metric: "spo2")
+
+        // Tall card (300 pt) above two compact cards (148 pt).
+        let blocks = [needs, steps, spo2]
+        let items: [FocusGridGeometry.Item] = [
+            .init(isCompact: false, height: 300),
+            .init(isCompact: true, height: 148),
+            .init(isCompact: true, height: 148),
+        ]
+        let frames = FocusGridGeometry.layout(items: items, width: 361).frames
+
+        // Entering bottom edge of tall card does not swap prematurely (would oscillate).
+        let premature = engine.targetIndex(
+            currentIndex: 1,
+            blocks: blocks,
+            frames: frames,
+            dragCenter: CGPoint(x: 80, y: 260),
+            now: 1.0
+        )
+        #expect(premature == nil)
+
+        // Crossing past the anti-oscillation threshold swaps Steps to index 0.
+        let swapPoint = CGPoint(x: 80, y: 100)
+        let swapped = engine.targetIndex(
+            currentIndex: 1,
+            blocks: blocks,
+            frames: frames,
+            dragCenter: swapPoint,
+            now: 1.0
+        )
+        #expect(swapped == 0)
+
+        // Immediately after swap, at the exact same finger point, Steps stays at index 0 with zero bounce.
+        let afterBlocks = [steps, needs, spo2]
+        let afterItems: [FocusGridGeometry.Item] = [
+            .init(isCompact: true, height: 148),
+            .init(isCompact: false, height: 300),
+            .init(isCompact: true, height: 148),
+        ]
+        let afterFrames = FocusGridGeometry.layout(items: afterItems, width: 361).frames
+        let bounce = engine.targetIndex(
+            currentIndex: 0,
+            blocks: afterBlocks,
+            frames: afterFrames,
+            dragCenter: swapPoint,
+            now: 1.5
+        )
+        #expect(bounce == nil)
+
+        // Dragging a compact tile into the empty right-hand slot beside a lone compact tile places it right beside it.
+        var rightEngine = FocusReorderEngine()
+        let rightSlotTarget = rightEngine.targetIndex(
+            currentIndex: 2,
+            blocks: afterBlocks,
+            frames: afterFrames,
+            dragCenter: CGPoint(x: 270, y: 74),
+            now: 2.0
+        )
+        #expect(rightSlotTarget == 1)
+    }
+
+    @Test func focusReorderEngineDownwardPastTallCardDoesNotOscillate() {
+        var engine = FocusReorderEngine()
+        let steps = HomeBlock(kind: "signal", metric: "steps")
+        let needs = HomeBlock(kind: "needs")
+        let blocks = [steps, needs]
+        let frames = FocusGridGeometry.layout(
+            items: [.init(isCompact: true, height: 148), .init(isCompact: false, height: 300)],
+            width: 361
+        ).frames
+
+        // Just entering top of Needs you does not trigger premature swap.
+        #expect(engine.targetIndex(currentIndex: 0, blocks: blocks, frames: frames, dragCenter: CGPoint(x: 80, y: 200), now: 1.0) == nil)
+        // Crossing lower threshold swaps cleanly to index 1.
+        let swapPoint = CGPoint(x: 80, y: 370)
+        #expect(engine.targetIndex(currentIndex: 0, blocks: blocks, frames: frames, dragCenter: swapPoint, now: 1.0) == 1)
+        // After swap, holding finger at same spot does not bounce back.
+        let swappedFrames = FocusGridGeometry.layout(
+            items: [.init(isCompact: false, height: 300), .init(isCompact: true, height: 148)],
+            width: 361
+        ).frames
+        #expect(engine.targetIndex(currentIndex: 1, blocks: [needs, steps], frames: swappedFrames, dragCenter: swapPoint, now: 1.5) == nil)
+    }
+
+    @Test func focusJiggleIsSizeProportionalAndSignalReadingPartsSplitCleanly() {
+        for t in stride(from: 0.0, through: 2.0, by: 0.05) {
+            let compact = FocusJiggle.motion(for: "steps", compact: true, at: t)
+            let wide = FocusJiggle.motion(for: "needs", compact: false, at: t)
+            #expect(abs(compact.degrees) <= FocusJiggle.compactMaxDegrees + 0.001)
+            #expect(abs(wide.degrees) <= FocusJiggle.wideMaxDegrees + 0.001)
+        }
+        let a = FocusJiggle.motion(for: "steps", compact: true, at: 0.37)
+        let b = FocusJiggle.motion(for: "spo2", compact: true, at: 0.37)
+        #expect(a.degrees != b.degrees)
+
+        let spo2 = SignalCatalogItem.formatReadingParts(key: "spo2", value: 98)
+        #expect(spo2.value == "98" && spo2.unit == "%")
+        let bp = SignalCatalogItem.formatReadingParts(key: "blood_pressure", value: 118, value2: 76)
+        #expect(bp.value == "118/76" && bp.unit == "mmHg")
+        let workout = SignalCatalogItem.formatReadingParts(key: "workout", value: nil, label: "30m · Running")
+        #expect(workout.value == "30m" && workout.unit == "Running")
+    }
 }

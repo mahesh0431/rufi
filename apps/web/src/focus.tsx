@@ -105,7 +105,7 @@ const menuItem =
   "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
 
 const editBadge =
-  "absolute -top-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-muted hover:text-ink";
+  "absolute -top-2 flex size-6 items-center justify-center rounded-full border border-line bg-surface/85 text-ink shadow-sm backdrop-blur-md transition-[transform,background-color] duration-150 hover:scale-105 hover:bg-surface";
 
 function FocusCard({
   block,
@@ -143,12 +143,11 @@ function FocusCard({
         ref={setNodeRef}
         style={{ transform: CSS.Translate.toString(transform), transition }}
         data-sorting={isSorting}
-        className={`focus-edit-card relative min-w-0 rounded-[14px] ${span} ${isDragging ? "z-10 shadow-menu motion-safe:scale-[1.015]" : ""}`}
+        data-dragging={isDragging}
+        data-wide={compact(block) ? "false" : "true"}
+        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-[box-shadow,transform] duration-200 ${span} ${isDragging ? "z-10 shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"}`}
       >
-        <div
-          inert
-          className="relative h-full after:absolute after:inset-0 after:rounded-[14px] after:border-[1.5px] after:border-dashed after:border-accent/50"
-        >
+        <div inert className="relative h-full">
           {children}
         </div>
         <button
