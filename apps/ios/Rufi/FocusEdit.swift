@@ -11,6 +11,11 @@ private nonisolated struct FocusDrag: Codable, Transferable {
     }
 }
 
+extension HomeBlock {
+    var resizeLabel: String { compact ? "Make wide" : "Make compact" }
+    var resizeIcon: String { compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left" }
+}
+
 struct FocusEdit: ViewModifier {
     let block: HomeBlock
     let blocks: [HomeBlock]
@@ -18,6 +23,7 @@ struct FocusEdit: ViewModifier {
     let revision: Int
     let busy: Bool
     let remove: () -> Void
+    let resize: () -> Void
     let move: ([HomeBlock]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,20 +49,17 @@ struct FocusEdit: ViewModifier {
                     }
             }
             .overlay(alignment: .topLeading) {
-                Button(action: remove) {
-                    Image(systemName: "minus").font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(theme.ink)
-                        .frame(width: 24, height: 24)
-                        .background(theme.card, in: .circle)
-                        .overlay { Circle().stroke(theme.hairline) }
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Remove \(block.title)")
-                .buttonStyle(.plain)
-                .disabled(busy)
-                .offset(x: -18, y: -18)
+                badge("minus", label: "Remove \(block.title)", action: remove)
+                    .offset(x: -5, y: -18)
             }
+            .overlay(alignment: .topTrailing) {
+                if block.kind == "signal" {
+                    badge(block.resizeIcon, label: "\(block.resizeLabel), \(block.title)", action: resize)
+                        .offset(x: 5, y: -18)
+                }
+            }
+            .disabled(busy)
+            .allowsHitTesting(!busy)
         if reduceMotion {
             tile
         } else {
@@ -66,6 +69,20 @@ struct FocusEdit: ViewModifier {
                 .easeInOut(duration: 0.16 + Double(index % 3) * 0.015)
             }
         }
+    }
+
+    private func badge(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .bold))
+                .foregroundStyle(theme.ink)
+                .frame(width: 24, height: 24)
+                .background(theme.card, in: .circle)
+                .overlay { Circle().stroke(theme.hairline) }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel(label)
+        .buttonStyle(.plain)
     }
 
     private func relocate(_ source: Int, to destination: Int) {
@@ -131,7 +148,7 @@ struct FocusGallery: View {
                 }
                 .foregroundStyle(theme.ink)
                 .padding(16)
-                .disabled(shell.homeBusy)
+                .disabled(shell.homeBusy || shell.away)
             }
             .background(theme.canvas)
             .navigationTitle("Add to Focus")
@@ -229,14 +246,20 @@ struct FocusSignalTile: View {
                 Text(title).font(.system(size: 13, weight: .semibold))
                     .minimumScaleFactor(0.8)
             }
-            Text(sample.map { reading($0) } ?? "—")
-                .font(.title3.bold().monospacedDigit()).minimumScaleFactor(0.75)
-            Spacer(minLength: 0)
-            if let values, values.contains(where: { $0 != nil }) {
-                if item?.usesLineChart == true {
-                    MiniLineSparkline(values: values, color: tint, cardFill: theme.card).frame(height: 30)
-                } else {
-                    MiniBarSparkline(values: values, color: tint, highlightIndex: values.lastIndex { $0 != nil }).frame(height: 30)
+            let layout = block.compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 20))
+            layout {
+                Text(sample.map { reading($0) } ?? "—")
+                    .font(.title3.bold().monospacedDigit()).minimumScaleFactor(0.75)
+                if let values, values.contains(where: { $0 != nil }) {
+                    Group {
+                        if item?.usesLineChart == true {
+                            MiniLineSparkline(values: values, color: tint, cardFill: theme.card)
+                        } else {
+                            MiniBarSparkline(values: values, color: tint, highlightIndex: values.lastIndex { $0 != nil })
+                        }
+                    }
+                    .frame(maxWidth: block.compact ? .infinity : 180)
+                    .frame(height: block.compact ? 30 : 38)
                 }
             }
             Text(sample.map { reading in
@@ -244,7 +267,7 @@ struct FocusSignalTile: View {
             } ?? (signals == nil ? "Unavailable" : "No data today"))
                 .font(.caption).foregroundStyle(theme.muted)
         }
-        .frame(maxWidth: .infinity, minHeight: 115, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: block.compact ? 115 : 0, alignment: .leading)
         .padding(13)
         .foregroundStyle(theme.ink)
         .background(theme.card, in: .rect(cornerRadius: 18))

@@ -13,7 +13,7 @@ struct TodayScreen: View {
     @State private var editing = false
     @State private var adding = false
     @State private var removals = 0
-    @State private var pendingLayout: HomeLayout?
+    @State private var offlineResize = false
     @State private var doseProblem: String?
     private var now: Date { shell.clock }
 
@@ -34,18 +34,18 @@ struct TodayScreen: View {
         Group {
             if let shown = shell.overview, let home = shell.home {
                 VStack(spacing: 0) {
-                    if editing {
-                        editControls
-                        if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
-                            Text(notice).font(.footnote).foregroundStyle(theme.muted)
-                        }
+                    if editing { editControls }
+                    if shell.homeNoticeFor == nil, let notice = shell.homeNotice {
+                        Text(notice).font(.footnote).foregroundStyle(theme.ink).padding(.top, 4)
+                    }
+                    if shell.away && (editing || offlineResize) {
+                        Text("Connect to edit Focus").font(.footnote).foregroundStyle(theme.muted).padding(.top, 4)
                     }
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
                                 if !editing { header }
                                 dashboard(shown, home: home)
-                                if !editing { editPill }
                             }
                             .id(Self.topAnchorID)
                             .padding(.horizontal, 16)
@@ -78,8 +78,9 @@ struct TodayScreen: View {
                 }
             }
         }
-        .onChange(of: shell.homeBusy) { _, busy in
-            if !busy { pendingLayout = nil }
+        .onChange(of: shell.away) { _, away in
+            if away { adding = false }
+            else { offlineResize = false }
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
@@ -94,19 +95,30 @@ struct TodayScreen: View {
 
     private func finishEditing() {
         editing = false
+        offlineResize = false
         shell.clearFocusNotice()
     }
 
     private func save(_ layout: HomeLayout, home: HomeLayoutState) {
-        guard !shell.homeBusy else { return }
-        pendingLayout = layout
         shell.saveHome(layout, baseRevision: home.revision)
+    }
+
+    private func resize(_ block: HomeBlock, home: HomeLayoutState) {
+        guard !shell.away else {
+            offlineResize = true
+            return
+        }
+        var layout = home.layout
+        guard let index = layout.blocks.firstIndex(of: block) else { return }
+        layout.blocks[index].size = block.compact ? "wide" : "compact"
+        save(layout, home: home)
     }
 
     private var editControls: some View {
         HStack {
             Button("Add", systemImage: "plus") { adding = true }
                 .buttonStyle(.bordered)
+                .disabled(shell.away)
             Spacer()
             Button("Done") { finishEditing() }
                 .foregroundStyle(theme.onAccent)
@@ -120,24 +132,13 @@ struct TodayScreen: View {
         .disabled(shell.homeBusy)
     }
 
-    private var editPill: some View {
-        Button { editing = true } label: {
-            Text("Edit")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(theme.card, in: .capsule)
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-    }
-
     @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
         Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
         Button("Edit Focus", systemImage: "pencil") { editing = true }
+        if block.kind == "signal", let home = shell.home {
+            Button(block.resizeLabel, systemImage: block.resizeIcon) { resize(block, home: home) }
+                .disabled(shell.homeBusy)
+        }
     }
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
@@ -164,7 +165,7 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
-        let layout = shell.homeBusy ? pendingLayout ?? home.layout : home.layout
+        let layout = shell.pendingLayout ?? home.layout
         let blocks = layout.blocks.filter { visible($0, in: shown) }
         let rows = HomeBlock.rows(blocks)
         if rows.isEmpty {
@@ -181,9 +182,11 @@ struct TodayScreen: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if editing {
                             content.modifier(FocusEdit(block: block, blocks: blocks, theme: theme,
-                                                       revision: home.revision, busy: shell.homeBusy) {
+                                                       revision: home.revision, busy: shell.homeBusy || shell.away) {
                                 removals += 1
                                 save(HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id }), home: home)
+                            } resize: {
+                                resize(block, home: home)
                             } move: { moved in
                                 save(home.layout.reordering(moved), home: home)
                             })
@@ -232,6 +235,17 @@ struct TodayScreen: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
+            if shell.home != nil && shell.overview != nil {
+                Button { editing = true } label: {
+                    Image(systemName: "pencil")
+                        .font(.title3)
+                        .foregroundStyle(theme.muted.opacity(0.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit Focus")
+            }
         }
         .padding(.horizontal, 2)
     }
@@ -291,7 +305,7 @@ struct TodayScreen: View {
                 )
             } label: {
                 HealthBentoCardView(display: history.bentoDisplay(for: metric, day: day),
-                                    theme: theme, dark: colorScheme == .dark)
+                                    theme: theme, dark: colorScheme == .dark, wide: !block.compact)
             }
             .buttonStyle(.plain)
         } else {
@@ -467,6 +481,7 @@ struct HealthBentoCardView: View {
     let theme: Theme
     let dark: Bool
     var previewDate: String?
+    var wide = false
 
     var body: some View {
         let tint = display.metric.color(dark: dark)
@@ -486,31 +501,35 @@ struct HealthBentoCardView: View {
                 }
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(display.primaryValue)
-                    .font(.system(size: 24, weight: .bold).monospacedDigit())
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if !display.unit.isEmpty {
-                    Text(display.unit)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.muted)
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(display.primaryValue)
+                        .font(.system(size: 24, weight: .bold).monospacedDigit())
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if !display.unit.isEmpty {
+                        Text(display.unit)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.muted)
+                    }
                 }
-            }
 
-            Group {
-                if display.metric.usesLineChart {
-                    MiniLineSparkline(values: display.sparkline, color: tint, cardFill: theme.card)
-                } else {
-                    MiniBarSparkline(
-                        values: display.sparkline,
-                        color: tint,
-                        highlightIndex: display.highlightIndex
-                    )
+                Group {
+                    if display.metric.usesLineChart {
+                        MiniLineSparkline(values: display.sparkline, color: tint, cardFill: theme.card)
+                    } else {
+                        MiniBarSparkline(
+                            values: display.sparkline,
+                            color: tint,
+                            highlightIndex: display.highlightIndex
+                        )
+                    }
                 }
+                .frame(maxWidth: wide ? 180 : .infinity)
+                .frame(height: wide ? 38 : 30)
             }
-            .frame(height: 30)
             .padding(.top, 1)
 
             HStack(spacing: 4) {
