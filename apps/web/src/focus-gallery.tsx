@@ -105,6 +105,52 @@ export function focusReading(
   }
 }
 
+export function FocusWidget({
+  block,
+  data,
+  doses,
+  upcoming,
+}: {
+  block: Extract<HomeBlock, { kind: "widget" }>;
+  data: Devices;
+  doses: string | undefined;
+  upcoming: string | null | undefined;
+}) {
+  const morning = block.widgetId === "morning-brief";
+  const parts: string[] = [];
+  if (morning || block.widgetId === "signals") {
+    for (const metric of [
+      "sleep",
+      "steps",
+      "resting_heart_rate",
+      "hrv_sdnn",
+    ] as const) {
+      const reading = focusReading(data, metric);
+      if (reading)
+        parts.push(
+          [blockName({ kind: "signal", metric }), reading.value, reading.unit]
+            .filter(Boolean)
+            .join(" "),
+        );
+    }
+    if (morning && doses) parts.push(doses);
+    if (morning && upcoming) parts.push(upcoming);
+  } else {
+    parts.push("iPhone widget");
+  }
+  return (
+    <section
+      aria-label={blockName(block)}
+      className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
+    >
+      <h2 className="font-bold wrap-anywhere">{blockName(block)}</h2>
+      <p className="mt-1 text-muted tabular-nums">
+        {parts.join(" · ") || "No data today"}
+      </p>
+    </section>
+  );
+}
+
 export function FocusSignal({
   data,
   block,

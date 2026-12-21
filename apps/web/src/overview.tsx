@@ -1,5 +1,10 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import { FocusGallery, FocusSignal, focusReading } from "./focus-gallery.tsx";
+import {
+  FocusGallery,
+  FocusSignal,
+  FocusWidget,
+  focusReading,
+} from "./focus-gallery.tsx";
 import { blockKey, moveFocus } from "./focus-order.ts";
 import { blockName, FocusGrid } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
@@ -546,51 +551,16 @@ export function OverviewPage({ person }: { person: Person }) {
                   />
                 </Link>
               ) : block.kind === "widget" ? (
-                <section
-                  aria-label={blockName(block)}
-                  className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
-                >
-                  <h2 className="font-bold wrap-anywhere">
-                    {blockName(block)}
-                  </h2>
-                  <p className="mt-1 text-muted tabular-nums">
-                    {block.widgetId === "signals" ||
-                    block.widgetId === "morning-brief"
-                      ? [
-                          ...(
-                            [
-                              "sleep",
-                              "steps",
-                              "resting_heart_rate",
-                              "hrv_sdnn",
-                            ] as const
-                          ).flatMap((metric) => {
-                            const reading = focusReading(devices.data, metric);
-                            return reading
-                              ? [
-                                  [
-                                    blockName({ kind: "signal", metric }),
-                                    reading.value,
-                                    reading.unit,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" "),
-                                ]
-                              : [];
-                          }),
-                          ...(block.widgetId === "morning-brief"
-                            ? [
-                                showDoses &&
-                                  `${String(takenCount)} / ${String(doses.length)} doses taken`,
-                                upcomingFollowUps[0]?.followUp.title,
-                              ]
-                            : []),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "No data today"
-                      : "iPhone widget"}
-                  </p>
-                </section>
+                <FocusWidget
+                  block={block}
+                  data={devices.data}
+                  doses={
+                    showDoses
+                      ? `${String(takenCount)} / ${String(doses.length)} doses taken`
+                      : undefined
+                  }
+                  upcoming={upcomingFollowUps[0]?.followUp.title}
+                />
               ) : (
                 cards[block.kind]
               )

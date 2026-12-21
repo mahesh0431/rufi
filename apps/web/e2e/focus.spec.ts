@@ -363,7 +363,18 @@ test("widget rows can be added, moved independently and removed across reloads",
   page,
   rufi,
 }) => {
-  await rufi.family();
+  const custom = { kind: "widget", widgetId: "Hydration", style: "minimal" };
+  const hidden = {
+    kind: "signal",
+    metric: "sleep",
+    when: "available",
+    size: "wide",
+    style: "visual",
+  };
+  await rufi.family(`
+    INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
+      VALUES ('asha',1,'initial','${JSON.stringify({ v: 1, blocks: [custom, hidden] })}','mac','2026-12-21T00:00:00Z');
+  `);
   await rufi.start();
   await page.goto(rufi.link());
   const main = page.getByRole("main");
@@ -383,7 +394,25 @@ test("widget rows can be added, moved independently and removed across reloads",
   });
   await expect(button("Done")).toBeEnabled();
   await button("Done").click();
+  const read = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/home-layout") &&
+      response.request().method() === "GET",
+  );
   await page.reload();
+  expect(await (await read).json()).toMatchObject({
+    layout: {
+      blocks: [
+        custom,
+        hidden,
+        { kind: "widget", widgetId: "signals" },
+        { kind: "widget", widgetId: "morning-brief" },
+      ],
+    },
+  });
+  await expect(main.getByRole("region", { name: "Hydration" })).toContainText(
+    "iPhone widget",
+  );
   const widgets = main.getByRole("heading", {
     name: /Morning Brief|Health Signals/,
   });
