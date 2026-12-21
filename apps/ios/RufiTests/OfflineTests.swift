@@ -410,7 +410,9 @@ struct OfflineTests {
         let report: (String?, RefreshAction?) -> Void
 
         var body: some View {
-            Color.clear.task(id: problem) { report(problem, refresh) }
+            // SwiftUI can throttle task(id:) when both failures and the disconnect
+            // arrive in one frame. Observe each new value as its own probe.
+            Color.clear.onAppear { report(problem, refresh) }.id(problem)
         }
     }
 
