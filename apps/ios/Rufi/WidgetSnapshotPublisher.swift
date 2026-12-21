@@ -27,7 +27,7 @@ final class WidgetSnapshotPublisher {
     }
 
     func publish(_ shell: Shell, now: Date = .now) {
-        guard !shell.ended, let next = projection(shell, now: now) else { return }
+        guard !shell.ended, let next = Self.projection(shell, now: now) else { return }
         writer.async { [storage, reload] in
             let old = try? storage.load()
             if let old, old.ownerScope != next.ownerScope { storage.clearAll() }
@@ -43,6 +43,7 @@ final class WidgetSnapshotPublisher {
                 return
             }
             // Every new revision invalidates buttons on both dose surfaces.
+            WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
             reload(.morning)
             reload(.doses)
             if signalsChanged { reload(.sleep); reload(.signals) }
@@ -60,7 +61,12 @@ final class WidgetSnapshotPublisher {
         reload(nil)
     }
 
-    private func projection(_ shell: Shell, now: Date) -> RufiWidgetSnapshot? {
+    func toggleFavorite(_ design: FavoriteDesign, owner: String) throws {
+        try writer.sync { try storage.toggleFavorite(design, owner: owner) }
+        WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
+    }
+
+    static func projection(_ shell: Shell, now: Date) -> RufiWidgetSnapshot? {
         let today = shell.today
         let device = shell.device
         let history = shell.pages[.history]?.value as? HealthHistory

@@ -1068,7 +1068,20 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
     var when: String?
     var size: String?
 
-    var id: String { metric ?? kind }
+    var widgetId: String?
+    var style: String?
+
+    var id: String { widgetId.map { "widget:" + $0 } ?? metric ?? kind }
+    var look: String { style ?? (kind == "widget" ? "visual" : "standard") }
+    var widgetKind: RufiWidgetKind? {
+        switch id {
+        case "widget:morning-brief": .morning
+        case "widget:signals": .signals
+        case "doses": .doses
+        case "sleep": .sleep
+        default: nil
+        }
+    }
     var compact: Bool { kind == "signal" && size != "wide" }
     var title: String {
         switch id {
@@ -1078,7 +1091,7 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
         case "recent": "Recent saves"
         case "sleep": "Main sleep"
         case "resting_heart_rate": "Resting HR"
-        default: HealthMetricKey.displayName(for: id)
+        default: widgetKind?.title ?? widgetId ?? HealthMetricKey.displayName(for: id)
         }
     }
 
@@ -1100,6 +1113,20 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
 nonisolated struct HomeLayout: Codable, Hashable, Sendable {
     var v = 1
     var blocks: [HomeBlock]
+
+    func setting(_ subject: RufiWidgetKind, look: String) -> Self {
+        var result = self
+        let block: HomeBlock = switch subject {
+        case .sleep: HomeBlock(kind: "signal", metric: "sleep")
+        case .doses: HomeBlock(kind: "doses")
+        case .morning, .signals: HomeBlock(kind: "widget", widgetId: subject.rawValue)
+        }
+        if !blocks.contains(where: { $0.id == block.id }) { result.blocks.append(block) }
+        if let index = result.blocks.firstIndex(where: { $0.id == block.id }) {
+            result.blocks[index].style = look
+        }
+        return result
+    }
 
     /// Conditional cards keep their positions until they have something to show.
     func reordering(_ visible: [HomeBlock]) -> Self {
@@ -1124,9 +1151,11 @@ nonisolated struct HomeLayoutProposal: Codable, Hashable, Sendable {
     struct Diff: Codable, Hashable, Sendable {
         let added, removed, moved, resized, visibilityChanged: [HomeBlock]
 
+        var styleChanged: [HomeBlock]?
+
         func changes(for block: HomeBlock) -> [String] {
             [("Added", added), ("Removed", removed), ("Moved", moved), ("Resized", resized),
-             ("Visibility", visibilityChanged)].compactMap { label, blocks in
+             ("Visibility", visibilityChanged), ("Look", styleChanged ?? [])].compactMap { label, blocks in
                 blocks.contains { $0.id == block.id } ? label : nil
             }
         }

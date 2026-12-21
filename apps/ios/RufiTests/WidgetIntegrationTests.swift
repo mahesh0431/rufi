@@ -120,6 +120,49 @@ struct WidgetIntegrationTests {
         #expect(try store.state(for: owner).byWidget.isEmpty)
     }
 
+    @Test func favoritesAreScopedAndPlacedDesignsSurviveUnstarringOnlyUntilUnpair() async throws {
+        defer { clean() }
+        let (_, publisher, snapshot) = try fixture()
+        let owner = snapshot.ownerScope
+        let query = FavoriteWidgetQuery(storage: storage)
+        let first = FavoriteDesign(subject: .sleep, style: .minimal)
+        let second = FavoriteDesign(subject: .morning, style: .visual)
+        #expect(try await query.suggestedEntities().isEmpty)
+        try publisher.toggleFavorite(first, owner: owner)
+        try publisher.toggleFavorite(second, owner: owner)
+        try publisher.setDefaultStyle(.visual, owner: owner)
+        let choices = try await query.suggestedEntities()
+        #expect(choices.map(\.design) == [first, second])
+        let ids = choices.map(\.id)
+        try publisher.toggleFavorite(first, owner: owner)
+        #expect(try await query.suggestedEntities().map(\.design) == [second])
+        #expect(try await query.entities(for: ids).map(\.design) == [first, second])
+        #expect(throws: StorageError.self) { try publisher.toggleFavorite(first, owner: "different") }
+        publisher.clearAll()
+        #expect(try await query.suggestedEntities().isEmpty)
+        #expect(try await query.entities(for: ids).isEmpty)
+        #expect(try storage.state(for: owner).favorites == nil)
+        try storage.publish(.init(ownerScope: "new", generatedAt: now, day: snapshot.day, zone: snapshot.zone,
+                                  midnight: snapshot.midnight, doses: nil, signals: nil, comingUp: nil))
+        #expect(try await query.entities(for: ids).isEmpty)
+    }
+
+    @Test func catalogUsesInertExamplesOnlyForMissingOrExpiredSubjects() throws {
+        defer { clean() }
+        let (_, _, snapshot) = try fixture()
+        let live = WidgetCatalogPreview(.doses, snapshot: snapshot, now: now)
+        #expect(!live.example)
+        #expect(live.providers == snapshot.providers(at: now))
+        #expect(WidgetCatalogPreview(.doses, snapshot: snapshot, now: snapshot.midnight).example)
+        #expect(WidgetCatalogPreview(.sleep, snapshot: snapshot, now: now).example)
+        #expect(WidgetCatalogPreview(.signals, snapshot: nil, now: now).example)
+        let filtered = WidgetCatalog(query: "hrv")
+        #expect(filtered.metrics(recorded: []).map(\.id) == ["hrv_sdnn"])
+        #expect(WidgetCatalog(filter: .visual).metrics(recorded: []).isEmpty)
+        #expect(WidgetCatalog(query: "Sleep").styled == [.sleep])
+        #expect(!WidgetCatalog().metrics(recorded: []).contains { $0.id == "sleep" })
+    }
+
     @Test func sevenDayWindowIncludesZeroAndPreservesMissingDays() {
         let history = HealthHistory.build(now: now, zone: .gmt,
             stepsByDate: ["2026-09-29": 9000, "2026-09-30": 200, "2026-10-06": 0],

@@ -1,5 +1,10 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import { FocusGallery, FocusSignal, focusReading } from "./focus-gallery.tsx";
+import {
+  FocusGallery,
+  FocusSignal,
+  FocusWidget,
+  focusReading,
+} from "./focus-gallery.tsx";
 import { blockKey, moveFocus } from "./focus-order.ts";
 import { blockName, FocusGrid } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
@@ -350,7 +355,7 @@ export function OverviewPage({ person }: { person: Person }) {
   const visible = blocks.filter((block) =>
     block.kind === "signal"
       ? block.when !== "available" || focusReading(devices.data, block.metric)
-      : cards[block.kind],
+      : block.kind === "widget" || cards[block.kind],
   );
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
@@ -545,6 +550,17 @@ export function OverviewPage({ person }: { person: Person }) {
                     }
                   />
                 </Link>
+              ) : block.kind === "widget" ? (
+                <FocusWidget
+                  block={block}
+                  data={devices.data}
+                  doses={
+                    showDoses
+                      ? `${String(takenCount)} / ${String(doses.length)} doses taken`
+                      : undefined
+                  }
+                  upcoming={upcomingFollowUps[0]?.followUp.title}
+                />
               ) : (
                 cards[block.kind]
               )

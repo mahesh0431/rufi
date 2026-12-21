@@ -88,6 +88,8 @@ Choose the pencil at the top right or right-click a card and choose **Edit Focus
 
 Use the arrows at the top right of a signal card to switch between one column and the full row. You can also right-click the card and choose **Make wide** or **Make compact**.
 
+**Morning Brief** and **Health Signals** show summaries on the Mac. A custom iPhone widget keeps its name and place here. Move or remove it like any other card. Sleep and doses keep their iPhone look when you reorder them on the Mac.
+
 A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
 
 Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can also start a draft from **Ask Rufi to pin a lab or medicine** in **Add to Focus**. You can ask Rufi to make a signal compact or wide.

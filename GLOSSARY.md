@@ -413,7 +413,10 @@ _Avoid_: retention (on screen)
 ## Paired apps
 
 **Widgets**:
-Small views of the paired person’s day on the iPhone Home Screen or Lock Screen. The Widgets gallery previews **Visual** and **Minimal** and sets the default style. **Edit Widget** changes one widget. **Default** makes it follow the gallery setting again.
+Views of the paired person’s day in Focus or on the iPhone Home Screen or Lock Screen. The searchable catalog in Settings and Focus offers individual readings and daily summaries. A **look** changes how a widget appears without moving it.
+
+**Favorite**:
+A configurable iPhone widget. Star a design in Settings → Widgets to offer that subject and look on this iPhone. Unstarring leaves placed widgets intact.
 
 **Paired app**:
 An app given its own key by Rufi on the Mac, for one person's record, for good, such as Rufi on an iPhone. The iPhone’s **saved pages** are the last copies it received for that pairing. They include searchable record lists, lab charts, readable visit briefs and dated signal history. Unpairing it, on either side, or restoring a backup ends its access.

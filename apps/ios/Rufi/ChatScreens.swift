@@ -1844,7 +1844,7 @@ private struct FocusPreview: View {
                             chip(block.compact ? "Compact" : "Wide")
                         }
                     }
-                    let changes = proposal.diffSummary.changes(for: block)
+                    let changes = proposal.diffSummary.changes(for: block) + [block.style?.capitalized].compactMap { $0 }
                     if !changes.isEmpty || block.when == "available" {
                         ViewThatFits(in: .horizontal) {
                             HStack { badges(block, changes: changes) }

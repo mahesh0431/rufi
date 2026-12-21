@@ -913,17 +913,6 @@ struct FocusEditableTile<Content: View>: View {
 
 // MARK: - Gallery Helpers & Sheet
 
-extension HomeLayout {
-    func availableSignals(overview: DeviceOverviewPayload?, history: HealthHistory) -> [HomeBlock] {
-        var recorded = overview?.recordedKeys ?? []
-        for metric in HealthBentoMetric.allCases where history.days.contains(where: { $0.value(for: metric) != nil }) {
-            recorded.insert(metric.deviceMetricKey)
-        }
-        recorded.subtract(blocks.map(\.id))
-        return SignalCatalogItem.all.filter { recorded.contains($0.key) }.map { HomeBlock(kind: "signal", metric: $0.key) }
-    }
-}
-
 private func galleryDate(_ date: String, today: String) -> String {
     if date == today { return "Today" }
     return Words.printed(date).replacingOccurrences(of: " \(today.prefix(4))", with: "")
@@ -931,84 +920,31 @@ private func galleryDate(_ date: String, today: String) -> String {
 
 struct FocusGallery: View {
     let shell: Shell
-    let shown: Overview
-    let layout: HomeLayout
-    let add: (HomeBlock) -> Void
+    let added: (HomeBlock) -> Void
     let ask: () -> Void
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            WidgetsGalleryView(shell: shell, added: added, ask: ask)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+struct FocusTilePreview: View {
+    let shell: Shell
+    let block: HomeBlock
     @Environment(\.colorScheme) private var scheme
     private var theme: Theme { shell.theme }
 
     var body: some View {
-        let essentials = ["doses", "needs", "upcoming", "recent"].map { HomeBlock(kind: $0) }
-            .filter { !layout.blocks.contains($0) }
-        let signals = layout.availableSignals(overview: shell.device?.overview, history: shell.history)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if !essentials.isEmpty {
-                        Text("Essentials").font(.headline)
-                        ForEach(essentials) { block in
-                            option(block) { essential(block) }
-                        }
-                    }
-                    if !signals.isEmpty {
-                        Text("Your Health Signals").font(.headline)
-                        LazyVGrid(
-                            columns: [
-                                GridItem(.flexible(), spacing: FocusTileMetrics.columnSpacing),
-                                GridItem(.flexible(), spacing: FocusTileMetrics.columnSpacing),
-                            ],
-                            spacing: FocusTileMetrics.rowSpacing
-                        ) {
-                            ForEach(signals) { block in
-                                option(block) { preview(block) }
-                            }
-                        }
-                    }
-                    Button("Ask Rufi to pin a lab or medicine", systemImage: "message", action: ask)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(theme.accentInk)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .foregroundStyle(theme.ink)
-                .padding(16)
-                .disabled(shell.homeBusy || shell.away)
-            }
-            .background(theme.canvas)
-            .safeAreaInset(edge: .bottom) {
-                NavigationLink {
-                    WidgetsGalleryView(shell: shell)
-                } label: {
-                    Label("Home Screen Widgets", systemImage: "square.grid.2x2")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .background(.bar)
-            }
-            .navigationTitle("Add to Focus")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func option(_ block: HomeBlock, @ViewBuilder content: () -> some View) -> some View {
-        Button { add(block) } label: {
-            content().overlay(alignment: .topTrailing) {
-                Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(theme.onAccent)
-                    .frame(width: 24, height: 24)
-                    .background(theme.accent, in: .circle)
-                    .shadow(color: .black.opacity(0.14), radius: 3, x: 0, y: 1)
-                    .offset(x: 5, y: -7)
-                    .accessibilityHidden(true)
-            }
-        }
-        .buttonStyle(.plain)
+        if block.kind == "signal" { preview(block) }
+        else { essential(block) }
     }
 
     @ViewBuilder private func preview(_ block: HomeBlock) -> some View {
@@ -1045,15 +981,15 @@ struct FocusGallery: View {
             example = "08:00   Vitamin D"
             icon = "pills"
         case "needs":
-            row = shown.needsYou.documents.first?.name ?? shown.needsYou.followUps.first { $0.state != "coming_up" }?.followUp.title
+            row = shell.overview?.needsYou.documents.first?.name ?? shell.overview?.needsYou.followUps.first { $0.state != "coming_up" }?.followUp.title
             example = "Lab report"
             icon = "tray"
         case "upcoming":
-            row = shown.needsYou.followUps.first { $0.state == "coming_up" }?.followUp.title
+            row = shell.overview?.needsYou.followUps.first { $0.state == "coming_up" }?.followUp.title
             example = "Dental checkup"
             icon = "calendar"
         default:
-            row = shown.recent.first.map { Words.summary($0.receipt) }
+            row = shell.overview?.recent.first.map { Words.summary($0.receipt) }
             example = "Lab results"
             icon = "clock"
         }

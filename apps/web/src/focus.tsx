@@ -20,7 +20,10 @@ import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
 import { useHome } from "./reads.ts";
 import { buttonLook } from "./ui.tsx";
 
-const names: Record<ReturnType<typeof blockKey>, string> = {
+const names: Record<
+  Exclude<ReturnType<typeof blockKey>, `widget:${string}`>,
+  string
+> = {
   doses: "Today's doses",
   needs: "Needs you",
   upcoming: "Coming up",
@@ -51,7 +54,14 @@ const names: Record<ReturnType<typeof blockKey>, string> = {
   hypertension_alert: "Hypertension alert",
   ecg: "ECG",
 };
-export const blockName = (block: HomeBlock) => names[blockKey(block)];
+export const blockName = (block: HomeBlock) =>
+  block.kind === "widget"
+    ? block.widgetId === "morning-brief"
+      ? "Morning Brief"
+      : block.widgetId === "signals"
+        ? "Health Signals"
+        : block.widgetId
+    : names[block.kind === "signal" ? block.metric : block.kind];
 const compact = (block: HomeBlock) =>
   block.kind === "signal" && block.size !== "wide";
 
@@ -262,6 +272,7 @@ export function FocusPreview({
     ["Moved", diff.moved],
     ["Resized", diff.resized],
     ["Visibility", diff.visibilityChanged],
+    ["Look", diff.styleChanged ?? []],
   ] as const;
   return (
     <section
@@ -277,6 +288,9 @@ export function FocusPreview({
             className="flex flex-wrap items-center gap-1.5 py-2"
           >
             <span className="mr-auto">{blockName(block)}</span>
+            {"style" in block && block.style && (
+              <span className={badge}>{block.style}</span>
+            )}
             {block.kind === "signal" && block.when === "available" && (
               <span className={badge}>If available</span>
             )}

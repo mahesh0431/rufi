@@ -61,7 +61,11 @@ export class LayoutConflict extends Error {
 }
 
 const key = (block: HomeBlock) =>
-  block.kind === "signal" ? `signal:${block.metric}` : block.kind;
+  block.kind === "signal"
+    ? `signal:${block.metric}`
+    : block.kind === "widget"
+      ? `widget:${block.widgetId}`
+      : block.kind;
 const decodeBlock = Schema.decodeUnknownResult(HomeBlock, {
   onExcessProperty: "error",
 });
@@ -92,6 +96,12 @@ const size = (block: HomeBlock) =>
   block.kind === "signal" ? (block.size ?? "compact") : undefined;
 const when = (block: HomeBlock) =>
   block.kind === "signal" ? (block.when ?? "always") : undefined;
+const style = (block: HomeBlock) =>
+  block.kind === "widget"
+    ? (block.style ?? "visual")
+    : block.kind === "signal" || block.kind === "doses"
+      ? (block.style ?? "standard")
+      : undefined;
 function diff(
   before: HomeLayoutV1,
   after: HomeLayoutV1,
@@ -101,7 +111,7 @@ function diff(
   // Adding or hiding a tile alone doesn't reorder the surviving tiles.
   const kept = [...previous.keys()].filter((id) => next.has(id));
   const shared = after.blocks.filter((b) => previous.has(key(b)));
-  const changed = (field: typeof size | typeof when) =>
+  const changed = (field: (block: HomeBlock) => string | undefined) =>
     shared.filter((b) => {
       const old = previous.get(key(b));
       return old && field(old) !== field(b);
@@ -110,6 +120,7 @@ function diff(
     added: after.blocks.filter((b) => !previous.has(key(b))),
     removed: before.blocks.filter((b) => !next.has(key(b))),
     moved: shared.filter((b, i) => key(b) !== kept[i]),
+    styleChanged: changed(style),
     resized: changed(size),
     visibilityChanged: changed(when),
   };
@@ -125,6 +136,7 @@ function state(row?: Tables["home_layouts"]): HomeLayoutState {
         other &&
         key(block) === key(other) &&
         size(block) === size(other) &&
+        style(block) === style(other) &&
         when(block) === when(other)
       );
     });

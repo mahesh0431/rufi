@@ -95,7 +95,7 @@ export type Paired = typeof Paired.Type;
  * The version of the routes the iPhone app itself calls; raised only when
  * one of them changes shape.
  */
-export const REMOTE_API = 2;
+export const REMOTE_API = 3;
 
 /** `GET /api/me` on the door: who the key acts as. */
 export const PhoneMe = Schema.Struct({

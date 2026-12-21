@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 /// Focus (Tab 1): anchored strictly to today and coming up — Today's doses,
 /// Needs you, Coming up, Today's synced pulse tiles (navigating into metric
@@ -18,6 +19,7 @@ struct TodayScreen: View {
     @State private var highlighted: String?
     @State private var offlineResize = false
     @State private var doseProblem: String?
+    @State private var doseDetails = false
 
     // Haptic choreography triggers
     @State private var editEnteredTrigger = 0
@@ -114,15 +116,25 @@ struct TodayScreen: View {
                     }
                 }
                 .sheet(isPresented: $adding, onDismiss: revealAddedCard) {
-                    FocusGallery(shell: shell, shown: shown, layout: home.layout) { block in
+                    FocusGallery(shell: shell) { block in
                         pendingReveal = visible(block, in: shown) ? block.id : nil
                         adding = false
-                        withAnimation(reduceMotion ? nil : Self.focusSpring) {
-                            save(HomeLayout(blocks: home.layout.blocks + [block]), home: home)
-                        }
                     } ask: {
                         adding = false
                         askToChange()
+                    }
+                }
+                .sheet(isPresented: $doseDetails) {
+                    NavigationStack {
+                        ScrollView {
+                            if let today = shell.currentToday { dosesCard(today: today).padding() }
+                        }
+                        .background(theme.canvas)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Close", systemImage: "xmark") { doseDetails = false }
+                            }
+                        }
                     }
                 }
                 .sensoryFeedback(.impact(weight: .medium), trigger: editEnteredTrigger)
@@ -159,7 +171,6 @@ struct TodayScreen: View {
         }
         .onChange(of: shell.away) { _, away in
             if away {
-                adding = false
                 cancelActiveDrag()
             } else {
                 offlineResize = false
@@ -188,11 +199,11 @@ struct TodayScreen: View {
 
     private func revealAddedCard() {
         guard let id = pendingReveal else { return }
-        // A gallery pick is appended, including when it fills the last half-row.
+        // A look change can leave the chosen tile anywhere in the grid.
         withAnimation(reduceMotion ? nil : Self.focusSpring) {
             pendingReveal = nil
             highlighted = id
-            scrollPosition.scrollTo(edge: .bottom)
+            scrollPosition.scrollTo(id: id, anchor: .center)
         }
     }
 
@@ -278,6 +289,18 @@ struct TodayScreen: View {
     @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
         Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
         Button("Edit Focus", systemImage: "pencil") { enterEditing() }
+        if let subject = block.widgetKind, let home = shell.home {
+            Menu("Look", systemImage: "paintbrush") {
+                Picker("Look", selection: Binding(get: { block.look }, set: { look in
+                    guard !shell.away else { offlineResize = true; return }
+                    save(home.layout.setting(subject, look: look), home: home)
+                })) {
+                    if subject == .sleep || subject == .doses { Text("Standard").tag("standard") }
+                    ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                }
+            }
+            .disabled(shell.homeBusy)
+        }
         if block.kind == "signal", let home = shell.home {
             Button(block.resizeLabel, systemImage: block.resizeIcon) { resize(block, home: home) }
                 .disabled(shell.homeBusy)
@@ -286,6 +309,7 @@ struct TodayScreen: View {
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
         switch block.kind {
+        case "widget": true
         case "doses": !(shell.currentToday?.doses.isEmpty ?? true)
         case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
         case "upcoming": shown.needsYou.followUps.contains { $0.state == "coming_up" }
@@ -311,7 +335,8 @@ struct TodayScreen: View {
         let items: [FocusGridGeometry.Item] = blocks.map { block in
             let height: CGFloat
             if block.kind == "signal" {
-                height = block.compact ? FocusTileMetrics.compactHeight : FocusTileMetrics.wideHeight
+                height = block.compact ? FocusTileMetrics.compactHeight :
+                    (block.widgetKind == .sleep && block.look != "standard" ? 158 : FocusTileMetrics.wideHeight)
             } else {
                 height = measuredHeights[block.id] ?? FocusTileMetrics.compactHeight
             }
@@ -517,6 +542,7 @@ struct TodayScreen: View {
                             measuredHeights[block.id] = height
                         }
                     }
+                    .id(block.id)
                     .scaleEffect(pendingReveal == block.id && !reduceMotion ? 0.9 : 1)
                     .layoutValue(key: FocusBlockCompactKey.self, value: block.compact)
                     .transition(
@@ -536,12 +562,30 @@ struct TodayScreen: View {
                     gridWidth = width
                 }
             }
+            .scrollTargetLayout()
             .animation(reduceMotion ? nil : (dragSession != nil ? Self.swapSpring : Self.focusSpring), value: displayedBlocks)
         }
     }
 
     @ViewBuilder private func card(_ block: HomeBlock, shown: Overview) -> some View {
+        if let subject = block.widgetKind, let style = WidgetVisualStyle(rawValue: block.look) {
+            VStack(spacing: 6) {
+                FocusWidgetCard(shell: shell, subject: subject, style: style, compact: block.compact)
+                if subject == .doses {
+                    Button("Dose details", systemImage: "list.bullet") { doseDetails = true }
+                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 36)
+                }
+            }
+        } else {
+            standardCard(block, shown: shown)
+        }
+    }
+
+    @ViewBuilder private func standardCard(_ block: HomeBlock, shown: Overview) -> some View {
         switch block.kind {
+        case "widget":
+            LabeledContent(block.title, value: "iPhone widget")
+                .padding().background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
         case "doses":
             if let today = shell.currentToday { dosesCard(today: today) }
         case "needs":
@@ -697,7 +741,7 @@ struct TodayScreen: View {
                         .font(.footnote.weight(.semibold).monospacedDigit())
                         .foregroundStyle(theme.accentInk)
                 }
-                Button("All") { go(Place.medicines.path(person)) }
+                Button("All") { doseDetails = false; go(Place.medicines.path(person)) }
                     .font(.subheadline.weight(.medium))
             }
             if let doseProblem {
@@ -1061,5 +1105,63 @@ private struct TodayRecentRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct FocusWidgetCard: View {
+    let shell: Shell
+    let subject: RufiWidgetKind
+    let style: WidgetVisualStyle
+    let compact: Bool
+    @State private var ui = WidgetUIStateSnapshot()
+    @State private var problem: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let family: WidgetFamily = compact ? .systemSmall : .systemMedium
+        let spec = subject.design(family, style: style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
+        let snapshot = WidgetSnapshotPublisher.projection(shell, now: shell.clock)
+        let providers = (snapshot?.providers(at: shell.clock) ?? [:]).merging(family.rufiFlags) { _, flag in flag }
+        let widget = RufiWidgetView(spec: spec, providers: providers, localState: ui.state(for: spec),
+            mode: .inApp(focus: true) { action in
+                if action.kind == "local" {
+                    withAnimation(.snappy) {
+                        try? ui.apply(action, to: spec, providers: providers, accessibility: typeSize.isAccessibilitySize, focus: true)
+                    }
+                } else if let snapshot {
+                    Task { problem = await shell.logFocusDose(action, snapshot: snapshot) }
+                }
+            }, contentMargin: family.rufiMargin)
+            .frame(height: compact ? FocusTileMetrics.compactHeight : 158)
+            .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
+            .environment(\.openURL, OpenURLAction { url in
+                guard let route = WidgetRoute(incoming: url) else { return .discarded }
+                Task { await shell.openWidgetRoute(route) }
+                return .handled
+            })
+        if subject == .sleep, let route = spec.widgetURL {
+            Button { Task { await shell.openWidgetRoute(route) } } label: { widget }
+                .buttonStyle(.plain)
+        } else {
+            widget
+        }
+        if let problem { Text(problem).font(.footnote) }
+    }
+}
+
+extension Shell {
+    func logFocusDose(_ action: WidgetAction, snapshot: RufiWidgetSnapshot, now: Date = .now) async -> String? {
+        guard !ended, pairing.widgetScope == snapshot.ownerScope,
+              let today, !today.isOver(at: now), today.day == snapshot.day, today.zone == snapshot.zone,
+              let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }),
+              let dose = today.doses.first(where: { $0.medicine.id == shown.medicineId && $0.at == shown.time }),
+              dose.medicine.name == shown.name, dose.medicine.strength == shown.strength else { return nil }
+        let state: UnsentLog.State
+        switch (action.value, dose.shown(day: today.day, pairing: pairing, outbox: outbox).0) {
+        case ("taken", .open): state = .taken
+        case ("cleared", .logged(let log)) where log.state == "taken": state = .cleared
+        default: return nil
+        }
+        return await log(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at)
     }
 }

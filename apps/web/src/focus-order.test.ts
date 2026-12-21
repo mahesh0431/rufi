@@ -30,3 +30,27 @@ it("offers recorded signals and essentials once, excluding pinned conditional ti
   expect(gallery.essentials).not.toContainEqual({ kind: "doses" });
   expect(gallery.essentials).toContainEqual({ kind: "recent" });
 });
+
+it("moves distinct widgets around a hidden signal without changing any look", () => {
+  const a = {
+    kind: "widget",
+    widgetId: "morning-brief",
+    style: "minimal",
+  } as const;
+  const b = { kind: "widget", widgetId: "custom:1", style: "visual" } as const;
+  const hidden = {
+    kind: "signal",
+    metric: "sleep",
+    size: "wide",
+    when: "available",
+    style: "visual",
+  } as const;
+  expect(
+    moveFocus(
+      [a, hidden, b],
+      [a, b],
+      "widget:custom:1",
+      "widget:morning-brief",
+    ),
+  ).toEqual([b, hidden, a]);
+});
