@@ -199,11 +199,11 @@ struct TodayScreen: View {
 
     private func revealAddedCard() {
         guard let id = pendingReveal else { return }
-        // A gallery pick is appended, including when it fills the last half-row.
+        // A look change can leave the chosen tile anywhere in the grid.
         withAnimation(reduceMotion ? nil : Self.focusSpring) {
             pendingReveal = nil
             highlighted = id
-            scrollPosition.scrollTo(edge: .bottom)
+            scrollPosition.scrollTo(id: id, anchor: .center)
         }
     }
 
@@ -542,6 +542,7 @@ struct TodayScreen: View {
                             measuredHeights[block.id] = height
                         }
                     }
+                    .id(block.id)
                     .scaleEffect(pendingReveal == block.id && !reduceMotion ? 0.9 : 1)
                     .layoutValue(key: FocusBlockCompactKey.self, value: block.compact)
                     .transition(
@@ -561,6 +562,7 @@ struct TodayScreen: View {
                     gridWidth = width
                 }
             }
+            .scrollTargetLayout()
             .animation(reduceMotion ? nil : (dragSession != nil ? Self.swapSpring : Self.focusSpring), value: displayedBlocks)
         }
     }

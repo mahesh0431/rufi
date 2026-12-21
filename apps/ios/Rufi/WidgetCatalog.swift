@@ -52,7 +52,7 @@ struct WidgetCatalogPreview {
     }()
 }
 
-struct WidgetCatalog {
+struct WidgetCatalog: Hashable {
     var query = ""
     var filter: WidgetVisualStyle?
 
@@ -70,9 +70,16 @@ struct WidgetCatalog {
         return ["upcoming", "needs", "recent"].map { HomeBlock(kind: $0) }.filter { matches([$0.title]) }
     }
 
-    func metrics(recorded: [HomeBlock]) -> [HomeBlock] {
+    static func recordedMetrics(overview: DeviceOverviewPayload?, history: HealthHistory) -> Set<String> {
+        var recorded = overview?.recordedKeys ?? []
+        for metric in HealthBentoMetric.allCases where history.days.contains(where: { $0.value(for: metric) != nil }) {
+            recorded.insert(metric.deviceMetricKey)
+        }
+        return recorded
+    }
+
+    func metrics(recorded keys: Set<String>) -> [HomeBlock] {
         guard filter == nil else { return [] }
-        let keys = Set(recorded.map(\.id))
         let all = SignalCatalogItem.all.filter {
             $0.key != "sleep" && matches([$0.key, $0.title, $0.shortTitle] + $0.keywords)
         }

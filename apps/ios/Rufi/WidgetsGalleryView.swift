@@ -16,9 +16,10 @@ struct WidgetsGalleryView: View {
 
     var body: some View {
         let snapshot = WidgetSnapshotPublisher.projection(shell, now: shell.clock)
-        let metrics = catalog.metrics(recorded: layout.availableSignals(overview: shell.device?.overview, history: shell.history))
-        ScrollView {
-            LazyVStack(spacing: 20) {
+        let recorded = WidgetCatalog.recordedMetrics(overview: shell.device?.overview, history: shell.history)
+        let metrics = catalog.metrics(recorded: recorded)
+        VStack(spacing: 0) {
+            VStack(spacing: 12) {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search widgets", text: $catalog.query).autocorrectionDisabled()
@@ -32,27 +33,35 @@ struct WidgetsGalleryView: View {
                     Text("All").tag(nil as WidgetVisualStyle?)
                     ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }
-                .pickerStyle(.segmented).padding(.top, -8)
-                if saveFailed { Text("Can’t save style").font(.footnote) }
-                FocusSaveNotice(shell: shell)
-                ForEach(catalog.styled, id: \.self) { kind in
-                    featured(kind, snapshot: snapshot)
-                }
-                ForEach(catalog.daily) { plain($0) }
-                LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 14) {
-                    ForEach(metrics) { plain($0) }
-                }
-                if metrics.isEmpty && catalog.daily.isEmpty && catalog.styled.isEmpty {
-                    ContentUnavailableView.search(text: catalog.query)
-                }
-                if let ask {
-                    Button("Ask Rufi to pin a lab or medicine", systemImage: "message", action: ask)
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                }
+                .pickerStyle(.segmented)
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.top)
+            .padding(.bottom, 4)
+            ScrollView {
+                LazyVStack(spacing: 20) {
+                    if saveFailed { Text("Can’t save style").font(.footnote) }
+                    FocusSaveNotice(shell: shell)
+                    ForEach(catalog.styled, id: \.self) { kind in
+                        featured(kind, snapshot: snapshot)
+                    }
+                    ForEach(catalog.daily) { plain($0) }
+                    LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 14) {
+                        ForEach(metrics) { plain($0) }
+                    }
+                    if metrics.isEmpty && catalog.daily.isEmpty && catalog.styled.isEmpty {
+                        ContentUnavailableView.search(text: catalog.query)
+                    }
+                    if let ask {
+                        Button("Ask Rufi to pin a lab or medicine", systemImage: "message", action: ask)
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    }
+                }
+                .padding()
+            }
+            .id(catalog)
+            .scrollDismissesKeyboard(.immediately)
         }
-        .scrollDismissesKeyboard(.immediately)
         .background(theme.canvas)
         .navigationTitle(added == nil ? "Widgets" : "Add Widget")
         .navigationBarTitleDisplayMode(.inline)
@@ -97,6 +106,9 @@ struct WidgetsGalleryView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind.title)
+        .accessibilityValue([preview.example ? "Example" : nil, starred ? "Favorite" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
     private func plain(_ block: HomeBlock) -> some View {
@@ -158,6 +170,7 @@ private struct WidgetDetail: View {
     let added: ((HomeBlock) -> Void)?
     @State var look: String
     @State private var family = WidgetFamily.systemMedium
+    @State private var detent = PresentationDetent.fraction(0.74)
     @State private var saving = false
     @State private var starFailed = false
     @Environment(\.dismiss) private var dismiss
@@ -208,6 +221,7 @@ private struct WidgetDetail: View {
                         Label(matched ? "On Focus" : "Add to Focus", systemImage: matched ? "checkmark" : "plus")
                             .frame(maxWidth: .infinity)
                     }
+                    .foregroundStyle(shell.theme.onAccent)
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(matched || shell.homeBusy || shell.away || shell.home == nil)
                     FocusSaveNotice(shell: shell)
@@ -218,12 +232,15 @@ private struct WidgetDetail: View {
             .background(shell.theme.canvas)
             .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.fraction(0.74), .large])
+        .presentationDetents([.fraction(0.74), .large], selection: $detent)
+        .onChange(of: family) { _, size in
+            if size == .systemLarge { detent = .large }
+        }
         .onChange(of: shell.homeBusy) { _, busy in
             guard saving, !busy else { return }
             saving = false
@@ -272,7 +289,7 @@ struct WidgetPreview: View {
                 .scaleEffect(scale)
                 .position(x: geometry.size.width / 2, y: height / 2)
                 .allowsHitTesting(false)
-                .accessibilityElement(children: .combine)
+                .accessibilityHidden(true)
         }
         .frame(height: height)
     }

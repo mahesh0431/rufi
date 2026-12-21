@@ -913,17 +913,6 @@ struct FocusEditableTile<Content: View>: View {
 
 // MARK: - Gallery Helpers & Sheet
 
-extension HomeLayout {
-    func availableSignals(overview: DeviceOverviewPayload?, history: HealthHistory) -> [HomeBlock] {
-        var recorded = overview?.recordedKeys ?? []
-        for metric in HealthBentoMetric.allCases where history.days.contains(where: { $0.value(for: metric) != nil }) {
-            recorded.insert(metric.deviceMetricKey)
-        }
-        recorded.subtract(blocks.map(\.id))
-        return SignalCatalogItem.all.filter { recorded.contains($0.key) }.map { HomeBlock(kind: "signal", metric: $0.key) }
-    }
-}
-
 private func galleryDate(_ date: String, today: String) -> String {
     if date == today { return "Today" }
     return Words.printed(date).replacingOccurrences(of: " \(today.prefix(4))", with: "")
