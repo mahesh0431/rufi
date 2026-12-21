@@ -4,20 +4,9 @@
   "widgetURL": "rufi://medicines",
   "root": {
     "type": "vstack",
-    "spacing": 2.5,
+    "spacing": 4,
     "alignment": "leading",
     "children": [
-      {
-        "type": "when",
-        "expr": "$doses.today.hasDoses",
-        "child": {
-          "type": "progressBar",
-          "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
-          "colors": ["#0D9488|#2DD4BF", "#10B981|#34D399", "#34D399|#A7F3D0"],
-          "trackColor": "#0D948828|#FFFFFF35",
-          "height": 3.5
-        }
-      },
       {
         "type": "forEach",
         "source": "$doses.today.items",
@@ -35,11 +24,13 @@
         "pageSize": 1,
         "pageKey": "page",
         "spacing": 0,
-        "emptyText": "No doses today",
+        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')",
         "child": {
           "type": "doseAction"
         }
       }
-    ]
+    ],
+    "paddingH": 4,
+    "paddingV": 0
   }
 }

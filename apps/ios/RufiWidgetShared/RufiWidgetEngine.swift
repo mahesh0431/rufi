@@ -120,6 +120,7 @@ struct RufiWidgetView: View {
                 let context = ExprContext(providers: providers, local: localState, isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
                 if spec.root.hasContent(in: context) {
                     RenderNodeView(node: spec.root, ctx: context, mode: mode)
+                        .environment(\.minimalWidget, spec.id.hasPrefix("minimal-"))
                         .privacySensitive()
                 } else {
                     VStack(spacing: 3) {
@@ -200,11 +201,13 @@ nonisolated extension RenderNode {
 }
 
 extension EnvironmentValues {
+    @Entry var minimalWidget = false
     @Entry var widgetSnapshot: RufiWidgetSnapshot? = nil
     @Entry var previewTint: Color? = nil
 }
 
 private struct RenderNodeView: View {
+    @Environment(\.minimalWidget) private var minimal
     let node: RenderNode, ctx: ExprContext, mode: WidgetRenderMode
     var listAxis: ScrollProps.Axis = .vertical
     @Environment(\.colorScheme) private var scheme
@@ -339,7 +342,16 @@ private struct RenderNodeView: View {
             let selected = act.op == "setTab" && act.key.flatMap { ctx.local[$0] } == act.value
             ActionButton(action: ctx.resolve(act), mode: mode) {
                 RenderNodeView(node: ch, ctx: ctx, mode: mode)
-                    .background(Capsule().fill(.secondary.opacity(selected ? 0.14 : 0)))
+                    .background(alignment: .bottom) {
+                        if selected {
+                            if minimal {
+                                Rectangle().fill(WidgetStyle.color("accent", scheme: scheme))
+                                    .frame(height: 2).padding(.horizontal, 10)
+                            } else {
+                                Capsule().fill(.secondary.opacity(0.14))
+                            }
+                        }
+                    }
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(Text(ctx.evalString(act.label ?? "")), isEnabled: act.label != nil)
@@ -347,7 +359,7 @@ private struct RenderNodeView: View {
             if let dose = ctx.dose {
                 let home = ctx.evalBool("$medium") || ctx.evalBool("$large")
                 let due = dose.state == .open && ctx.evalBool("$item.past")
-                DoseControl(dose: dose, mode: mode, showClock: home && due)
+                DoseControl(dose: dose, mode: mode, home: home, showClock: due)
             }
         }
     }
@@ -399,15 +411,16 @@ private struct RingNodeView: View {
 private struct DoseControl: View {
     let dose: WidgetDose
     let mode: WidgetRenderMode
-    let showClock: Bool
+    let home, showClock: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetSnapshot) private var snapshot
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 5) {
-            if showClock {
+            if home {
                 Image(systemName: "clock.fill").font(.caption2)
+                    .opacity(showClock ? 1 : 0)
                     .foregroundStyle(WidgetStyle.color("#a4630a|#f5b041", scheme: scheme))
                     .accessibilityHidden(true)
             }
@@ -417,9 +430,10 @@ private struct DoseControl: View {
                     Text(dose.label).fontWeight(.medium)
                 }.fixedSize()
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(dose.name).fontWeight(.medium)
+                    Text(dose.name).font(home ? .caption : .caption2).fontWeight(.medium)
+                        .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
                     Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.caption2).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -446,13 +460,13 @@ private struct DoseControl: View {
     }
 
     private var label: some View {
-        let tint = WidgetStyle.color(dose.state == .taken ? "#087450|#62dab0" : "accent", scheme: scheme)
+        let tint = WidgetStyle.color(dose.state == .taken ? "#045C45|#62dab0" : "#17606e|#5ac8d8", scheme: scheme)
         return HStack(spacing: 3) {
             if dose.state == .taken { Image(systemName: "checkmark") }
             Text(dose.status)
         }
         .fontWeight(.semibold)
-        .foregroundStyle(dose.action == nil ? Color.secondary : tint)
+        .foregroundStyle(dose.action == nil ? Color.primary.opacity(0.72) : tint)
         .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 7)
         .frame(minWidth: 48, minHeight: 26)
@@ -465,13 +479,14 @@ private struct DoseControl: View {
 // MARK: - Focused Subviews
 
 private struct ListNodeView: View {
+    @Environment(\.minimalWidget) private var minimal
     let props: ForEachProps, template: RenderNode, page: ExprContext.Page
     let ctx: ExprContext, mode: WidgetRenderMode, axis: ScrollProps.Axis
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 2) {
             if page.rows.isEmpty, let empty = props.emptyText {
-                Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.secondary)
+                Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.primary.opacity(0.72))
             }
             if axis == .horizontal {
                 HStack(spacing: props.spacing ?? 6) { rows }
@@ -488,7 +503,7 @@ private struct ListNodeView: View {
                     arrow(arrows[0], next: false, disabled: page.index == 0)
                     Text("\(page.index + 1) / \(page.last + 1)")
                         .font(.caption2.monospacedDigit().weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.72))
                     arrow(arrows[1], next: true, disabled: page.index == page.last)
                 }
             }
@@ -507,7 +522,7 @@ private struct ListNodeView: View {
             Image(systemName: next ? "chevron.forward" : "chevron.backward")
                 .font(.caption2.bold())
                 .frame(width: 44, height: 32).contentShape(Rectangle())
-                .background(.secondary.opacity(0.12), in: Capsule())
+                .background(.secondary.opacity(minimal ? 0 : 0.12), in: Capsule())
         }
         .accessibilityLabel(next ? "Next page" : "Previous page")
         .disabled(disabled)

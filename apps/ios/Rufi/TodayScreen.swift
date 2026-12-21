@@ -1153,8 +1153,9 @@ extension Shell {
     func logFocusDose(_ action: WidgetAction, snapshot: RufiWidgetSnapshot, now: Date = .now) async -> String? {
         guard !ended, pairing.widgetScope == snapshot.ownerScope,
               let today, !today.isOver(at: now), today.day == snapshot.day, today.zone == snapshot.zone,
-              let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }),
-              let dose = today.doses.first(where: { $0.medicine.id == shown.medicineId && $0.at == shown.time }),
+              let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }) else { return nil }
+        let matches = today.doses.filter { $0.medicine.id == shown.medicineId && $0.at == shown.time }
+        guard matches.count == 1, let dose = matches.first,
               dose.medicine.name == shown.name, dose.medicine.strength == shown.strength else { return nil }
         let state: UnsentLog.State
         switch (action.value, dose.shown(day: today.day, pairing: pairing, outbox: outbox).0) {

@@ -3,11 +3,23 @@
   "title": "Sleep",
   "widgetURL": "rufi://signal/sleep",
   "root": {
-    "type": "text",
-    "content": "Sleep  ${signals.today.sleepText}",
-    "size": 13,
-    "weight": "semibold",
-    "color": "#202128|#f7f5ef",
-    "design": "rounded"
+    "type": "hstack",
+    "spacing": 5,
+    "children": [
+      {
+        "type": "icon",
+        "name": "moon.fill",
+        "size": 12,
+        "color": "#17606e|#7cd4e2",
+        "decorative": true
+      },
+      {
+        "type": "text",
+        "content": "Sleep ${signals.today.sleepText}",
+        "size": 13,
+        "weight": "semibold",
+        "color": "#202128|#f7f5ef"
+      }
+    ]
   }
 }

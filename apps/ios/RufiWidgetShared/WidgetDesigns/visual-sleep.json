@@ -18,6 +18,7 @@
       {
         "type": "shape",
         "kind": "rect",
+        "cornerRadius": 0,
         "fill": {
           "color": "#00000000"
         }
@@ -116,7 +117,7 @@
         "expr": "$small",
         "child": {
           "type": "vectorPath",
-          "path": "M 7 6 L 8.0 8.0 L 10 9 L 8.0 10.0 L 7 12 L 6.0 10.0 L 4 9 L 6.0 8.0 Z M 95 7 L 95.67 8.33 L 97 9 L 95.67 9.67 L 95 11 L 94.33 9.67 L 93 9 L 94.33 8.33 Z M 69 30.5 L 69.83 32.17 L 71.5 33 L 69.83 33.83 L 69 35.5 L 68.17 33.83 L 66.5 33 L 68.17 32.17 Z M 29 25.2 L 29.6 26.4 L 30.8 27 L 29.6 27.6 L 29 28.8 L 28.4 27.6 L 27.2 27 L 28.4 26.4 Z M 37 18 L 37.33 18.67 L 38 19 L 37.33 19.33 L 37 20 L 36.67 19.33 L 36 19 L 36.67 18.67 Z",
+          "path": "M 7 6 L 8 8 L 10 9 L 8 10 L 7 12 L 6 10 L 4 9 L 6 8 Z M 95 7 L 95.67 8.33 L 97 9 L 95.67 9.67 L 95 11 L 94.33 9.67 L 93 9 L 94.33 8.33 Z M 69 30.5 L 69.83 32.17 L 71.5 33 L 69.83 33.83 L 69 35.5 L 68.17 33.83 L 66.5 33 L 68.17 32.17 Z M 29 25.2 L 29.6 26.4 L 30.8 27 L 29.6 27.6 L 29 28.8 L 28.4 27.6 L 27.2 27 L 28.4 26.4 Z M 37 18 L 37.33 18.67 L 38 19 L 37.33 19.33 L 37 20 L 36.67 19.33 L 36 19 L 36.67 18.67 Z",
           "width": 100,
           "height": 100,
           "offsetX": 0,
@@ -145,7 +146,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 74 Q 14 66 26 70 Q 38 74 52 63 Q 66 56 80 68 Q 91 74 100 66 L 100 100 Z",
         "fill": {
-          "colors": ["#D8B2C88A|#3C357CA6", "#B398C068|#231E5290"],
+          "colors": ["#E5CCE048|#3C357CA6", "#D6C0DC42|#231E5290"],
           "angle": 90
         }
       },
@@ -153,7 +154,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 80 Q 18 70 36 79 Q 54 88 72 72 Q 86 64 100 77 L 100 100 Z",
         "fill": {
-          "colors": ["#9B86BCBE|#27235AD6", "#7265A2CE|#16143EE0"],
+          "colors": ["#D5C8E852|#27235AD6", "#C8BCE258|#16143EE0"],
           "angle": 90
         }
       },
@@ -161,401 +162,333 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 87 Q 22 79 44 88 Q 68 96 86 83 Q 94 79 100 84 L 100 100 Z",
         "fill": {
-          "colors": ["#615892DA|#15153AEE", "#443E76EA|#0B0C24F6"],
+          "colors": ["#C7BCE258|#15153AEE", "#BBB0DC5E|#0B0C24F6"],
           "angle": 90
         }
       }
     ]
   },
   "root": {
-    "type": "vstack",
-    "spacing": 0,
-    "children": [
-      {
-        "type": "when",
-        "expr": "$small",
-        "child": {
-          "type": "vstack",
-          "spacing": 4,
-          "alignment": "center",
-          "children": [
-            {
-              "type": "zstack",
-              "width": 110,
-              "height": 106,
-              "children": [
-                {
-                  "type": "ringGauge",
-                  "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
-                  "size": 106,
-                  "thickness": 6.5,
-                  "startAngle": 135,
-                  "sweep": 270,
-                  "showMarker": true,
-                  "markerColor": "#803665|#FFF7D6",
-                  "colors": [
-                    "#5B5CE6|#818CF8",
-                    "#F59E0B|#FDE68A",
-                    "#EC4899|#F9A8D4"
-                  ],
-                  "trackColor": "#3730A324|#FFFFFF28",
-                  "glow": true
-                },
-                {
-                  "type": "vstack",
-                  "spacing": 1,
-                  "alignment": "center",
-                  "children": [
-                    {
-                      "type": "icon",
-                      "name": "moon.stars.fill",
-                      "size": 14,
-                      "color": "#4338CA|#FFF3C4",
-                      "decorative": true
-                    },
-                    {
-                      "type": "text",
-                      "content": "$signals.today.sleepText",
-                      "size": 20.5,
-                      "weight": "bold",
-                      "design": "rounded",
-                      "color": "#181542|#FFFFFF"
-                    }
-                  ]
-                },
-                {
-                  "type": "when",
-                  "expr": "exists($signals.today.sleepDeltaText)",
-                  "child": {
-                    "type": "card",
-                    "paddingH": 6.5,
-                    "paddingV": 2,
-                    "cornerRadius": 999,
-                    "offsetY": 42,
-                    "fill": {
-                      "color": "#FFFFFFDE|#161844E0"
-                    },
-                    "stroke": "#FFFFFFEE|#FFFFFF32",
-                    "strokeWidth": 0.65,
+    "type": "when",
+    "expr": "exists($signals.today)",
+    "child": {
+      "type": "vstack",
+      "spacing": 0,
+      "children": [
+        {
+          "type": "when",
+          "expr": "$small",
+          "child": {
+            "type": "vstack",
+            "spacing": 4,
+            "alignment": "center",
+            "children": [
+              {
+                "type": "zstack",
+                "width": 106,
+                "height": 106,
+                "children": [
+                  {
+                    "type": "ringGauge",
+                    "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+                    "size": 90,
+                    "thickness": 6,
+                    "startAngle": 135,
+                    "sweep": 270,
+                    "showMarker": true,
+                    "markerColor": "#803665|#FFF7D6",
+                    "colors": [
+                      "#5B5CE6|#818CF8",
+                      "#F59E0B|#FDE68A",
+                      "#EC4899|#F9A8D4"
+                    ],
+                    "trackColor": "#3730A324|#FFFFFF28",
+                    "glow": true
+                  },
+                  {
+                    "type": "vstack",
+                    "spacing": 2,
+                    "alignment": "center",
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "moon.stars.fill",
+                        "size": 14,
+                        "color": "#3730A3|#FFF3C4",
+                        "decorative": true
+                      },
+                      {
+                        "type": "text",
+                        "content": "$signals.today.sleepText",
+                        "size": 20.5,
+                        "weight": "bold",
+                        "design": "rounded",
+                        "color": "#181542|#FFFFFF"
+                      }
+                    ],
+                    "width": 72
+                  }
+                ]
+              },
+              {
+                "type": "hstack",
+                "spacing": 4,
+                "alignment": "center",
+                "children": [
+                  {
+                    "type": "when",
+                    "expr": "exists($signals.today.sleepDeltaText)",
                     "child": {
                       "type": "text",
                       "content": "$signals.today.sleepDeltaText",
-                      "size": 9.5,
+                      "size": 11,
                       "weight": "bold",
                       "design": "rounded",
-                      "color": "if($signals.today.sleepAboveAvg, '#046C4E|#6EE7B7', '#9A3412|#FDE68A')"
+                      "color": "if($signals.today.sleepAboveAvg, '#034B36|#6EE7B7', '#7A2308|#FDE68A')"
                     }
-                  }
-                },
-                {
-                  "type": "when",
-                  "expr": "!exists($signals.today.sleepDeltaText)",
-                  "child": {
-                    "type": "icon",
-                    "name": "sparkles",
+                  },
+                  {
+                    "type": "when",
+                    "expr": "exists($signals.today.sleepDeltaText)",
+                    "child": {
+                      "type": "text",
+                      "content": "·",
+                      "size": 11,
+                      "weight": "medium",
+                      "color": "#332E66|#C7C3EE"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg ${signals.today.sleepAvgText}",
                     "size": 11,
-                    "offsetY": 40,
-                    "color": "#B45309|#FFE2A8",
-                    "decorative": true
+                    "weight": "medium",
+                    "design": "rounded",
+                    "color": "#1F1B52|#E2DFFE"
                   }
-                }
-              ]
-            },
-            {
-              "type": "card",
-              "paddingH": 8.5,
-              "paddingV": 2.5,
-              "cornerRadius": 999,
-              "fill": {
-                "color": "#FFFFFFDC|#14163AD8"
-              },
-              "stroke": "#FFFFFFEE|#FFFFFF26",
-              "strokeWidth": 0.6,
-              "child": {
-                "type": "text",
-                "content": "7d avg ${signals.today.sleepAvgText}",
-                "size": 10,
-                "weight": "semibold",
-                "design": "rounded",
-                "color": "#2C2761|#E2DFFE"
+                ]
               }
-            }
-          ]
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$medium",
-        "child": {
-          "type": "hstack",
-          "spacing": 10,
-          "alignment": "center",
-          "children": [
-            {
-              "type": "vstack",
-              "spacing": 4,
-              "width": 104,
-              "alignment": "center",
-              "children": [
-                {
-                  "type": "zstack",
-                  "width": 98,
-                  "height": 94,
+            ]
+          }
+        },
+        {
+          "type": "when",
+          "expr": "$medium",
+          "child": {
+            "type": "hstack",
+            "spacing": 12,
+            "alignment": "center",
+            "children": [
+              {
+                "type": "vstack",
+                "spacing": 6,
+                "width": 102,
+                "alignment": "center",
+                "children": [
+                  {
+                    "type": "zstack",
+                    "width": 100,
+                    "height": 100,
+                    "children": [
+                      {
+                        "type": "ringGauge",
+                        "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+                        "size": 84,
+                        "thickness": 5.5,
+                        "startAngle": 135,
+                        "sweep": 270,
+                        "showMarker": true,
+                        "markerColor": "#803665|#FFF7D6",
+                        "colors": [
+                          "#5B5CE6|#818CF8",
+                          "#F59E0B|#FDE68A",
+                          "#EC4899|#F9A8D4"
+                        ],
+                        "trackColor": "#3730A324|#FFFFFF28",
+                        "glow": true
+                      },
+                      {
+                        "type": "vstack",
+                        "spacing": 1.5,
+                        "alignment": "center",
+                        "children": [
+                          {
+                            "type": "icon",
+                            "name": "moon.stars.fill",
+                            "size": 13,
+                            "color": "#3730A3|#FFF3C4",
+                            "decorative": true
+                          },
+                          {
+                            "type": "text",
+                            "content": "$signals.today.sleepText",
+                            "size": 19,
+                            "weight": "bold",
+                            "design": "rounded",
+                            "color": "#181542|#FFFFFF"
+                          }
+                        ],
+                        "width": 66
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg ${signals.today.sleepAvgText}",
+                    "size": 11,
+                    "weight": "medium",
+                    "design": "rounded",
+                    "color": "#1F1B52|#E2DFFE"
+                  }
+                ]
+              },
+              {
+                "type": "card",
+                "flex": true,
+                "paddingH": 12,
+                "paddingV": 10,
+                "cornerRadius": 12,
+                "fill": {
+                  "color": "#FFFFFFE6|#101432D8"
+                },
+                "stroke": "#FFFFFFF2|#FFFFFF26",
+                "strokeWidth": 0.75,
+                "child": {
+                  "type": "vstack",
+                  "spacing": 6,
+                  "alignment": "leading",
                   "children": [
                     {
-                      "type": "ringGauge",
-                      "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
-                      "size": 94,
-                      "thickness": 6,
-                      "startAngle": 135,
-                      "sweep": 270,
-                      "showMarker": true,
-                      "markerColor": "#803665|#FFF7D6",
-                      "colors": [
-                        "#5B5CE6|#818CF8",
-                        "#F59E0B|#FDE68A",
-                        "#EC4899|#F9A8D4"
-                      ],
-                      "trackColor": "#3730A324|#FFFFFF28",
-                      "glow": true
-                    },
-                    {
-                      "type": "vstack",
-                      "spacing": 1.5,
+                      "type": "hstack",
+                      "spacing": 6,
                       "alignment": "center",
                       "children": [
                         {
-                          "type": "icon",
-                          "name": "moon.stars.fill",
-                          "size": 13.5,
-                          "color": "#4338CA|#FFF3C4",
-                          "decorative": true
+                          "type": "text",
+                          "content": "7-day sleep",
+                          "size": 11,
+                          "weight": "semibold",
+                          "color": "#37326C|#D4D0FA"
                         },
                         {
-                          "type": "text",
-                          "content": "$signals.today.sleepText",
-                          "size": 18.5,
-                          "weight": "bold",
-                          "design": "rounded",
-                          "color": "#181542|#FFFFFF"
+                          "type": "spacer",
+                          "minLength": 0
+                        },
+                        {
+                          "type": "when",
+                          "expr": "exists($signals.today.sleepDeltaText)",
+                          "child": {
+                            "type": "text",
+                            "content": "$signals.today.sleepDeltaText",
+                            "size": 11,
+                            "weight": "bold",
+                            "design": "rounded",
+                            "color": "if($signals.today.sleepAboveAvg, '#046C4E|#6EE7B7', '#9A3412|#FDE68A')"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "sparkChart",
+                      "series": "$signals.today.sleepWeek",
+                      "colors": ["#4F46E5|#E0D7FF", "#8B5CF6|#818CF8"],
+                      "mode": "area",
+                      "baseline": "auto",
+                      "referenceValue": "$signals.today.sleepAvgMinutes",
+                      "accentLast": true,
+                      "smooth": true,
+                      "height": 44,
+                      "labelColor": "#181542|#E2E1FF",
+                      "labels": [
+                        "$signals.today.weekday0",
+                        "$signals.today.weekday1",
+                        "$signals.today.weekday2",
+                        "$signals.today.weekday3",
+                        "$signals.today.weekday4",
+                        "$signals.today.weekday5",
+                        "$signals.today.weekday6"
+                      ],
+                      "summary": "7-day sleep, latest ${signals.today.sleepText}"
+                    },
+                    {
+                      "type": "divider",
+                      "color": "#4F46E5|#FFFFFF",
+                      "opacity": 0.14
+                    },
+                    {
+                      "type": "hstack",
+                      "spacing": 8,
+                      "alignment": "center",
+                      "children": [
+                        {
+                          "type": "hstack",
+                          "spacing": 4,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "waveform.path.ecg",
+                              "size": 10.5,
+                              "color": "#047857|#6EE7B7",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "HRV",
+                              "size": 10.5,
+                              "weight": "medium",
+                              "color": "#3A376B|#C7C3EE"
+                            },
+                            {
+                              "type": "text",
+                              "content": "${signals.today.hrv:int} ms",
+                              "size": 11.5,
+                              "weight": "bold",
+                              "design": "rounded",
+                              "color": "#181542|#FFFFFF"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "spacer",
+                          "minLength": 0
+                        },
+                        {
+                          "type": "hstack",
+                          "spacing": 4,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "heart.fill",
+                              "size": 10,
+                              "color": "#BE123C|#FDA4AF",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "RHR",
+                              "size": 10.5,
+                              "weight": "medium",
+                              "color": "#3A376B|#C7C3EE"
+                            },
+                            {
+                              "type": "text",
+                              "content": "${signals.today.restingHr:int} bpm",
+                              "size": 11.5,
+                              "weight": "bold",
+                              "design": "rounded",
+                              "color": "#181542|#FFFFFF"
+                            }
+                          ]
                         }
                       ]
                     }
                   ]
-                },
-                {
-                  "type": "card",
-                  "paddingH": 7.5,
-                  "paddingV": 2.5,
-                  "cornerRadius": 999,
-                  "fill": {
-                    "color": "#FFFFFFDC|#14163AD8"
-                  },
-                  "stroke": "#FFFFFFEE|#FFFFFF26",
-                  "strokeWidth": 0.6,
-                  "child": {
-                    "type": "text",
-                    "content": "7d avg ${signals.today.sleepAvgText}",
-                    "size": 9.5,
-                    "weight": "semibold",
-                    "design": "rounded",
-                    "color": "#2C2761|#E2DFFE"
-                  }
                 }
-              ]
-            },
-            {
-              "type": "vstack",
-              "spacing": 5,
-              "alignment": "leading",
-              "flex": true,
-              "children": [
-                {
-                  "type": "hstack",
-                  "spacing": 5,
-                  "alignment": "center",
-                  "children": [
-                    {
-                      "type": "text",
-                      "content": "SLEEP · 7 DAYS",
-                      "size": 9.5,
-                      "weight": "bold",
-                      "tracking": 1.1,
-                      "color": "#2A2563|#D8D3FF"
-                    },
-                    {
-                      "type": "spacer",
-                      "minLength": 0
-                    },
-                    {
-                      "type": "when",
-                      "expr": "exists($signals.today.sleepDeltaText)",
-                      "child": {
-                        "type": "card",
-                        "paddingH": 6.5,
-                        "paddingV": 2,
-                        "cornerRadius": 999,
-                        "fill": {
-                          "color": "#FFFFFFDC|#161844D8"
-                        },
-                        "stroke": "#6366F138|#FFFFFF2C",
-                        "strokeWidth": 0.6,
-                        "child": {
-                          "type": "text",
-                          "content": "$signals.today.sleepDeltaText",
-                          "size": 9.5,
-                          "weight": "bold",
-                          "design": "rounded",
-                          "color": "if($signals.today.sleepAboveAvg, '#046C4E|#6EE7B7', '#9A3412|#FDE68A')"
-                        }
-                      }
-                    },
-                    {
-                      "type": "when",
-                      "expr": "!exists($signals.today.sleepDeltaText)",
-                      "child": {
-                        "type": "icon",
-                        "name": "sparkles",
-                        "size": 10.5,
-                        "color": "#B45309|#FFE2A8",
-                        "decorative": true
-                      }
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "paddingH": 8,
-                  "paddingV": 6,
-                  "cornerRadius": 13,
-                  "flex": true,
-                  "fill": {
-                    "color": "#FFFFFFDA|#121633D9"
-                  },
-                  "stroke": "#FFFFFFEE|#FFFFFF28",
-                  "strokeWidth": 0.75,
-                  "child": {
-                    "type": "sparkChart",
-                    "series": "$signals.today.sleepWeek",
-                    "colors": ["#4F46E5|#E0D7FF", "#8B5CF6|#818CF8"],
-                    "mode": "area",
-                    "baseline": "auto",
-                    "referenceValue": "$signals.today.sleepAvgMinutes",
-                    "accentLast": true,
-                    "smooth": true,
-                    "height": 44,
-                    "labelColor": "#363363|#E2E1FF",
-                    "labels": [
-                      "$signals.today.weekday0",
-                      "$signals.today.weekday1",
-                      "$signals.today.weekday2",
-                      "$signals.today.weekday3",
-                      "$signals.today.weekday4",
-                      "$signals.today.weekday5",
-                      "$signals.today.weekday6"
-                    ],
-                    "summary": "7-day sleep, latest ${signals.today.sleepText}"
-                  }
-                },
-                {
-                  "type": "hstack",
-                  "spacing": 6,
-                  "children": [
-                    {
-                      "type": "card",
-                      "paddingH": 7,
-                      "paddingV": 5,
-                      "cornerRadius": 10,
-                      "flex": true,
-                      "fill": {
-                        "color": "#FFFFFFCC|#121633BC"
-                      },
-                      "stroke": "#FFFFFFEE|#FFFFFF26",
-                      "strokeWidth": 0.65,
-                      "child": {
-                        "type": "hstack",
-                        "spacing": 3,
-                        "children": [
-                          {
-                            "type": "icon",
-                            "name": "waveform.path.ecg",
-                            "size": 10,
-                            "color": "#047857|#6EE7B7",
-                            "decorative": true
-                          },
-                          {
-                            "type": "text",
-                            "content": "HRV",
-                            "size": 9.5,
-                            "weight": "semibold",
-                            "color": "#3A376B|#C7C3EE"
-                          },
-                          {
-                            "type": "spacer",
-                            "minLength": 0
-                          },
-                          {
-                            "type": "text",
-                            "content": "${signals.today.hrv:int} ms",
-                            "size": 11,
-                            "weight": "bold",
-                            "design": "rounded",
-                            "color": "#181542|#FFFFFF"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "type": "card",
-                      "paddingH": 7,
-                      "paddingV": 5,
-                      "cornerRadius": 10,
-                      "flex": true,
-                      "fill": {
-                        "color": "#FFFFFFCC|#121633BC"
-                      },
-                      "stroke": "#FFFFFFEE|#FFFFFF26",
-                      "strokeWidth": 0.65,
-                      "child": {
-                        "type": "hstack",
-                        "spacing": 3,
-                        "children": [
-                          {
-                            "type": "icon",
-                            "name": "heart.fill",
-                            "size": 9.5,
-                            "color": "#BE123C|#FDA4AF",
-                            "decorative": true
-                          },
-                          {
-                            "type": "text",
-                            "content": "RHR",
-                            "size": 9.5,
-                            "weight": "semibold",
-                            "color": "#3A376B|#C7C3EE"
-                          },
-                          {
-                            "type": "spacer",
-                            "minLength": 0
-                          },
-                          {
-                            "type": "text",
-                            "content": "${signals.today.restingHr:int} bpm",
-                            "size": 11,
-                            "weight": "bold",
-                            "design": "rounded",
-                            "color": "#181542|#FFFFFF"
-                          }
-                        ]
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
+              }
+            ]
+          }
         }
-      }
-    ]
+      ]
+    }
   }
 }

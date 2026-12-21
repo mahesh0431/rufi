@@ -1844,8 +1844,8 @@ private struct FocusPreview: View {
                             chip(block.compact ? "Compact" : "Wide")
                         }
                     }
-                    let changes = proposal.diffSummary.changes(for: block) + [block.style?.capitalized].compactMap { $0 }
-                    if !changes.isEmpty || block.when == "available" {
+                    let changes = proposal.diffSummary.changes(for: block)
+                    if !changes.isEmpty || block.style != nil || block.when == "available" {
                         ViewThatFits(in: .horizontal) {
                             HStack { badges(block, changes: changes) }
                             VStack(alignment: .leading) { badges(block, changes: changes) }
@@ -1870,6 +1870,7 @@ private struct FocusPreview: View {
     @ViewBuilder private func badges(_ block: HomeBlock, changes: [String]) -> some View {
         if block.when == "available" { chip("If available") }
         ForEach(changes, id: \.self) { chip($0, change: true) }
+        if let style = block.style { chip(style.capitalized) }
     }
 
     private func chip(_ text: String, change: Bool = false) -> some View {

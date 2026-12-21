@@ -1,0 +1,44 @@
+# Rufi widget design system
+
+Use these six rules for built-in and custom widgets. They apply Apple’s [widget design guidance](https://developer.apple.com/design/human-interface-guidelines/widgets) to Rufi’s layouts. The dimensions below are Rufi’s reference sizes in points. WidgetKit provides the actual space on each device.
+
+## 1. Give each size a limit
+
+A zone is a group of information someone can read at a glance. A value, its chart and a short comparison can share one zone. Home Screen previews have a 12 pt margin on each side.
+
+| Family                  | Preview   | Usable area       | What fits                                                        |
+| ----------------------- | --------- | ----------------- | ---------------------------------------------------------------- |
+| Small                   | 158 × 158 | 134 × 134         | One zone with one visual, one value and at most one quiet line   |
+| Medium                  | 338 × 158 | 314 × 134         | Up to two zones, side by side or a short strip above a main area |
+| Large                   | 338 × 354 | 314 × 330         | Up to three zones with space between them                        |
+| Lock Screen rectangular | 158 × 72  | 158 × 72          | One focus, either two short lines or a compact action row        |
+| Lock Screen circular    | 64 × 64   | Inside the circle | One mark and a short value, inset from the mask                  |
+| Lock Screen inline      | 158 × 20  | 158 × 20          | One icon and a short phrase                                      |
+
+## 2. Use one layer of cards
+
+Minimal uses a single flat surface. Start lists at the top even when there’s only one dose. Set counts in plain text, underline the active tab and leave the page arrows unboxed. Only Take and Undo use filled capsules.
+
+Visual can use background art. The widget already provides a surface. Put titles and readings directly on its background when contrast allows. Use at most one layer of frosted or tonal cards. Group related rows on a single surface and reserve capsules for controls.
+
+## 3. Align curves and leave space
+
+Subtract the outer padding from the outer corner radius. With a 23 pt preview radius and 12 pt padding, use an 11–12 pt radius for the inner card. Leave 8–12 pt between zones and 10–12 pt inside cards. Keep rings, marker dots, icons and shadows at least 3–4 pt inside their bounds. Check the ends of an arc with its marker visible.
+
+## 4. Keep three levels of type
+
+- Use 20–28 pt bold rounded type for the main reading.
+- Use 13–14 pt semibold type for names, headings and secondary readings.
+- Use 10.5–11.5 pt medium type for times, averages, differences and weekday labels.
+
+Show each unit once. For example, a reading labelled “Steps” needs only “8,420” beside it.
+
+## 5. Give controls room
+
+Keep Take, tabs and page controls clear of borders and artwork. In Morning Brief Medium, use one strip for readings and one row for the next dose. Separate them with a hairline in Minimal and a single card in Visual. When there’s nothing to take, show the completed state or next follow-up. Keep longer lists, progress and separate follow-up or Ask areas for Large or a dedicated widget such as Today’s Doses.
+
+## 6. Inspect the rendered layouts
+
+Run the iOS `bundledFamiliesRenderInLightAndDark` test and inspect the attached images at their intended size in both appearances. Check every family and tab, including the circular mask. Try a dose such as “08:00 Metformin 500 mg”, a longer name, missing readings, no doses and a completed day. Check for clipped text, overlapping controls and markers that cross an edge. Measure text contrast against the rendered surface, including capsule fills and gradients. Rufi targets at least 4.5:1 in both appearances.
+
+Keep each JSON file within 32 KiB. The root allows 12 levels and 128 nodes. Background art allows 8 levels and 48 nodes. `WidgetLimits` counts repeated rows at the largest possible page size.

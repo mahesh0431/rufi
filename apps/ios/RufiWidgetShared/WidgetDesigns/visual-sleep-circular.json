@@ -8,8 +8,8 @@
       {
         "type": "ringGauge",
         "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
-        "size": 58,
-        "thickness": 4.5,
+        "size": 54,
+        "thickness": 4.2,
         "startAngle": 135,
         "sweep": 270,
         "showMarker": true,
@@ -25,19 +25,20 @@
           {
             "type": "icon",
             "name": "moon.stars.fill",
-            "size": 12.5,
+            "size": 12,
             "color": "primary",
             "decorative": true
           },
           {
             "type": "text",
             "content": "$signals.today.sleepText",
-            "size": 11,
+            "size": 10.5,
             "weight": "bold",
             "design": "rounded",
             "color": "primary"
           }
-        ]
+        ],
+        "width": 36
       }
     ]
   }

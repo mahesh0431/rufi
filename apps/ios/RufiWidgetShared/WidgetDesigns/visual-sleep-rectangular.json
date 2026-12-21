@@ -9,14 +9,14 @@
     "children": [
       {
         "type": "zstack",
-        "width": 48,
-        "height": 48,
+        "width": 54,
+        "height": 54,
         "children": [
           {
             "type": "ringGauge",
             "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
-            "size": 45,
-            "thickness": 4.5,
+            "size": 40,
+            "thickness": 4,
             "startAngle": 135,
             "sweep": 270,
             "showMarker": true,
@@ -28,7 +28,7 @@
           {
             "type": "icon",
             "name": "moon.stars.fill",
-            "size": 16,
+            "size": 14.5,
             "color": "primary",
             "decorative": true
           }
@@ -36,51 +36,28 @@
       },
       {
         "type": "vstack",
-        "spacing": 1,
+        "spacing": 2,
         "alignment": "leading",
         "flex": true,
         "children": [
           {
-            "type": "hstack",
-            "spacing": 5,
-            "alignment": "center",
-            "children": [
-              {
-                "type": "text",
-                "content": "SLEEP",
-                "size": 9.5,
-                "weight": "bold",
-                "tracking": 0.9,
-                "color": "secondary"
-              },
-              {
-                "type": "when",
-                "expr": "exists($signals.today.sleepDeltaText)",
-                "child": {
-                  "type": "text",
-                  "content": "$signals.today.sleepDeltaText",
-                  "size": 9.5,
-                  "weight": "bold",
-                  "design": "rounded",
-                  "color": "primary"
-                }
-              }
-            ]
-          },
-          {
             "type": "text",
             "content": "$signals.today.sleepText",
-            "size": 20,
+            "size": 21,
             "weight": "bold",
             "design": "rounded",
             "color": "primary"
           },
           {
-            "type": "text",
-            "content": "7d avg ${signals.today.sleepAvgText}",
-            "size": 10.5,
-            "weight": "medium",
-            "color": "secondary"
+            "type": "when",
+            "expr": "exists($signals.today.sleepAvgText)",
+            "child": {
+              "type": "text",
+              "content": "7d avg ${signals.today.sleepAvgText}",
+              "size": 11,
+              "weight": "medium",
+              "color": "#5e606b|#b9b9c4"
+            }
           }
         ]
       }

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Rufi
 
@@ -10,7 +11,7 @@ struct WidgetIntegrationTests {
     private var file: URL { root.appending(path: "Outbox/logs.json") }
     private func clean() { try? FileManager.default.removeItem(at: root) }
 
-    private func fixture() throws -> (Shell, WidgetSnapshotPublisher, RufiWidgetSnapshot) {
+    private func fixture(reload: @escaping @Sendable (String?) -> Void = { _ in }) throws -> (Shell, WidgetSnapshotPublisher, RufiWidgetSnapshot) {
         let pairing = Pairing(origin: URL(string: "https://widgets.test")!, app: "app-1",
                               person: .init(id: "asha", name: "Asha"), mac: "Mac", folder: "home")
         let shell = Shell(pairing: pairing, key: "test", theme: Theme(), pending: Pending(file: root.appending(path: "Pending/log")),
@@ -19,9 +20,32 @@ struct WidgetIntegrationTests {
         let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/today.json")
         let today = try JSONDecoder().decode(Today.self, from: Data(contentsOf: url))
         shell.pages[.today] = .init(value: today, at: now)
-        let publisher = WidgetSnapshotPublisher(storage: storage) { _ in }
+        let publisher = WidgetSnapshotPublisher(storage: storage, reload: reload)
         publisher.publish(shell, now: now)
         return (shell, publisher, try #require(publisher.current()))
+    }
+
+    @Test func settingsSurviveTheFirstSnapshot() throws {
+        defer { clean() }
+        let owner = "home|asha|app-1"
+        let design = FavoriteDesign(subject: .sleep, style: .minimal)
+        try storage.toggleFavorite(design, owner: owner)
+        try storage.setDefaultStyle(.minimal, owner: owner)
+        let (_, publisher, snapshot) = try fixture()
+        let ui = publisher.uiState(for: snapshot.ownerScope)
+        #expect(ui.favorites == [design])
+        #expect(ui.defaultStyle == .minimal)
+    }
+
+    @Test func favoriteReloadsOnToggleAndNewProjection() throws {
+        defer { clean() }
+        let reloads = Mutex(0)
+        let (_, publisher, snapshot) = try fixture { kind in
+            if kind == RufiWidgetGroup.favoriteKind { reloads.withLock { $0 += 1 } }
+        }
+        #expect(reloads.withLock { $0 } == 1)
+        try publisher.toggleFavorite(.init(subject: .sleep, style: .minimal), owner: snapshot.ownerScope)
+        #expect(reloads.withLock { $0 } == 2)
     }
 
     @Test func explicitTakeThenUndoAreDistinctDurableLogsAndCannotReplay() async throws {
@@ -50,6 +74,19 @@ struct WidgetIntegrationTests {
         #expect(saved.logs.first?.takenAt == nil)
         #expect(saved.logs.first?.id != saved.stored.first?.id)
         #expect(saved.logs.first?.doseAt == saved.stored.first?.doseAt)
+    }
+
+    @Test func focusRejectsAnAmbiguousDoseSlot() async throws {
+        Door.standIn = StandInDoor.self
+        defer { clean() }
+        let (shell, _, snapshot) = try fixture()
+        let today = try #require(shell.today)
+        let evening = try #require(today.doses.last)
+        let action = try #require(snapshot.doses?.last?.action)
+        let duplicate = Today(day: today.day, zone: today.zone, doses: today.doses + [evening], upcoming: today.upcoming)
+        shell.pages[.today] = .init(value: duplicate, at: now)
+        _ = await shell.logFocusDose(action, snapshot: snapshot, now: now)
+        #expect(shell.outbox.logs.isEmpty)
     }
 
     @Test func rejectWrongOwnerRevisionPageStateAndMacMidnight() throws {

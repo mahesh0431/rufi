@@ -50,10 +50,13 @@ nonisolated struct WidgetStorage: Sendable {
         try work()
     }
 
-    private func editState(owner: String, edit: (inout WidgetUIStateSnapshot, RufiWidgetSnapshot) throws -> Void) throws {
+    private func editState(owner: String, edit: (inout WidgetUIStateSnapshot, RufiWidgetSnapshot?) throws -> Void) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try locked {
-            let snapshot = try load()
-            guard snapshot.ownerScope == owner else { throw StorageError.staleAction }
+            let snapshot: RufiWidgetSnapshot?
+            do { snapshot = try load() }
+            catch CocoaError.fileReadNoSuchFile { snapshot = nil }
+            if let snapshot, snapshot.ownerScope != owner { throw StorageError.staleAction }
             var ui = try state(for: owner)
             ui.ownerScope = owner
             try edit(&ui, snapshot)
@@ -63,6 +66,7 @@ nonisolated struct WidgetStorage: Sendable {
 
     @concurrent func update(_ action: WidgetAction, spec: WidgetSpec, owner: String, accessibility: Bool) async throws {
         try editState(owner: owner) { ui, snapshot in
+            guard let snapshot else { throw StorageError.staleAction }
             try ui.apply(action, to: spec, providers: snapshot.providers(at: .now), accessibility: accessibility)
         }
     }

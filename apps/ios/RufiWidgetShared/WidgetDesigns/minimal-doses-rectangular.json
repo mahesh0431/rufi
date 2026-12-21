@@ -4,36 +4,10 @@
   "widgetURL": "rufi://medicines",
   "root": {
     "type": "vstack",
-    "spacing": 2,
+    "alignment": "leading",
+    "paddingH": 4,
+    "spacing": 0,
     "children": [
-      {
-        "type": "when",
-        "expr": "$doses.today.totalCount == 1",
-        "child": {
-          "type": "hstack",
-          "spacing": 4,
-          "children": [
-            {
-              "type": "icon",
-              "name": "if($doses.today.allDone, 'checkmark.circle.fill', 'pills.fill')",
-              "size": 12,
-              "color": "if($doses.today.allDone, '#15803d|#4ade80', '#1f7a8c|#5ac8d8')",
-              "decorative": true
-            },
-            {
-              "type": "text",
-              "content": "if($doses.today.allDone, 'All caught up', 'Today’s Doses')",
-              "size": 12,
-              "weight": "semibold",
-              "color": "#202128|#f7f5ef"
-            },
-            {
-              "type": "spacer",
-              "minLength": 0
-            }
-          ]
-        }
-      },
       {
         "type": "forEach",
         "source": "$doses.today.items",
@@ -53,30 +27,23 @@
         "spacing": 0,
         "child": {
           "type": "doseAction"
+        },
+        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')"
+      },
+      {
+        "type": "when",
+        "expr": "$doses.today.totalCount <= 1",
+        "child": {
+          "type": "spacer",
+          "minLength": 0
         }
       },
       {
         "type": "when",
-        "expr": "!$doses.today.hasDoses",
+        "expr": "!exists($doses.today)",
         "child": {
-          "type": "hstack",
-          "spacing": 5,
-          "children": [
-            {
-              "type": "icon",
-              "name": "pills.fill",
-              "size": 13,
-              "color": "#1f7a8c|#5ac8d8",
-              "decorative": true
-            },
-            {
-              "type": "text",
-              "content": "No doses today",
-              "size": 13,
-              "weight": "medium",
-              "color": "#202128|#f7f5ef"
-            }
-          ]
+          "type": "spacer",
+          "minLength": 0
         }
       }
     ]

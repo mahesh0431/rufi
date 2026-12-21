@@ -413,7 +413,7 @@ _Avoid_: retention (on screen)
 ## Paired apps
 
 **Widgets**:
-Views of the paired person’s day in Focus or on the iPhone Home Screen or Lock Screen. The searchable catalog in Settings and Focus offers individual readings and daily summaries. A **look** changes how a widget appears without moving it.
+Views of the paired person’s day in Focus or on the iPhone Home Screen or Lock Screen. The searchable catalog in Settings and Focus offers individual readings and daily summaries. A **look** changes how a widget appears without moving it. The **default style** sets the look for named widgets that follow the iPhone’s setting.
 
 **Favorite**:
 A configurable iPhone widget. Star a design in Settings → Widgets to offer that subject and look on this iPhone. Unstarring leaves placed widgets intact.

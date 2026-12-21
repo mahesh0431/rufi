@@ -6,25 +6,18 @@
     "tab": "steps"
   },
   "background": {
-    "colors": ["#faf9f6|#17171a", "#f2f0ea|#111114"],
-    "angle": 60
+    "color": "surface"
   },
   "root": {
-    "type": "vstack",
-    "spacing": 3,
-    "paddingV": 0,
-    "children": [
-      {
-        "type": "card",
-        "padding": 3,
-        "cornerRadius": 999,
-        "fill": {
-          "color": "#44404d12|#ffffff11"
-        },
-        "flex": true,
-        "child": {
+    "type": "when",
+    "expr": "exists($signals.today)",
+    "child": {
+      "type": "vstack",
+      "spacing": 10,
+      "children": [
+        {
           "type": "hstack",
-          "spacing": 1,
+          "spacing": 3,
           "children": [
             {
               "type": "button",
@@ -36,36 +29,17 @@
                 "label": "Steps"
               },
               "child": {
-                "type": "zstack",
-                "height": 25,
+                "type": "vstack",
+                "spacing": 0,
+                "height": 32,
                 "flex": true,
                 "children": [
                   {
-                    "type": "when",
-                    "expr": "$local.tab == 'steps'",
-                    "child": {
-                      "type": "card",
-                      "padding": 0,
-                      "cornerRadius": 999,
-                      "fill": {
-                        "color": "#ffffff|#484851"
-                      },
-                      "flex": true,
-                      "height": 25,
-                      "stroke": "#2021280d|#ffffff18",
-                      "strokeWidth": 0.5,
-                      "child": {
-                        "type": "spacer",
-                        "minLength": 0
-                      }
-                    }
-                  },
-                  {
                     "type": "text",
                     "content": "Steps",
-                    "size": 12,
+                    "size": 13,
                     "weight": "semibold",
-                    "color": "if($local.tab == 'steps', '#175f6d|#81dce5', '#5e606b|#b9b9c4')"
+                    "color": "if($local.tab == 'steps', '#17606e|#7cd4e2', '#5e606b|#b9b9c4')"
                   }
                 ]
               }
@@ -80,36 +54,17 @@
                 "label": "Sleep"
               },
               "child": {
-                "type": "zstack",
-                "height": 25,
+                "type": "vstack",
+                "spacing": 0,
+                "height": 32,
                 "flex": true,
                 "children": [
                   {
-                    "type": "when",
-                    "expr": "$local.tab == 'sleep'",
-                    "child": {
-                      "type": "card",
-                      "padding": 0,
-                      "cornerRadius": 999,
-                      "fill": {
-                        "color": "#ffffff|#484851"
-                      },
-                      "flex": true,
-                      "height": 25,
-                      "stroke": "#2021280d|#ffffff18",
-                      "strokeWidth": 0.5,
-                      "child": {
-                        "type": "spacer",
-                        "minLength": 0
-                      }
-                    }
-                  },
-                  {
                     "type": "text",
                     "content": "Sleep",
-                    "size": 12,
+                    "size": 13,
                     "weight": "semibold",
-                    "color": "if($local.tab == 'sleep', '#4941ae|#b3b7ff', '#5e606b|#b9b9c4')"
+                    "color": "if($local.tab == 'sleep', '#17606e|#7cd4e2', '#5e606b|#b9b9c4')"
                   }
                 ]
               }
@@ -124,36 +79,17 @@
                 "label": "Resting HR"
               },
               "child": {
-                "type": "zstack",
-                "height": 25,
-                "flex": true,
+                "type": "vstack",
+                "spacing": 0,
+                "height": 32,
+                "width": 94,
                 "children": [
-                  {
-                    "type": "when",
-                    "expr": "$local.tab == 'resting_heart_rate'",
-                    "child": {
-                      "type": "card",
-                      "padding": 0,
-                      "cornerRadius": 999,
-                      "fill": {
-                        "color": "#ffffff|#484851"
-                      },
-                      "flex": true,
-                      "height": 25,
-                      "stroke": "#2021280d|#ffffff18",
-                      "strokeWidth": 0.5,
-                      "child": {
-                        "type": "spacer",
-                        "minLength": 0
-                      }
-                    }
-                  },
                   {
                     "type": "text",
                     "content": "Resting HR",
-                    "size": 12,
+                    "size": 13,
                     "weight": "semibold",
-                    "color": "if($local.tab == 'resting_heart_rate', '#744463|#e7b7d4', '#5e606b|#b9b9c4')"
+                    "color": "if($local.tab == 'resting_heart_rate', '#17606e|#7cd4e2', '#5e606b|#b9b9c4')"
                   }
                 ]
               }
@@ -168,572 +104,527 @@
                 "label": "HRV"
               },
               "child": {
-                "type": "zstack",
-                "height": 25,
+                "type": "vstack",
+                "spacing": 0,
+                "height": 32,
                 "flex": true,
                 "children": [
-                  {
-                    "type": "when",
-                    "expr": "$local.tab == 'hrv_sdnn'",
-                    "child": {
-                      "type": "card",
-                      "padding": 0,
-                      "cornerRadius": 999,
-                      "fill": {
-                        "color": "#ffffff|#484851"
-                      },
-                      "flex": true,
-                      "height": 25,
-                      "stroke": "#2021280d|#ffffff18",
-                      "strokeWidth": 0.5,
-                      "child": {
-                        "type": "spacer",
-                        "minLength": 0
-                      }
-                    }
-                  },
                   {
                     "type": "text",
                     "content": "HRV",
-                    "size": 12,
+                    "size": 13,
                     "weight": "semibold",
-                    "color": "if($local.tab == 'hrv_sdnn', '#175f6d|#81dce5', '#5e606b|#b9b9c4')"
+                    "color": "if($local.tab == 'hrv_sdnn', '#17606e|#7cd4e2', '#5e606b|#b9b9c4')"
                   }
                 ]
               }
             }
           ]
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$local.tab == 'steps'",
-        "child": {
-          "type": "link",
-          "url": "rufi://signal/steps",
-          "child": {
-            "type": "vstack",
-            "spacing": 3,
-            "children": [
-              {
-                "type": "hstack",
-                "spacing": 6,
-                "paddingH": 4,
-                "children": [
-                  {
-                    "type": "icon",
-                    "name": "figure.walk",
-                    "size": 19,
-                    "color": "#1f7a8c|#5ac8d8",
-                    "decorative": true
-                  },
-                  {
-                    "type": "text",
-                    "content": "${signals.today.steps:comma}",
-                    "size": 29,
-                    "weight": "bold",
-                    "color": "#202128|#f7f5ef",
-                    "design": "rounded",
-                    "tracking": -0.4
-                  },
-                  {
-                    "type": "spacer",
-                    "minLength": 0
-                  },
-                  {
-                    "type": "text",
-                    "content": "7d avg  ${signals.today.stepsAvg:comma}",
-                    "size": 11,
-                    "weight": "medium",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "when",
-                    "expr": "exists($signals.today.stepsDeltaText)",
-                    "child": {
-                      "type": "badge",
-                      "text": "$signals.today.stepsDeltaText",
-                      "textColor": "#343843|#f6f3ee",
-                      "fill": "#34384310|#ffffff17"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "sparkChart",
-                "series": "$signals.today.stepsWeek",
-                "colors": ["#1f7a8c|#5ac8d8", "#449b9e|#3da5ba"],
-                "mode": "bars",
-                "spacing": 16,
-                "labels": [
-                  "$signals.today.weekday0",
-                  "$signals.today.weekday1",
-                  "$signals.today.weekday2",
-                  "$signals.today.weekday3",
-                  "$signals.today.weekday4",
-                  "$signals.today.weekday5",
-                  "$signals.today.weekday6"
-                ],
-                "summary": "7-day Steps, latest ${signals.today.steps:comma}, average ${signals.today.stepsAvg:comma}",
-                "baseline": "zero",
-                "referenceValue": "$signals.today.stepsAvg",
-                "accentLast": true,
-                "labelColor": "#464955|#e2e1ea"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$local.tab == 'sleep'",
-        "child": {
-          "type": "link",
-          "url": "rufi://signal/sleep",
-          "child": {
-            "type": "vstack",
-            "spacing": 3,
-            "children": [
-              {
-                "type": "hstack",
-                "spacing": 6,
-                "paddingH": 4,
-                "children": [
-                  {
-                    "type": "icon",
-                    "name": "moon.stars.fill",
-                    "size": 19,
-                    "color": "#4f46e5|#818cf8",
-                    "decorative": true
-                  },
-                  {
-                    "type": "text",
-                    "content": "${signals.today.sleepText}",
-                    "size": 29,
-                    "weight": "bold",
-                    "color": "#202128|#f7f5ef",
-                    "design": "rounded",
-                    "tracking": -0.4
-                  },
-                  {
-                    "type": "spacer",
-                    "minLength": 0
-                  },
-                  {
-                    "type": "text",
-                    "content": "7d avg  ${signals.today.sleepAvgText}",
-                    "size": 11,
-                    "weight": "medium",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "when",
-                    "expr": "exists($signals.today.sleepDeltaText)",
-                    "child": {
-                      "type": "badge",
-                      "text": "$signals.today.sleepDeltaText",
-                      "textColor": "#343843|#f6f3ee",
-                      "fill": "#34384310|#ffffff17"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "sparkChart",
-                "series": "$signals.today.sleepWeek",
-                "colors": ["#4f46e5|#818cf8", "#928bd8|#b7b7fc"],
-                "mode": "area",
-                "labels": [
-                  "$signals.today.weekday0",
-                  "$signals.today.weekday1",
-                  "$signals.today.weekday2",
-                  "$signals.today.weekday3",
-                  "$signals.today.weekday4",
-                  "$signals.today.weekday5",
-                  "$signals.today.weekday6"
-                ],
-                "summary": "7-day Sleep, latest ${signals.today.sleepText}, average ${signals.today.sleepAvgText}",
-                "baseline": "auto",
-                "referenceValue": "$signals.today.sleepAvgMinutes",
-                "accentLast": true,
-                "labelColor": "#464955|#e2e1ea",
-                "smooth": true
-              }
-            ]
-          }
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$local.tab == 'resting_heart_rate'",
-        "child": {
-          "type": "link",
-          "url": "rufi://signal/resting_heart_rate",
-          "child": {
-            "type": "vstack",
-            "spacing": 3,
-            "children": [
-              {
-                "type": "hstack",
-                "spacing": 6,
-                "paddingH": 4,
-                "children": [
-                  {
-                    "type": "icon",
-                    "name": "heart.fill",
-                    "size": 19,
-                    "color": "#805275|#d6a6c8",
-                    "decorative": true
-                  },
-                  {
-                    "type": "text",
-                    "content": "${signals.today.restingHr:int}",
-                    "size": 29,
-                    "weight": "bold",
-                    "color": "#202128|#f7f5ef",
-                    "design": "rounded",
-                    "tracking": -0.4
-                  },
-                  {
-                    "type": "text",
-                    "content": "bpm",
-                    "size": 14,
-                    "weight": "semibold",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "spacer",
-                    "minLength": 0
-                  },
-                  {
-                    "type": "text",
-                    "content": "7d avg  ${signals.today.restingHrAvg:int} bpm",
-                    "size": 11,
-                    "weight": "medium",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "when",
-                    "expr": "exists($signals.today.restingHrDeltaText)",
-                    "child": {
-                      "type": "badge",
-                      "text": "$signals.today.restingHrDeltaText",
-                      "textColor": "#343843|#f6f3ee",
-                      "fill": "#34384310|#ffffff17"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "sparkChart",
-                "series": "$signals.today.restingHrWeek",
-                "colors": ["#805275|#d6a6c8", "#b28aa7|#b38ba8"],
-                "mode": "area",
-                "labels": [
-                  "$signals.today.weekday0",
-                  "$signals.today.weekday1",
-                  "$signals.today.weekday2",
-                  "$signals.today.weekday3",
-                  "$signals.today.weekday4",
-                  "$signals.today.weekday5",
-                  "$signals.today.weekday6"
-                ],
-                "summary": "7-day Resting HR, latest ${signals.today.restingHr:int} bpm, average ${signals.today.restingHrAvg:int} bpm",
-                "baseline": "auto",
-                "referenceValue": "$signals.today.restingHrAvg",
-                "accentLast": true,
-                "labelColor": "#464955|#e2e1ea",
-                "smooth": true
-              }
-            ]
-          }
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$local.tab == 'hrv_sdnn'",
-        "child": {
-          "type": "link",
-          "url": "rufi://signal/hrv_sdnn",
-          "child": {
-            "type": "vstack",
-            "spacing": 3,
-            "children": [
-              {
-                "type": "hstack",
-                "spacing": 6,
-                "paddingH": 4,
-                "children": [
-                  {
-                    "type": "icon",
-                    "name": "waveform.path.ecg",
-                    "size": 19,
-                    "color": "#1f7a8c|#5ac8d8",
-                    "decorative": true
-                  },
-                  {
-                    "type": "text",
-                    "content": "${signals.today.hrv:int}",
-                    "size": 29,
-                    "weight": "bold",
-                    "color": "#202128|#f7f5ef",
-                    "design": "rounded",
-                    "tracking": -0.4
-                  },
-                  {
-                    "type": "text",
-                    "content": "ms",
-                    "size": 14,
-                    "weight": "semibold",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "spacer",
-                    "minLength": 0
-                  },
-                  {
-                    "type": "text",
-                    "content": "7d avg  ${signals.today.hrvAvg:int} ms",
-                    "size": 11,
-                    "weight": "medium",
-                    "color": "#5e606b|#b9b9c4"
-                  },
-                  {
-                    "type": "when",
-                    "expr": "exists($signals.today.hrvDeltaText)",
-                    "child": {
-                      "type": "badge",
-                      "text": "$signals.today.hrvDeltaText",
-                      "textColor": "#343843|#f6f3ee",
-                      "fill": "#34384310|#ffffff17"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "sparkChart",
-                "series": "$signals.today.hrvWeek",
-                "colors": ["#1f7a8c|#5ac8d8", "#59aaa9|#77b6c7"],
-                "mode": "area",
-                "labels": [
-                  "$signals.today.weekday0",
-                  "$signals.today.weekday1",
-                  "$signals.today.weekday2",
-                  "$signals.today.weekday3",
-                  "$signals.today.weekday4",
-                  "$signals.today.weekday5",
-                  "$signals.today.weekday6"
-                ],
-                "summary": "7-day HRV, latest ${signals.today.hrv:int} ms, average ${signals.today.hrvAvg:int} ms",
-                "baseline": "auto",
-                "referenceValue": "$signals.today.hrvAvg",
-                "accentLast": true,
-                "labelColor": "#464955|#e2e1ea",
-                "smooth": true
-              }
-            ]
-          }
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$large",
-        "child": {
-          "type": "grid",
-          "columns": 2,
-          "spacing": 6,
+        },
+        {
+          "type": "zstack",
           "children": [
             {
-              "type": "link",
-              "url": "rufi://signal/steps",
+              "type": "when",
+              "expr": "$local.tab == 'steps'",
               "child": {
-                "type": "card",
-                "padding": 0,
-                "cornerRadius": 15,
-                "fill": {
-                  "color": "#1f7a8c12|#5ac8d81c"
-                },
-                "height": 66,
-                "paddingH": 8,
-                "flex": true,
-                "alignment": "leading",
+                "type": "link",
+                "url": "rufi://signal/steps",
                 "child": {
-                  "type": "vstack",
-                  "spacing": 1,
-                  "alignment": "leading",
-                  "flex": true,
+                  "type": "hstack",
+                  "spacing": 12,
+                  "paddingH": 6,
                   "children": [
                     {
-                      "type": "text",
-                      "content": "Steps",
-                      "size": 12,
-                      "weight": "semibold",
-                      "color": "#175f6d|#81dce5"
+                      "type": "vstack",
+                      "spacing": 6,
+                      "alignment": "leading",
+                      "children": [
+                        {
+                          "type": "text",
+                          "content": "${signals.today.steps:comma}",
+                          "size": 28,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "when",
+                          "expr": "exists($signals.today.stepsDeltaText)",
+                          "child": {
+                            "type": "text",
+                            "content": "$signals.today.stepsDeltaText",
+                            "size": 11.5,
+                            "weight": "medium",
+                            "color": "#17606e|#7cd4e2"
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.stepsAvg:comma}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
                     },
                     {
-                      "type": "text",
-                      "content": "${signals.today.steps:comma}",
-                      "size": 19.5,
-                      "weight": "bold",
-                      "color": "#202128|#f7f5ef",
-                      "design": "rounded",
-                      "tracking": -0.35
-                    },
-                    {
-                      "type": "text",
-                      "content": "7d avg  ${signals.today.stepsAvg:comma}",
-                      "size": 11,
-                      "weight": "medium",
-                      "color": "#5e606b|#b9b9c4"
+                      "type": "sparkChart",
+                      "series": "$signals.today.stepsWeek",
+                      "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
+                      "mode": "bars",
+                      "baseline": "zero",
+                      "smooth": true,
+                      "referenceValue": "$signals.today.stepsAvg",
+                      "accentLast": true,
+                      "summary": "7-day Steps, latest ${signals.today.steps:comma}, average ${signals.today.stepsAvg:comma}",
+                      "labels": [
+                        "$signals.today.weekday0",
+                        "$signals.today.weekday1",
+                        "$signals.today.weekday2",
+                        "$signals.today.weekday3",
+                        "$signals.today.weekday4",
+                        "$signals.today.weekday5",
+                        "$signals.today.weekday6"
+                      ],
+                      "labelColor": "#202128|#f7f5ef",
+                      "spacing": 11
                     }
                   ]
                 }
               }
             },
             {
-              "type": "link",
-              "url": "rufi://signal/sleep",
+              "type": "when",
+              "expr": "$local.tab == 'sleep'",
               "child": {
-                "type": "card",
-                "padding": 0,
-                "cornerRadius": 15,
-                "fill": {
-                  "color": "#4f46e511|#818cf81e"
-                },
-                "height": 66,
-                "paddingH": 8,
-                "flex": true,
-                "alignment": "leading",
+                "type": "link",
+                "url": "rufi://signal/sleep",
                 "child": {
-                  "type": "vstack",
-                  "spacing": 1,
-                  "alignment": "leading",
-                  "flex": true,
+                  "type": "hstack",
+                  "spacing": 12,
+                  "paddingH": 6,
                   "children": [
                     {
-                      "type": "text",
-                      "content": "Sleep",
-                      "size": 12,
-                      "weight": "semibold",
-                      "color": "#4941ae|#b3b7ff"
+                      "type": "vstack",
+                      "spacing": 6,
+                      "alignment": "leading",
+                      "children": [
+                        {
+                          "type": "text",
+                          "content": "${signals.today.sleepText}",
+                          "size": 28,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "when",
+                          "expr": "exists($signals.today.sleepDeltaText)",
+                          "child": {
+                            "type": "text",
+                            "content": "$signals.today.sleepDeltaText",
+                            "size": 11.5,
+                            "weight": "medium",
+                            "color": "#17606e|#7cd4e2"
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.sleepAvgText}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
                     },
                     {
-                      "type": "text",
-                      "content": "${signals.today.sleepText}",
-                      "size": 19.5,
-                      "weight": "bold",
-                      "color": "#202128|#f7f5ef",
-                      "design": "rounded",
-                      "tracking": -0.35
-                    },
-                    {
-                      "type": "text",
-                      "content": "7d avg  ${signals.today.sleepAvgText}",
-                      "size": 11,
-                      "weight": "medium",
-                      "color": "#5e606b|#b9b9c4"
+                      "type": "sparkChart",
+                      "series": "$signals.today.sleepWeek",
+                      "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
+                      "mode": "line",
+                      "baseline": "auto",
+                      "smooth": true,
+                      "referenceValue": "$signals.today.sleepAvgMinutes",
+                      "accentLast": true,
+                      "summary": "7-day Sleep, latest ${signals.today.sleepText}, average ${signals.today.sleepAvgText}",
+                      "labels": [
+                        "$signals.today.weekday0",
+                        "$signals.today.weekday1",
+                        "$signals.today.weekday2",
+                        "$signals.today.weekday3",
+                        "$signals.today.weekday4",
+                        "$signals.today.weekday5",
+                        "$signals.today.weekday6"
+                      ],
+                      "labelColor": "#202128|#f7f5ef"
                     }
                   ]
                 }
               }
             },
             {
-              "type": "link",
-              "url": "rufi://signal/resting_heart_rate",
+              "type": "when",
+              "expr": "$local.tab == 'resting_heart_rate'",
               "child": {
-                "type": "card",
-                "padding": 0,
-                "cornerRadius": 15,
-                "fill": {
-                  "color": "#9c568914|#e3a2ce1e"
-                },
-                "height": 66,
-                "paddingH": 8,
-                "flex": true,
-                "alignment": "leading",
+                "type": "link",
+                "url": "rufi://signal/resting_heart_rate",
                 "child": {
-                  "type": "vstack",
-                  "spacing": 1,
-                  "alignment": "leading",
-                  "flex": true,
+                  "type": "hstack",
+                  "spacing": 12,
+                  "paddingH": 6,
                   "children": [
                     {
-                      "type": "text",
-                      "content": "Resting HR",
-                      "size": 12,
-                      "weight": "semibold",
-                      "color": "#744463|#e7b7d4"
+                      "type": "vstack",
+                      "spacing": 6,
+                      "alignment": "leading",
+                      "children": [
+                        {
+                          "type": "text",
+                          "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
+                          "size": 28,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "when",
+                          "expr": "exists($signals.today.restingHrDeltaText)",
+                          "child": {
+                            "type": "text",
+                            "content": "$signals.today.restingHrDeltaText",
+                            "size": 11.5,
+                            "weight": "medium",
+                            "color": "#17606e|#7cd4e2"
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.restingHrAvg:int}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
                     },
                     {
-                      "type": "text",
-                      "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
-                      "size": 19.5,
-                      "weight": "bold",
-                      "color": "#202128|#f7f5ef",
-                      "design": "rounded",
-                      "tracking": -0.35
-                    },
-                    {
-                      "type": "text",
-                      "content": "7d avg  ${signals.today.restingHrAvg:int}",
-                      "size": 11,
-                      "weight": "medium",
-                      "color": "#5e606b|#b9b9c4"
+                      "type": "sparkChart",
+                      "series": "$signals.today.restingHrWeek",
+                      "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
+                      "mode": "line",
+                      "baseline": "auto",
+                      "smooth": true,
+                      "referenceValue": "$signals.today.restingHrAvg",
+                      "accentLast": true,
+                      "summary": "7-day Resting HR, latest ${signals.today.restingHr:int} bpm, average ${signals.today.restingHrAvg:int} bpm",
+                      "labels": [
+                        "$signals.today.weekday0",
+                        "$signals.today.weekday1",
+                        "$signals.today.weekday2",
+                        "$signals.today.weekday3",
+                        "$signals.today.weekday4",
+                        "$signals.today.weekday5",
+                        "$signals.today.weekday6"
+                      ],
+                      "labelColor": "#202128|#f7f5ef"
                     }
                   ]
                 }
               }
             },
             {
-              "type": "link",
-              "url": "rufi://signal/hrv_sdnn",
+              "type": "when",
+              "expr": "$local.tab == 'hrv_sdnn'",
               "child": {
-                "type": "card",
-                "padding": 0,
-                "cornerRadius": 15,
-                "fill": {
-                  "color": "#1f7a8c12|#5ac8d81c"
-                },
-                "height": 66,
-                "paddingH": 8,
-                "flex": true,
-                "alignment": "leading",
+                "type": "link",
+                "url": "rufi://signal/hrv_sdnn",
                 "child": {
-                  "type": "vstack",
-                  "spacing": 1,
-                  "alignment": "leading",
-                  "flex": true,
+                  "type": "hstack",
+                  "spacing": 12,
+                  "paddingH": 6,
                   "children": [
                     {
-                      "type": "text",
-                      "content": "HRV",
-                      "size": 12,
-                      "weight": "semibold",
-                      "color": "#175f6d|#81dce5"
+                      "type": "vstack",
+                      "spacing": 6,
+                      "alignment": "leading",
+                      "children": [
+                        {
+                          "type": "text",
+                          "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
+                          "size": 28,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "when",
+                          "expr": "exists($signals.today.hrvDeltaText)",
+                          "child": {
+                            "type": "text",
+                            "content": "$signals.today.hrvDeltaText",
+                            "size": 11.5,
+                            "weight": "medium",
+                            "color": "#17606e|#7cd4e2"
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.hrvAvg:int}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
                     },
                     {
-                      "type": "text",
-                      "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
-                      "size": 19.5,
-                      "weight": "bold",
-                      "color": "#202128|#f7f5ef",
-                      "design": "rounded",
-                      "tracking": -0.35
-                    },
-                    {
-                      "type": "text",
-                      "content": "7d avg  ${signals.today.hrvAvg:int}",
-                      "size": 11,
-                      "weight": "medium",
-                      "color": "#5e606b|#b9b9c4"
+                      "type": "sparkChart",
+                      "series": "$signals.today.hrvWeek",
+                      "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
+                      "mode": "line",
+                      "baseline": "auto",
+                      "smooth": true,
+                      "referenceValue": "$signals.today.hrvAvg",
+                      "accentLast": true,
+                      "summary": "7-day HRV, latest ${signals.today.hrv:int} ms, average ${signals.today.hrvAvg:int} ms",
+                      "labels": [
+                        "$signals.today.weekday0",
+                        "$signals.today.weekday1",
+                        "$signals.today.weekday2",
+                        "$signals.today.weekday3",
+                        "$signals.today.weekday4",
+                        "$signals.today.weekday5",
+                        "$signals.today.weekday6"
+                      ],
+                      "labelColor": "#202128|#f7f5ef"
                     }
                   ]
                 }
               }
             }
           ]
+        },
+        {
+          "type": "when",
+          "expr": "$large",
+          "child": {
+            "type": "vstack",
+            "spacing": 10,
+            "children": [
+              {
+                "type": "divider",
+                "color": "#24222b1c|#ffffff20"
+              },
+              {
+                "type": "grid",
+                "columns": 2,
+                "spacing": 10,
+                "children": [
+                  {
+                    "type": "link",
+                    "url": "rufi://signal/steps",
+                    "child": {
+                      "type": "vstack",
+                      "spacing": 3,
+                      "alignment": "leading",
+                      "flex": true,
+                      "paddingH": 8,
+                      "children": [
+                        {
+                          "type": "hstack",
+                          "spacing": 6,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "figure.walk",
+                              "size": 13,
+                              "color": "#17606e|#7cd4e2",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "Steps",
+                              "size": 13,
+                              "weight": "semibold",
+                              "color": "#17606e|#7cd4e2"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "content": "${signals.today.steps:comma}",
+                          "size": 20,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.stepsAvg:comma}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "link",
+                    "url": "rufi://signal/sleep",
+                    "child": {
+                      "type": "vstack",
+                      "spacing": 3,
+                      "alignment": "leading",
+                      "flex": true,
+                      "paddingH": 8,
+                      "children": [
+                        {
+                          "type": "hstack",
+                          "spacing": 6,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "moon.stars.fill",
+                              "size": 13,
+                              "color": "#17606e|#7cd4e2",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "Sleep",
+                              "size": 13,
+                              "weight": "semibold",
+                              "color": "#17606e|#7cd4e2"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "content": "${signals.today.sleepText}",
+                          "size": 20,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.sleepAvgText}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "link",
+                    "url": "rufi://signal/resting_heart_rate",
+                    "child": {
+                      "type": "vstack",
+                      "spacing": 3,
+                      "alignment": "leading",
+                      "flex": true,
+                      "paddingH": 8,
+                      "children": [
+                        {
+                          "type": "hstack",
+                          "spacing": 6,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "heart.fill",
+                              "size": 13,
+                              "color": "#17606e|#7cd4e2",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "Resting HR",
+                              "size": 13,
+                              "weight": "semibold",
+                              "color": "#17606e|#7cd4e2"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
+                          "size": 20,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.restingHrAvg:int}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "link",
+                    "url": "rufi://signal/hrv_sdnn",
+                    "child": {
+                      "type": "vstack",
+                      "spacing": 3,
+                      "alignment": "leading",
+                      "flex": true,
+                      "paddingH": 8,
+                      "children": [
+                        {
+                          "type": "hstack",
+                          "spacing": 6,
+                          "children": [
+                            {
+                              "type": "icon",
+                              "name": "waveform.path.ecg",
+                              "size": 13,
+                              "color": "#17606e|#7cd4e2",
+                              "decorative": true
+                            },
+                            {
+                              "type": "text",
+                              "content": "HRV",
+                              "size": 13,
+                              "weight": "semibold",
+                              "color": "#17606e|#7cd4e2"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
+                          "size": 20,
+                          "weight": "bold",
+                          "color": "#202128|#f7f5ef",
+                          "design": "rounded",
+                          "tracking": -0.3
+                        },
+                        {
+                          "type": "text",
+                          "content": "7d avg  ${signals.today.hrvAvg:int}",
+                          "size": 11,
+                          "weight": "medium",
+                          "color": "#5e606b|#b9b9c4"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
         }
-      }
-    ]
+      ]
+    }
   }
 }
