@@ -39,6 +39,136 @@ struct WidgetEngineTests {
         #expect(throws: SpecError.self) { try WidgetSpecLibrary.decode(String(repeating: " ", count: 32769)) }
     }
 
+    @Test func backgroundArtHasIndependentLimitsAndNoControls() throws {
+        let leaf = RenderNode.shape(.init(kind: "circle"))
+        func stack(_ count: Int) -> RenderNode {
+            .zstack(.init(), Array(repeating: leaf, count: count - 1))
+        }
+        func validate(_ art: RenderNode, root: RenderNode = .spacer(nil)) throws {
+            let spec = WidgetSpec(id: "test", title: "Test", backgroundArt: art, root: root)
+            _ = try JSONDecoder().decode(WidgetSpec.self, from: JSONEncoder().encode(spec))
+        }
+        try validate(stack(48), root: stack(128))
+        #expect(throws: SpecError.self) { try validate(stack(49)) }
+        #expect(throws: SpecError.self) { try validate(leaf, root: stack(129)) }
+        let deep = (1..<8).reduce(leaf) { node, _ in RenderNode.when("true", node) }
+        try validate(deep)
+        #expect(throws: SpecError.self) { try validate(.card(.init(), deep)) }
+        let route = try #require(WidgetRoute("rufi://signals"))
+        let controls: [RenderNode] = [
+            .button(.init(kind: "local", op: "set", key: "tab", value: "steps"), leaf),
+            .link(route, leaf), .doseAction, .forEach(.init(source: "$rows"), leaf), .scroll(.init(), leaf)
+        ]
+        for node in controls {
+            #expect(throws: SpecError.self) { try validate(.when("false", .card(.init(), node))) }
+        }
+    }
+
+    @Test func fullBleedArtUsesTheSelectedTabAndDisappearsWhenTintedOrLocked() throws {
+        let art = RenderNode.shape(.init(kind: "rectangle", fill: .init(color: "accent"), cornerRadius: 0))
+        let spec = WidgetSpec(id: "test", title: "Test", backgroundArt: .when("$local.tab == 'sleep'", art),
+                              root: .text(.init(content: "Test")))
+        func pixels(_ tab: String, tint: Color? = nil, locked: Bool = false) throws -> Data {
+            let widget = RufiWidgetView(spec: spec, providers: [:], localState: ["tab": tab],
+                                        mode: .inApp(focus: false) { _ in }, contentMargin: 12)
+            let view = widget.frame(width: 120, height: 72)
+                .environment(\.previewTint, tint)
+                .redacted(reason: locked ? .privacy : [])
+            return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+        }
+        // The first pixel lies outside the padded content.
+        #expect(try pixels("sleep").prefix(4) != pixels("steps").prefix(4))
+        #expect(try pixels("sleep", tint: .blue) == pixels("steps", tint: .blue))
+        #expect(try pixels("sleep", locked: true) == pixels("steps", locked: true))
+    }
+
+    @Test func decorativeEffectsAndRingAnglesAreBounded() throws {
+        func validate(_ node: RenderNode) throws {
+            try WidgetSpec(id: "test", title: "Test", root: node).validate()
+        }
+        let path = "M 0 0 L 100 100"
+        try validate(.shape(.init(kind: "circle", blur: 36, offsetX: -200, offsetY: 200)))
+        try validate(.vectorPath(.init(path: path, blur: 0, offsetX: 200, offsetY: -200)))
+        try validate(.ringGauge(.init(fraction: "1", colors: ["accent"], startAngle: -360, sweep: 1)))
+        try validate(.ringGauge(.init(fraction: "1", colors: ["accent"], startAngle: 360, sweep: 360)))
+        let invalid: [RenderNode] = [
+            .shape(.init(kind: "circle", blur: -1)), .vectorPath(.init(path: path, blur: 37)),
+            .shape(.init(kind: "circle", offsetX: 201)), .vectorPath(.init(path: path, offsetY: -201)),
+            .icon(.init(name: "sun.max", offsetX: -201)), .card(.init(offsetY: 201), .spacer(nil)),
+            .ringGauge(.init(fraction: "1", colors: ["accent"], startAngle: 361)),
+            .ringGauge(.init(fraction: "1", colors: ["accent"], startAngle: -361)),
+            .ringGauge(.init(fraction: "1", colors: ["accent"], sweep: 0)),
+            .ringGauge(.init(fraction: "1", colors: ["accent"], sweep: 361))
+        ]
+        for node in invalid {
+            #expect(throws: SpecError.self) { try validate(node) }
+        }
+    }
+
+    @Test func arcMarkerFollowsProgressOnlyWhenPresent() throws {
+        func pixels(_ fraction: String, marker: Bool, start: Double = 0, sweep: Double = 180) throws -> Data {
+            let ring = RingProps(fraction: fraction, colors: ["accent"], startAngle: start, sweep: sweep,
+                                 showMarker: marker, markerColor: "primary")
+            let spec = WidgetSpec(id: "test", title: "Test", root: .ringGauge(ring))
+            let view = RufiWidgetView(spec: spec, providers: [:], localState: [:], mode: .inApp(focus: false) { _ in })
+                .frame(width: 112, height: 112)
+            return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+        }
+        for value in ["$missing", "0", "0.01"] {
+            #expect(try pixels(value, marker: true) == pixels(value, marker: false))
+        }
+        let half = try pixels("0.5", marker: true)
+        #expect(try half != pixels("0.5", marker: false))
+        #expect(try half != pixels("0.5", marker: true, start: -90))
+        #expect(try half != pixels("0.5", marker: true, sweep: 360))
+        #expect(try pixels("2", marker: true) == pixels("1", marker: true))
+    }
+
+    @Test func automaticResumesFollowingTheSavedStyle() {
+        var ui = WidgetUIStateSnapshot()
+        ui.defaultStyle = .minimal
+        let intent = RufiWidgetStyleIntent()
+        intent.style = WidgetStyleChoice(rawValue: "visual")
+        #expect(intent.resolved(in: ui) == .visual)
+        intent.style = .automatic
+        #expect(intent.resolved(in: ui) == .minimal)
+        ui.defaultStyle = .visual
+        #expect(intent.resolved(in: ui) == .visual)
+        intent.style = WidgetStyleChoice(rawValue: "minimal")
+        #expect(intent.resolved(in: ui) == .minimal)
+        intent.style = nil
+        #expect(intent.resolved(in: ui) == .visual)
+    }
+
+    @Test(arguments: WidgetVisualStyle.allCases)
+    func doseClockAndCountsDisappearWhenInapplicable(style: WidgetVisualStyle) throws {
+        for family in RufiWidgetKind.doses.families {
+            let id = try #require(RufiWidgetKind.doses.design(family, style: style))
+            let spec = try WidgetSpecLibrary.load(id)
+            func pixels(_ state: WidgetDose.State?, past: Bool = false, taken: Double = 0) throws -> Data {
+                let now = Date.now
+                let rows = state.map {
+                    [WidgetDose(medicineId: "1", time: "08:00", name: "Vitamin D", strength: nil, state: $0,
+                                scheduled: now.addingTimeInterval(past ? -60 : 60)).fields(day: "2026-10-06", at: now)]
+                } ?? []
+                var data = family.rufiFlags
+                data["doses.today"] = .object([
+                    "items": .array(rows), "hasDoses": .bool(!rows.isEmpty), "allDone": .bool(false),
+                    "totalCount": .number(Double(rows.count)), "takenCount": .number(taken), "skippedCount": .number(0)
+                ])
+                let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
+                    .frame(width: 338, height: family == .systemLarge ? 354 : 158)
+                return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+            }
+            // A hidden count cannot affect the empty day, even if the value changes.
+            #expect(try pixels(nil) == pixels(nil, taken: 9))
+            #expect(try pixels(.pending) == pixels(.pending, past: true))
+            if family.rufiMargin > 0 {
+                #expect(try pixels(.open) != pixels(.open, past: true))
+            }
+        }
+    }
+
     @Test func missingReadingsNeverBecomeZeroOrFalse() {
         let ctx = ExprContext(providers: ["missing": .null, "zero": .number(0), "sleep": .string("7h 5m")])
         #expect(ctx.evalDoubleOptional("$missing") == nil)
@@ -117,6 +247,8 @@ struct WidgetEngineTests {
             func pixels(_ value: String, locked: Bool) throws -> Data {
                 var spec = try WidgetSpecLibrary.load(style.rawValue + "-" + id)
                 spec.title = value
+                spec.backgroundArt = .when("$signals.today.sleepMinutes > 300",
+                                           .shape(.init(kind: "circle", fill: .init(color: "accent"))))
                 let row = WidgetDose(medicineId: "m", time: "08:00", name: value, strength: nil,
                                      state: .open, scheduled: nil)
                 let data: [String: WidgetValue] = [
@@ -164,22 +296,28 @@ struct WidgetEngineTests {
                 case .accessoryInline: .init(width: 158, height: 20)
                 default: .init(width: 158, height: 72)
                 }
-                for scheme in [ColorScheme.light, .dark] {
-                    let view = Group {
-                        if family.rufiMargin > 0 {
-                            WidgetPreview(spec: spec, family: family, data: data)
-                        } else {
-                            RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
-                                           localState: [:], mode: .inApp(focus: false) { _ in })
+                let tabs = style == .visual && kind == .signals
+                    ? spec.root.actions().filter { $0.op == "setTab" }.compactMap(\.value) : []
+                for tab in tabs.isEmpty ? [nil] : tabs.map(Optional.some) {
+                    let state = tab.map { ["tab": $0] }
+                    let suffix = tab.map { "-" + $0 } ?? ""
+                    for scheme in [ColorScheme.light, .dark] {
+                        let view = Group {
+                            if family.rufiMargin > 0 {
+                                WidgetPreview(spec: spec, family: family, data: data, localState: state)
+                            } else {
+                                RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
+                                               localState: [:], mode: .inApp(focus: false) { _ in })
+                            }
                         }
+                        .frame(width: size.width, height: size.height)
+                        .environment(\.colorScheme, scheme)
+                        let renderer = ImageRenderer(content: view)
+                        renderer.scale = 2
+                        let image = try #require(renderer.uiImage)
+                        #expect(image.size == size)
+                        Attachment.record(try #require(image.pngData()), named: "\(id)\(suffix)-\(family.rawValue)-\(scheme).png")
                     }
-                    .frame(width: size.width, height: size.height)
-                    .environment(\.colorScheme, scheme)
-                    let renderer = ImageRenderer(content: view)
-                    renderer.scale = 2
-                    let image = try #require(renderer.uiImage)
-                    #expect(image.size == size)
-                    Attachment.record(try #require(image.pngData()), named: "\(id)-\(family.rawValue)-\(scheme).png")
                 }
             }
         }

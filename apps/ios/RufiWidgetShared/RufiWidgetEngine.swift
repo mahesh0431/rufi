@@ -95,8 +95,6 @@ struct RufiWidgetView: View {
     let localState: [String: String]
     let contentMargin: CGFloat
     let mode: WidgetRenderMode
-    @Environment(\.colorScheme) private var scheme
-
     init(spec: WidgetSpec, providers: [String: WidgetValue], localState: [String: String], mode: WidgetRenderMode, contentMargin: CGFloat = 0) {
         self.contentMargin = contentMargin
         self.spec = spec; self.providers = providers; self.localState = localState; self.mode = mode
@@ -105,7 +103,6 @@ struct RufiWidgetView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.redactionReasons) private var redaction
-    @Environment(\.previewTint) private var previewTint
 
     var body: some View {
         if let route = spec.widgetURL, !redaction.contains(.privacy) {
@@ -142,9 +139,42 @@ struct RufiWidgetView: View {
         .padding(contentMargin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if !mode.isWidgetKit, previewTint == nil, let bg = spec.background {
-                Rectangle().fill(WidgetStyle.fill(bg, scheme: scheme))
-            }
+            if !mode.isWidgetKit { backgroundLayer }
+        }
+    }
+
+    var backgroundLayer: some View {
+        WidgetBackground(spec: spec, providers: providers, localState: localState, mode: mode)
+    }
+}
+
+// Use an overlay so even oversized art cannot change the content proposal.
+private struct WidgetBackground: View {
+    let spec: WidgetSpec
+    let providers: [String: WidgetValue]
+    let localState: [String: String]
+    let mode: WidgetRenderMode
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.previewTint) private var previewTint
+    @Environment(\.redactionReasons) private var redaction
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if renderingMode == .fullColor, previewTint == nil {
+            let fallback = mode.isWidgetKit ? FillSpec(color: "surface") : nil
+            Rectangle().fill(WidgetStyle.fill(spec.background ?? fallback, scheme: scheme))
+                .overlay {
+                    if !redaction.contains(.privacy), let art = spec.backgroundArt {
+                        let context = ExprContext(providers: providers, local: localState,
+                                                  isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
+                        RenderNodeView(node: art, ctx: context, mode: mode)
+                            .privacySensitive()
+                    }
+                }
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -209,6 +239,7 @@ private struct RenderNodeView: View {
                 .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(WidgetStyle.fill(p.fill, scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.18))
                 .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(WidgetStyle.color(p.stroke, scheme: scheme), lineWidth: p.strokeWidth ?? (p.stroke == nil ? 0 : 1)))
                 .shadow(color: .black.opacity(p.shadowRadius != nil ? 0.14 : 0), radius: p.shadowRadius ?? 0, y: 4)
+                .artEffects(x: p.offsetX, y: p.offsetY)
         case .scroll(let p, let child):
             let content = RenderNodeView(node: child.inViewport(focus: mode.isFocus), ctx: ctx,
                                          mode: mode, listAxis: p.axis ?? .vertical)
@@ -254,6 +285,7 @@ private struct RenderNodeView: View {
             IconNodeView(p: p, ctx: ctx, scheme: scheme)
                 .widgetAccentable()
                 .accessibilityHidden(p.decorative == true)
+                .artEffects(x: p.offsetX, y: p.offsetY)
         case .badge(let p):
             HStack(spacing: 4) {
                 if let ic = p.icon { Image(systemName: ctx.evalString(ic)).font(.system(size: 11 * scale, weight: .bold)) }
@@ -264,25 +296,18 @@ private struct RenderNodeView: View {
             .background(RoundedRectangle(cornerRadius: p.cornerRadius ?? 999, style: .continuous).fill(WidgetStyle.color(p.fill.map { ctx.evalString($0) } ?? "soft", scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.2))
         case .shape(let p):
             ShapeNodeView(p: p, ctx: ctx, scheme: scheme)
+                .artEffects(x: p.offsetX, y: p.offsetY, blur: p.blur)
         case .vectorPath(let p):
             let s = NormalizedVectorPath(pathData: p.path)
             ZStack {
                 if let f = p.fill { s.fill(WidgetStyle.fill(f, scheme: scheme)) }
                 if let st = p.stroke { s.stroke(WidgetStyle.color(st, scheme: scheme), style: StrokeStyle(lineWidth: p.lineWidth ?? 2, lineCap: .round, lineJoin: .round)) }
             }.frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
+            .artEffects(x: p.offsetX, y: p.offsetY, blur: p.blur)
         case .silhouetteFill(let p):
             SilhouetteNodeView(p: p, fraction: min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1), inFocus: mode.isFocus, scheme: scheme)
         case .ringGauge(let p):
-            let frac = min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1), lw = p.thickness ?? 12
-            let cols = p.colors.map { previewTint ?? WidgetStyle.color($0, scheme: scheme) }, base = cols.first ?? .cyan
-            ZStack {
-                Circle().stroke(previewTint?.opacity(0.18) ?? WidgetStyle.color(p.trackColor, scheme: scheme).opacity(p.trackColor == nil ? 0.16 : 1), lineWidth: lw)
-                Circle().trim(from: 0, to: frac)
-                    .stroke(AngularGradient(colors: cols + [base], center: .center), style: StrokeStyle(lineWidth: lw, lineCap: .round))
-                    .widgetAccentable().rotationEffect(.degrees(-90)).shadow(color: previewTint == nil && (p.glow ?? true) ? base.opacity(0.45) : .clear, radius: 4)
-                    .animation(.spring(response: 0.55, dampingFraction: 0.8), value: frac)
-            }.frame(width: p.size ?? 88, height: p.size ?? 88)
-            .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
+            RingNodeView(p: p, value: ctx.evalDoubleOptional(p.fraction))
         case .progressBar(let p):
             let frac = min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1)
             GeometryReader { g in
@@ -321,10 +346,53 @@ private struct RenderNodeView: View {
         case .doseAction:
             if let dose = ctx.dose {
                 let home = ctx.evalBool("$medium") || ctx.evalBool("$large")
-                let due = ctx.evalBool("$item.past") && ctx.evalBool("!$item.done")
+                let due = dose.state == .open && ctx.evalBool("$item.past")
                 DoseControl(dose: dose, mode: mode, showClock: home && due)
             }
         }
+    }
+}
+
+private struct RingNodeView: View {
+    let p: RingProps
+    let value: Double?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.previewTint) private var previewTint
+
+    var body: some View {
+        let fraction = min(max(value ?? 0, 0), 1)
+        let size = p.size ?? 88, thickness = p.thickness ?? 12
+        let start = p.startAngle ?? -90, sweep = p.sweep ?? 360
+        let stroke = StrokeStyle(lineWidth: thickness, lineCap: .round)
+        let colors = p.colors.map { previewTint ?? WidgetStyle.color($0, scheme: scheme) }
+        let base = colors.first ?? .cyan
+        let fullColor = renderingMode == .fullColor && previewTint == nil
+        let track = previewTint?.opacity(0.18) ?? WidgetStyle.color(p.trackColor, scheme: scheme)
+            .opacity(p.trackColor == nil ? 0.16 : 1)
+        ZStack {
+            Circle().trim(from: 0, to: sweep / 360)
+                .stroke(track, style: stroke)
+                .rotationEffect(.degrees(start))
+            Circle().trim(from: 0, to: fraction * sweep / 360)
+                .stroke(AngularGradient(colors: colors + [base], center: .center), style: stroke)
+                .rotationEffect(.degrees(start))
+                .widgetAccentable()
+                .shadow(color: fullColor && (p.glow ?? true) ? base.opacity(0.45) : .clear, radius: 4)
+            if p.showMarker == true, fraction > 0.01 {
+                let radians = (start + fraction * sweep) * .pi / 180
+                let diameter = max(thickness + 2, 7)
+                let marker = p.markerColor.map { WidgetStyle.color($0, scheme: scheme) } ?? base
+                Circle().fill(fullColor ? marker : (previewTint ?? .primary).opacity(0.7))
+                    .frame(width: diameter, height: diameter)
+                    .shadow(color: fullColor ? marker.opacity(0.6) : .clear, radius: 3)
+                    .offset(x: cos(radians) * size / 2, y: sin(radians) * size / 2)
+                    .widgetAccentable()
+            }
+        }
+        .frame(width: size, height: size)
+        .animation(.spring(response: 0.55, dampingFraction: 0.8), value: fraction)
+        .accessibilityValue(value?.formatted(.percent) ?? "—")
     }
 }
 
@@ -537,6 +605,16 @@ private struct ShapeNodeView: View {
 }
 
 private extension View {
+    @ViewBuilder func artEffects(x: Double?, y: Double?, blur: Double? = nil) -> some View {
+        if let blur, blur > 0 {
+            self.blur(radius: blur).offset(x: x ?? 0, y: y ?? 0)
+        } else if x != nil || y != nil {
+            self.offset(x: x ?? 0, y: y ?? 0)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder func applyLayout(_ p: LayoutProps) -> some View {
         self.padding(.horizontal, p.paddingH ?? p.padding ?? 0).padding(.vertical, p.paddingV ?? p.padding ?? 0)
             .frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })

@@ -1,19 +1,31 @@
 import AppIntents
 import WidgetKit
 
-nonisolated enum WidgetVisualStyle: String, Codable, Sendable, CaseIterable, AppEnum {
+nonisolated enum WidgetVisualStyle: String, Codable, Sendable, CaseIterable {
     case visual, minimal
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Style"
-    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [.visual: "Visual", .minimal: "Minimal"]
     var title: String { self == .visual ? "Visual" : "Minimal" }
+}
+
+nonisolated enum WidgetStyleChoice: String, AppEnum {
+    case automatic, visual, minimal
+    // Keep the identifier and saved raw values of existing Edit Widget configurations.
+    static let persistentIdentifier = "WidgetVisualStyle"
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Style"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .automatic: "Default", .visual: "Visual", .minimal: "Minimal"
+    ]
 }
 
 struct RufiWidgetStyleIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Widget style"
-    @Parameter(title: "Style") var style: WidgetVisualStyle?
+    @Parameter(title: "Style", default: .automatic) var style: WidgetStyleChoice?
 
     func resolved(in ui: WidgetUIStateSnapshot) -> WidgetVisualStyle {
-        style ?? ui.defaultStyle ?? .visual
+        switch style {
+        case .automatic, nil: ui.defaultStyle ?? .visual
+        case .visual: .visual
+        case .minimal: .minimal
+        }
     }
 }
 
