@@ -21,6 +21,7 @@ nonisolated enum NativePage: Hashable, Sendable {
     case profile
     /// Reminders permissions & unsent dose log status pushed under Settings.
     case reminders
+    case widgets
     /// A record page: its kind's rows.
     case list(String)
     case procedures
@@ -96,6 +97,8 @@ nonisolated enum NativePage: Hashable, Sendable {
             return .health
         case ("profile", 1):
             return .profile
+        case ("widgets", 1):
+            return .widgets
         case ("reminders", 1):
             return .reminders
         case ("conversations", 2) where !rest[1].isEmpty:

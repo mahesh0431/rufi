@@ -1,0 +1,40 @@
+{
+  "id": "visual-sleep-circular",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "zstack",
+    "children": [
+      {
+        "type": "ringGauge",
+        "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+        "size": 56,
+        "thickness": 4.5,
+        "colors": ["#4F46E5|#B5A8FF", "#8B5CF6|#FFE2A8"],
+        "trackColor": "#4F46E526|#FFFFFF3A",
+        "glow": false
+      },
+      {
+        "type": "vstack",
+        "spacing": 1,
+        "children": [
+          {
+            "type": "icon",
+            "name": "moon.stars.fill",
+            "size": 13,
+            "color": "primary",
+            "decorative": true
+          },
+          {
+            "type": "text",
+            "content": "$signals.today.sleepText",
+            "size": 11,
+            "weight": "bold",
+            "design": "rounded",
+            "color": "primary"
+          }
+        ]
+      }
+    ]
+  }
+}

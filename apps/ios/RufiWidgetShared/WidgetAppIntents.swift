@@ -1,6 +1,22 @@
 import AppIntents
 import WidgetKit
 
+nonisolated enum WidgetVisualStyle: String, Codable, Sendable, CaseIterable, AppEnum {
+    case visual, minimal
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Style"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [.visual: "Visual", .minimal: "Minimal"]
+    var title: String { self == .visual ? "Visual" : "Minimal" }
+}
+
+struct RufiWidgetStyleIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Widget style"
+    @Parameter(title: "Style") var style: WidgetVisualStyle?
+
+    func resolved(in ui: WidgetUIStateSnapshot) -> WidgetVisualStyle {
+        style ?? ui.defaultStyle ?? .visual
+    }
+}
+
 struct SetWidgetUIStateIntent: AppIntent {
     static let title: LocalizedStringResource = "Change widget view"
     static let isDiscoverable = false

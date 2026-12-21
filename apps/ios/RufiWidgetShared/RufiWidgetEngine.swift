@@ -57,11 +57,14 @@ enum WidgetStyle {
         }
     }
 
-    static func fill(_ spec: FillSpec?, scheme: ColorScheme) -> AnyShapeStyle {
+    static func fill(_ spec: FillSpec?, scheme: ColorScheme, size: CGSize = .zero) -> AnyShapeStyle {
         guard let spec else { return AnyShapeStyle(.clear) }
         if let cols = spec.colors, !cols.isEmpty {
             let resolved = cols.map { color($0, scheme: scheme) }
-            if spec.radial == true { return AnyShapeStyle(RadialGradient(colors: resolved, center: .center, startRadius: 0, endRadius: 48)) }
+            if spec.radial == true && size == .zero {
+                return AnyShapeStyle(EllipticalGradient(colors: resolved, endRadiusFraction: 0.65))
+            }
+            if spec.radial == true { return AnyShapeStyle(RadialGradient(colors: resolved, center: .center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65)) }
             if spec.angular == true { return AnyShapeStyle(AngularGradient(colors: resolved, center: .center)) }
             let r = (spec.angle ?? 135) * .pi / 180
             return AnyShapeStyle(LinearGradient(colors: resolved, startPoint: UnitPoint(x: 0.5 - cos(r) * 0.5, y: 0.5 - sin(r) * 0.5), endPoint: UnitPoint(x: 0.5 + cos(r) * 0.5, y: 0.5 + sin(r) * 0.5)))
@@ -90,10 +93,12 @@ struct RufiWidgetView: View {
     let spec: WidgetSpec
     let providers: [String: WidgetValue]
     let localState: [String: String]
+    let contentMargin: CGFloat
     let mode: WidgetRenderMode
     @Environment(\.colorScheme) private var scheme
 
-    init(spec: WidgetSpec, providers: [String: WidgetValue], localState: [String: String], mode: WidgetRenderMode) {
+    init(spec: WidgetSpec, providers: [String: WidgetValue], localState: [String: String], mode: WidgetRenderMode, contentMargin: CGFloat = 0) {
+        self.contentMargin = contentMargin
         self.spec = spec; self.providers = providers; self.localState = localState; self.mode = mode
     }
 
@@ -134,6 +139,7 @@ struct RufiWidgetView: View {
             }
         }
         .minimumScaleFactor(0.75)
+        .padding(contentMargin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if !mode.isWidgetKit, previewTint == nil, let bg = spec.background {
@@ -290,7 +296,8 @@ private struct RenderNodeView: View {
             .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
         case .sparkChart(let p):
             SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme,
-                          summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) })
+                          summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) },
+                          referenceValue: p.referenceValue.flatMap { ctx.evalDoubleOptional($0) })
         case .dotMatrix(let p):
             let vals = ctx.evalBoolSeries(p.values), sz = p.dotSize ?? 10, sp = p.spacing ?? 5
             let on = WidgetStyle.color(p.activeColor ?? "accent", scheme: scheme), off = WidgetStyle.color(p.inactiveColor ?? "border", scheme: scheme)
@@ -312,7 +319,11 @@ private struct RenderNodeView: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(Text(ctx.evalString(act.label ?? "")), isEnabled: act.label != nil)
         case .doseAction:
-            if let dose = ctx.dose { DoseControl(dose: dose, mode: mode) }
+            if let dose = ctx.dose {
+                let home = ctx.evalBool("$medium") || ctx.evalBool("$large")
+                let due = ctx.evalBool("$item.past") && ctx.evalBool("!$item.done")
+                DoseControl(dose: dose, mode: mode, showClock: home && due)
+            }
         }
     }
 }
@@ -320,14 +331,21 @@ private struct RenderNodeView: View {
 private struct DoseControl: View {
     let dose: WidgetDose
     let mode: WidgetRenderMode
+    let showClock: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetSnapshot) private var snapshot
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 5) {
+            if showClock {
+                Image(systemName: "clock.fill").font(.caption2)
+                    .foregroundStyle(WidgetStyle.color("#a4630a|#f5b041", scheme: scheme))
+                    .accessibilityHidden(true)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
-                    Text(dose.time).monospacedDigit().foregroundStyle(.secondary)
+                    Text(dose.time).fontWeight(.semibold).monospacedDigit().opacity(0.72)
                     Text(dose.label).fontWeight(.medium)
                 }.fixedSize()
                 VStack(alignment: .leading, spacing: 0) {
@@ -339,7 +357,7 @@ private struct DoseControl: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
             control
-                .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state.rawValue), \(dose.status)")
+                .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state == .taken ? "Taken, " : "")\(dose.status)")
         }
         .font(.caption).lineLimit(1)
     }
@@ -360,18 +378,19 @@ private struct DoseControl: View {
     }
 
     private var label: some View {
-        let icon = switch dose.state {
-        case .open: "circle"
-        case .taken: "checkmark.circle.fill"
-        case .pending: "clock"
-        case .skipped: "minus.circle"
-        }
-        return HStack(spacing: 4) {
-            Image(systemName: icon)
+        let tint = WidgetStyle.color(dose.state == .taken ? "#087450|#62dab0" : "accent", scheme: scheme)
+        return HStack(spacing: 3) {
+            if dose.state == .taken { Image(systemName: "checkmark") }
             Text(dose.status)
         }
-        .fontWeight(.semibold).widgetAccentable().fixedSize(horizontal: true, vertical: false)
-        .frame(minWidth: 52, minHeight: 29).contentShape(Rectangle())
+        .fontWeight(.semibold)
+        .foregroundStyle(dose.action == nil ? Color.secondary : tint)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 7)
+        .frame(minWidth: 48, minHeight: 26)
+        .background(tint.opacity(dose.action == nil ? 0 : 0.14), in: Capsule())
+        .widgetAccentable(dose.action != nil)
+        .frame(minHeight: 29).contentShape(Rectangle())
     }
 }
 
@@ -386,13 +405,13 @@ private struct ListNodeView: View {
             if page.rows.isEmpty, let empty = props.emptyText {
                 Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.secondary)
             }
-            if page.overflowCount > 0 {
-                Text("+\(page.overflowCount) more").font(.caption)
-            }
             if axis == .horizontal {
                 HStack(spacing: props.spacing ?? 6) { rows }
             } else {
                 VStack(alignment: .leading, spacing: props.spacing ?? 6) { rows }
+            }
+            if page.overflowCount > 0 {
+                Text("+\(page.overflowCount) more").font(.caption)
             }
             if let key = props.pageKey, page.last > 0 {
                 Spacer(minLength: 0)
@@ -499,14 +518,21 @@ private struct SilhouetteNodeView: View {
 
 private struct ShapeNodeView: View {
     let p: ShapeProps, ctx: ExprContext, scheme: ColorScheme
+    @Environment(\.widgetRenderingMode) private var mode
+
     var body: some View {
-        let to = p.trimTo.map { min(max(ctx.evalDoubleOptional($0) ?? 0, 0), 1) } ?? 1, from = p.trimFrom ?? 0
-        let fill = WidgetStyle.fill(p.fill, scheme: scheme), st = WidgetStyle.color(p.stroke, scheme: scheme), lw = p.lineWidth ?? 0
-        Group {
-            if p.kind == "circle" { Circle().trim(from: from, to: to).fill(fill).overlay(Circle().trim(from: from, to: to).stroke(st, lineWidth: lw)) }
-            else if p.kind == "capsule" { Capsule().fill(fill).overlay(Capsule().stroke(st, lineWidth: lw)) }
-            else { let r = p.cornerRadius ?? 8; RoundedRectangle(cornerRadius: r, style: .continuous).fill(fill).overlay(RoundedRectangle(cornerRadius: r, style: .continuous).stroke(st, lineWidth: lw)) }
-        }.frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
+        let to = p.trimTo.map { min(max(ctx.evalDoubleOptional($0) ?? 0, 0), 1) } ?? 1
+        GeometryReader { geometry in
+            let fill = WidgetStyle.fill(p.fill, scheme: scheme, size: geometry.size)
+            let shape = switch p.kind {
+            case "circle": AnyShape(Circle().trim(from: p.trimFrom ?? 0, to: to))
+            case "capsule": AnyShape(Capsule())
+            default: AnyShape(RoundedRectangle(cornerRadius: p.cornerRadius ?? 8, style: .continuous))
+            }
+            shape.fill(fill).opacity(mode == .fullColor ? 1 : 0.18)
+                .overlay(shape.stroke(WidgetStyle.color(p.stroke, scheme: scheme), lineWidth: p.lineWidth ?? 0))
+        }
+        .frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) })
     }
 }
 

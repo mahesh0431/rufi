@@ -1,0 +1,85 @@
+{
+  "id": "visual-sleep-rectangular",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "hstack",
+    "spacing": 10,
+    "alignment": "center",
+    "children": [
+      {
+        "type": "zstack",
+        "width": 46,
+        "height": 46,
+        "children": [
+          {
+            "type": "ringGauge",
+            "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+            "size": 42,
+            "thickness": 4,
+            "colors": ["#4F46E5|#B5A8FF", "#8B5CF6|#FFE2A8"],
+            "trackColor": "#4F46E526|#FFFFFF3A",
+            "glow": false
+          },
+          {
+            "type": "icon",
+            "name": "moon.stars.fill",
+            "size": 18,
+            "color": "primary",
+            "decorative": true
+          }
+        ]
+      },
+      {
+        "type": "vstack",
+        "spacing": 1,
+        "alignment": "leading",
+        "flex": true,
+        "children": [
+          {
+            "type": "hstack",
+            "spacing": 5,
+            "alignment": "center",
+            "children": [
+              {
+                "type": "text",
+                "content": "SLEEP",
+                "size": 9.5,
+                "weight": "bold",
+                "tracking": 0.9,
+                "color": "secondary"
+              },
+              {
+                "type": "when",
+                "expr": "exists($signals.today.sleepDeltaText)",
+                "child": {
+                  "type": "text",
+                  "content": "$signals.today.sleepDeltaText",
+                  "size": 9.5,
+                  "weight": "bold",
+                  "design": "rounded",
+                  "color": "primary"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "content": "$signals.today.sleepText",
+            "size": 20,
+            "weight": "bold",
+            "design": "rounded",
+            "color": "primary"
+          },
+          {
+            "type": "text",
+            "content": "7d avg ${signals.today.sleepAvgText}",
+            "size": 10.5,
+            "weight": "medium",
+            "color": "secondary"
+          }
+        ]
+      }
+    ]
+  }
+}

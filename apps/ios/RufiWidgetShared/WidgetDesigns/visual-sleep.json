@@ -1,0 +1,480 @@
+{
+  "id": "visual-sleep",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "background": {
+    "colors": ["#EEF1FF|#0D1029", "#DCE3FF|#1E2052", "#EDE4FA|#3E3678"],
+    "angle": 145
+  },
+  "root": {
+    "type": "vstack",
+    "spacing": 0,
+    "children": [
+      {
+        "type": "when",
+        "expr": "$small",
+        "child": {
+          "type": "vstack",
+          "spacing": 3,
+          "children": [
+            {
+              "type": "zstack",
+              "width": 74,
+              "height": 74,
+              "children": [
+                {
+                  "type": "shape",
+                  "kind": "circle",
+                  "width": 74,
+                  "height": 74,
+                  "fill": {
+                    "colors": ["#818CF838|#9383D642", "#EEF1FF00|#0D102900"],
+                    "radial": true
+                  }
+                },
+                {
+                  "type": "shape",
+                  "kind": "circle",
+                  "width": 60,
+                  "height": 60,
+                  "fill": {
+                    "colors": [
+                      "#5B60E0|#1E214F",
+                      "#8E8AF6|#534793",
+                      "#FBD8B0|#8E7FD3"
+                    ],
+                    "angle": 90
+                  }
+                },
+                {
+                  "type": "shape",
+                  "kind": "circle",
+                  "width": 28,
+                  "height": 28,
+                  "fill": {
+                    "colors": ["#FFF7D666|#FFF1C648", "#FFF7D600|#FFF1C600"],
+                    "radial": true
+                  }
+                },
+                {
+                  "type": "vectorPath",
+                  "width": 60,
+                  "height": 60,
+                  "path": "M 1 59 Q 15 57 32 43 L 42 51 L 62 34 L 80 52 L 98 60 C 95 84 76 100 50 100 C 24 100 5 84 1 59 Z",
+                  "fill": {
+                    "color": "#7A79CC|#4C4384"
+                  }
+                },
+                {
+                  "type": "vectorPath",
+                  "width": 60,
+                  "height": 60,
+                  "path": "M 3 65 Q 29 41 58 60 Q 77 69 98 60 C 94 84 76 100 50 100 C 24 100 8 87 3 65 Z",
+                  "fill": {
+                    "color": "#5553A6|#292551"
+                  }
+                },
+                {
+                  "type": "vectorPath",
+                  "width": 60,
+                  "height": 60,
+                  "path": "M 5 70 Q 21 78 50 61 Q 74 45 97 66 C 92 86 75 100 50 100 C 25 100 10 88 5 70 Z",
+                  "fill": {
+                    "color": "#36337A|#151736"
+                  }
+                },
+                {
+                  "type": "vectorPath",
+                  "width": 60,
+                  "height": 60,
+                  "path": "M 44 12 C 37 24 48 34 59 29 C 50 46 25 31 37 16 Q 40 13 44 12 Z M 66 18 L 67 21 L 70 22 L 67 23 L 66 26 L 65 23 L 62 22 L 65 21 Z M 22 32 L 23 35 L 26 36 L 23 37 L 22 40 L 21 37 L 18 36 L 21 35 Z M 79 34 L 80 36 L 82 37 L 80 38 L 79 40 L 78 38 L 76 37 L 78 36 Z",
+                  "fill": {
+                    "color": "#FFFBEB|#FFF3CE"
+                  }
+                },
+                {
+                  "type": "ringGauge",
+                  "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+                  "size": 70,
+                  "thickness": 4.5,
+                  "colors": [
+                    "#6366F1|#B5A8FF",
+                    "#F59E0B|#FFE2A8",
+                    "#EC4899|#FDA4AF",
+                    "#6366F1|#B5A8FF"
+                  ],
+                  "trackColor": "#4F46E526|#FFFFFF2E",
+                  "glow": true
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "content": "$signals.today.sleepText",
+              "size": 23,
+              "weight": "bold",
+              "design": "rounded",
+              "color": "#1A1B4B|#FFFFFF"
+            },
+            {
+              "type": "hstack",
+              "spacing": 5,
+              "alignment": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "content": "7d ${signals.today.sleepAvgText}",
+                  "size": 10.5,
+                  "weight": "medium",
+                  "color": "#4B4E84|#C8C4EE"
+                },
+                {
+                  "type": "when",
+                  "expr": "exists($signals.today.sleepDeltaText)",
+                  "child": {
+                    "type": "card",
+                    "paddingH": 5,
+                    "paddingV": 1.5,
+                    "cornerRadius": 999,
+                    "fill": {
+                      "color": "#FFFFFFCC|#FFFFFF18"
+                    },
+                    "stroke": "#6366F134|#FFFFFF24",
+                    "strokeWidth": 0.5,
+                    "child": {
+                      "type": "text",
+                      "content": "$signals.today.sleepDeltaText",
+                      "size": 9.5,
+                      "weight": "bold",
+                      "design": "rounded",
+                      "color": "if($signals.today.sleepAboveAvg, '#065F46|#6EE7B7', '#92400E|#FDE68A')"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$medium",
+        "child": {
+          "type": "hstack",
+          "spacing": 10,
+          "alignment": "center",
+          "children": [
+            {
+              "type": "vstack",
+              "spacing": 2,
+              "width": 102,
+              "children": [
+                {
+                  "type": "zstack",
+                  "width": 82,
+                  "height": 82,
+                  "children": [
+                    {
+                      "type": "shape",
+                      "kind": "circle",
+                      "width": 82,
+                      "height": 82,
+                      "fill": {
+                        "colors": [
+                          "#818CF838|#9383D642",
+                          "#EEF1FF00|#0D102900"
+                        ],
+                        "radial": true
+                      }
+                    },
+                    {
+                      "type": "shape",
+                      "kind": "circle",
+                      "width": 68,
+                      "height": 68,
+                      "fill": {
+                        "colors": [
+                          "#5B60E0|#1E214F",
+                          "#8E8AF6|#534793",
+                          "#FBD8B0|#8E7FD3"
+                        ],
+                        "angle": 90
+                      }
+                    },
+                    {
+                      "type": "shape",
+                      "kind": "circle",
+                      "width": 32,
+                      "height": 32,
+                      "fill": {
+                        "colors": [
+                          "#FFF7D666|#FFF1C648",
+                          "#FFF7D600|#FFF1C600"
+                        ],
+                        "radial": true
+                      }
+                    },
+                    {
+                      "type": "vectorPath",
+                      "width": 68,
+                      "height": 68,
+                      "path": "M 1 59 Q 15 57 32 43 L 42 51 L 62 34 L 80 52 L 98 60 C 95 84 76 100 50 100 C 24 100 5 84 1 59 Z",
+                      "fill": {
+                        "color": "#7A79CC|#4C4384"
+                      }
+                    },
+                    {
+                      "type": "vectorPath",
+                      "width": 68,
+                      "height": 68,
+                      "path": "M 3 65 Q 29 41 58 60 Q 77 69 98 60 C 94 84 76 100 50 100 C 24 100 8 87 3 65 Z",
+                      "fill": {
+                        "color": "#5553A6|#292551"
+                      }
+                    },
+                    {
+                      "type": "vectorPath",
+                      "width": 68,
+                      "height": 68,
+                      "path": "M 5 70 Q 21 78 50 61 Q 74 45 97 66 C 92 86 75 100 50 100 C 25 100 10 88 5 70 Z",
+                      "fill": {
+                        "color": "#36337A|#151736"
+                      }
+                    },
+                    {
+                      "type": "vectorPath",
+                      "width": 68,
+                      "height": 68,
+                      "path": "M 44 12 C 37 24 48 34 59 29 C 50 46 25 31 37 16 Q 40 13 44 12 Z M 66 18 L 67 21 L 70 22 L 67 23 L 66 26 L 65 23 L 62 22 L 65 21 Z M 22 32 L 23 35 L 26 36 L 23 37 L 22 40 L 21 37 L 18 36 L 21 35 Z M 79 34 L 80 36 L 82 37 L 80 38 L 79 40 L 78 38 L 76 37 L 78 36 Z",
+                      "fill": {
+                        "color": "#FFFBEB|#FFF3CE"
+                      }
+                    },
+                    {
+                      "type": "ringGauge",
+                      "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+                      "size": 78,
+                      "thickness": 5,
+                      "colors": [
+                        "#6366F1|#B5A8FF",
+                        "#F59E0B|#FFE2A8",
+                        "#EC4899|#FDA4AF",
+                        "#6366F1|#B5A8FF"
+                      ],
+                      "trackColor": "#4F46E526|#FFFFFF2E",
+                      "glow": true
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "content": "$signals.today.sleepText",
+                  "size": 21,
+                  "weight": "bold",
+                  "design": "rounded",
+                  "color": "#1A1B4B|#FFFFFF"
+                },
+                {
+                  "type": "text",
+                  "content": "7d avg ${signals.today.sleepAvgText}",
+                  "size": 10,
+                  "weight": "medium",
+                  "color": "#4B4E84|#C8C4EE"
+                }
+              ]
+            },
+            {
+              "type": "vstack",
+              "spacing": 5,
+              "alignment": "leading",
+              "flex": true,
+              "children": [
+                {
+                  "type": "hstack",
+                  "spacing": 5,
+                  "alignment": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "content": "SLEEP · 7 DAYS",
+                      "size": 9,
+                      "weight": "bold",
+                      "tracking": 1.1,
+                      "color": "#4338CA|#C8C2FF"
+                    },
+                    {
+                      "type": "spacer",
+                      "minLength": 0
+                    },
+                    {
+                      "type": "when",
+                      "expr": "exists($signals.today.sleepDeltaText)",
+                      "child": {
+                        "type": "card",
+                        "paddingH": 6,
+                        "paddingV": 2,
+                        "cornerRadius": 999,
+                        "fill": {
+                          "color": "#FFFFFFCC|#FFFFFF18"
+                        },
+                        "stroke": "#6366F138|#FFFFFF26",
+                        "strokeWidth": 0.6,
+                        "child": {
+                          "type": "text",
+                          "content": "$signals.today.sleepDeltaText",
+                          "size": 9.5,
+                          "weight": "bold",
+                          "design": "rounded",
+                          "color": "if($signals.today.sleepAboveAvg, '#065F46|#6EE7B7', '#92400E|#FDE68A')"
+                        }
+                      }
+                    },
+                    {
+                      "type": "when",
+                      "expr": "!exists($signals.today.sleepDeltaText)",
+                      "child": {
+                        "type": "icon",
+                        "name": "sparkles",
+                        "size": 10,
+                        "color": "#D97706|#FFE2A8",
+                        "decorative": true
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "card",
+                  "paddingH": 8,
+                  "paddingV": 6,
+                  "cornerRadius": 12,
+                  "flex": true,
+                  "fill": {
+                    "color": "#FFFFFFB8|#FFFFFF12"
+                  },
+                  "stroke": "#FFFFFF|#FFFFFF24",
+                  "strokeWidth": 0.75,
+                  "child": {
+                    "type": "sparkChart",
+                    "series": "$signals.today.sleepWeek",
+                    "colors": ["#4F46E5|#DDD6FE", "#818CF8|#818CF8"],
+                    "mode": "area",
+                    "baseline": "auto",
+                    "referenceValue": "$signals.today.sleepAvgMinutes",
+                    "accentLast": true,
+                    "smooth": true,
+                    "height": 44,
+                    "labelColor": "#52578C|#BDB8EA",
+                    "labels": [
+                      "$signals.today.weekday0",
+                      "$signals.today.weekday1",
+                      "$signals.today.weekday2",
+                      "$signals.today.weekday3",
+                      "$signals.today.weekday4",
+                      "$signals.today.weekday5",
+                      "$signals.today.weekday6"
+                    ],
+                    "summary": "7-day sleep, latest ${signals.today.sleepText}"
+                  }
+                },
+                {
+                  "type": "hstack",
+                  "spacing": 6,
+                  "children": [
+                    {
+                      "type": "card",
+                      "paddingH": 7,
+                      "paddingV": 5,
+                      "cornerRadius": 10,
+                      "flex": true,
+                      "fill": {
+                        "color": "#FFFFFFBA|#FFFFFF14"
+                      },
+                      "stroke": "#FFFFFF|#FFFFFF24",
+                      "strokeWidth": 0.6,
+                      "child": {
+                        "type": "hstack",
+                        "spacing": 3,
+                        "children": [
+                          {
+                            "type": "icon",
+                            "name": "waveform.path.ecg",
+                            "size": 10,
+                            "color": "#059669|#6EE7B7",
+                            "decorative": true
+                          },
+                          {
+                            "type": "text",
+                            "content": "HRV",
+                            "size": 9.5,
+                            "weight": "medium",
+                            "color": "#4B4E84|#C8C4EE"
+                          },
+                          {
+                            "type": "spacer",
+                            "minLength": 0
+                          },
+                          {
+                            "type": "text",
+                            "content": "${signals.today.hrv:int} ms",
+                            "size": 11,
+                            "weight": "bold",
+                            "design": "rounded",
+                            "color": "#1A1B4B|#FFFFFF"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "card",
+                      "paddingH": 7,
+                      "paddingV": 5,
+                      "cornerRadius": 10,
+                      "flex": true,
+                      "fill": {
+                        "color": "#FFFFFFBA|#FFFFFF14"
+                      },
+                      "stroke": "#FFFFFF|#FFFFFF24",
+                      "strokeWidth": 0.6,
+                      "child": {
+                        "type": "hstack",
+                        "spacing": 3,
+                        "children": [
+                          {
+                            "type": "icon",
+                            "name": "heart.fill",
+                            "size": 9.5,
+                            "color": "#E11D48|#FDA4AF",
+                            "decorative": true
+                          },
+                          {
+                            "type": "text",
+                            "content": "RHR",
+                            "size": 9.5,
+                            "weight": "medium",
+                            "color": "#4B4E84|#C8C4EE"
+                          },
+                          {
+                            "type": "spacer",
+                            "minLength": 0
+                          },
+                          {
+                            "type": "text",
+                            "content": "${signals.today.restingHr:int} bpm",
+                            "size": 11,
+                            "weight": "bold",
+                            "design": "rounded",
+                            "color": "#1A1B4B|#FFFFFF"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -210,5 +210,5 @@ nonisolated struct VectorProps: Codable, Sendable, Equatable { var path: String;
 nonisolated struct SilhouetteProps: Codable, Sendable, Equatable { var path, fraction: String; var colors: [String]; var emptyColor, stroke: String?; var strokeWidth, width, height: Double?; var animateWave: Bool? }
 nonisolated struct RingProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var thickness, size: Double?; var glow: Bool? }
 nonisolated struct ProgressProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var height, cornerRadius: Double? }
-nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, accentLast, labelColor, summary: String?; var height, spacing: Double?; var labels: [String]? }
+nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, baseline, referenceValue, labelColor, summary: String?; var smooth, accentLast: Bool?; var height, spacing: Double?; var labels: [String]? }
 nonisolated struct DotProps: Codable, Sendable, Equatable { var values: String; var columns: Int?; var activeColor, inactiveColor: String?; var dotSize, spacing: Double? }

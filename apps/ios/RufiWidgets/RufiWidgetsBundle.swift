@@ -26,36 +26,32 @@ private struct AskRufiControl: ControlWidget {
 
 private struct MorningWidget: RufiWidget {
     let kind = RufiWidgetKind.morning
-    let title = "Morning Brief"
 }
 
 private struct DosesWidget: RufiWidget {
     let kind = RufiWidgetKind.doses
-    let title = "Today’s Doses"
 }
 
 private struct SleepWidget: RufiWidget {
     let kind = RufiWidgetKind.sleep
-    let title = "Sleep"
 }
 
 private struct SignalsWidget: RufiWidget {
     let kind = RufiWidgetKind.signals
-    let title = "Health Signals"
 }
 
 private protocol RufiWidget: Widget {
     var kind: RufiWidgetKind { get }
-    var title: String { get }
 }
 
 private extension RufiWidget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind.kind, provider: RufiWidgetTimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind.kind, intent: RufiWidgetStyleIntent.self, provider: RufiWidgetTimelineProvider()) { entry in
             WidgetCard(kind: kind, entry: entry)
         }
-        .configurationDisplayName(Text(verbatim: title))
+        .configurationDisplayName(Text(verbatim: kind.title))
         .supportedFamilies(kind.families)
+        .contentMarginsDisabled()
     }
 }
 
@@ -67,12 +63,13 @@ private struct WidgetCard: View {
     let entry: RufiWidgetEntry
 
     var body: some View {
-        let spec = kind.design(family).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
+        let spec = kind.design(family, style: entry.style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
         let data = entry.snapshot?.providers(at: entry.date) ?? [:]
         let unavailable = data["meta"]?["isStale"] != .bool(false) || (kind == .doses && data["doses.today"] == nil)
         RufiWidgetView(spec: unavailable ? .unavailable : spec,
-                       providers: data.merging(["medium": .bool(family == .systemMedium)]) { _, new in new },
+                       providers: data.merging(family.rufiFlags) { _, new in new },
                        localState: entry.ui.state(for: spec), mode: .widgetKit(widgetId: spec.id))
+            .padding(family.rufiMargin)
             .environment(\.widgetSnapshot, entry.snapshot)
             .containerBackground(for: .widget) {
                 if mode == .fullColor {

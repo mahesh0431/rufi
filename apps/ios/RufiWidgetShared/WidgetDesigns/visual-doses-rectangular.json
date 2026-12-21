@@ -1,0 +1,35 @@
+{
+  "id": "visual-doses-rectangular",
+  "title": "Today’s Doses",
+  "widgetURL": "rufi://medicines",
+  "root": {
+    "type": "vstack",
+    "spacing": 3,
+    "alignment": "leading",
+    "children": [
+      {
+        "type": "when",
+        "expr": "$doses.today.hasDoses",
+        "child": {
+          "type": "progressBar",
+          "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
+          "colors": ["#0D9488|#2DD4BF", "#10B981|#34D399"],
+          "trackColor": "#0D948828|#FFFFFF35",
+          "height": 3.5
+        }
+      },
+      {
+        "type": "forEach",
+        "source": "$doses.today.items",
+        "sortBy": [{ "key": "done" }, { "key": "taken" }, { "key": "time" }],
+        "pageSize": 1,
+        "pageKey": "page",
+        "spacing": 0,
+        "emptyText": "No doses today",
+        "child": {
+          "type": "doseAction"
+        }
+      }
+    ]
+  }
+}

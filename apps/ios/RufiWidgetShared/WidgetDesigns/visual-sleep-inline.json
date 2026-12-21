@@ -1,23 +1,23 @@
 {
-  "id": "sleep-circular",
+  "id": "visual-sleep-inline",
   "title": "Sleep",
   "widgetURL": "rufi://signal/sleep",
   "root": {
-    "type": "vstack",
-    "spacing": 1,
+    "type": "hstack",
+    "spacing": 4,
     "children": [
       {
         "type": "icon",
         "name": "moon.stars.fill",
-        "size": 16,
-        "color": "accent",
+        "size": 12,
+        "color": "primary",
         "decorative": true
       },
       {
         "type": "text",
-        "content": "$signals.today.sleepText",
-        "role": "caption2",
-        "weight": "bold",
+        "content": "Sleep ${signals.today.sleepText}",
+        "role": "caption",
+        "weight": "semibold",
         "color": "primary"
       }
     ]

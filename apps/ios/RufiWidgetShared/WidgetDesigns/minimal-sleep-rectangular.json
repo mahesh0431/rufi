@@ -1,0 +1,58 @@
+{
+  "id": "minimal-sleep-rectangular",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "vstack",
+    "spacing": 2,
+    "alignment": "leading",
+    "paddingH": 3,
+    "children": [
+      {
+        "type": "hstack",
+        "spacing": 6,
+        "children": [
+          {
+            "type": "icon",
+            "name": "moon.stars.fill",
+            "size": 16,
+            "color": "#4f46e5|#818cf8",
+            "decorative": true
+          },
+          {
+            "type": "text",
+            "content": "${signals.today.sleepText}",
+            "size": 21,
+            "weight": "bold",
+            "color": "#202128|#f7f5ef",
+            "design": "rounded"
+          },
+          {
+            "type": "spacer",
+            "minLength": 0
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "content": "7d avg  ${signals.today.sleepAvgText}",
+        "size": 12,
+        "weight": "medium",
+        "color": "#5e606b|#b9b9c4"
+      },
+      {
+        "type": "sparkChart",
+        "series": "$signals.today.sleepWeek",
+        "colors": ["#4f46e5|#818cf8", "#928bd8|#b7b7fc"],
+        "mode": "area",
+        "height": 17,
+        "summary": "7-day Sleep, latest ${signals.today.sleepText}, average ${signals.today.sleepAvgText}",
+        "baseline": "auto",
+        "referenceValue": "$signals.today.sleepAvgMinutes",
+        "accentLast": true,
+        "labelColor": "#464955|#e2e1ea",
+        "smooth": true
+      }
+    ]
+  }
+}

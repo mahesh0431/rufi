@@ -6,15 +6,19 @@ import WidgetKit
 @MainActor
 struct WidgetEngineTests {
     @Test func allFamiliesDecodeBoundedBundledDesigns() throws {
-        for kind in RufiWidgetKind.allCases {
-            for family in kind.families {
-                let id = try #require(kind.design(family))
-                let spec = try WidgetSpecLibrary.load(id)
-                #expect(WidgetSpecLibrary.specs[id] == spec)
-                #expect(try JSONDecoder().decode(WidgetSpec.self, from: JSONEncoder().encode(spec)) == spec)
+        #expect(WidgetSpecLibrary.specs.count == 20)
+        for style in WidgetVisualStyle.allCases {
+            for kind in RufiWidgetKind.allCases {
+                for family in kind.families {
+                    let id = try #require(kind.design(family, style: style))
+                    let spec = try WidgetSpecLibrary.load(id)
+                    #expect(WidgetSpecLibrary.specs[id] == spec)
+                    #expect(RufiWidgetKind.matching(id) == kind)
+                    #expect(try JSONDecoder().decode(WidgetSpec.self, from: JSONEncoder().encode(spec)) == spec)
+                }
             }
+            #expect(RufiWidgetKind.sleep.design(.systemLarge, style: style) == nil)
         }
-        #expect(RufiWidgetKind.sleep.design(.systemLarge) == nil)
         let long = String(repeating: "é", count: 33)
         let leaf = #"{"type":"text","content":"x"}"#
         let deep = (0..<15).reduce(leaf) { child, _ in #"{"type":"when","expr":"true","child":\#(child)}"# }
@@ -86,17 +90,38 @@ struct WidgetEngineTests {
         #expect(!isolated.line.isEmpty && isolated.area.isEmpty)
     }
 
-    @Test func lockedAccessoriesHaveIdenticalPixelsEvenWithDifferentTitlesAndReadings() throws {
+    @Test func chartDomainsAndSmoothedRunsStayIndependent() {
+        let size = CGSize(width: 140, height: 46)
+        let flat = SparkPaths([0, nil], in: size, bars: true, spacing: 2, auto: true)
+        #expect(flat.ticks.boundingRect.midY == 43)
+        #expect(flat.gaps.boundingRect.midY == 43)
+        let bars = SparkPaths([60, 61], in: size, bars: true, spacing: 2, auto: true,
+                              referenceValue: 62, accentLast: true)
+        #expect(bars.reference.boundingRect.midY > 3)
+        #expect(bars.reference.boundingRect.midY < bars.accent.boundingRect.minY)
+        #expect(bars.accent.boundingRect.height > bars.bars.boundingRect.height + 15)
+        let curve = SparkPaths([60, 62, 61, nil, 59, nil, 63], in: size, bars: false, spacing: 0,
+                               auto: true, smooth: true, accentLast: true)
+        #expect(curve.area.boundingRect.maxX == 50)
+        #expect(curve.line.contains(CGPoint(x: 90, y: 39)))
+        #expect(curve.accent.boundingRect.midX == 130)
+        var cubic = false
+        curve.area.forEach { if case .curve = $0 { cubic = true } }
+        #expect(cubic)
+    }
+
+    @Test(arguments: WidgetVisualStyle.allCases)
+    func lockedAccessoriesHaveIdenticalPixelsEvenWithDifferentTitlesAndReadings(style: WidgetVisualStyle) throws {
         for (id, width, height) in [("sleep-rectangular", 158.0, 72.0), ("sleep-inline", 158, 20),
                                     ("sleep-circular", 64, 64), ("doses-rectangular", 158, 72)] {
             func pixels(_ value: String, locked: Bool) throws -> Data {
-                var spec = try WidgetSpecLibrary.load(id)
+                var spec = try WidgetSpecLibrary.load(style.rawValue + "-" + id)
                 spec.title = value
                 let row = WidgetDose(medicineId: "m", time: "08:00", name: value, strength: nil,
                                      state: .open, scheduled: nil)
                 let data: [String: WidgetValue] = [
-                    "signals.today": .object(["sleepText": .string(value)]),
-                    "doses.today": .object(["items": .array([row.fields(day: "2026-10-06", at: .now)])])
+                    "signals.today": .object(["sleepText": .string(value), "sleepMinutes": .number(value == "2h" ? 120 : 480)]),
+                    "doses.today": .object(["hasDoses": .bool(true), "totalCount": .number(1), "items": .array([row.fields(day: "2026-10-06", at: .now)])])
                 ]
                 let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
                     .redacted(reason: locked ? .privacy : []).frame(width: width, height: height)
@@ -104,6 +129,59 @@ struct WidgetEngineTests {
             }
             #expect(try pixels("2h", locked: false) != pixels("8h", locked: false))
             #expect(try pixels("2h", locked: true) == pixels("8h", locked: true))
+        }
+    }
+
+    @Test(arguments: WidgetVisualStyle.allCases)
+    func bundledFamiliesRenderInLightAndDark(style: WidgetVisualStyle) throws {
+        let now = try Date("2026-10-06T10:00:00Z", strategy: .iso8601)
+        func week(_ values: [Double]) -> [String: Double] {
+            Dictionary(uniqueKeysWithValues: values.enumerated().map { (Words.days(before: "2026-10-06", 6 - $0.offset)!, $0.element) })
+        }
+        let history = HealthHistory.build(now: now, zone: .gmt,
+            stepsByDate: week([4820, 7300, 6412, 8574, 4100, 6990, 8432]), activeEnergyByDate: [:],
+            restingHRByDate: week([61, 57, 63, 60, 62, 59, 58]), hrvByDate: week([46, 58, 41, 50, 53, 47, 54]),
+            distanceMetersByDate: [:], sleepByDate: week([422, 387, 470, 410, 395, 426, 462]).mapValues(Int.init), workouts: [])
+        let doses = ["Vitamin D", "Metformin", "Calcium", "Iron", "Magnesium", "Vitamin B12", "Folic acid"].enumerated().map { i, name in
+            WidgetDose(medicineId: String(i), time: String(format: "%02d:00", 7 + 2*i), name: name,
+                       strength: i == 1 ? "500 mg" : nil, state: i == 0 ? .taken : .open,
+                       scheduled: now.addingTimeInterval(Double(2*i - 3) * 3600))
+        }
+        let snapshot = RufiWidgetSnapshot(ownerScope: "fixture", generatedAt: now, day: "2026-10-06", zone: "GMT",
+            midnight: now.addingTimeInterval(50400), doses: doses,
+            signals: WidgetSnapshotPublisher.signals("2026-10-06", history, nil),
+            comingUp: .object(["hasNext": .bool(true), "title": .string("Eye exam"), "dueLabel": .string("Tomorrow")]))
+        let data = snapshot.providers(at: now)
+        for kind in RufiWidgetKind.allCases {
+            for family in kind.families {
+                let id = try #require(kind.design(family, style: style))
+                let spec = try WidgetSpecLibrary.load(id)
+                let size: CGSize = switch family {
+                case .systemSmall: .init(width: 158, height: 158)
+                case .systemMedium: .init(width: 338, height: 158)
+                case .systemLarge: .init(width: 338, height: 354)
+                case .accessoryCircular: .init(width: 64, height: 64)
+                case .accessoryInline: .init(width: 158, height: 20)
+                default: .init(width: 158, height: 72)
+                }
+                for scheme in [ColorScheme.light, .dark] {
+                    let view = Group {
+                        if family.rufiMargin > 0 {
+                            WidgetPreview(spec: spec, family: family, data: data)
+                        } else {
+                            RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
+                                           localState: [:], mode: .inApp(focus: false) { _ in })
+                        }
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    let image = try #require(renderer.uiImage)
+                    #expect(image.size == size)
+                    Attachment.record(try #require(image.pngData()), named: "\(id)-\(family.rawValue)-\(scheme).png")
+                }
+            }
         }
     }
 }

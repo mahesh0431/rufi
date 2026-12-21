@@ -1,0 +1,110 @@
+{
+  "id": "visual-doses-medium",
+  "title": "Today’s Doses",
+  "widgetURL": "rufi://medicines",
+  "background": {
+    "colors": ["#F3FBF9|#0D181C", "#E6F4F4|#14232A"],
+    "angle": 145
+  },
+  "root": {
+    "type": "vstack",
+    "spacing": 3.5,
+    "alignment": "leading",
+    "children": [
+      {
+        "type": "link",
+        "url": "rufi://medicines",
+        "child": {
+          "type": "hstack",
+          "spacing": 6,
+          "alignment": "center",
+          "children": [
+            {
+              "type": "icon",
+              "name": "pills.fill",
+              "size": 14.5,
+              "color": "#0D9488|#2DD4BF",
+              "secondaryColor": "#5EEAD4|#99F6E4",
+              "renderingMode": "palette",
+              "decorative": true
+            },
+            {
+              "type": "text",
+              "content": "Today’s Doses",
+              "size": 14.5,
+              "weight": "bold",
+              "design": "rounded",
+              "color": "#0F2928|#F0FDFA"
+            },
+            {
+              "type": "spacer",
+              "minLength": 0
+            },
+            {
+              "type": "when",
+              "expr": "!$doses.today.allDone",
+              "child": {
+                "type": "badge",
+                "text": "${doses.today.takenCount}/${doses.today.totalCount} taken",
+                "fill": "#0D94881E|#2DD4BF26",
+                "textColor": "#115E59|#5EEAD4",
+                "cornerRadius": 999
+              }
+            },
+            {
+              "type": "when",
+              "expr": "$doses.today.allDone",
+              "child": {
+                "type": "badge",
+                "text": "All done",
+                "icon": "checkmark",
+                "fill": "#05966924|#10B98130",
+                "textColor": "#065F46|#6EE7B7",
+                "cornerRadius": 999
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$doses.today.hasDoses",
+        "child": {
+          "type": "progressBar",
+          "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
+          "colors": ["#0D9488|#14B8A6", "#10B981|#34D399", "#34D399|#6EE7B7"],
+          "trackColor": "#CBE5E2|#1E353D",
+          "height": 4.5
+        }
+      },
+      {
+        "type": "card",
+        "flex": true,
+        "paddingH": 8,
+        "paddingV": 3,
+        "cornerRadius": 12,
+        "fill": {
+          "color": "#FFFFFFCC|#FFFFFF0D"
+        },
+        "stroke": "#99D6CE66|#5EEAD422",
+        "strokeWidth": 0.7,
+        "child": {
+          "type": "forEach",
+          "source": "$doses.today.items",
+          "sortBy": [{ "key": "done" }, { "key": "taken" }, { "key": "time" }],
+          "pageSize": 2,
+          "pageKey": "page",
+          "spacing": 1,
+          "emptyText": "No doses today",
+          "child": {
+            "type": "doseAction"
+          }
+        }
+      },
+      {
+        "type": "spacer",
+        "minLength": 0
+      }
+    ]
+  }
+}

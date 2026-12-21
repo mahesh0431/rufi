@@ -14,7 +14,21 @@ nonisolated enum RufiWidgetKind: String, CaseIterable, Sendable {
         }
     }
 
-    func design(_ family: WidgetFamily) -> String? {
+    var title: String {
+        switch self {
+        case .morning: "Morning Brief"
+        case .doses: "Today’s Doses"
+        case .sleep: "Sleep"
+        case .signals: "Health Signals"
+        }
+    }
+
+    func design(_ family: WidgetFamily, style: WidgetVisualStyle) -> String? {
+        guard let base = layout(family) else { return nil }
+        return style.rawValue + "-" + base
+    }
+
+    private func layout(_ family: WidgetFamily) -> String? {
         guard families.contains(family) else { return nil }
         switch family {
         case .systemSmall: return "sleep"
@@ -28,7 +42,11 @@ nonisolated enum RufiWidgetKind: String, CaseIterable, Sendable {
     }
 
     static func matching(_ id: String) -> Self? {
-        allCases.first { kind in kind.families.contains { kind.design($0) == id } }
+        allCases.first { kind in
+            kind.families.contains { family in
+                WidgetVisualStyle.allCases.contains { kind.design(family, style: $0) == id }
+            }
+        }
     }
 }
 
@@ -51,9 +69,24 @@ nonisolated enum WidgetSpecLibrary {
         var specs: [String: WidgetSpec] = [:]
         for kind in RufiWidgetKind.allCases {
             for family in kind.families {
-                if let id = kind.design(family), specs[id] == nil { specs[id] = try? load(id) }
+                for style in WidgetVisualStyle.allCases {
+                    if let id = kind.design(family, style: style), specs[id] == nil { specs[id] = try? load(id) }
+                }
             }
         }
         return specs
     }()
+}
+
+nonisolated extension WidgetFamily {
+    var rufiMargin: CGFloat {
+        switch self {
+        case .systemSmall, .systemMedium, .systemLarge: 12
+        default: 0
+        }
+    }
+
+    var rufiFlags: [String: WidgetValue] {
+        ["small": .bool(self == .systemSmall), "medium": .bool(self == .systemMedium), "large": .bool(self == .systemLarge)]
+    }
 }
