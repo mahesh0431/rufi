@@ -89,11 +89,11 @@ Tap **Add to Focus** to add the widget or change its look in place. A single rea
 
 In Settings, tap **Favorite for Home Screen** to star that exact design on this iPhone. Add Rufi’s **Favorite** widget on the Home Screen and choose a starred design. Medium fits every design. Removing a star keeps a placed widget working. Under **••• → Default style**, choose the look for named widgets set to **Default**. Touch and hold a named widget and tap **Edit Widget** to set its own look.
 
-Touch and hold the Home Screen, tap **Edit** and **Add Widget**, then search for Rufi. **Morning Brief** brings sleep, steps, resting heart rate, doses and the next follow-up together. **Today’s Doses** lets you page through your medicines. **Sleep** shows your latest night. In **Health Signals**, tap a tab to see seven days, then tap the chart to open that signal. A dash means there’s no reading. Averages count only days with readings. A signed change compares today with the seven-day average, including today, when at least two days have readings.
+Touch and hold the Home Screen, tap **Edit** and **Add Widget**, then search for Rufi. **Morning Brief** shows sleep, steps, resting heart rate and one dose at a time in Medium. Choose Large for more doses, the next follow-up and **Ask**. **Today’s Doses** lets you page through your medicines. **Sleep** shows your latest night. In **Health Signals**, tap a tab to see seven days, then tap the chart to open that signal. A dash means there’s no reading. Averages count only days with readings. A signed change compares today with the seven-day average, including today, when at least two days have readings.
 
 You can also add **Sleep** or **Today’s Doses** when you customise the Lock Screen. When iOS hides private details, the widget shows a lock. With the iPhone unlocked, tap **Take** to log a dose. **Pending** means it’s waiting for the Mac. Once the Mac has it, tap **Undo** to clear it. After midnight on the Mac, open Rufi for the new day.
 
-Add **Ask Rufi** to Control Centre, the Lock Screen or the Action button to open Chat. **Ask** in Morning Brief puts a question in the draft. You decide when to send it.
+Add **Ask Rufi** to Control Centre, the Lock Screen or the Action button to open Chat. **Ask** in the large Morning Brief puts a question in the draft. You decide when to send it.
 
 ## Medicine reminders on the iPhone
 

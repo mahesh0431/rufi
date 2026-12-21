@@ -296,7 +296,7 @@ struct WidgetEngineTests {
                 case .accessoryInline: .init(width: 158, height: 20)
                 default: .init(width: 158, height: 72)
                 }
-                let tabs = style == .visual && kind == .signals
+                let tabs = kind == .signals
                     ? spec.root.actions().filter { $0.op == "setTab" }.compactMap(\.value) : []
                 for tab in tabs.isEmpty ? [nil] : tabs.map(Optional.some) {
                     let state = tab.map { ["tab": $0] }

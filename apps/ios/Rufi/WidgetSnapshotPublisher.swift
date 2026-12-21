@@ -11,10 +11,10 @@ final class WidgetSnapshotPublisher {
     static let pages: Set<OfflinePage> = [.today, .overview, .history, .device]
     private let storage: WidgetStorage
     private let writer = DispatchQueue(label: "Rufi.widgets", qos: .utility)
-    private let reload: @Sendable (RufiWidgetKind?) -> Void
+    private let reload: @Sendable (String?) -> Void
 
-    init(storage: WidgetStorage, reload: @escaping @Sendable (RufiWidgetKind?) -> Void = { kind in
-        if let kind { WidgetCenter.shared.reloadTimelines(ofKind: kind.kind) }
+    init(storage: WidgetStorage, reload: @escaping @Sendable (String?) -> Void = { kind in
+        if let kind { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         else { WidgetCenter.shared.reloadAllTimelines() }
     }) {
         self.storage = storage
@@ -43,10 +43,10 @@ final class WidgetSnapshotPublisher {
                 return
             }
             // Every new revision invalidates buttons on both dose surfaces.
-            WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
-            reload(.morning)
-            reload(.doses)
-            if signalsChanged { reload(.sleep); reload(.signals) }
+            reload(RufiWidgetGroup.favoriteKind)
+            reload(RufiWidgetKind.morning.kind)
+            reload(RufiWidgetKind.doses.kind)
+            if signalsChanged { reload(RufiWidgetKind.sleep.kind); reload(RufiWidgetKind.signals.kind) }
         }
     }
 
@@ -63,7 +63,7 @@ final class WidgetSnapshotPublisher {
 
     func toggleFavorite(_ design: FavoriteDesign, owner: String) throws {
         try writer.sync { try storage.toggleFavorite(design, owner: owner) }
-        WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
+        reload(RufiWidgetGroup.favoriteKind)
     }
 
     static func projection(_ shell: Shell, now: Date) -> RufiWidgetSnapshot? {
