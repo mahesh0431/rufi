@@ -64,6 +64,24 @@ struct WidgetEngineTests {
         }
     }
 
+    @Test func fullBleedArtUsesTheSelectedTabAndDisappearsWhenTintedOrLocked() throws {
+        let art = RenderNode.shape(.init(kind: "rectangle", fill: .init(color: "accent"), cornerRadius: 0))
+        let spec = WidgetSpec(id: "test", title: "Test", backgroundArt: .when("$local.tab == 'sleep'", art),
+                              root: .text(.init(content: "Test")))
+        func pixels(_ tab: String, tint: Color? = nil, locked: Bool = false) throws -> Data {
+            let widget = RufiWidgetView(spec: spec, providers: [:], localState: ["tab": tab],
+                                        mode: .inApp(focus: false) { _ in }, contentMargin: 12)
+            let view = widget.frame(width: 120, height: 72)
+                .environment(\.previewTint, tint)
+                .redacted(reason: locked ? .privacy : [])
+            return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+        }
+        // The first pixel lies outside the padded content.
+        #expect(try pixels("sleep").prefix(4) != pixels("steps").prefix(4))
+        #expect(try pixels("sleep", tint: .blue) == pixels("steps", tint: .blue))
+        #expect(try pixels("sleep", locked: true) == pixels("steps", locked: true))
+    }
+
     @Test func decorativeEffectsAndRingAnglesAreBounded() throws {
         func validate(_ node: RenderNode) throws {
             try WidgetSpec(id: "test", title: "Test", root: node).validate()

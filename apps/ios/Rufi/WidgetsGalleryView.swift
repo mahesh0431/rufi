@@ -4,7 +4,7 @@ import WidgetKit
 struct WidgetsGalleryView: View {
     let shell: Shell
     @State private var filter: WidgetVisualStyle?
-    @State private var preferred = WidgetVisualStyle.visual
+    @State private var ui = WidgetUIStateSnapshot()
     @State private var snapshot: RufiWidgetSnapshot?
     @State private var saveFailed = false
 
@@ -22,7 +22,7 @@ struct WidgetsGalleryView: View {
                     HStack {
                         Text("Default style")
                         Spacer()
-                        Picker("Default style", selection: Binding(get: { preferred }, set: save)) {
+                        Picker("Default style", selection: Binding(get: { ui.defaultStyle ?? .visual }, set: save)) {
                             ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 185)
@@ -44,7 +44,7 @@ struct WidgetsGalleryView: View {
                         }
                     }
                     ForEach(kinds, id: \.self) { kind in
-                        GallerySection(kind: kind, filter: filter, data: data)
+                        GallerySection(kind: kind, filter: filter, data: data, ui: ui)
                     }
                 } else {
                     emptyNote
@@ -75,14 +75,14 @@ struct WidgetsGalleryView: View {
     private func refresh() {
         let current = shell.widgets?.current()
         snapshot = current?.ownerScope == owner ? current : nil
-        preferred = shell.widgets?.uiState(for: owner).defaultStyle ?? .visual
+        ui = shell.widgets?.uiState(for: owner) ?? .init()
     }
 
     private func save(_ style: WidgetVisualStyle) {
         guard let widgets = shell.widgets else { return }
         do {
             try widgets.setDefaultStyle(style, owner: owner)
-            preferred = style
+            ui.defaultStyle = style
             saveFailed = false
         } catch {
             saveFailed = true
@@ -94,6 +94,7 @@ private struct GallerySection: View {
     let kind: RufiWidgetKind
     let filter: WidgetVisualStyle?
     let data: [String: WidgetValue]
+    let ui: WidgetUIStateSnapshot
     @State private var family = WidgetFamily.systemMedium
 
     var body: some View {
@@ -105,7 +106,7 @@ private struct GallerySection: View {
             ForEach(WidgetVisualStyle.allCases.filter { filter == nil || filter == $0 }, id: \.self) { style in
                 if let id = kind.design(family, style: style), let spec = WidgetSpecLibrary.specs[id] {
                     VStack(spacing: 6) {
-                        WidgetPreview(spec: spec, family: family, data: data)
+                        WidgetPreview(spec: spec, family: family, data: data, localState: ui.state(for: spec))
                         if filter == nil { Text(style.title).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
