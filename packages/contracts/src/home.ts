@@ -13,16 +13,27 @@ export const HOME_KINDS = [
   "upcoming",
   "recent",
   "signal",
+  "widget",
 ] as const;
 
+export const HOME_WIDGETS = ["morning-brief", "signals"] as const;
+const style = Schema.optionalKey(
+  Schema.Literals(["standard", "visual", "minimal"]),
+);
 const SignalSettings = {
+  style,
   /** Pins stay visible unless explicitly conditional. Omitted size is compact. */
   when: Schema.optionalKey(Schema.Literals(["always", "available"])),
   size: Schema.optionalKey(Schema.Literals(["compact", "wide"])),
 };
 
 export const HomeBlock = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("doses") }),
+  Schema.Struct({ kind: Schema.Literal("doses"), style }),
+  Schema.Struct({
+    kind: Schema.Literal("widget"),
+    widgetId: Schema.String.check(Schema.isMinLength(1)),
+    style: Schema.optionalKey(Schema.Literals(["visual", "minimal"])),
+  }),
   Schema.Struct({ kind: Schema.Literal("needs") }),
   Schema.Struct({ kind: Schema.Literal("upcoming") }),
   Schema.Struct({ kind: Schema.Literal("recent") }),
@@ -66,6 +77,7 @@ const Diff = Schema.Struct({
   removed: Schema.Array(HomeBlock),
   moved: Schema.Array(HomeBlock),
   resized: Schema.Array(HomeBlock),
+  styleChanged: Schema.optionalKey(Schema.Array(HomeBlock)),
   visibilityChanged: Schema.Array(HomeBlock),
 });
 export const HomeLayoutProposal = Schema.Struct({
@@ -101,6 +113,7 @@ export const UndoHomeLayout = Schema.Struct({
 // Keep unsupported names until validation so both entry points can name them.
 export const HomeBlockInput = Schema.Struct({
   kind: Schema.String,
+  widgetId: Schema.optionalKey(Schema.String),
   metric: Schema.optionalKey(Schema.String),
   ...SignalSettings,
 });

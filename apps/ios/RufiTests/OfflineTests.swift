@@ -39,7 +39,7 @@ struct OfflineTests {
 
     private nonisolated static func answer(_ url: URL) -> (Int, String) {
         switch url.path() {
-        case "/api/me": return (200, #"{"person":{"id":"asha","name":"Asha"},"mac":"Mac","api":2}"#)
+        case "/api/me": return (200, #"{"person":{"id":"asha","name":"Asha"},"mac":"Mac","api":3}"#)
         case "/api/people/asha/health-history":
             return (200, #"{"from":"2025-10-01","to":"2026-10-06","reportingZone":"UTC","days":[{"date":"2026-10-06","steps":23,"activeEnergyKcal":145,"restingHrBpm":64,"sleepAsleepMin":412,"workouts":[]}]}"#)
         case "/api/people/asha/lab-results" where url.query() == "include=values":

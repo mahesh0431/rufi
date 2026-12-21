@@ -1,5 +1,6 @@
 import {
   HOME_KINDS,
+  HOME_WIDGETS,
   HOME_METRICS,
   HomeBlockInput,
   type HomeLayoutProposal,
@@ -28,7 +29,11 @@ export const getHome = defineTool({
     return {
       revision,
       blocks: layout.blocks,
-      catalog: { kinds: HOME_KINDS, metrics: HOME_METRICS },
+      catalog: {
+        kinds: HOME_KINDS,
+        widgets: HOME_WIDGETS,
+        metrics: HOME_METRICS,
+      },
     };
   },
 });
@@ -49,7 +54,7 @@ export const proposalResult = (preview: HomeLayoutProposal) => ({
 export const proposeHome = defineTool({
   name: "propose_home",
   description:
-    "Preview a complete ordered Focus layout from get_home. Only signals take metric, size (default compact) and when (default always). Keep unchanged settings. The user applies it.",
+    "Preview a complete ordered Focus layout from get_home. Only signals take metric, size (default compact) and when (default always). Widgets take widgetId and visual or minimal style. Sleep and doses take standard, visual or minimal style. Preserve all unchanged blocks and settings, including custom widget IDs. The user applies it.",
   input: ProposalInput,
   callers: "model",
   readOnly: false,

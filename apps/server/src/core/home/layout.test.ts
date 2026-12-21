@@ -289,3 +289,57 @@ it("rejects duplicate tiles and never applies a cancelled or out-of-date preview
   await expect(apply(second.id)).rejects.toThrow(LayoutConflict);
   expect((await readHomeLayout(store, person)).pendingProposal).toBeNull();
 });
+
+it("keeps custom widgets and hidden signal settings through proposals and undo", async () => {
+  const layout = {
+    v: 1,
+    blocks: [
+      { kind: "widget", widgetId: "morning-brief", style: "visual" },
+      {
+        kind: "signal",
+        metric: "sleep",
+        when: "available",
+        size: "wide",
+        style: "minimal",
+      },
+      { kind: "widget", widgetId: "person-specific:42", style: "minimal" },
+      { kind: "doses", style: "visual" },
+    ],
+  } as const;
+  await commitHomeLayout(store, person, { ...save, layout });
+  const changed = {
+    ...layout,
+    blocks: layout.blocks.map((b) => ({ ...b, style: "minimal" as const })),
+  };
+  const preview = await stageHomeProposal(store, person, {
+    ...stage,
+    baseRevision: 1,
+    layout: changed,
+  });
+  expect(preview.diffSummary.styleChanged).toEqual([
+    changed.blocks[0],
+    changed.blocks[3],
+  ]);
+  expect(preview.diffSummary.moved).toEqual([]);
+  await applyHomeProposal(store, person, preview.id, { requestId: "apply" });
+  expect((await readHomeLayout(store, person)).layout).toEqual(changed);
+  expect(
+    (
+      await undoHomeLayout(store, person, {
+        requestId: "undo",
+        targetRevision: 2,
+      })
+    ).layout,
+  ).toEqual(layout);
+  await expect(
+    commitHomeLayout(store, person, {
+      ...save,
+      baseRevision: 3,
+      requestId: "duplicate",
+      layout: {
+        v: 1,
+        blocks: [...layout.blocks, { ...layout.blocks[2], style: "visual" }],
+      },
+    }),
+  ).rejects.toThrow(InvalidLayout);
+});

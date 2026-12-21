@@ -36,7 +36,7 @@ import {
 } from "./signals.tsx";
 
 type Devices = typeof DeviceOverviewSchema.Type | undefined;
-type Essential = Exclude<HomeBlock["kind"], "signal">;
+type Essential = Exclude<HomeBlock["kind"], "signal" | "widget">;
 type Signal = Extract<HomeBlock, { kind: "signal" }>;
 
 const examples = {
@@ -170,7 +170,7 @@ export function FocusGallery({
   const recorded: DeviceMetricKey[] =
     data?.metrics.filter((m) => m.latest).map((m) => m.key) ?? [];
   if (data?.recentWorkouts.length) recorded.push("workout");
-  const { essentials, signals } = availableFocus(blocks, recorded);
+  const { essentials, signals, widgets } = availableFocus(blocks, recorded);
   const badge = (
     <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent shadow-sm">
       <Plus size={14} aria-hidden />
@@ -231,6 +231,25 @@ export function FocusGallery({
                       </button>
                     );
                   })}
+                </div>
+              </>
+            )}
+            {widgets.length > 0 && (
+              <>
+                <h3 className="mb-3 font-semibold">Widgets</h3>
+                <div className="mb-5 grid gap-3">
+                  {widgets.map((block) => (
+                    <button
+                      key={block.widgetId}
+                      className={`${option} border border-line bg-surface px-3.5 py-3 font-bold`}
+                      onClick={() => {
+                        add(block);
+                      }}
+                    >
+                      {blockName(block)}
+                      {badge}
+                    </button>
+                  ))}
                 </div>
               </>
             )}

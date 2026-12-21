@@ -358,3 +358,39 @@ for (const [rate, qualifier, bpm, motion] of [
     ).toBeEnabled();
   });
 }
+
+test("widget rows can be added, moved independently and removed across reloads", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family();
+  await rufi.start();
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const button = (name: string) =>
+    main.getByRole("button", { name, exact: true });
+  await button("Edit Focus").click();
+  for (const name of ["Morning Brief", "Health Signals"]) {
+    await button("Add").click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name, exact: true })
+      .click();
+    await expect(button("Move " + name)).toBeEnabled();
+  }
+  await button("Move Health Signals").dragTo(button("Move Morning Brief"), {
+    steps: 12,
+  });
+  await expect(button("Done")).toBeEnabled();
+  await button("Done").click();
+  await page.reload();
+  const widgets = main.getByRole("heading", {
+    name: /Morning Brief|Health Signals/,
+  });
+  await expect(widgets).toHaveText(["Health Signals", "Morning Brief"]);
+  await button("Edit Focus").click();
+  await button("Remove Health Signals").click();
+  await button("Done").click();
+  await page.reload();
+  await expect(widgets).toHaveText(["Morning Brief"]);
+});

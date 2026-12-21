@@ -7,6 +7,23 @@ import Testing
 /// iPhone's models; one unreadable row never hides the rest; and waiting
 /// dose logs stay scoped to their pairing.
 struct RecordTests {
+    @Test func widgetLayoutPreservesHiddenSettingsAndOpaqueIDs() throws {
+        let json = #"""
+        {"v":1,"blocks":[{"kind":"widget","widgetId":"morning-brief","style":"minimal"},
+        {"kind":"signal","metric":"sleep","when":"available","size":"wide"},
+        {"kind":"widget","widgetId":"custom:42"},{"kind":"doses","style":"visual"}]}
+        """#
+        let layout = try JSONDecoder().decode(HomeLayout.self, from: Data(json.utf8))
+        let b = layout.blocks
+        let changed = layout.reordering([b[2], b[0], b[3]]).setting(.sleep, look: "minimal").setting(.doses, look: "standard")
+        let saved = try JSONDecoder().decode(HomeLayout.self, from: JSONEncoder().encode(changed))
+        #expect(saved.blocks.map(\.id) == ["widget:custom:42", "sleep", "widget:morning-brief", "doses"])
+        #expect(saved.blocks[0] == b[2])
+        #expect(saved.blocks[1] == HomeBlock(kind: "signal", metric: "sleep", when: "available", size: "wide", style: "minimal"))
+        #expect(saved.blocks[2] == b[0])
+        #expect(saved.blocks[3].look == "standard")
+    }
+
     /// A fixture as the route answered it.
     private func read<Answer: Decodable>(_ name: String, as: Answer.Type = Answer.self) throws -> Answer {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/\(name).json")

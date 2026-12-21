@@ -8,8 +8,8 @@ struct ShellTests {
         Door.standIn = StandInDoor.self
     }
 
-    /// Launching against an older `api=1` Mac blocks live chat and pending
-    /// delivery on the update screen; once the Mac updates to `api=2`, `check()`
+    /// Launching against an older `api=2` Mac blocks live chat and pending
+    /// delivery on the update screen; once the Mac updates to `api=3`, `check()`
     /// clears the problem, syncs theme/settings, and drains pending messages.
     @Test func mismatchBlocksLiveChatAndRecoversOnUpgrade() async throws {
         let host = "shell-upgrade-\(UUID().uuidString.lowercased()).test"
@@ -22,7 +22,7 @@ struct ShellTests {
         }
 
         let lock = NSLock()
-        nonisolated(unsafe) var apiVersion = 1
+        nonisolated(unsafe) var apiVersion = 2
         nonisolated(unsafe) var seenPaths: [String] = []
         nonisolated(unsafe) var deliveredCount = 0
 
@@ -74,7 +74,7 @@ struct ShellTests {
         )
         defer { shell.chat.end() }
 
-        // 1. Cold start against an api=1 Mac: blocked, no live chat/settings/delivery.
+        // 1. Cold start against an api=2 Mac: blocked, no live chat/settings/delivery.
         await shell.start()
         #expect(shell.problem != nil)
         #expect(!shell.compatible)
@@ -83,7 +83,7 @@ struct ShellTests {
         #expect(beforePaths == ["/api/me"])
         #expect(lock.withLock { deliveredCount } == 0)
 
-        // A fast reconnect signal while still on api=1 must re-probe and stay blocked.
+        // A fast reconnect signal while still on api=2 must re-probe and stay blocked.
         shell.chat.reached()
         for _ in 0..<200 where lock.withLock({ seenPaths.count < 2 }) || shell.checking {
             try? await Task.sleep(for: .milliseconds(10))
@@ -92,8 +92,8 @@ struct ShellTests {
         #expect(!shell.compatible)
         #expect(lock.withLock { deliveredCount } == 0)
 
-        // 2. Mac updates to api=2 and the user taps Retry (`shell.check()`).
-        lock.withLock { apiVersion = 2 }
+        // 2. Mac updates to api=3 and the user taps Retry (`shell.check()`).
+        lock.withLock { apiVersion = Door.api }
         await shell.check()
         #expect(shell.problem == nil)
         #expect(shell.compatible)

@@ -663,7 +663,7 @@ describe("remote door", () => {
     ).toBe(403);
 
     const me = await door(port, "GET", "/api/me", { key });
-    expect(me.body["api"]).toBe(2);
+    expect(me.body["api"]).toBe(3);
     expect(me.headers["content-security-policy"]).toContain(
       "default-src 'self'",
     );

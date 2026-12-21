@@ -350,7 +350,7 @@ export function OverviewPage({ person }: { person: Person }) {
   const visible = blocks.filter((block) =>
     block.kind === "signal"
       ? block.when !== "available" || focusReading(devices.data, block.metric)
-      : cards[block.kind],
+      : block.kind === "widget" || cards[block.kind],
   );
   return (
     <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
@@ -545,6 +545,52 @@ export function OverviewPage({ person }: { person: Person }) {
                     }
                   />
                 </Link>
+              ) : block.kind === "widget" ? (
+                <section
+                  aria-label={blockName(block)}
+                  className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
+                >
+                  <h2 className="font-bold wrap-anywhere">
+                    {blockName(block)}
+                  </h2>
+                  <p className="mt-1 text-muted tabular-nums">
+                    {block.widgetId === "signals" ||
+                    block.widgetId === "morning-brief"
+                      ? [
+                          ...(
+                            [
+                              "sleep",
+                              "steps",
+                              "resting_heart_rate",
+                              "hrv_sdnn",
+                            ] as const
+                          ).flatMap((metric) => {
+                            const reading = focusReading(devices.data, metric);
+                            return reading
+                              ? [
+                                  [
+                                    blockName({ kind: "signal", metric }),
+                                    reading.value,
+                                    reading.unit,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" "),
+                                ]
+                              : [];
+                          }),
+                          ...(block.widgetId === "morning-brief"
+                            ? [
+                                showDoses &&
+                                  `${String(takenCount)} / ${String(doses.length)} doses taken`,
+                                upcomingFollowUps[0]?.followUp.title,
+                              ]
+                            : []),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "No data today"
+                      : "iPhone widget"}
+                  </p>
+                </section>
               ) : (
                 cards[block.kind]
               )
