@@ -9,6 +9,7 @@ struct RufiWidgetsBundle: WidgetBundle {
         DosesWidget()
         SleepWidget()
         SignalsWidget()
+        FavoriteWidget()
         AskRufiControl()
     }
 }
@@ -71,5 +72,39 @@ private struct WidgetCard: View {
         widget
             .environment(\.widgetSnapshot, entry.snapshot)
             .containerBackground(for: .widget) { widget.backgroundLayer }
+    }
+}
+
+private struct FavoriteWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: RufiWidgetGroup.favoriteKind, intent: FavoriteWidgetIntent.self, provider: FavoriteProvider()) {
+            FavoriteCard(entry: $0)
+        }
+        .configurationDisplayName("Favorite")
+        .description("Star a design in Settings → Widgets.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
+        .promptsForUserConfiguration()
+        .contentMarginsDisabled()
+    }
+}
+
+private struct FavoriteCard: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: RufiWidgetEntry
+
+    var body: some View {
+        if entry.snapshot == nil {
+            WidgetCard(kind: .sleep, entry: entry)
+        } else if let subject = entry.subject, subject.families.contains(family) {
+            WidgetCard(kind: subject, entry: entry)
+        } else {
+            let message = entry.subject != nil ? "Choose Medium on the Home Screen" :
+                (entry.ui.favorites ?? []).isEmpty ? "Star a design in Settings → Widgets" : "Edit Widget → Favorite"
+            ViewThatFits {
+                Text(message).font(.caption).multilineTextAlignment(.center).padding(8)
+                Image(systemName: "star").accessibilityLabel(message)
+            }
+            .containerBackground(.background, for: .widget)
+        }
     }
 }

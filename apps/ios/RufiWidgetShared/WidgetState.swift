@@ -41,6 +41,7 @@ nonisolated extension RenderNode {
 
 nonisolated struct WidgetUIStateSnapshot: Codable, Sendable, Equatable {
     var ownerScope: String?
+    var favorites: [FavoriteDesign]?
     var defaultStyle: WidgetVisualStyle? = .visual
     var byWidget: [String: [String: String]]
 
@@ -66,9 +67,9 @@ nonisolated struct WidgetUIStateSnapshot: Codable, Sendable, Equatable {
         return local
     }
 
-    mutating func apply(_ request: WidgetAction, to spec: WidgetSpec, providers: [String: WidgetValue], accessibility: Bool) throws {
+    mutating func apply(_ request: WidgetAction, to spec: WidgetSpec, providers: [String: WidgetValue], accessibility: Bool, focus: Bool = false) throws {
         var local = state(for: spec)
-        var context = ExprContext(providers: providers, local: local)
+        var context = ExprContext(providers: providers, local: local, isFocus: focus)
         context.accessibility = accessibility
         guard request.kind == "local", let key = request.key,
               let action = spec.root.actions(in: context).first(where: {

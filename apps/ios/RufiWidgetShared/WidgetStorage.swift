@@ -3,6 +3,7 @@ import Foundation
 nonisolated enum RufiWidgetGroup {
     static let development = Bundle.main.bundleIdentifier?.split(separator: ".").contains("dev") == true
     static let appID = "com.maheshpalavalli.rufi" + (development ? ".dev" : "")
+    static let favoriteKind = appID + ".favorite"
     static let urlScheme = development ? "rufi-dev" : "rufi"
 }
 
@@ -67,6 +68,15 @@ nonisolated struct WidgetStorage: Sendable {
     }
 
     #if !RUFI_WIDGET_EXTENSION
+    func toggleFavorite(_ design: FavoriteDesign, owner: String) throws {
+        try editState(owner: owner) { ui, _ in
+            var favorites = ui.favorites ?? []
+            if let index = favorites.firstIndex(of: design) { favorites.remove(at: index) }
+            else { favorites.append(design) }
+            ui.favorites = favorites
+        }
+    }
+
     func setDefaultStyle(_ style: WidgetVisualStyle, owner: String) throws {
         try editState(owner: owner) { ui, _ in ui.defaultStyle = style }
     }

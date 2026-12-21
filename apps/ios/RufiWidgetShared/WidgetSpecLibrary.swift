@@ -1,7 +1,7 @@
 import Foundation
 import WidgetKit
 
-nonisolated enum RufiWidgetKind: String, CaseIterable, Sendable {
+nonisolated enum RufiWidgetKind: String, Codable, CaseIterable, Sendable {
     case morning = "morning-brief", doses, sleep, signals
 
     var kind: String { RufiWidgetGroup.appID + "." + rawValue }

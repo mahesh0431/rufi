@@ -22,6 +22,7 @@ enum WidgetActionBridge {
             widgets.publish(shell)
             WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetKind.doses.kind)
             WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetKind.morning.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
             return
         }
 

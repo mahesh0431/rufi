@@ -56,6 +56,7 @@ struct SetWidgetUIStateIntent: AppIntent {
             let action = WidgetAction(kind: "local", op: op, key: key, value: value)
             try? await WidgetStorage.shared()?.update(action, spec: spec, owner: owner, accessibility: accessibility)
             WidgetCenter.shared.reloadTimelines(ofKind: kind.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
         }
         return .result()
     }
