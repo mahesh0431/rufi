@@ -64,13 +64,17 @@
                 },
                 {
                   "type": "when",
-                  "expr": "!$doses.today.allDone",
+                  "expr": "$doses.today.hasDoses",
                   "child": {
-                    "type": "text",
-                    "content": "${doses.today.remainingCount} remaining today",
-                    "size": 11.5,
-                    "weight": "medium",
-                    "color": "#3D6867|#94B8B7"
+                    "type": "when",
+                    "expr": "!$doses.today.allDone",
+                    "child": {
+                      "type": "text",
+                      "content": "${doses.today.remainingCount} remaining today",
+                      "size": 11.5,
+                      "weight": "medium",
+                      "color": "#3D6867|#94B8B7"
+                    }
                   }
                 },
                 {
@@ -92,13 +96,17 @@
             },
             {
               "type": "when",
-              "expr": "!$doses.today.allDone",
+              "expr": "$doses.today.hasDoses",
               "child": {
-                "type": "badge",
-                "text": "${doses.today.takenCount}/${doses.today.totalCount} taken",
-                "fill": "#0D94881E|#2DD4BF26",
-                "textColor": "#115E59|#5EEAD4",
-                "cornerRadius": 999
+                "type": "when",
+                "expr": "!$doses.today.allDone",
+                "child": {
+                  "type": "badge",
+                  "text": "${doses.today.takenCount}/${doses.today.totalCount} taken",
+                  "fill": "#0D94881E|#2DD4BF26",
+                  "textColor": "#115E59|#5EEAD4",
+                  "cornerRadius": 999
+                }
               }
             },
             {
@@ -156,7 +164,7 @@
               },
               {
                 "type": "text",
-                "content": "All doses taken",
+                "content": "All done",
                 "size": 13,
                 "weight": "bold",
                 "design": "rounded",
@@ -184,7 +192,17 @@
         "child": {
           "type": "forEach",
           "source": "$doses.today.items",
-          "sortBy": [{ "key": "done" }, { "key": "taken" }, { "key": "time" }],
+          "sortBy": [
+            {
+              "key": "done"
+            },
+            {
+              "key": "taken"
+            },
+            {
+              "key": "time"
+            }
+          ],
           "pageSize": 5,
           "pageKey": "page",
           "spacing": 3,

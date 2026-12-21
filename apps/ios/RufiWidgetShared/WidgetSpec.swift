@@ -5,6 +5,7 @@ nonisolated struct WidgetSpec: Codable, Sendable, Equatable, Identifiable {
     var title: String
     var defaultLocalState: [String: String]?
     var background: FillSpec?
+    var backgroundArt: RenderNode?
     var widgetURL: WidgetRoute?
     let root: RenderNode
 
@@ -19,6 +20,7 @@ nonisolated extension WidgetSpec {
         title = try fields.decode(String.self, forKey: .title)
         defaultLocalState = try fields.decodeIfPresent([String: String].self, forKey: .defaultLocalState)
         background = try fields.decodeIfPresent(FillSpec.self, forKey: .background)
+        backgroundArt = try fields.decodeIfPresent(RenderNode.self, forKey: .backgroundArt)
         widgetURL = try fields.decodeIfPresent(WidgetRoute.self, forKey: .widgetURL)
         root = try fields.decode(RenderNode.self, forKey: .root)
         try validate()
@@ -164,7 +166,13 @@ nonisolated indirect enum RenderNode: Codable, Sendable, Equatable {
 }
 
 nonisolated struct LayoutProps: Codable, Sendable, Equatable { var spacing, padding, paddingH, paddingV, width, height: Double?; var alignment: String?; var flex: Bool? }
-nonisolated struct CardProps: Codable, Sendable, Equatable { var padding, paddingH, paddingV, cornerRadius, strokeWidth, shadowRadius, width, height: Double?; var fill: FillSpec?; var stroke, alignment: String?; var flex: Bool? }
+nonisolated struct CardProps: Codable, Sendable, Equatable {
+    var padding, paddingH, paddingV, cornerRadius, strokeWidth, shadowRadius, width, height: Double?
+    var fill: FillSpec?
+    var stroke, alignment: String?
+    var flex: Bool?
+    var offsetX, offsetY: Double?
+}
 nonisolated struct ScrollProps: Codable, Sendable, Equatable {
     enum Axis: String, Codable, Sendable { case vertical, horizontal }
     var axis: Axis?
@@ -203,12 +211,39 @@ nonisolated extension RenderNode {
 nonisolated struct TextProps: Codable, Sendable, Equatable { var content: String; var role, weight, design, color: String?; var size, tracking: Double?; var lineLimit: Int? }
 nonisolated struct RollingProps: Codable, Sendable, Equatable { var value: String; var suffix, weight, design, color: String?; var size: Double?; var grouped: Bool? }
 nonisolated struct TimerProps: Codable, Sendable, Equatable { var date: String; var style, weight, design, color: String?; var size: Double? }
-nonisolated struct IconProps: Codable, Sendable, Equatable { var name: String; var decorative, variableDraw: Bool?; var variableValue, weight, color, secondaryColor, renderingMode: String?; var size: Double? }
+nonisolated struct IconProps: Codable, Sendable, Equatable {
+    var name: String
+    var decorative, variableDraw: Bool?
+    var variableValue, weight, color, secondaryColor, renderingMode: String?
+    var size: Double?
+    var offsetX, offsetY: Double?
+}
 nonisolated struct BadgeProps: Codable, Sendable, Equatable { var text: String; var icon, fill, textColor: String?; var cornerRadius: Double? }
-nonisolated struct ShapeProps: Codable, Sendable, Equatable { var kind: String; var fill: FillSpec?; var stroke, trimTo: String?; var cornerRadius, lineWidth, trimFrom, width, height: Double? }
-nonisolated struct VectorProps: Codable, Sendable, Equatable { var path: String; var fill: FillSpec?; var stroke: String?; var lineWidth, width, height: Double? }
+nonisolated struct ShapeProps: Codable, Sendable, Equatable {
+    var kind: String
+    var fill: FillSpec?
+    var stroke, trimTo: String?
+    var cornerRadius, lineWidth, trimFrom, width, height: Double?
+    var blur, offsetX, offsetY: Double?
+}
+nonisolated struct VectorProps: Codable, Sendable, Equatable {
+    var path: String
+    var fill: FillSpec?
+    var stroke: String?
+    var lineWidth, width, height: Double?
+    var blur, offsetX, offsetY: Double?
+}
 nonisolated struct SilhouetteProps: Codable, Sendable, Equatable { var path, fraction: String; var colors: [String]; var emptyColor, stroke: String?; var strokeWidth, width, height: Double?; var animateWave: Bool? }
-nonisolated struct RingProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var thickness, size: Double?; var glow: Bool? }
+nonisolated struct RingProps: Codable, Sendable, Equatable {
+    var fraction: String
+    var colors: [String]
+    var trackColor: String?
+    var thickness, size: Double?
+    var glow: Bool?
+    var startAngle, sweep: Double?
+    var showMarker: Bool?
+    var markerColor: String?
+}
 nonisolated struct ProgressProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var height, cornerRadius: Double? }
 nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, baseline, referenceValue, labelColor, summary: String?; var smooth, accentLast: Bool?; var height, spacing: Double?; var labels: [String]? }
 nonisolated struct DotProps: Codable, Sendable, Equatable { var values: String; var columns: Int?; var activeColor, inactiveColor: String?; var dotSize, spacing: Double? }

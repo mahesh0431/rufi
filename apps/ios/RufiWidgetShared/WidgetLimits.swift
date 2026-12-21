@@ -6,6 +6,8 @@ nonisolated enum WidgetLimits {
     static let bytes = 32 * 1024
     static let depth = 12
     static let nodes = 128
+    static let artDepth = 8
+    static let artNodes = 48
     static let rows = 12
     static let candidates = 128
     static let samples = 64
@@ -18,6 +20,10 @@ nonisolated extension WidgetSpec {
               (defaultLocalState?.count ?? 0) <= 8,
               defaultLocalState?.allSatisfy({ (1...64).contains($0.key.utf8.count) && $0.value.utf8.count <= 64 }) != false else { throw SpecError.invalid }
         try background?.validate()
+        if let backgroundArt {
+            var artBudget = WidgetLimits.artNodes
+            try backgroundArt.validate(copies: 1, remaining: &artBudget, artDepth: 1)
+        }
         var budget = WidgetLimits.nodes
         try root.validate(copies: 1, remaining: &budget)
     }
@@ -31,11 +37,23 @@ private nonisolated extension FillSpec {
 
 private nonisolated extension RenderNode {
     // Charge the largest possible page even when the current provider has fewer rows.
-    func validate(copies: Int, remaining: inout Int, inControl: Bool = false, source: String? = nil) throws {
+    func validate(copies: Int, remaining: inout Int, inControl: Bool = false, source: String? = nil,
+                  artDepth: Int? = nil) throws {
+        if let artDepth {
+            guard artDepth <= WidgetLimits.artDepth else { throw SpecError.limit }
+            switch self {
+            case .button, .link, .doseAction, .forEach, .scroll: throw SpecError.invalid
+            default: break
+            }
+        }
         remaining -= copies
         guard remaining >= 0 else { throw SpecError.limit }
         func dimensions(_ values: Double?...) throws {
             guard values.allSatisfy({ (0...512).contains($0 ?? 0) }) else { throw SpecError.limit }
+        }
+        func effects(_ x: Double?, _ y: Double?, blur: Double? = nil) throws {
+            guard (-200...200).contains(x ?? 0), (-200...200).contains(y ?? 0),
+                  (0...36).contains(blur ?? 0) else { throw SpecError.limit }
         }
         func font(_ size: Double?) throws {
             guard (1...96).contains(size ?? 12) else { throw SpecError.limit }
@@ -45,7 +63,10 @@ private nonisolated extension RenderNode {
         }
         func children(_ nodes: [RenderNode]) throws {
             guard !nodes.isEmpty else { throw SpecError.invalid }
-            for child in nodes { try child.validate(copies: copies, remaining: &remaining, inControl: inControl, source: source) }
+            for child in nodes {
+                try child.validate(copies: copies, remaining: &remaining, inControl: inControl,
+                                   source: source, artDepth: artDepth.map { $0 + 1 })
+            }
         }
         switch self {
         case .vstack(let p, let nodes), .hstack(let p, let nodes), .zstack(let p, let nodes):
@@ -56,6 +77,7 @@ private nonisolated extension RenderNode {
             try dimensions(spacing)
             try children(nodes)
         case .card(let p, let child):
+            try effects(p.offsetX, p.offsetY)
             try dimensions(p.padding, p.paddingH, p.paddingV, p.width, p.height, p.strokeWidth)
             guard (0...24).contains(p.shadowRadius ?? 0), (0...999).contains(p.cornerRadius ?? 0) else { throw SpecError.limit }
             try p.fill?.validate()
@@ -103,14 +125,18 @@ private nonisolated extension RenderNode {
             try font(p.size)
         case .rollingNumber(let p): try font(p.size)
         case .timerText(let p): try font(p.size)
-        case .icon(let p): try font(p.size)
+        case .icon(let p):
+            try effects(p.offsetX, p.offsetY)
+            try font(p.size)
         case .badge(let p):
             guard (0...999).contains(p.cornerRadius ?? 0) else { throw SpecError.limit }
         case .shape(let p):
+            try effects(p.offsetX, p.offsetY, blur: p.blur)
             try dimensions(p.width, p.height, p.lineWidth, p.cornerRadius)
             guard (0...1).contains(p.trimFrom ?? 0) else { throw SpecError.limit }
             try p.fill?.validate()
         case .vectorPath(let p):
+            try effects(p.offsetX, p.offsetY, blur: p.blur)
             try dimensions(p.width, p.height, p.lineWidth)
             try p.fill?.validate()
             _ = try NormalizedVectorPath.parse(p.path)
@@ -119,6 +145,7 @@ private nonisolated extension RenderNode {
             try palette(p.colors)
             _ = try NormalizedVectorPath.parse(p.path)
         case .ringGauge(let p):
+            guard (-360...360).contains(p.startAngle ?? -90), (1...360).contains(p.sweep ?? 360) else { throw SpecError.limit }
             try dimensions(p.size, p.thickness)
             try palette(p.colors)
         case .progressBar(let p):

@@ -42,13 +42,17 @@
             },
             {
               "type": "when",
-              "expr": "!$doses.today.allDone",
+              "expr": "$doses.today.hasDoses",
               "child": {
-                "type": "badge",
-                "text": "${doses.today.takenCount}/${doses.today.totalCount} taken",
-                "fill": "#0D94881E|#2DD4BF26",
-                "textColor": "#115E59|#5EEAD4",
-                "cornerRadius": 999
+                "type": "when",
+                "expr": "!$doses.today.allDone",
+                "child": {
+                  "type": "badge",
+                  "text": "${doses.today.takenCount}/${doses.today.totalCount} taken",
+                  "fill": "#0D94881E|#2DD4BF26",
+                  "textColor": "#115E59|#5EEAD4",
+                  "cornerRadius": 999
+                }
               }
             },
             {
@@ -91,7 +95,17 @@
         "child": {
           "type": "forEach",
           "source": "$doses.today.items",
-          "sortBy": [{ "key": "done" }, { "key": "taken" }, { "key": "time" }],
+          "sortBy": [
+            {
+              "key": "done"
+            },
+            {
+              "key": "taken"
+            },
+            {
+              "key": "time"
+            }
+          ],
           "pageSize": 2,
           "pageKey": "page",
           "spacing": 1,

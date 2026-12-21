@@ -57,8 +57,6 @@ private extension RufiWidget {
 
 private struct WidgetCard: View {
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.widgetRenderingMode) private var mode
     let kind: RufiWidgetKind
     let entry: RufiWidgetEntry
 
@@ -66,15 +64,12 @@ private struct WidgetCard: View {
         let spec = kind.design(family, style: entry.style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
         let data = entry.snapshot?.providers(at: entry.date) ?? [:]
         let unavailable = data["meta"]?["isStale"] != .bool(false) || (kind == .doses && data["doses.today"] == nil)
-        RufiWidgetView(spec: unavailable ? .unavailable : spec,
-                       providers: data.merging(family.rufiFlags) { _, new in new },
-                       localState: entry.ui.state(for: spec), mode: .widgetKit(widgetId: spec.id))
-            .padding(family.rufiMargin)
+        let widget = RufiWidgetView(spec: unavailable ? .unavailable : spec,
+                                    providers: data.merging(family.rufiFlags) { _, new in new },
+                                    localState: entry.ui.state(for: spec), mode: .widgetKit(widgetId: spec.id),
+                                    contentMargin: family.rufiMargin)
+        widget
             .environment(\.widgetSnapshot, entry.snapshot)
-            .containerBackground(for: .widget) {
-                if mode == .fullColor {
-                    Rectangle().fill(WidgetStyle.fill(unavailable ? .init(color: "surface") : spec.background ?? .init(color: "surface"), scheme: scheme))
-                }
-            }
+            .containerBackground(for: .widget) { widget.backgroundLayer }
     }
 }

@@ -129,6 +129,7 @@ struct WidgetPreview: View {
     let spec: WidgetSpec
     let family: WidgetFamily
     let data: [String: WidgetValue]
+    var localState: [String: String]?
 
     var body: some View {
         let width: CGFloat = family == .systemSmall ? 158 : 338
@@ -136,7 +137,7 @@ struct WidgetPreview: View {
         GeometryReader { geometry in
             let scale = min(1, geometry.size.width / width)
             RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
-                           localState: spec.defaultLocalState ?? [:], mode: .inApp(focus: false) { _ in },
+                           localState: localState ?? spec.defaultLocalState ?? [:], mode: .inApp(focus: false) { _ in },
                            contentMargin: family.rufiMargin)
                 .frame(width: width, height: height)
                 .clipShape(.rect(cornerRadius: 23, style: .continuous))
