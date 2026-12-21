@@ -976,6 +976,16 @@ struct FocusGallery: View {
                 .disabled(shell.homeBusy || shell.away)
             }
             .background(theme.canvas)
+            .safeAreaInset(edge: .bottom) {
+                NavigationLink {
+                    WidgetsGalleryView(shell: shell)
+                } label: {
+                    Label("Home Screen Widgets", systemImage: "square.grid.2x2")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .background(.bar)
+            }
             .navigationTitle("Add to Focus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

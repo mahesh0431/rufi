@@ -173,6 +173,7 @@ nonisolated struct DaySummary: Equatable, Identifiable, Sendable {
     let steps: Double?
     let activeEnergyKcal: Double?
     let restingHeartRateBpm: Double?
+    let hrvMs: Double?
     let distanceMeters: Double?
     let sleepMinutes: Int?
     let napMinutes: Int?
@@ -921,6 +922,7 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         stepsByDate: [String: Double],
         activeEnergyByDate: [String: Double],
         restingHRByDate: [String: Double],
+        hrvByDate: [String: Double] = [:],
         distanceMetersByDate: [String: Double],
         sleepByDate: [String: Int],
         napsByDate: [String: Int] = [:],
@@ -966,6 +968,7 @@ nonisolated struct HealthHistory: Equatable, Sendable {
                 steps: stepsByDate[local],
                 activeEnergyKcal: activeEnergyByDate[local],
                 restingHeartRateBpm: restingHRByDate[local],
+                hrvMs: hrvByDate[local],
                 distanceMeters: distanceMetersByDate[local],
                 sleepMinutes: sleepByDate[local],
                 napMinutes: napsByDate[local],
@@ -1270,7 +1273,7 @@ nonisolated struct HealthHistory: Equatable, Sendable {
 nonisolated struct SyncedHistory: Decodable, Sendable {
     struct Day: Decodable, Sendable {
         let date: String
-        let steps, activeEnergyKcal, restingHrBpm, distanceM, sleepAsleepMin, sleepNapMin: Double?
+        let steps, activeEnergyKcal, restingHrBpm, hrvMs, distanceM, sleepAsleepMin, sleepNapMin: Double?
         let workouts: [Workout]
     }
 
@@ -1302,6 +1305,7 @@ nonisolated struct SyncedHistory: Decodable, Sendable {
             stepsByDate: byDate.compactMapValues(\.steps),
             activeEnergyByDate: byDate.compactMapValues(\.activeEnergyKcal),
             restingHRByDate: byDate.compactMapValues(\.restingHrBpm),
+            hrvByDate: byDate.compactMapValues(\.hrvMs),
             distanceMetersByDate: byDate.compactMapValues(\.distanceM),
             sleepByDate: byDate.compactMapValues { $0.sleepAsleepMin.map { Int($0.rounded()) } },
             napsByDate: byDate.compactMapValues { $0.sleepNapMin.map { Int($0.rounded()) } },

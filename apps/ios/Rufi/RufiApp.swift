@@ -120,6 +120,9 @@ struct RootView: View {
             UnpairedView(app: app)
         case let .open(shell):
             ShellView(shell: shell, app: app)
+                .onChange(of: shell.onChat) { _, onChat in
+                    if !onChat { app.cancelWidgetRoute() }
+                }
                 .onChange(of: shell.chat.loaded && !shell.chat.readOnly, initial: true) { _, _ in
                     app.consumeWidgetRoute()
                 }

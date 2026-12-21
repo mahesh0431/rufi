@@ -1,0 +1,13 @@
+{
+  "id": "minimal-sleep-inline",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "text",
+    "content": "Sleep  ${signals.today.sleepText}",
+    "size": 13,
+    "weight": "semibold",
+    "color": "#202128|#f7f5ef",
+    "design": "rounded"
+  }
+}

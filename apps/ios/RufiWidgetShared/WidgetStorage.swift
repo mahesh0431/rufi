@@ -49,18 +49,28 @@ nonisolated struct WidgetStorage: Sendable {
         try work()
     }
 
-    @concurrent func update(_ action: WidgetAction, spec: WidgetSpec, owner: String, accessibility: Bool) async throws {
+    private func editState(owner: String, edit: (inout WidgetUIStateSnapshot, RufiWidgetSnapshot) throws -> Void) throws {
         try locked {
             let snapshot = try load()
             guard snapshot.ownerScope == owner else { throw StorageError.staleAction }
             var ui = try state(for: owner)
             ui.ownerScope = owner
-            try ui.apply(action, to: spec, providers: snapshot.providers(at: .now), accessibility: accessibility)
+            try edit(&ui, snapshot)
             try write(ui, to: stateURL)
         }
     }
 
+    @concurrent func update(_ action: WidgetAction, spec: WidgetSpec, owner: String, accessibility: Bool) async throws {
+        try editState(owner: owner) { ui, snapshot in
+            try ui.apply(action, to: spec, providers: snapshot.providers(at: .now), accessibility: accessibility)
+        }
+    }
+
     #if !RUFI_WIDGET_EXTENSION
+    func setDefaultStyle(_ style: WidgetVisualStyle, owner: String) throws {
+        try editState(owner: owner) { ui, _ in ui.defaultStyle = style }
+    }
+
     func publish(_ snapshot: RufiWidgetSnapshot) throws {
         try write(snapshot, to: snapshotURL)
     }

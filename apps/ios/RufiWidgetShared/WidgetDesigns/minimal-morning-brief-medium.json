@@ -1,0 +1,390 @@
+{
+  "id": "minimal-morning-brief-medium",
+  "title": "Morning Brief",
+  "widgetURL": "rufi://focus",
+  "background": {
+    "colors": ["#faf9f6|#17171a", "#f2f0ea|#111114"],
+    "angle": 60
+  },
+  "root": {
+    "type": "vstack",
+    "spacing": 3,
+    "children": [
+      {
+        "type": "hstack",
+        "spacing": 5,
+        "children": [
+          {
+            "type": "link",
+            "url": "rufi://signal/sleep",
+            "child": {
+              "type": "card",
+              "padding": 0,
+              "cornerRadius": 12,
+              "fill": {
+                "color": "#4f46e511|#818cf81e"
+              },
+              "height": 40,
+              "paddingH": 4,
+              "flex": true,
+              "child": {
+                "type": "vstack",
+                "spacing": 1,
+                "flex": true,
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 4,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "moon.stars.fill",
+                        "size": 11.5,
+                        "color": "#4f46e5|#818cf8",
+                        "decorative": false
+                      },
+                      {
+                        "type": "text",
+                        "content": "${signals.today.sleepText}",
+                        "size": 15,
+                        "weight": "bold",
+                        "color": "#202128|#f7f5ef",
+                        "design": "rounded",
+                        "tracking": -0.25
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.sleepAvgText}",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "link",
+            "url": "rufi://signal/steps",
+            "child": {
+              "type": "card",
+              "padding": 0,
+              "cornerRadius": 12,
+              "fill": {
+                "color": "#1f7a8c12|#5ac8d81c"
+              },
+              "height": 40,
+              "paddingH": 4,
+              "flex": true,
+              "child": {
+                "type": "vstack",
+                "spacing": 1,
+                "flex": true,
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 4,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "figure.walk",
+                        "size": 11.5,
+                        "color": "#1f7a8c|#5ac8d8",
+                        "decorative": false
+                      },
+                      {
+                        "type": "text",
+                        "content": "${signals.today.steps:comma}",
+                        "size": 15,
+                        "weight": "bold",
+                        "color": "#202128|#f7f5ef",
+                        "design": "rounded",
+                        "tracking": -0.25
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.stepsAvg:comma}",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "link",
+            "url": "rufi://signal/resting_heart_rate",
+            "child": {
+              "type": "card",
+              "padding": 0,
+              "cornerRadius": 12,
+              "fill": {
+                "color": "#9c568914|#e3a2ce1e"
+              },
+              "height": 40,
+              "paddingH": 4,
+              "flex": true,
+              "child": {
+                "type": "vstack",
+                "spacing": 1,
+                "flex": true,
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 4,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "heart.fill",
+                        "size": 11.5,
+                        "color": "#805275|#d6a6c8",
+                        "decorative": false
+                      },
+                      {
+                        "type": "text",
+                        "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
+                        "size": 15,
+                        "weight": "bold",
+                        "color": "#202128|#f7f5ef",
+                        "design": "rounded",
+                        "tracking": -0.25
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "content": "7d avg  ${signals.today.restingHrAvg:int}",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "when",
+        "expr": "$comingUp.next.hasNext",
+        "child": {
+          "type": "link",
+          "url": "rufi://follow-ups",
+          "child": {
+            "type": "hstack",
+            "spacing": 5,
+            "paddingH": 2,
+            "children": [
+              {
+                "type": "icon",
+                "name": "calendar",
+                "size": 12,
+                "color": "#c27803|#f5b041",
+                "decorative": true
+              },
+              {
+                "type": "text",
+                "content": "$comingUp.next.title",
+                "size": 12,
+                "weight": "semibold",
+                "color": "#202128|#f7f5ef"
+              },
+              {
+                "type": "spacer",
+                "minLength": 0
+              },
+              {
+                "type": "text",
+                "content": "$comingUp.next.dueLabel",
+                "size": 11,
+                "weight": "medium",
+                "color": "#5e606b|#b9b9c4"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "zstack",
+        "alignment": "top",
+        "children": [
+          {
+            "type": "when",
+            "expr": "$doses.today.hasDoses",
+            "child": {
+              "type": "forEach",
+              "source": "$doses.today.items",
+              "sortBy": [
+                {
+                  "key": "done"
+                },
+                {
+                  "key": "pending"
+                },
+                {
+                  "key": "time"
+                }
+              ],
+              "pageSize": 1,
+              "pageKey": "page",
+              "spacing": 0,
+              "child": {
+                "type": "doseAction"
+              }
+            }
+          },
+          {
+            "type": "vstack",
+            "spacing": 0,
+            "children": [
+              {
+                "type": "when",
+                "expr": "$doses.today.hasDoses",
+                "child": {
+                  "type": "spacer",
+                  "minLength": 31
+                }
+              },
+              {
+                "type": "hstack",
+                "spacing": 2,
+                "height": 32,
+                "children": [
+                  {
+                    "type": "when",
+                    "expr": "$doses.today.hasDoses",
+                    "child": {
+                      "type": "link",
+                      "url": "rufi://medicines",
+                      "child": {
+                        "type": "vstack",
+                        "spacing": 4,
+                        "width": 76,
+                        "alignment": "leading",
+                        "children": [
+                          {
+                            "type": "hstack",
+                            "spacing": 4,
+                            "children": [
+                              {
+                                "type": "when",
+                                "expr": "!$doses.today.allDone",
+                                "child": {
+                                  "type": "icon",
+                                  "name": "if($doses.today.allDone, 'checkmark.circle.fill', 'pills.fill')",
+                                  "size": 11.5,
+                                  "color": "if($doses.today.allDone, '#15803d|#4ade80', '#1f7a8c|#5ac8d8')",
+                                  "decorative": true
+                                }
+                              },
+                              {
+                                "type": "text",
+                                "content": "if($doses.today.allDone, 'All caught up', if($doses.today.skippedCount > 0, ${doses.today.takenCount} taken, ${doses.today.takenCount} of ${doses.today.totalCount}))",
+                                "size": 11.5,
+                                "weight": "semibold",
+                                "color": "if($doses.today.allDone, '#16633e|#86dfb4', '#175f6d|#81dce5')"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "progressBar",
+                            "fraction": "ratio($doses.today.takenCount + $doses.today.skippedCount, $doses.today.totalCount)",
+                            "colors": ["#1f7a8c|#5ac8d8", "#4b9b94|#83d4c1"],
+                            "trackColor": "#384e571e|#dbe8f126",
+                            "height": 3
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "when",
+                    "expr": "!$doses.today.hasDoses",
+                    "child": {
+                      "type": "text",
+                      "content": "No doses today",
+                      "size": 12,
+                      "weight": "medium",
+                      "color": "#5e606b|#b9b9c4"
+                    }
+                  },
+                  {
+                    "type": "when",
+                    "expr": "!exists($doses.today)",
+                    "child": {
+                      "type": "link",
+                      "url": "rufi://medicines",
+                      "child": {
+                        "type": "hstack",
+                        "spacing": 5,
+                        "children": [
+                          {
+                            "type": "icon",
+                            "name": "pills.fill",
+                            "size": 13,
+                            "color": "#1f7a8c|#5ac8d8",
+                            "decorative": true
+                          },
+                          {
+                            "type": "text",
+                            "content": "Open Rufi",
+                            "size": 13,
+                            "weight": "semibold",
+                            "color": "#175f6d|#81dce5"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "link",
+                    "url": "rufi://chat?prompt=Morning%20brief",
+                    "child": {
+                      "type": "card",
+                      "padding": 0,
+                      "cornerRadius": 999,
+                      "fill": {
+                        "color": "#1f7a8c12|#5ac8d81c"
+                      },
+                      "paddingV": 6,
+                      "paddingH": 6,
+                      "child": {
+                        "type": "hstack",
+                        "spacing": 4,
+                        "children": [
+                          {
+                            "type": "icon",
+                            "name": "bubble.left.fill",
+                            "size": 11,
+                            "color": "#1f7a8c|#5ac8d8",
+                            "decorative": true
+                          },
+                          {
+                            "type": "text",
+                            "content": "Ask Rufi",
+                            "size": 11.5,
+                            "weight": "semibold",
+                            "color": "#175f6d|#81dce5"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

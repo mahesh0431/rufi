@@ -83,7 +83,9 @@ Mac Settings, Help and backups are on the Mac only.
 
 ## Widgets and Ask Rufi
 
-Touch and hold the Home Screen, tap **Edit** and **Add Widget**, then search for Rufi. **Morning Brief** brings sleep, steps, resting heart rate, doses and the next follow-up together. **Today’s Doses** lets you page through your medicines. **Sleep** shows your latest night. In **Health Signals**, tap a tab to see seven days, then tap the chart to open that signal. A dash means there’s no reading. Averages count only days with readings.
+Open **Settings → Widgets** or **Add to Focus → Home Screen Widgets** to preview your data in **Visual** and **Minimal** and choose a default style. To change one widget, touch and hold it and tap **Edit Widget**.
+
+Touch and hold the Home Screen, tap **Edit** and **Add Widget**, then search for Rufi. **Morning Brief** brings sleep, steps, resting heart rate, doses and the next follow-up together. **Today’s Doses** lets you page through your medicines. **Sleep** shows your latest night. In **Health Signals**, tap a tab to see seven days, then tap the chart to open that signal. A dash means there’s no reading. Averages count only days with readings. A signed change compares today with the seven-day average, including today, when at least two days have readings.
 
 You can also add **Sleep** or **Today’s Doses** when you customise the Lock Screen. When iOS hides private details, the widget shows a lock. With the iPhone unlocked, tap **Take** to log a dose. **Pending** means it’s waiting for the Mac. Once the Mac has it, tap **Undo** to clear it. After midnight on the Mac, open Rufi for the new day.
 

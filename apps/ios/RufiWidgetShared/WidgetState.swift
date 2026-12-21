@@ -41,6 +41,7 @@ nonisolated extension RenderNode {
 
 nonisolated struct WidgetUIStateSnapshot: Codable, Sendable, Equatable {
     var ownerScope: String?
+    var defaultStyle: WidgetVisualStyle? = .visual
     var byWidget: [String: [String: String]]
 
     init(byWidget: [String: [String: String]] = [:]) {
@@ -50,7 +51,10 @@ nonisolated struct WidgetUIStateSnapshot: Codable, Sendable, Equatable {
     func state(for spec: WidgetSpec) -> [String: String] {
         var local = spec.defaultLocalState ?? [:]
         let actions = spec.root.actions().filter { $0.kind == "local" }
-        for (key, value) in byWidget[spec.id] ?? [:] {
+        // Existing widgets used the unprefixed layout id before styles were added.
+        let previousID = String(spec.id.dropFirst("visual-".count))
+        let previous = spec.id.hasPrefix("visual-") ? byWidget[previousID] : nil
+        for (key, value) in byWidget[spec.id] ?? previous ?? [:] {
             let choices = actions.filter { $0.key == key }
             if let paging = choices.first(where: { $0.isPaging }) {
                 let limit = paging.maxValue ?? 1

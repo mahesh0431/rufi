@@ -49,19 +49,22 @@ extension AppModel {
         consumeWidgetRoute()
     }
 
+    func cancelWidgetRoute() {
+        pendingWidgetRoute = nil
+        pendingWidgetOwner = nil
+    }
+
     func consumeWidgetRoute() {
         guard case .open(let shell) = stage, let route = pendingWidgetRoute else { return }
         guard shell.pairing.widgetScope == pendingWidgetOwner else {
-            pendingWidgetRoute = nil
-            pendingWidgetOwner = nil
+            cancelWidgetRoute()
             return
         }
         if route.url.host == "chat", route.url.query != nil, (!shell.chat.loaded || shell.chat.readOnly) {
             shell.openChat()
             return
         }
-        pendingWidgetRoute = nil
-        pendingWidgetOwner = nil
+        cancelWidgetRoute()
         Task { await shell.openWidgetRoute(route) }
     }
 }

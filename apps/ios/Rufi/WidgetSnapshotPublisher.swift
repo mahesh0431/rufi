@@ -51,6 +51,15 @@ final class WidgetSnapshotPublisher {
 
     func current() -> RufiWidgetSnapshot? { writer.sync { try? storage.load() } }
 
+    func uiState(for owner: String) -> WidgetUIStateSnapshot {
+        (try? storage.state(for: owner)) ?? .init()
+    }
+
+    func setDefaultStyle(_ style: WidgetVisualStyle, owner: String) throws {
+        try writer.sync { try storage.setDefaultStyle(style, owner: owner) }
+        reload(nil)
+    }
+
     private func projection(_ shell: Shell, now: Date) -> RufiWidgetSnapshot? {
         let today = shell.today
         let device = shell.device
@@ -120,6 +129,22 @@ final class WidgetSnapshotPublisher {
             let average = available.isEmpty ? nil : available.reduce(0, +) / Double(available.count)
             let today = week.last ?? nil
             fields[name + "Week"] = .array(week.map(number))
+            fields[name + "DeltaText"] = .null
+            if name == "steps" || name == "sleep" { fields[name + "AboveAvg"] = .null }
+            if let today, let average, available.count >= 2 {
+                let difference = today - average
+                let delta = name == "steps" ? (average > 0 ? difference / average * 100 : nil) : difference
+                if let delta, let amount = Int(exactly: delta.rounded()) {
+                    let unit = switch name {
+                    case "steps": "%"
+                    case "sleep": "m"
+                    case "restingHr": " bpm"
+                    default: " ms"
+                    }
+                    fields[name + "DeltaText"] = .string((amount > 0 ? "+" : "") + String(amount) + unit)
+                    if name == "steps" || name == "sleep" { fields[name + "AboveAvg"] = .bool(today > average) }
+                }
+            }
             if name == "sleep" {
                 fields["sleepMinutes"] = number(today)
                 fields["sleepText"] = duration(today)
@@ -133,7 +158,7 @@ final class WidgetSnapshotPublisher {
         series("steps", "steps") { $0.steps }
         series("sleep", "sleep") { $0.sleepMinutes.map(Double.init) }
         series("restingHr", "resting_heart_rate") { $0.restingHeartRateBpm }
-        series("hrv", "hrv_sdnn") { _ in nil }
+        series("hrv", "hrv_sdnn") { $0.hrvMs }
         fields["activeEnergy"] = number(history?.daysByDate[day]?.activeEnergyKcal)
         let sync = device?.overview.lastSyncAt ?? history?.lastSyncAt?.ISO8601Format()
         fields["lastSyncAt"] = sync.map(WidgetValue.string) ?? .null

@@ -185,6 +185,11 @@ struct Navigator {
         return "/people/\(encoded)/profile"
     }
 
+    static func widgetsPath(_ person: String) -> String {
+        let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
+        return "/people/\(encoded)/widgets"
+    }
+
     static func remindersPath(_ person: String) -> String {
         let encoded = person.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? person
         return "/people/\(encoded)/reminders"
@@ -321,6 +326,7 @@ struct Navigator {
         }
         if path == Self.briefsPath(person) { return "Visit briefs" }
         if path == Self.profilePath(person) { return "Settings" }
+        if path == Self.widgetsPath(person) { return "Widgets" }
         if path == Self.remindersPath(person) { return "Reminders" }
         if let place = Place.allCases.first(where: { $0.path(person) == path }) {
             return place.title

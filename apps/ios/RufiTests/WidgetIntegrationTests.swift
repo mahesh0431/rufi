@@ -28,7 +28,7 @@ struct WidgetIntegrationTests {
         defer { clean() }
         let (shell, publisher, snapshot) = try fixture()
         let evening = try #require(snapshot.doses?.last)
-        let take = RunHealthHookIntent(id: "morning-brief-medium", snapshot: snapshot, dose: evening, accessibility: false)
+        let take = RunHealthHookIntent(id: "minimal-morning-brief-medium", snapshot: snapshot, dose: evening, accessibility: false)
         #expect(try publisher.apply(take, shell: shell, now: now))
         #expect(Outbox(file: file).logs.first?.doseAt == "2026-10-06T20:00")
         #expect(shell.outbox.logs.map(\.state) == [.taken])
@@ -41,7 +41,7 @@ struct WidgetIntegrationTests {
         publisher.publish(shell, now: now)
         let accepted = try #require(publisher.current())
         let logged = try #require(accepted.doses?.last)
-        let undo = RunHealthHookIntent(id: "doses-medium", snapshot: accepted, dose: logged, accessibility: false)
+        let undo = RunHealthHookIntent(id: "visual-doses-medium", snapshot: accepted, dose: logged, accessibility: false)
         #expect(try publisher.apply(undo, shell: shell, now: now.addingTimeInterval(2)))
         #expect(try !publisher.apply(undo, shell: shell, now: now.addingTimeInterval(3)))
         let saved = Outbox(file: file)
@@ -59,7 +59,7 @@ struct WidgetIntegrationTests {
         let evening = try #require(snapshot.doses?.last)
         let morning = try #require(snapshot.doses?.first)
         func tap(_ dose: WidgetDose) -> RunHealthHookIntent {
-            RunHealthHookIntent(id: "morning-brief-medium", snapshot: snapshot, dose: dose, accessibility: false)
+            RunHealthHookIntent(id: "minimal-morning-brief-medium", snapshot: snapshot, dose: dose, accessibility: false)
         }
         let other = tap(evening)
         other.owner = "home|other|app-1"
@@ -88,8 +88,12 @@ struct WidgetIntegrationTests {
         shell.pages[.today] = .init(value: Today(day: day, zone: "GMT", doses: today.doses, upcoming: true), at: .now)
         publisher.publish(shell)
         let snapshot = try #require(publisher.current())
-        let page = try WidgetSpecLibrary.load("morning-brief-medium")
-        let signals = try WidgetSpecLibrary.load("signals")
+        let page = try WidgetSpecLibrary.load("minimal-morning-brief-medium")
+        let signals = try WidgetSpecLibrary.load("visual-signals")
+        let previous = try JSONDecoder().decode(WidgetUIStateSnapshot.self,
+            from: Data(#"{"byWidget":{"signals":{"tab":"hrv_sdnn"}}}"#.utf8))
+        #expect(previous.state(for: signals)["tab"] == "hrv_sdnn")
+        #expect(RufiWidgetStyleIntent().resolved(in: previous) == .visual)
         let store = storage
         let owner = snapshot.ownerScope
         async let next: Void = store.update(.init(kind: "local", op: "nextPage", key: "page", value: "0"),
@@ -97,7 +101,14 @@ struct WidgetIntegrationTests {
         async let tab: Void = store.update(.init(kind: "local", op: "setTab", key: "tab", value: "hrv_sdnn"),
                                            spec: signals, owner: owner, accessibility: false)
         _ = try await (next, tab)
+        try publisher.setDefaultStyle(.minimal, owner: owner)
         let ui = try store.state(for: owner)
+        let configuration = RufiWidgetStyleIntent()
+        #expect(configuration.resolved(in: ui) == .minimal)
+        #expect(configuration.resolved(in: try store.state(for: "other")) == .visual)
+        configuration.style = .visual
+        #expect(configuration.resolved(in: ui) == .visual)
+        #expect(throws: StorageError.self) { try publisher.setDefaultStyle(.visual, owner: "other") }
         #expect(ui.state(for: page)["page"] == "1")
         #expect(ui.state(for: signals)["tab"] == "hrv_sdnn")
         #expect(try store.state(for: "other").byWidget.isEmpty)
@@ -120,6 +131,37 @@ struct WidgetIntegrationTests {
         #expect(signals?["stepsWeek"] == .array([.number(200), .null, .null, .null, .null, .null, .number(0)]))
         #expect(signals?["sleepText"] == .null)
         #expect(signals?["sleepAvgText"] == .string("6h 30m"))
+        #expect(signals?["stepsDeltaText"] == .string("-100%"))
+        #expect(signals?["stepsAboveAvg"] == .bool(false))
+        #expect(signals?["sleepDeltaText"] == .null)
+        #expect(signals?["sleepAboveAvg"] == .null)
+    }
+
+    @Test func deltasUseRecordedDaysAndPreferSyncedHRVWithFocusFallback() throws {
+        let payload = #"""
+        {"to":"2026-10-06","reportingZone":"GMT","days":[
+          {"date":"2026-10-05","sleepAsleepMin":400,"steps":900,"restingHrBpm":63,"workouts":[]},
+          {"date":"2026-10-06","sleepAsleepMin":448,"steps":1100,"restingHrBpm":57,"hrvMs":54,"workouts":[]}
+        ]}
+        """#
+        let history = try JSONDecoder().decode(SyncedHistory.self, from: Data(payload.utf8)).history()
+        let day = "2026-10-06"
+        let focus = FocusSignals(today: day, metrics: [
+            .init(key: "hrv_sdnn", latest: nil, days: [
+                .init(date: "2026-10-05", value: 40, value2: nil, label: nil),
+                .init(date: day, value: 99, value2: nil, label: nil)
+            ])
+        ], recentWorkouts: nil)
+        let device = OfflinePage.Device(overview: .init(reportingZone: "GMT", today: day, lastSyncAt: nil,
+                                                       sources: [], metrics: [], recentWorkouts: []), focus: focus)
+        let signals = try #require(WidgetSnapshotPublisher.signals(day, history, device))
+        #expect(signals["sleepDeltaText"] == .string("+24m"))
+        #expect(signals["sleepAboveAvg"] == .bool(true))
+        #expect(signals["stepsDeltaText"] == .string("+10%"))
+        #expect(signals["restingHrDeltaText"] == .string("-3 bpm"))
+        #expect(signals["hrv"] == .number(54))
+        #expect(signals["hrvDeltaText"] == .string("+7 ms"))
+        #expect(WidgetSnapshotPublisher.signals(day, history, nil)?["hrvDeltaText"] == .null)
     }
 
     @Test func routesStayInTheirBuildAndPromptOnlyAppendsToTheDraft() async throws {
