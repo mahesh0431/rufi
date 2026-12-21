@@ -4,7 +4,7 @@
   "widgetURL": "rufi://medicines",
   "root": {
     "type": "vstack",
-    "spacing": 3,
+    "spacing": 2.5,
     "alignment": "leading",
     "children": [
       {
@@ -13,7 +13,7 @@
         "child": {
           "type": "progressBar",
           "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
-          "colors": ["#0D9488|#2DD4BF", "#10B981|#34D399"],
+          "colors": ["#0D9488|#2DD4BF", "#10B981|#34D399", "#34D399|#A7F3D0"],
           "trackColor": "#0D948828|#FFFFFF35",
           "height": 3.5
         }
@@ -21,7 +21,17 @@
       {
         "type": "forEach",
         "source": "$doses.today.items",
-        "sortBy": [{ "key": "done" }, { "key": "taken" }, { "key": "time" }],
+        "sortBy": [
+          {
+            "key": "done"
+          },
+          {
+            "key": "taken"
+          },
+          {
+            "key": "time"
+          }
+        ],
         "pageSize": 1,
         "pageKey": "page",
         "spacing": 0,
