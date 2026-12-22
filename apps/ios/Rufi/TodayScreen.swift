@@ -560,7 +560,7 @@ struct TodayScreen: View {
                 Text("When available").font(.caption).foregroundStyle(theme.muted)
             }
             .frame(maxWidth: .infinity, minHeight: block.compact ? FocusTileMetrics.compactHeight : 86)
-            .background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
+            .focusCard(theme)
         } else if let subject = block.widgetKind {
             VStack(spacing: 6) {
                 FocusWidgetCard(shell: shell, subject: subject, style: block.look, family: block.focusSize.family)
@@ -578,7 +578,7 @@ struct TodayScreen: View {
         switch block.kind {
         case "widget":
             LabeledContent(block.title, value: "iPhone widget")
-                .padding().background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
+                .padding().focusCard(theme)
         case "needs":
             needsYouCard(block: block, documents: shown.needsYou.documents,
                          followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
@@ -655,8 +655,7 @@ struct TodayScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 
     // MARK: - Today's signals
@@ -749,8 +748,7 @@ struct TodayScreen: View {
             }
         }
         .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 
     // MARK: - Needs You Card
@@ -793,8 +791,7 @@ struct TodayScreen: View {
             }
         }
         .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 
     // MARK: - Coming Up Card
@@ -826,8 +823,7 @@ struct TodayScreen: View {
             }
         }
         .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 
     // MARK: - Recent Saves Card
@@ -843,8 +839,7 @@ struct TodayScreen: View {
             }
         }
         .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 
     private func go(_ path: String) {
@@ -891,11 +886,10 @@ struct MiniBarSparkline: View {
         Canvas { context, size in
             let count = values.count
             guard count > 0, size.width > 0, size.height > 0 else { return }
-            let nonNil = values.compactMap { $0 }
             let gap: CGFloat = 4
             let barWidth = max(3, (size.width - gap * CGFloat(count - 1)) / CGFloat(count))
 
-            guard let maxVal = nonNil.max() else {
+            guard values.contains(where: { $0 != nil }) else {
                 for idx in 0..<count {
                     let x = CGFloat(idx) * (barWidth + gap)
                     let rect = CGRect(x: x, y: size.height - 4, width: barWidth, height: 4)
@@ -904,24 +898,12 @@ struct MiniBarSparkline: View {
                 return
             }
 
-            let minVal = (nonNil.min() ?? 0) * 0.65
-            let ceiling = maxVal * 1.06
-            let span = max(0.001, ceiling - minVal)
-
-            for (idx, maybeVal) in values.enumerated() {
-                let x = CGFloat(idx) * (barWidth + gap)
-                if let val = maybeVal {
-                    let ratio = max(0.18, min(1.0, (val - minVal) / span))
-                    let barHeight = val == 0 ? 2 : max(5, ratio * (size.height - 2))
-                    let y = size.height - barHeight
-                    let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
-                    let opacity: Double = idx == highlightIndex ? 0.96 : 0.34
-                    context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(color.opacity(opacity)))
-                } else {
-                    let rect = CGRect(x: x, y: size.height - 4, width: barWidth, height: 4)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color.opacity(0.12)))
-                }
-            }
+            // Drawn from zero, as the same days are in a widget.
+            let paths = SparkPaths(values, in: size, bars: true, spacing: gap, highlight: highlightIndex)
+            context.fill(paths.bars, with: .color(color.opacity(0.34)))
+            context.fill(paths.accent, with: .color(color.opacity(0.96)))
+            context.stroke(paths.ticks, with: .color(color.opacity(0.5)), lineWidth: 1.5)
+            context.fill(paths.gaps, with: .color(color.opacity(0.4)))
         }
         .accessibilityHidden(true)
     }
@@ -1106,24 +1088,27 @@ private struct FocusWidgetCard: View {
     let family: WidgetFamily
     @State private var ui = WidgetUIStateSnapshot()
     @State private var problem: String?
+    @State private var logged = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let spec = subject.design(family, style: style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
         let snapshot = WidgetSnapshotPublisher.projection(shell, now: shell.clock)
         let providers = (snapshot?.providers(at: shell.clock) ?? [:]).merging(family.rufiFlags) { _, flag in flag }
-        let widget = RufiWidgetView(spec: spec, providers: providers, localState: ui.state(for: spec),
+        let widget = RufiWidgetView(spec: spec, providers: providers, localState: ui.state(for: spec, on: snapshot?.day),
             mode: .inApp(focus: true) { action in
                 if action.kind == "local" {
                     withAnimation(.snappy) {
                         try? ui.apply(action, to: spec, providers: providers, accessibility: typeSize.isAccessibilitySize, focus: true)
                     }
                 } else if let snapshot {
-                    Task { problem = await shell.logFocusDose(action, snapshot: snapshot) }
+                    Task { problem = await shell.logFocusDose(action, snapshot: snapshot) { logged += 1 } }
                 }
             }, contentMargin: family.rufiMargin)
-            .frame(height: family == .systemSmall ? FocusTileMetrics.compactHeight : family == .systemLarge ? 354 : 158)
-            .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
+            .frame(height: family == .systemLarge ? FocusTileMetrics.largeHeight : FocusTileMetrics.compactHeight)
+            .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous))
+            .overlay { if style == .minimal { FocusHairline(theme: shell.theme) } }
+            .sensoryFeedback(.success, trigger: logged)
             .environment(\.openURL, OpenURLAction { url in
                 guard let route = WidgetRoute(incoming: url) else { return .discarded }
                 Task { await shell.openWidgetRoute(route) }
@@ -1140,9 +1125,11 @@ private struct FocusWidgetCard: View {
 }
 
 extension Shell {
-    func logFocusDose(_ action: WidgetAction, snapshot: RufiWidgetSnapshot, now: Date = .now) async -> String? {
+    /// `kept` runs once the log is safe on this iPhone, before it is sent.
+    func logFocusDose(_ action: WidgetAction, snapshot: RufiWidgetSnapshot, now: Date = .now,
+                      kept: () -> Void = {}) async -> String? {
         guard !ended, pairing.widgetScope == snapshot.ownerScope,
-              let today, !today.isOver(at: now), today.day == snapshot.day, today.zone == snapshot.zone,
+              let today = today?.on(now), today.day == snapshot.day, today.zone == snapshot.zone,
               let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }) else { return nil }
         let matches = today.doses.filter { $0.medicine.id == shown.medicineId && $0.at == shown.time }
         guard matches.count == 1, let dose = matches.first,
@@ -1153,6 +1140,7 @@ extension Shell {
         case ("cleared", .logged(let log)) where log.state == "taken": state = .cleared
         default: return nil
         }
-        return await log(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at)
+        return await log(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at,
+                         holding: HeldDose(id: shown.id, day: today.day, from: now), kept: kept)
     }
 }

@@ -6,7 +6,7 @@ import WidgetKit
 @MainActor
 struct WidgetEngineTests {
     @Test func allFamiliesDecodeBoundedBundledDesigns() throws {
-        #expect(WidgetSpecLibrary.specs.count == 20)
+        #expect(WidgetSpecLibrary.specs.count == 16)
         for style in WidgetVisualStyle.allCases {
             for kind in RufiWidgetKind.allCases {
                 for family in kind.families {
@@ -19,6 +19,9 @@ struct WidgetEngineTests {
             }
             #expect(RufiWidgetKind.sleep.design(.systemLarge, style: style) == nil)
         }
+        // A placed Lock Screen widget keeps working under its old name.
+        #expect(WidgetSpecLibrary.design("minimal-sleep-circular")?.id == "sleep-circular")
+        #expect(WidgetSpecLibrary.design("visual-nothing") == nil)
         let long = String(repeating: "é", count: 33)
         let leaf = #"{"type":"text","content":"x"}"#
         let deep = (0..<15).reduce(leaf) { child, _ in #"{"type":"when","expr":"true","child":\#(child)}"# }
@@ -68,17 +71,17 @@ struct WidgetEngineTests {
         let art = RenderNode.shape(.init(kind: "rectangle", fill: .init(color: "accent"), cornerRadius: 0))
         let spec = WidgetSpec(id: "test", title: "Test", backgroundArt: .when("$local.tab == 'sleep'", art),
                               root: .text(.init(content: "Test")))
-        func pixels(_ tab: String, tint: Color? = nil, locked: Bool = false) throws -> Data {
+        func pixels(_ tab: String, mode: WidgetRenderingMode = .fullColor, locked: Bool = false) throws -> Data {
             let widget = RufiWidgetView(spec: spec, providers: [:], localState: ["tab": tab],
                                         mode: .inApp(focus: false) { _ in }, contentMargin: 12)
             let view = widget.frame(width: 120, height: 72)
-                .environment(\.previewTint, tint)
+                .environment(\.widgetRenderingMode, mode)
                 .redacted(reason: locked ? .privacy : [])
             return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
         }
         // The first pixel lies outside the padded content.
         #expect(try pixels("sleep").prefix(4) != pixels("steps").prefix(4))
-        #expect(try pixels("sleep", tint: .blue) == pixels("steps", tint: .blue))
+        #expect(try pixels("sleep", mode: .accented) == pixels("steps", mode: .accented))
         #expect(try pixels("sleep", locked: true) == pixels("steps", locked: true))
     }
 
@@ -170,55 +173,169 @@ struct WidgetEngineTests {
         }
     }
 
-    @Test func openDosePrecedesEarlierPendingDoseOnEverySurface() throws {
-        let doses = [WidgetDose(medicineId: "a", time: "07:00", name: "A", strength: nil, state: .pending, scheduled: nil),
-                     WidgetDose(medicineId: "b", time: "09:00", name: "B", strength: nil, state: .open, scheduled: nil)]
-        let snapshot = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-12-22", zone: "GMT",
-                                          midnight: .distantFuture, doses: doses, signals: nil, comingUp: nil)
-        for kind in [RufiWidgetKind.morning, .doses] {
-            for family in kind.families {
-                for style in WidgetVisualStyle.allCases {
-                    let id = try #require(kind.design(family, style: style))
-                    let spec = try WidgetSpecLibrary.load(id)
-                    let data = snapshot.providers(at: .now).merging(family.rufiFlags) { _, new in new }
-                    let ctx = ExprContext(providers: data, local: [:])
-                    #expect(spec.root.actions(in: ctx).first { $0.kind == "hook" }?.payload == doses[1].id)
+    @Test func dosesKeepTheirOrderAndOpenOnTheFirstOneLeft() throws {
+        func providers(_ states: [WidgetDose.State], held: Int? = nil, at date: Date = .now) -> [String: WidgetValue] {
+            let doses = states.enumerated().map { i, state in
+                WidgetDose(medicineId: "m\(i)", time: "0\(i + 1):00", name: "M\(i)", strength: nil, state: state, scheduled: nil)
+            }
+            let hold = held.map { HeldDose(id: doses[$0].id, day: "2026-12-22", until: date.addingTimeInterval(30)) }
+            return RufiWidgetSnapshot(ownerScope: "test", generatedAt: date, day: "2026-12-22", zone: "GMT", midnight: .distantFuture,
+                                      doses: doses.reversed(), signals: nil, comingUp: nil, held: hold).providers(at: date)
+        }
+        func list(_ id: String) throws -> ForEachProps {
+            func find(_ node: RenderNode) -> ForEachProps? {
+                switch node {
+                case .forEach(let props, _): props
+                case .vstack(_, let kids), .hstack(_, let kids), .zstack(_, let kids): kids.lazy.compactMap(find).first
+                case .card(_, let kid), .when(_, let kid), .link(_, let kid), .scroll(_, let kid): find(kid)
+                default: nil
                 }
+            }
+            return try #require(find(WidgetSpecLibrary.load(id).root))
+        }
+        func rows(_ id: String, _ data: [String: WidgetValue], local: [String: String] = [:]) throws -> ([String], ExprContext.Page) {
+            let page = try ExprContext(providers: data, local: local).page(list(id))
+            return (page.rows.compactMap { $0.fields["name"]?.stringValue }, page)
+        }
+        let morningDone: [WidgetDose.State] = [.taken, .taken, .open, .open, .open, .open, .open]
+        for style in ["visual", "minimal"] {
+            // Logging a dose moves nothing under the finger.
+            let large = style + "-morning-brief-large"
+            #expect(try rows(large, providers([.open, .open, .open])).0 == ["M0", "M1", "M2"])
+            #expect(try rows(large, providers([.pending, .open, .open])).0 == ["M0", "M1", "M2"])
+            // It opens where the first dose left is, until someone turns the page.
+            let left = providers([.taken, .taken, .taken, .skipped, .open])
+            #expect(try rows(large, left).0 == ["M3", "M4"])
+            #expect(try rows(large, left, local: ["page": "0"]).0 == ["M0", "M1", "M2"])
+            // Medium has no pages. It counts the doses left that it doesn't show.
+            let (medium, page) = try rows(style + "-doses-medium", providers(morningDone))
+            #expect(medium == ["M2", "M3"] && page.overflowCount == 3)
+        }
+        // One row: the dose just tapped stays, then the next one takes its place.
+        let tapped: [WidgetDose.State] = [.pending, .open, .open]
+        for id in ["visual-morning-brief-medium", "minimal-morning-brief-medium", "doses-rectangular"] {
+            #expect(try rows(id, providers(tapped, held: 0)).0 == ["M0"])
+            let (next, page) = try rows(id, providers(tapped))
+            #expect(next == ["M1"] && page.overflowCount == 1)
+        }
+    }
+
+    @Test func expressionsCombineAndNeverShowTheirSource() throws {
+        let ctx = ExprContext(providers: ["a": .number(4), "word": .string("hi"), "off": .bool(false)])
+        #expect(ctx.evalBool("$a > 3 && ($word == 'no' || $word == 'hi')"))
+        #expect(ctx.evalBool("!($a > 3 && $off) && !$off"))
+        #expect(ctx.evalBool("$off && $off || $a == 4"))
+        #expect(ctx.evalString("if($a > 3 && !$off, 'yes || no', 'x')") == "yes || no")
+        #expect(ctx.evalDoubleOptional("clamp(ratio($a, 8), 0, 1)") == 0.5)
+        for broken in ["if($a > 3", "$a >", "ratio($a)", "$a && ", "(($a > 3)", "$a < " + String(repeating: "9", count: 400)] {
+            #expect(ctx.evalString(broken) == "—")
+            #expect(ctx.evalDoubleOptional(broken) == nil)
+            #expect(!ctx.evalBool(broken))
+            #expect(throws: SpecError.self) {
+                try WidgetSpec(id: "test", title: "Test", root: .when(broken, .text(.init(content: "x")))).validate()
+            }
+        }
+        #expect(throws: SpecError.self) {
+            try WidgetSpec(id: "test", title: "Test", root: .text(.init(content: "if($a > 3, 'x'"))).validate()
+        }
+    }
+
+    @Test func sleepReadsOnATenHourScaleFromZero() throws {
+        for id in ["visual-sleep", "sleep-circular", "sleep-rectangular", "visual-morning-brief-large"] {
+            func rings(_ node: RenderNode) -> [RingProps] {
+                switch node {
+                case .ringGauge(let props): [props]
+                case .vstack(_, let kids), .hstack(_, let kids), .zstack(_, let kids), .grid(_, _, let kids): kids.flatMap(rings)
+                case .card(_, let kid), .when(_, let kid), .link(_, let kid), .scroll(_, let kid): rings(kid)
+                default: []
+                }
+            }
+            let found = try rings(WidgetSpecLibrary.load(id).root)
+            #expect(!found.isEmpty)
+            for ring in found {
+                func at(_ expression: String?, _ minutes: Double) -> Double? {
+                    ExprContext(providers: ["signals.today": .object(["sleepMinutes": .number(minutes), "sleepAvgMinutes": .number(minutes)])])
+                        .evalDoubleOptional(expression ?? "")
+                }
+                #expect(at(ring.fraction, 300) == 0.5 && at(ring.fraction, 700) == 1)
+                #expect(at(ring.referenceFraction, 450) == 0.75)
+            }
+        }
+        let size = CGSize(width: 70, height: 106)
+        let bars = SparkPaths([240, 480], in: size, bars: true, spacing: 4, highlight: 1)
+        #expect(abs(bars.accent.boundingRect.height - 2 * bars.bars.boundingRect.height) < 0.01)
+        #expect(bars.accent.boundingRect.maxY == bars.bars.boundingRect.maxY)
+    }
+
+    @Test func eachSignalIsOneHueInWidgetsAndTheApp() {
+        for (token, key) in [("sleep", "sleep"), ("steps", "steps"), ("restingHr", "resting_heart_rate"), ("hrv", "hrv_sdnn")] {
+            for scheme in [ColorScheme.light, .dark] {
+                let app = SignalCatalogItem.byKey(key)?.tintColor(dark: scheme == .dark).resolve(in: .init())
+                #expect(WidgetStyle.color(token, scheme: scheme).resolve(in: .init()) == app)
             }
         }
     }
 
     @Test func missingPulseAndVariabilityHaveNoDanglingUnits() throws {
         let ctx = ExprContext(providers: [:])
-        for id in ["visual-signals", "visual-sleep", "visual-morning-brief-large", "visual-morning-brief-medium"] {
+        for id in ["visual-signals", "visual-sleep", "visual-morning-brief-large", "visual-morning-brief-medium",
+                   "minimal-signals", "minimal-sleep", "minimal-morning-brief-large", "minimal-morning-brief-medium"] {
             let encoded = try JSONEncoder().encode(WidgetSpecLibrary.load(id))
             func check(_ object: Any) {
                 if let map = object as? [String: Any] { map.values.forEach(check) }
                 if let array = object as? [Any] { array.forEach(check) }
                 if let expression = object as? String, expression.contains("signals.today.") {
                     let text = ctx.evalString(expression)
-                    #expect(!text.contains("— bpm") && !text.contains("— ms"))
+                    #expect(!text.contains("— bpm") && !text.contains("— ms") && !text.contains("latest —"))
                 }
             }
             check(try JSONSerialization.jsonObject(with: encoded))
         }
     }
 
+    /// Under each of the brief's three readings: its day, once one of them is earlier.
+    @Test func onlyAReadingFromTodaySaysToday() throws {
+        func captions(_ fields: [String: WidgetValue]) throws -> [[String]] {
+            let shown = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-10-07", zone: "GMT", midnight: .distantFuture,
+                                           doses: nil, signals: .object(fields), comingUp: nil).providers(at: .now)
+            func texts(_ node: RenderNode, _ ctx: ExprContext) -> [String] {
+                switch node {
+                case .when(let test, .text(let props)) where test.contains("hasEarlier"):
+                    ctx.evalBool(test) ? [ctx.evalString(props.content)] : []
+                case .vstack(_, let kids), .hstack(_, let kids): kids.flatMap { texts($0, ctx) }
+                case .card(_, let kid), .when(_, let kid), .link(_, let kid): texts(kid, ctx)
+                default: []
+                }
+            }
+            return try ["visual", "minimal"].map {
+                texts(try WidgetSpecLibrary.load($0 + "-morning-brief-medium").root, ExprContext(providers: shown))
+            }
+        }
+        let steps: [String: WidgetValue] = ["steps": .number(900), "stepsDate": .string("2026-10-07")]
+        let sleep: [String: WidgetValue] = ["sleepMinutes": .number(458), "sleepDate": .string("2026-10-06")]
+        let hrv: [String: WidgetValue] = ["hrv": .number(54), "hrvDate": .string("2026-10-06")]
+        #expect(try captions(steps.merging(sleep) { $1 }) == Array(repeating: ["Tue", "Today", " "], count: 2))
+        // The brief doesn't show HRV.
+        #expect(try captions(steps.merging(hrv) { $1 }) == [[], []])
+    }
+
     @Test func minimalSelectionAndLockSleepRemainVisibleWithTint() throws {
         let tab = RenderNode.button(.init(kind: "local", op: "setTab", key: "tab", value: "steps"),
                                      .text(.init(content: "          ")))
         let spec = WidgetSpec(id: "minimal-test", title: "Test", root: tab)
-        func pixels(_ spec: WidgetSpec, tint: Color, selected: Bool = true) throws -> Data {
-            let view = RufiWidgetView(spec: spec, providers: RufiWidgetSnapshot.exampleProviders,
+        func pixels(_ spec: WidgetSpec, _ mode: WidgetRenderingMode, selected: Bool = true, minutes: Double = 452) throws -> Data {
+            let signals: WidgetValue = .object(["sleepMinutes": .number(minutes), "sleepText": .string("7h 32m")])
+            let view = RufiWidgetView(spec: spec, providers: ["signals.today": signals],
                                       localState: ["tab": selected ? "steps" : "sleep"], mode: .inApp(focus: false) { _ in })
-                .frame(width: 158, height: 72).environment(\.previewTint, tint)
+                .frame(width: 158, height: 72).environment(\.widgetRenderingMode, mode)
             return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
         }
-        #expect(try pixels(spec, tint: .blue, selected: false) == pixels(spec, tint: .purple, selected: false))
-        #expect(try pixels(spec, tint: .blue) != pixels(spec, tint: .purple))
-        for id in ["minimal-sleep-rectangular", "minimal-sleep-inline", "minimal-sleep-circular", "visual-sleep-rectangular"] {
-            let sleep = try WidgetSpecLibrary.load(id)
-            #expect(try pixels(sleep, tint: .blue) != pixels(sleep, tint: .purple))
+        for mode in [WidgetRenderingMode.accented, .vibrant] {
+            #expect(try pixels(spec, mode) != pixels(spec, mode, selected: false))
+            for id in ["sleep-rectangular", "sleep-circular"] {
+                let sleep = try WidgetSpecLibrary.load(id)
+                #expect(try pixels(sleep, mode) != pixels(sleep, mode, minutes: 200))
+            }
         }
     }
 
@@ -231,6 +348,9 @@ struct WidgetEngineTests {
         #expect(ctx.evalBool("exists($zero)"))
         #expect(!ctx.evalBool("exists($missing)"))
         #expect(!ctx.evalBool("!$missing"))
+        #expect(!ctx.evalBool("!($missing > 1)"))
+        #expect(ctx.evalBool("$zero < 1 || $missing > 1"))
+        #expect(!ctx.evalBool("$zero < 1 && $missing > 1"))
         #expect(!ctx.evalBool("$missing < 50"))
         #expect(ctx.evalBool("$zero < 50"))
         #expect(ctx.evalBool("1.5 == 1.50"))
@@ -279,12 +399,12 @@ struct WidgetEngineTests {
         #expect(flat.ticks.boundingRect.midY == 43)
         #expect(flat.gaps.boundingRect.midY == 43)
         let bars = SparkPaths([60, 61], in: size, bars: true, spacing: 2, auto: true,
-                              referenceValue: 62, accentLast: true)
+                              referenceValue: 62, highlight: 1)
         #expect(bars.reference.boundingRect.midY > 3)
         #expect(bars.reference.boundingRect.midY < bars.accent.boundingRect.minY)
         #expect(bars.accent.boundingRect.height > bars.bars.boundingRect.height + 15)
         let curve = SparkPaths([60, 62, 61, nil, 59, nil, 63], in: size, bars: false, spacing: 0,
-                               auto: true, smooth: true, accentLast: true)
+                               auto: true, smooth: true, highlight: 6)
         #expect(curve.area.boundingRect.maxX == 50)
         #expect(curve.line.contains(CGPoint(x: 90, y: 39)))
         #expect(curve.accent.boundingRect.midX == 130)
@@ -293,19 +413,18 @@ struct WidgetEngineTests {
         #expect(cubic)
     }
 
-    @Test(arguments: WidgetVisualStyle.allCases)
-    func lockedAccessoriesHaveIdenticalPixelsEvenWithDifferentTitlesAndReadings(style: WidgetVisualStyle) throws {
+    @Test func lockedAccessoriesHaveIdenticalPixelsEvenWithDifferentTitlesAndReadings() throws {
         for (id, width, height) in [("sleep-rectangular", 158.0, 72.0), ("sleep-inline", 158, 20),
                                     ("sleep-circular", 64, 64), ("doses-rectangular", 158, 72)] {
             func pixels(_ value: String, locked: Bool) throws -> Data {
-                var spec = try WidgetSpecLibrary.load(style.rawValue + "-" + id)
+                var spec = try WidgetSpecLibrary.load(id)
                 spec.title = value
                 spec.backgroundArt = .when("$signals.today.sleepMinutes > 300",
                                            .shape(.init(kind: "circle", fill: .init(color: "accent"))))
                 let row = WidgetDose(medicineId: "m", time: "08:00", name: value, strength: nil,
                                      state: .open, scheduled: nil)
                 let data: [String: WidgetValue] = [
-                    "signals.today": .object(["sleepText": .string(value), "sleepMinutes": .number(value == "2h" ? 120 : 480)]),
+                    "signals.today": .object(["sleepText": .string(value), "sleepClock": .string(value), "sleepMinutes": .number(value == "2h" ? 120 : 480)]),
                     "doses.today": .object(["hasDoses": .bool(true), "totalCount": .number(1), "items": .array([row.fields(day: "2026-10-06", at: .now)])])
                 ]
                 let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
@@ -327,17 +446,27 @@ struct WidgetEngineTests {
             stepsByDate: week([4820, 7300, 6412, 8574, 4100, 6990, 8432]), activeEnergyByDate: [:],
             restingHRByDate: week([61, 57, 63, 60, 62, 59, 58]), hrvByDate: week([46, 58, 41, 50, 53, 47, 54]),
             distanceMetersByDate: [:], sleepByDate: week([422, 387, 470, 410, 395, 426, 462]).mapValues(Int.init), workouts: [])
-        let doses = ["Vitamin D", "Metformin", "Calcium", "Iron", "Magnesium", "Vitamin B12", "Folic acid"].enumerated().map { i, name in
+        let all = ["Vitamin D", "Metformin", "Calcium", "Iron", "Magnesium", "Vitamin B12", "Folic acid"].enumerated().map { i, name in
             WidgetDose(medicineId: String(i), time: String(format: "%02d:00", 7 + 2*i), name: name,
                        strength: i == 1 ? "500 mg" : nil, state: i == 0 ? .taken : .open,
                        scheduled: now.addingTimeInterval(Double(2*i - 3) * 3600))
         }
-        let snapshot = RufiWidgetSnapshot(ownerScope: "fixture", generatedAt: now, day: "2026-10-06", zone: "GMT",
-            midnight: now.addingTimeInterval(50400), doses: doses,
-            signals: WidgetSnapshotPublisher.signals("2026-10-06", history, nil),
-            comingUp: .object(["hasNext": .bool(true), "title": .string("Eye exam"), "dueLabel": .string("Tomorrow")]))
-        let data = snapshot.providers(at: now)
+        func data(_ count: Int, done: Bool = false, day: String = "2026-10-06") -> [String: WidgetValue] {
+            let doses = all.prefix(count).map { dose in
+                done ? WidgetDose(medicineId: dose.medicineId, time: dose.time, name: dose.name, strength: dose.strength,
+                                  state: .taken, scheduled: dose.scheduled) : dose
+            }
+            return RufiWidgetSnapshot(ownerScope: "fixture", generatedAt: now, day: day, zone: "GMT",
+                midnight: now.addingTimeInterval(50400), doses: doses,
+                signals: WidgetSnapshotPublisher.signals(day, history, nil),
+                comingUp: .object(["hasNext": .bool(true), "title": .string("Eye exam"), "dueLabel": .string("Due tomorrow")]))
+                .providers(at: now)
+        }
         for kind in RufiWidgetKind.allCases {
+            var cases = [("", data(7))]
+            if kind == .doses || kind == .morning { cases += [("-0", data(0)), ("-2", data(2)), ("-done", data(2, done: true))] }
+            // Nothing has come in since yesterday.
+            if kind != .doses { cases.append(("-earlier", data(2, day: "2026-10-07"))) }
             for family in kind.families {
                 let id = try #require(kind.design(family, style: style))
                 let spec = try WidgetSpecLibrary.load(id)
@@ -351,25 +480,27 @@ struct WidgetEngineTests {
                 }
                 let tabs = kind == .signals
                     ? spec.root.actions().filter { $0.op == "setTab" }.compactMap(\.value) : []
-                for tab in tabs.isEmpty ? [nil] : tabs.map(Optional.some) {
-                    let state = tab.map { ["tab": $0] }
-                    let suffix = tab.map { "-" + $0 } ?? ""
-                    for scheme in [ColorScheme.light, .dark] {
-                        let view = Group {
-                            if family.rufiMargin > 0 {
-                                WidgetPreview(spec: spec, family: family, data: data, localState: state)
-                            } else {
-                                RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
-                                               localState: [:], mode: .inApp(focus: false) { _ in })
+                for (name, providers) in cases {
+                    for tab in tabs.isEmpty ? [nil] : tabs.map(Optional.some) {
+                        let state = tab.map { ["tab": $0] }
+                        let suffix = (tab.map { "-" + $0 } ?? "") + name
+                        for scheme in [ColorScheme.light, .dark] {
+                            let view = Group {
+                                if family.rufiMargin > 0 {
+                                    WidgetPreview(spec: spec, family: family, data: providers, localState: state)
+                                } else {
+                                    RufiWidgetView(spec: spec, providers: providers.merging(family.rufiFlags) { _, flag in flag },
+                                                   localState: [:], mode: .inApp(focus: false) { _ in })
+                                }
                             }
+                            .frame(width: size.width, height: size.height)
+                            .environment(\.colorScheme, scheme)
+                            let renderer = ImageRenderer(content: view)
+                            renderer.scale = 3
+                            let image = try #require(renderer.uiImage)
+                            #expect(image.size == size)
+                            Attachment.record(try #require(image.pngData()), named: "\(id)\(suffix)-\(family.rawValue)-\(scheme).png")
                         }
-                        .frame(width: size.width, height: size.height)
-                        .environment(\.colorScheme, scheme)
-                        let renderer = ImageRenderer(content: view)
-                        renderer.scale = 2
-                        let image = try #require(renderer.uiImage)
-                        #expect(image.size == size)
-                        Attachment.record(try #require(image.pngData()), named: "\(id)\(suffix)-\(family.rawValue)-\(scheme).png")
                     }
                 }
             }

@@ -120,11 +120,17 @@ final class AppModel {
     /// reminders in line with the Mac's plan, which lists them as logged.
     func refresh() async {
         if widgets != nil, case .open(let shell) = stage {
-            if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
+            await shell.hydrate(WidgetSnapshotPublisher.pages)
             widgets?.publish(shell)
         }
         await sendUnsent()
         await reminders?.refresh()
+    }
+
+    /// iOS gave Rufi a moment while closed: the widgets get the new day's doses too.
+    func refreshInBackground() async {
+        await refresh()
+        if widgets != nil, case .open(let shell) = stage { await shell.readTodayInBackground() }
     }
 
     /// Taken or Skipped on a reminder: the group is kept in the outbox, the

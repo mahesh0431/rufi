@@ -3,10 +3,7 @@ import Foundation
 extension Shell {
     var overview: Overview? { pages[.overview]?.value as? Overview }
     var today: Today? { pages[.today]?.value as? Today }
-    var currentToday: Today? {
-        guard let today, !today.isOver(at: clock) else { return nil }
-        return today
-    }
+    var currentToday: Today? { today?.on(clock) }
     var home: HomeLayoutState? { pages[.home]?.value as? HomeLayoutState }
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }
@@ -205,6 +202,21 @@ extension Shell {
             outbox.retire(covered, through: answer.day)
         }
         return today
+    }
+}
+
+extension Shell {
+    /// Today and tomorrow's doses for the widgets, while the Mac is being
+    /// reached in the background anyway. Out of reach, the saved ones stay.
+    /// A locked iPhone can't save them, and has tomorrow's doses already.
+    func readTodayInBackground() async {
+        guard !ended, protectedDataAvailable() else { return }
+        await hydrate(WidgetSnapshotPublisher.pages)
+        do {
+            try await loadToday { try await door.read("today", for: pairing.person.id) }
+        } catch {
+            if error as? Door.Problem == .unpaired, !ended { unpaired() }
+        }
     }
 }
 

@@ -271,12 +271,19 @@ nonisolated struct Today: Codable, Equatable, Sendable {
         let logged: DoseLogged?
     }
 
+    struct Day: Codable, Equatable, Sendable {
+        let day: String
+        let doses: [Dose]
+    }
+
     let day: String
     /// The Mac's time zone: `day` ends at its midnight.
     let zone: String
     let doses: [Dose]
     /// A dose is still to come on another day: the section shows.
     let upcoming: Bool
+    /// The next day's doses, from its midnight until Today is read again.
+    var tomorrow: Day?
 }
 
 nonisolated struct DoseHistory: Codable, Sendable {

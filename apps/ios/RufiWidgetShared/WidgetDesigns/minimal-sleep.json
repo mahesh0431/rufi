@@ -23,7 +23,7 @@
                 "type": "icon",
                 "name": "moon.stars.fill",
                 "size": 19,
-                "color": "#17606e|#7cd4e2",
+                "color": "sleep",
                 "decorative": true
               },
               {
@@ -44,7 +44,7 @@
                     "expr": "exists($signals.today.sleepAvgText)",
                     "child": {
                       "type": "text",
-                      "content": "7d avg  ${signals.today.sleepAvgText}",
+                      "content": "if(exists($signals.today.sleepDay), ${signals.today.sleepDay} · 7d avg  ${signals.today.sleepAvgText}, 7d avg  ${signals.today.sleepAvgText})",
                       "size": 11.5,
                       "weight": "medium",
                       "color": "#5e606b|#b9b9c4"
@@ -59,14 +59,15 @@
                 "child": {
                   "type": "sparkChart",
                   "series": "$signals.today.sleepWeek",
-                  "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
-                  "mode": "line",
-                  "baseline": "auto",
-                  "smooth": true,
+                  "colors": ["sleep"],
+                  "quietColor": "sleepQuiet",
+                  "mode": "bars",
+                  "baseline": "zero",
                   "referenceValue": "$signals.today.sleepAvgMinutes",
                   "accentLast": true,
-                  "summary": "7-day Sleep, latest ${signals.today.sleepText}, average ${signals.today.sleepAvgText}",
-                  "height": 30
+                  "summary": "if(exists($signals.today.sleepMinutes), 7-day Sleep · latest ${signals.today.sleepText}, 7-day Sleep · no readings)",
+                  "height": 30,
+                  "spacing": 7
                 }
               },
               {
@@ -89,14 +90,14 @@
                 "url": "rufi://signal/sleep",
                 "child": {
                   "type": "vstack",
-                  "spacing": 10,
+                  "spacing": 15,
                   "width": 124,
                   "children": [
                     {
                       "type": "icon",
                       "name": "moon.stars.fill",
                       "size": 19,
-                      "color": "#17606e|#7cd4e2",
+                      "color": "sleep",
                       "decorative": true
                     },
                     {
@@ -114,13 +115,13 @@
                       "children": [
                         {
                           "type": "when",
-                          "expr": "exists($signals.today.sleepDeltaText)",
+                          "expr": "exists($signals.today.sleepNote)",
                           "child": {
                             "type": "text",
-                            "content": "$signals.today.sleepDeltaText",
+                            "content": "$signals.today.sleepNote",
                             "size": 11.5,
                             "weight": "medium",
-                            "color": "#17606e|#7cd4e2"
+                            "color": "#5e606b|#b9b9c4"
                           }
                         },
                         {
@@ -144,7 +145,7 @@
                 "type": "shape",
                 "kind": "rectangle",
                 "width": 1,
-                "height": 96,
+                "height": 116,
                 "cornerRadius": 0,
                 "fill": {
                   "color": "#24222b1c|#ffffff20"
@@ -161,14 +162,15 @@
                     "child": {
                       "type": "sparkChart",
                       "series": "$signals.today.sleepWeek",
-                      "colors": ["#17606e|#7cd4e2", "#196473|#70d4e2"],
-                      "mode": "line",
-                      "baseline": "auto",
-                      "smooth": true,
+                      "colors": ["sleep"],
+                      "quietColor": "sleepQuiet",
+                      "mode": "bars",
+                      "baseline": "zero",
                       "referenceValue": "$signals.today.sleepAvgMinutes",
                       "accentLast": true,
-                      "summary": "7-day Sleep, latest ${signals.today.sleepText}, average ${signals.today.sleepAvgText}",
-                      "height": 60,
+                      "summary": "if(exists($signals.today.sleepMinutes), 7-day Sleep · latest ${signals.today.sleepText}, 7-day Sleep · no readings)",
+                      "height": 70,
+                      "spacing": 9,
                       "labels": [
                         "$signals.today.weekday0",
                         "$signals.today.weekday1",

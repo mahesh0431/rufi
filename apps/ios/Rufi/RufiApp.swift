@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// The background refresh: reminders, Apple Health sync if due, then schedule next.
     static func refreshInBackground() async {
-        await shared?.app.refresh()
+        await shared?.app.refreshInBackground()
         await shared?.app.health?.syncIfDue(trigger: .backgroundRefresh)
         await askForRefresh()
     }

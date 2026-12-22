@@ -3,23 +3,42 @@ import SwiftUI
 // MARK: - Pixel-Locked Focus Grid Constants & Geometry
 
 nonisolated enum FocusTileMetrics {
-    static let compactHeight: CGFloat = 148
-    static let wideHeight: CGFloat = 116
+    /// Small and Medium are one height, as on the Home Screen, so rows line up.
+    static let compactHeight: CGFloat = 158
+    static let wideHeight: CGFloat = 158
+    static let largeHeight: CGFloat = 354
     static let columnSpacing: CGFloat = 11
     static let rowSpacing: CGFloat = 12
     static let gridHorizontalPadding: CGFloat = 16
     static let gridTopPadding: CGFloat = 14
-    static let cornerRadius: CGFloat = 18
+    static let cornerRadius: CGFloat = 24
+}
+
+/// The edge of every card that has no picture behind it.
+struct FocusHairline: View {
+    let theme: Theme
+    var body: some View {
+        RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous)
+            .strokeBorder(theme.hairline, lineWidth: 0.75)
+            .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    func focusCard(_ theme: Theme) -> some View {
+        background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous))
+            .overlay { FocusHairline(theme: theme) }
+    }
 }
 
 /// Exact hit-target geometry for edit badges so `44×44 pt` targets stay strictly
 /// disjoint across the `11 pt` column gutter and `12 pt` row gap even during jiggle.
 nonisolated enum FocusBadgeGeometry {
     static let hitSize: CGFloat = 44
-    static let visualSize: CGFloat = 26
-    /// Extends 2 pt past the card's side edge, leaving 7 pt separation across an 11 pt gutter
-    /// (and >= 3 pt separation even at worst-case simultaneous opposite ±1.15° + 0.5 pt wobble).
-    static let horizontalOutset: CGFloat = 2
+    static let visualSize: CGFloat = 24
+    /// Sits over the card's corner, clear of the icon inside it, and still inside
+    /// the 16 pt screen margin.
+    static let horizontalOutset: CGFloat = 8
     /// Extends 6 pt above the card's top edge, staying strictly inside the 14 pt top scroll inset
     /// and 6 pt clear of the previous row across the 12 pt row gap.
     static let verticalOutset: CGFloat = 6
@@ -525,7 +544,7 @@ struct FocusEditBadge: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 11.5, weight: .bold))
                 .foregroundStyle(theme.ink)
                 .frame(width: FocusBadgeGeometry.visualSize, height: FocusBadgeGeometry.visualSize)
                 .background(.regularMaterial, in: .circle)
@@ -533,7 +552,6 @@ struct FocusEditBadge: View {
                     Circle().strokeBorder(theme.hairline, lineWidth: 0.75)
                 }
                 .shadow(color: .black.opacity(0.14), radius: 4, x: 0, y: 2)
-                .padding(alignment == .topLeading ? .leading : .trailing, 1)
                 .frame(width: FocusBadgeGeometry.hitSize, height: FocusBadgeGeometry.hitSize, alignment: alignment)
                 .contentShape(.rect)
         }
@@ -593,14 +611,14 @@ struct FocusSignalCardView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    visualSlot(hasSparkline: hasSparkline, height: 38)
+                    visualSlot(hasSparkline: hasSparkline, height: 78)
                         .frame(maxWidth: 168)
                 }
             } else {
                 readingRow
                     .padding(.top, 6)
 
-                visualSlot(hasSparkline: hasSparkline, height: 32)
+                visualSlot(hasSparkline: hasSparkline, height: 38)
                     .padding(.top, 6)
 
                 Spacer(minLength: 0)
@@ -608,19 +626,15 @@ struct FocusSignalCardView: View {
                 footerRow
             }
         }
-        .padding(.horizontal, wide ? 14 : 13)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .frame(
             maxWidth: .infinity,
             minHeight: wide ? FocusTileMetrics.wideHeight : FocusTileMetrics.compactHeight,
             maxHeight: wide ? FocusTileMetrics.wideHeight : FocusTileMetrics.compactHeight,
             alignment: .topLeading
         )
-        .background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius)
-                .strokeBorder(theme.hairline, lineWidth: 0.75)
-        }
+        .focusCard(theme)
     }
 
     private var readingRow: some View {
@@ -649,13 +663,11 @@ struct FocusSignalCardView: View {
             Spacer(minLength: 2)
             if let badge, !badge.isEmpty {
                 Text(badge)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(theme.accentSoft, in: .capsule)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
+                    .opacity(editing ? 0 : 1) // The card's size is written here.
             }
         }
     }
@@ -746,6 +758,7 @@ struct FocusEditableTile<Content: View>: View {
     @GestureState private var gestureActive = false
     @State private var ownedToken: UUID?
     @State private var invalidatedUntilRelease = false
+    @State private var droppedAt: Date?
 
     private var isDragged: Bool { drag != nil && !settling }
 
@@ -769,6 +782,7 @@ struct FocusEditableTile<Content: View>: View {
             .onChange(of: gestureActive) { wasActive, nowActive in
                 if wasActive && !nowActive {
                     invalidatedUntilRelease = false
+                    droppedAt = .now
                     // Normal completion clears `ownedToken` synchronously inside `onEnded`.
                     // If `ownedToken` is still set here, the system interrupted/cancelled the gesture.
                     if let token = ownedToken {
@@ -803,7 +817,11 @@ struct FocusEditableTile<Content: View>: View {
                 if editing {
                     Color.clear
                         .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
-                        .onTapGesture(perform: customize)
+                        .onTapGesture {
+                            // Letting go of a lifted card is a tap too, just before or after its drop.
+                            guard ownedToken == nil, droppedAt.map({ Date.now.timeIntervalSince($0) > 0.35 }) ?? true else { return }
+                            customize()
+                        }
                         .simultaneousGesture(dragGesture)
                         .accessibilityElement()
                         .accessibilityAddTraits(.isButton)
@@ -823,6 +841,21 @@ struct FocusEditableTile<Content: View>: View {
                     RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius)
                         .strokeBorder(theme.accent.opacity(0.65), lineWidth: 2)
                         .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if editing, !block.sizes.isEmpty {
+                    Text(block.focusSize.title.prefix(1))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 24, height: 20)
+                        .background(.regularMaterial, in: .capsule)
+                        .overlay { Capsule().strokeBorder(theme.hairline, lineWidth: 0.75) }
+                        .padding(8)
+                        .opacity(isDragged ? 0 : 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -869,6 +902,7 @@ struct FocusEditableTile<Content: View>: View {
             }
             .onEnded { value in
                 invalidatedUntilRelease = false
+                droppedAt = .now
                 guard let token = ownedToken else { return }
                 ownedToken = nil
                 let finalLocation: CGPoint?
@@ -948,8 +982,7 @@ struct FocusTilePreview: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
-        .overlay { RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius).strokeBorder(theme.hairline, lineWidth: 0.75) }
+        .focusCard(theme)
     }
 }
 

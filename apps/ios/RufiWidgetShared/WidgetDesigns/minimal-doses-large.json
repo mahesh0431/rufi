@@ -51,37 +51,16 @@
         "source": "$doses.today.items",
         "sortBy": [
           {
-            "key": "done"
-          },
-          {
-            "key": "pending"
-          },
-          {
             "key": "time"
           }
         ],
-        "pageSize": 5,
+        "pageSize": 6,
+        "pageExpr": "$doses.today.nextIndex / $page.size",
         "pageKey": "page",
-        "spacing": 15,
+        "spacing": 14,
+        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')",
         "child": {
           "type": "doseAction"
-        },
-        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')"
-      },
-      {
-        "type": "when",
-        "expr": "!exists($doses.today)",
-        "child": {
-          "type": "spacer",
-          "minLength": 0
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$doses.today.totalCount <= 5",
-        "child": {
-          "type": "spacer",
-          "minLength": 0
         }
       }
     ]

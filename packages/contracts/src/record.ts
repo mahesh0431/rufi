@@ -614,32 +614,38 @@ export const ReminderPlan = Schema.Struct({
 });
 export type ReminderPlan = typeof ReminderPlan.Type;
 
+/** One dose of a day: its time and medicine, and its latest log. */
+const DayDose = Schema.Struct({
+  at: Schema.String,
+  past: Schema.Boolean,
+  medicine: MedicineUseRow,
+  logged: Schema.optionalKey(
+    Schema.Struct({
+      state: Schema.Literals(["taken", "skipped"]),
+      takenAt: Schema.optionalKey(Instant),
+      loggedAt: Instant,
+      by: LoggedBy,
+    }),
+  ),
+});
+
 /**
  * Today on the Medicines page: each current medicine's doses on the Mac's
  * local day, by time, then name. A past dose is only earlier today. A
  * dose's `logged` is its latest log, taken or skipped; with none, or an
  * undo last, it is not logged. `upcoming`: a dose of one of them falls
  * after today. `zone`: the Mac's time zone, which says when `day` ends.
+ * `tomorrow`: the next day's doses, for the iPhone to show from midnight
+ * before it reads again.
  */
 export const Today = Schema.Struct({
   day: RecordDate,
   zone: Schema.String,
-  doses: Schema.Array(
-    Schema.Struct({
-      at: Schema.String,
-      past: Schema.Boolean,
-      medicine: MedicineUseRow,
-      logged: Schema.optionalKey(
-        Schema.Struct({
-          state: Schema.Literals(["taken", "skipped"]),
-          takenAt: Schema.optionalKey(Instant),
-          loggedAt: Instant,
-          by: LoggedBy,
-        }),
-      ),
-    }),
-  ),
+  doses: Schema.Array(DayDose),
   upcoming: Schema.Boolean,
+  tomorrow: Schema.optionalKey(
+    Schema.Struct({ day: RecordDate, doses: Schema.Array(DayDose) }),
+  ),
 });
 export type Today = typeof Today.Type;
 

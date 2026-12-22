@@ -92,7 +92,7 @@ Use the arrows at the top right of a signal card to switch between one column an
 
 A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
 
-Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can ask Rufi to make a signal compact or wide.
+Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can ask Rufi to make a signal Small, half a row, or Medium, the full row.
 
 [Check the preview in chat](chat.md#change-focus-in-chat) and choose **Apply** or **Cancel**. Your paired iPhone shows the same layout. Hiding a block leaves your record and synced data intact.
 

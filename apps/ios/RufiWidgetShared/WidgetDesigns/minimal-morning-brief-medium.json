@@ -7,36 +7,55 @@
   },
   "root": {
     "type": "vstack",
-    "spacing": 8,
+    "spacing": 10,
     "children": [
       {
         "type": "hstack",
         "spacing": 0,
         "paddingH": 5,
+        "alignment": "center",
+        "height": 36,
         "children": [
           {
             "type": "link",
             "url": "rufi://signal/sleep",
             "child": {
-              "type": "hstack",
-              "spacing": 6,
-              "height": 34,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "moon.stars.fill",
-                  "size": 14,
-                  "color": "#17606e|#7cd4e2",
-                  "decorative": false
+                  "type": "hstack",
+                  "spacing": 5,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "moon.stars.fill",
+                      "size": 14,
+                      "color": "sleep",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "$signals.today.sleepText",
+                      "size": 20,
+                      "weight": "bold",
+                      "color": "#202128|#f7f5ef",
+                      "design": "rounded",
+                      "tracking": -0.3
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "${signals.today.sleepText}",
-                  "size": 20,
-                  "weight": "bold",
-                  "color": "#202128|#f7f5ef",
-                  "design": "rounded",
-                  "tracking": -0.3
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.sleepDay), $signals.today.sleepDay, if(exists($signals.today.sleepMinutes), 'Today', ' '))",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
                 }
               ]
             }
@@ -49,25 +68,42 @@
             "type": "link",
             "url": "rufi://signal/steps",
             "child": {
-              "type": "hstack",
-              "spacing": 6,
-              "height": 34,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "figure.walk",
-                  "size": 14,
-                  "color": "#17606e|#7cd4e2",
-                  "decorative": false
+                  "type": "hstack",
+                  "spacing": 5,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "figure.walk",
+                      "size": 14,
+                      "color": "steps",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "${signals.today.steps:comma}",
+                      "size": 20,
+                      "weight": "bold",
+                      "color": "#202128|#f7f5ef",
+                      "design": "rounded",
+                      "tracking": -0.3
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "${signals.today.steps:comma}",
-                  "size": 20,
-                  "weight": "bold",
-                  "color": "#202128|#f7f5ef",
-                  "design": "rounded",
-                  "tracking": -0.3
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.stepsDay), $signals.today.stepsDay, if(exists($signals.today.steps), 'Today', ' '))",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
                 }
               ]
             }
@@ -80,25 +116,42 @@
             "type": "link",
             "url": "rufi://signal/resting_heart_rate",
             "child": {
-              "type": "hstack",
-              "spacing": 6,
-              "height": 34,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "heart.fill",
-                  "size": 14,
-                  "color": "#17606e|#7cd4e2",
-                  "decorative": false
+                  "type": "hstack",
+                  "spacing": 5,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "heart.fill",
+                      "size": 14,
+                      "color": "restingHr",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "${signals.today.restingHr:int}",
+                      "size": 20,
+                      "weight": "bold",
+                      "color": "#202128|#f7f5ef",
+                      "design": "rounded",
+                      "tracking": -0.3
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "${signals.today.restingHr:int}",
-                  "size": 20,
-                  "weight": "bold",
-                  "color": "#202128|#f7f5ef",
-                  "design": "rounded",
-                  "tracking": -0.3
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.restingHrDay), $signals.today.restingHrDay, if(exists($signals.today.restingHr), 'Today', ' '))",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#5e606b|#b9b9c4"
+                  }
                 }
               ]
             }
@@ -110,158 +163,115 @@
         "color": "#24222b1c|#ffffff20"
       },
       {
-        "type": "vstack",
-        "spacing": 0,
-        "children": [
-          {
-            "type": "zstack",
+        "type": "when",
+        "expr": "$doses.today.hasDoses && (!$doses.today.allDone || $doses.today.held)",
+        "child": {
+          "type": "forEach",
+          "source": "$doses.today.items",
+          "sortBy": [
+            {
+              "key": "time"
+            }
+          ],
+          "pageSize": 1,
+          "pageExpr": "$doses.today.nextIndex / $page.size",
+          "overflowFilter": "$item.open",
+          "overflowURL": "rufi://medicines",
+          "spacing": 0,
+          "child": {
+            "type": "doseAction"
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$doses.today.allDone && !$doses.today.held",
+        "child": {
+          "type": "link",
+          "url": "rufi://medicines",
+          "child": {
+            "type": "hstack",
+            "spacing": 7,
+            "flex": true,
             "children": [
               {
-                "type": "when",
-                "expr": "$doses.today.hasDoses",
-                "child": {
-                  "type": "when",
-                  "expr": "!$doses.today.allDone",
-                  "child": {
-                    "type": "forEach",
-                    "source": "$doses.today.items",
-                    "sortBy": [
-                      {
-                        "key": "done"
-                      },
-                      {
-                        "key": "pending"
-                      },
-                      {
-                        "key": "time"
-                      }
-                    ],
-                    "pageSize": 1,
-                    "pageKey": "page",
-                    "spacing": 0,
-                    "child": {
-                      "type": "doseAction"
-                    }
-                  }
-                }
+                "type": "icon",
+                "name": "checkmark.circle.fill",
+                "size": 15,
+                "color": "#17606e|#7cd4e2",
+                "decorative": true
               },
               {
-                "type": "when",
-                "expr": "$doses.today.allDone",
-                "child": {
-                  "type": "link",
-                  "url": "rufi://medicines",
-                  "child": {
-                    "type": "hstack",
-                    "spacing": 7,
-                    "flex": true,
-                    "children": [
-                      {
-                        "type": "icon",
-                        "name": "checkmark.circle.fill",
-                        "size": 15,
-                        "color": "#17606e|#7cd4e2",
-                        "decorative": true
-                      },
-                      {
-                        "type": "text",
-                        "content": "All caught up",
-                        "size": 13,
-                        "weight": "semibold",
-                        "color": "#17606e|#7cd4e2"
-                      }
-                    ],
-                    "alignment": "leading"
-                  }
-                }
-              },
-              {
-                "type": "when",
-                "expr": "!$doses.today.hasDoses",
-                "child": {
-                  "type": "link",
-                  "url": "rufi://medicines",
-                  "child": {
-                    "type": "hstack",
-                    "spacing": 7,
-                    "flex": true,
-                    "children": [
-                      {
-                        "type": "icon",
-                        "name": "calendar",
-                        "size": 15,
-                        "color": "#17606e|#7cd4e2",
-                        "decorative": true
-                      },
-                      {
-                        "type": "text",
-                        "content": "No doses today",
-                        "size": 13,
-                        "weight": "semibold",
-                        "color": "#17606e|#7cd4e2"
-                      }
-                    ],
-                    "alignment": "leading"
-                  }
-                }
-              },
-              {
-                "type": "when",
-                "expr": "!exists($doses.today)",
-                "child": {
-                  "type": "link",
-                  "url": "rufi://medicines",
-                  "child": {
-                    "type": "hstack",
-                    "spacing": 7,
-                    "flex": true,
-                    "children": [
-                      {
-                        "type": "icon",
-                        "name": "pills.fill",
-                        "size": 15,
-                        "color": "#17606e|#7cd4e2",
-                        "decorative": true
-                      },
-                      {
-                        "type": "text",
-                        "content": "Open Rufi",
-                        "size": 13,
-                        "weight": "semibold",
-                        "color": "#17606e|#7cd4e2"
-                      }
-                    ],
-                    "alignment": "leading"
-                  }
-                }
+                "type": "text",
+                "content": "All caught up",
+                "size": 13,
+                "weight": "semibold",
+                "color": "#17606e|#7cd4e2"
               }
-            ]
-          },
-          {
-            "type": "when",
-            "expr": "$doses.today.totalCount <= 1",
-            "child": {
-              "type": "spacer",
-              "minLength": 0
-            }
-          },
-          {
-            "type": "when",
-            "expr": "!exists($doses.today)",
-            "child": {
-              "type": "spacer",
-              "minLength": 0
-            }
-          },
-          {
-            "type": "when",
-            "expr": "$doses.today.allDone",
-            "child": {
-              "type": "spacer",
-              "minLength": 0
-            }
+            ],
+            "alignment": "leading"
           }
-        ]
+        }
+      },
+      {
+        "type": "when",
+        "expr": "!$doses.today.hasDoses",
+        "child": {
+          "type": "link",
+          "url": "rufi://medicines",
+          "child": {
+            "type": "hstack",
+            "spacing": 7,
+            "flex": true,
+            "children": [
+              {
+                "type": "icon",
+                "name": "calendar",
+                "size": 15,
+                "color": "#17606e|#7cd4e2",
+                "decorative": true
+              },
+              {
+                "type": "text",
+                "content": "No doses today",
+                "size": 13,
+                "weight": "semibold",
+                "color": "#17606e|#7cd4e2"
+              }
+            ],
+            "alignment": "leading"
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "!exists($doses.today)",
+        "child": {
+          "type": "link",
+          "url": "rufi://medicines",
+          "child": {
+            "type": "hstack",
+            "spacing": 7,
+            "flex": true,
+            "children": [
+              {
+                "type": "icon",
+                "name": "pills.fill",
+                "size": 15,
+                "color": "#17606e|#7cd4e2",
+                "decorative": true
+              },
+              {
+                "type": "text",
+                "content": "Open Rufi",
+                "size": 13,
+                "weight": "semibold",
+                "color": "#17606e|#7cd4e2"
+              }
+            ],
+            "alignment": "leading"
+          }
+        }
       }
     ]
   }

@@ -68,139 +68,113 @@
   },
   "root": {
     "type": "vstack",
-    "spacing": 8,
+    "spacing": 10,
     "alignment": "leading",
     "children": [
       {
-        "type": "vstack",
-        "spacing": 2.5,
-        "alignment": "leading",
-        "children": [
-          {
-            "type": "link",
-            "url": "rufi://medicines",
-            "child": {
-              "type": "hstack",
-              "spacing": 6,
-              "alignment": "center",
-              "children": [
-                {
-                  "type": "icon",
-                  "name": "pills.fill",
-                  "size": 13.5,
-                  "color": "#0F766E|#5EEAD4",
-                  "secondaryColor": "#14B8A6|#99F6E4",
-                  "renderingMode": "palette",
-                  "decorative": true
-                },
-                {
-                  "type": "text",
-                  "content": "Today’s Doses",
-                  "size": 14,
-                  "weight": "semibold",
-                  "design": "rounded",
-                  "color": "#092624|#F0FDFA"
-                },
-                {
-                  "type": "spacer",
-                  "minLength": 0
-                },
-                {
-                  "type": "when",
-                  "expr": "$doses.today.hasDoses",
+        "type": "link",
+        "url": "rufi://medicines",
+        "child": {
+          "type": "hstack",
+          "spacing": 6,
+          "alignment": "center",
+          "children": [
+            {
+              "type": "icon",
+              "name": "pills.fill",
+              "size": 13.5,
+              "color": "#0F766E|#5EEAD4",
+              "secondaryColor": "#14B8A6|#99F6E4",
+              "renderingMode": "palette",
+              "decorative": true
+            },
+            {
+              "type": "text",
+              "content": "Today’s Doses",
+              "size": 14,
+              "weight": "semibold",
+              "design": "rounded",
+              "color": "#092624|#F0FDFA"
+            },
+            {
+              "type": "spacer",
+              "minLength": 0
+            },
+            {
+              "type": "when",
+              "expr": "$doses.today.hasDoses",
+              "child": {
+                "type": "when",
+                "expr": "!$doses.today.allDone",
+                "child": {
+                  "type": "card",
+                  "paddingH": 8,
+                  "paddingV": 2,
+                  "cornerRadius": 999,
+                  "fill": {
+                    "color": "#FFFFFFDE|#10B9812C"
+                  },
                   "child": {
-                    "type": "when",
-                    "expr": "!$doses.today.allDone",
-                    "child": {
-                      "type": "card",
-                      "paddingH": 8,
-                      "paddingV": 2,
-                      "cornerRadius": 999,
-                      "fill": {
-                        "color": "#FFFFFFDE|#10B9812C"
-                      },
-                      "child": {
-                        "type": "text",
-                        "content": "if($doses.today.skippedCount > 0, ${doses.today.takenCount} taken · ${doses.today.skippedCount} skipped, ${doses.today.takenCount}/${doses.today.totalCount} taken)",
-                        "size": 10.5,
-                        "weight": "semibold",
-                        "design": "rounded",
-                        "color": "#0F5E59|#6EE7B7"
-                      }
-                    }
-                  }
-                },
-                {
-                  "type": "when",
-                  "expr": "$doses.today.allDone",
-                  "child": {
-                    "type": "card",
-                    "paddingH": 8,
-                    "paddingV": 2,
-                    "cornerRadius": 999,
-                    "fill": {
-                      "color": "#05966926|#10B98134"
-                    },
-                    "child": {
-                      "type": "hstack",
-                      "spacing": 3,
-                      "children": [
-                        {
-                          "type": "icon",
-                          "name": "checkmark",
-                          "size": 9.5,
-                          "weight": "bold",
-                          "color": "#045C45|#6EE7B7",
-                          "decorative": true
-                        },
-                        {
-                          "type": "text",
-                          "content": "if($doses.today.skippedCount > 0, ${doses.today.takenCount} taken · ${doses.today.skippedCount} skipped, All done)",
-                          "size": 10.5,
-                          "weight": "semibold",
-                          "design": "rounded",
-                          "color": "#045C45|#6EE7B7"
-                        }
-                      ]
-                    }
+                    "type": "text",
+                    "content": "if($doses.today.skippedCount > 0, ${doses.today.takenCount} taken · ${doses.today.skippedCount} skipped, ${doses.today.takenCount}/${doses.today.totalCount} taken)",
+                    "size": 10.5,
+                    "weight": "semibold",
+                    "design": "rounded",
+                    "color": "#0F5E59|#6EE7B7"
                   }
                 }
-              ]
+              }
+            },
+            {
+              "type": "when",
+              "expr": "$doses.today.allDone",
+              "child": {
+                "type": "card",
+                "paddingH": 8,
+                "paddingV": 2,
+                "cornerRadius": 999,
+                "fill": {
+                  "color": "#05966926|#10B98134"
+                },
+                "child": {
+                  "type": "hstack",
+                  "spacing": 3,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "checkmark",
+                      "size": 9.5,
+                      "weight": "bold",
+                      "color": "#045C45|#6EE7B7",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "if($doses.today.skippedCount > 0, ${doses.today.takenCount} taken · ${doses.today.skippedCount} skipped, All done)",
+                      "size": 10.5,
+                      "weight": "semibold",
+                      "design": "rounded",
+                      "color": "#045C45|#6EE7B7"
+                    }
+                  ]
+                }
+              }
             }
-          },
-          {
-            "type": "when",
-            "expr": "$doses.today.hasDoses",
-            "child": {
-              "type": "progressBar",
-              "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
-              "colors": [
-                "#0D9488|#14B8A6",
-                "#10B981|#34D399",
-                "#34D399|#A7F3D0"
-              ],
-              "trackColor": "#0D948824|#5EEAD422",
-              "height": 3
-            }
-          }
-        ]
+          ]
+        }
       },
       {
         "type": "forEach",
         "source": "$doses.today.items",
         "sortBy": [
           {
-            "key": "done"
-          },
-          {
-            "key": "pending"
-          },
-          {
             "key": "time"
           }
         ],
         "pageSize": 2,
-        "pageKey": "page",
+        "pageExpr": "$doses.today.nextIndex / $page.size",
+        "overflowFilter": "$item.open",
+        "overflowURL": "rufi://medicines",
         "spacing": 6,
         "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')",
         "child": {

@@ -121,26 +121,28 @@
                   "children": [
                     {
                       "type": "ringGauge",
-                      "fraction": "if($signals.today.sleepAvgMinutes > 0, clamp(ratio($signals.today.sleepMinutes, $signals.today.sleepAvgMinutes), 0, 1), clamp(ratio($signals.today.sleepMinutes, 480), 0, 1))",
+                      "fraction": "clamp(ratio($signals.today.sleepMinutes, 600), 0, 1)",
+                      "referenceFraction": "clamp(ratio($signals.today.sleepAvgMinutes, 600), 0, 1)",
+                      "referenceColor": "#0E3640|#FFFFFF",
                       "size": 40,
-                      "thickness": 4,
+                      "thickness": 4.5,
                       "startAngle": 135,
                       "sweep": 270,
                       "showMarker": true,
-                      "markerColor": "#803665|#FFF7D6",
+                      "markerColor": "#0F4A58|#E9FCFF",
                       "colors": [
-                        "#5B5CE6|#818CF8",
-                        "#F59E0B|#FDE68A",
-                        "#EC4899|#F9A8D4"
+                        "#1B6C7E|#3FB4C6",
+                        "#2F93A6|#5AC8D8",
+                        "#63BDCC|#A6EAF3"
                       ],
-                      "trackColor": "#4F46E526|#FFFFFF28",
+                      "trackColor": "#1B6C7E24|#FFFFFF2E",
                       "glow": true
                     },
                     {
                       "type": "icon",
                       "name": "moon.stars.fill",
                       "size": 13,
-                      "color": "#3730A3|#FFF3C4",
+                      "color": "sleep",
                       "decorative": true
                     }
                   ]
@@ -152,7 +154,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "content": "Sleep",
+                      "content": "if(exists($signals.today.sleepDay), Sleep · ${signals.today.sleepDay}, Sleep)",
                       "size": 11,
                       "weight": "medium",
                       "color": "#3B3670|#CCC8F6"
@@ -190,12 +192,12 @@
                       "type": "icon",
                       "name": "figure.walk",
                       "size": 11,
-                      "color": "#9A3412|#FBBF24",
+                      "color": "steps",
                       "decorative": true
                     },
                     {
                       "type": "text",
-                      "content": "Steps",
+                      "content": "if(exists($signals.today.stepsDay), Steps · ${signals.today.stepsDay}, Steps)",
                       "size": 11,
                       "weight": "medium",
                       "color": "#3B3670|#CCC8F6"
@@ -233,12 +235,12 @@
                       "type": "icon",
                       "name": "heart.fill",
                       "size": 10.5,
-                      "color": "#BE123C|#FDA4AF",
+                      "color": "restingHr",
                       "decorative": true
                     },
                     {
                       "type": "text",
-                      "content": "RHR",
+                      "content": "if(exists($signals.today.restingHrDay), RHR · ${signals.today.restingHrDay}, RHR)",
                       "size": 11,
                       "weight": "medium",
                       "color": "#3B3670|#CCC8F6"
@@ -347,35 +349,15 @@
               ]
             },
             {
-              "type": "when",
-              "expr": "$doses.today.hasDoses",
-              "child": {
-                "type": "progressBar",
-                "fraction": "ratio($doses.today.takenCount, $doses.today.totalCount)",
-                "colors": [
-                  "#0D9488|#14B8A6",
-                  "#10B981|#34D399",
-                  "#34D399|#A7F3D0"
-                ],
-                "trackColor": "#0D948822|#FFFFFF20",
-                "height": 4.5
-              }
-            },
-            {
               "type": "forEach",
               "source": "$doses.today.items",
               "sortBy": [
-                {
-                  "key": "done"
-                },
-                {
-                  "key": "pending"
-                },
                 {
                   "key": "time"
                 }
               ],
               "pageSize": 3,
+              "pageExpr": "$doses.today.nextIndex / $page.size",
               "pageKey": "page",
               "spacing": 7,
               "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')",
@@ -452,10 +434,9 @@
               "paddingV": 8,
               "cornerRadius": 999,
               "fill": {
-                "colors": ["#4338CA|#4F46E5", "#6D28D9|#7C3AED"],
-                "angle": 15
+                "color": "#1F7A8C|#256F7E"
               },
-              "stroke": "#DDD6FEAA|#DDD6FE77",
+              "stroke": "#FFFFFF66|#5AC8D84D",
               "strokeWidth": 0.75,
               "child": {
                 "type": "hstack",

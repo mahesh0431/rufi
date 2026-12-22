@@ -50,8 +50,14 @@ enum WidgetStyle {
         case "border": color("#e5e7eb|#2d2d34", scheme: scheme)
         case "accent": color("#1f7a8c|#5ac8d8", scheme: scheme)
         case "soft": color("#e4f3f6|#14333a", scheme: scheme)
-        case "indigo": color("#4f46e5|#818cf8", scheme: scheme)
-        case "violet": color("#7c4d94|#b88cce", scheme: scheme)
+        // One hue per signal, the same as its chart in the app (`Theme.chartHex`),
+        // and a quiet, solid tone of it for the days before.
+        case "sleep": color("#247b8c|#5ac8d8", scheme: scheme)
+        case "steps": color("#4f46e5|#818cf8", scheme: scheme)
+        case "restingHr": color("#c24a32|#f08a73", scheme: scheme)
+        case "hrv": color("#2b7a54|#5ac18e", scheme: scheme)
+        case "sleepQuiet": color("#a9ccd3|#2f626b", scheme: scheme)
+        case "stepsQuiet": color("#bfbcf5|#474c86", scheme: scheme)
         case "clear": .clear
         default: .accentColor
         }
@@ -112,6 +118,10 @@ struct RufiWidgetView: View {
         }
     }
 
+    // A Home Screen design hangs from the top, where its art expects it.
+    // The Lock Screen's small shapes, and a lone line, sit in the middle.
+    private var startsAtTop: Bool { contentMargin > 0 && spec != .unavailable }
+
     private var content: some View {
         Group {
             if redaction.contains(.privacy) {
@@ -122,6 +132,7 @@ struct RufiWidgetView: View {
                     RenderNodeView(node: spec.root, ctx: context, mode: mode)
                         .environment(\.minimalWidget, spec.id.hasPrefix("minimal-"))
                         .privacySensitive()
+                        .frame(maxHeight: .infinity, alignment: startsAtTop ? .top : .center)
                 } else {
                     VStack(spacing: 3) {
                         Text(spec.title).font(.caption.bold())
@@ -156,13 +167,12 @@ private struct WidgetBackground: View {
     let localState: [String: String]
     let mode: WidgetRenderMode
     @Environment(\.widgetRenderingMode) private var renderingMode
-    @Environment(\.previewTint) private var previewTint
     @Environment(\.redactionReasons) private var redaction
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if renderingMode == .fullColor, previewTint == nil {
+        if renderingMode == .fullColor {
             let fallback = mode.isWidgetKit ? FillSpec(color: "surface") : nil
             Rectangle().fill(WidgetStyle.fill(spec.background ?? fallback, scheme: scheme))
                 .overlay {
@@ -203,7 +213,9 @@ nonisolated extension RenderNode {
 extension EnvironmentValues {
     @Entry var minimalWidget = false
     @Entry var widgetSnapshot: RufiWidgetSnapshot? = nil
-    @Entry var previewTint: Color? = nil
+    /// Half the space between two rows, which a row's button can take without
+    /// reaching into the next one.
+    @Entry var rowReach: CGFloat = 8
 }
 
 private struct RenderNodeView: View {
@@ -212,7 +224,6 @@ private struct RenderNodeView: View {
     var listAxis: ScrollProps.Axis = .vertical
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetRenderingMode) private var renderingMode
-    @Environment(\.previewTint) private var previewTint
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
@@ -240,7 +251,7 @@ private struct RenderNodeView: View {
                 .frame(width: p.width.map { CGFloat($0) }, height: p.height.map { CGFloat($0) }, alignment: WidgetStyle.align(p.alignment))
                 .frame(maxWidth: p.flex == true ? .infinity : nil, alignment: WidgetStyle.align(p.alignment))
                 .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(WidgetStyle.fill(p.fill, scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.18))
-                .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(WidgetStyle.color(p.stroke, scheme: scheme), lineWidth: p.strokeWidth ?? (p.stroke == nil ? 0 : 1)))
+                .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(WidgetStyle.color(p.stroke, scheme: scheme), lineWidth: p.strokeWidth ?? (p.stroke == nil ? 0 : 1)).opacity(renderingMode == .fullColor ? 1 : 0.18))
                 .shadow(color: .black.opacity(p.shadowRadius != nil ? 0.14 : 0), radius: p.shadowRadius ?? 0, y: 4)
                 .artEffects(x: p.offsetX, y: p.offsetY)
         case .scroll(let p, let child):
@@ -268,14 +279,17 @@ private struct RenderNodeView: View {
             Text(ctx.evalString(p.content))
                 .font(WidgetStyle.font(role: p.role, size: p.size.map { $0 * scale }, weight: p.weight, design: p.design))
                 .tracking(p.tracking ?? 0).lineLimit(p.lineLimit ?? 1)
-                .foregroundStyle(previewTint ?? WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme))
-
+                // A line shrinks to fit a width, never because its column is short.
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme))
+                .accessibilityLabel(Text(ctx.evalString(p.label ?? "")), isEnabled: p.label != nil)
+                .invalidatableContent(p.content.countsDoses)
         case .rollingNumber(let p):
             let v = ctx.evalDoubleOptional(p.value)
             let integer = v.flatMap { Int(exactly: $0.rounded()) }
             let str = (integer.map { p.grouped == true ? $0.formatted() : String($0) } ?? "—") + (p.suffix ?? "")
             Text(str).monospacedDigit().font(WidgetStyle.font(role: nil, size: (p.size ?? 24) * scale, weight: p.weight ?? "bold", design: p.design ?? "rounded"))
-                .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary))
+                .foregroundStyle(renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary)
                 .contentTransition(.numericText(value: v ?? 0)).animation(.snappy(duration: 0.35), value: v)
 
         case .timerText(let p):
@@ -283,7 +297,7 @@ private struct RenderNodeView: View {
             let dt = (try? Date(raw, strategy: .iso8601)) ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
             let st: Text.DateStyle = p.style == "timer" ? .timer : p.style == "offset" ? .offset : .relative
             (dt.map { Text($0, style: st) } ?? Text("—")).font(WidgetStyle.font(role: nil, size: (p.size ?? 12) * scale, weight: p.weight ?? "semibold", design: p.design ?? "monospaced"))
-                .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary))
+                .foregroundStyle(renderingMode == .fullColor ? WidgetStyle.color(p.color, scheme: scheme) : .primary)
         case .icon(let p):
             IconNodeView(p: p, ctx: ctx, scheme: scheme)
                 .widgetAccentable()
@@ -294,9 +308,10 @@ private struct RenderNodeView: View {
                 if let ic = p.icon { Image(systemName: ctx.evalString(ic)).font(.system(size: 11 * scale, weight: .bold)) }
                 Text(ctx.evalString(p.text)).font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
             }
-            .foregroundStyle(previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color(p.textColor.map { ctx.evalString($0) }, scheme: scheme) : .primary))
+            .foregroundStyle(renderingMode == .fullColor ? WidgetStyle.color(p.textColor.map { ctx.evalString($0) }, scheme: scheme) : .primary)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: p.cornerRadius ?? 999, style: .continuous).fill(WidgetStyle.color(p.fill.map { ctx.evalString($0) } ?? "soft", scheme: scheme)).opacity(renderingMode == .fullColor ? 1 : 0.2))
+            .invalidatableContent(p.text.countsDoses)
         case .shape(let p):
             ShapeNodeView(p: p, ctx: ctx, scheme: scheme)
                 .artEffects(x: p.offsetX, y: p.offsetY, blur: p.blur)
@@ -310,18 +325,23 @@ private struct RenderNodeView: View {
         case .silhouetteFill(let p):
             SilhouetteNodeView(p: p, fraction: min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1), inFocus: mode.isFocus, scheme: scheme)
         case .ringGauge(let p):
-            RingNodeView(p: p, value: ctx.evalDoubleOptional(p.fraction))
+            // The reading beside or inside it says the same in words.
+            RingNodeView(p: p, value: ctx.evalDoubleOptional(p.fraction),
+                         reference: p.referenceFraction.flatMap { ctx.evalDoubleOptional($0) })
+                .invalidatableContent(p.fraction.countsDoses)
+                .accessibilityHidden(true)
         case .progressBar(let p):
             let frac = min(max(ctx.evalDoubleOptional(p.fraction) ?? 0, 0), 1)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: p.cornerRadius ?? 999).fill(WidgetStyle.color(p.trackColor ?? "border", scheme: scheme))
                     RoundedRectangle(cornerRadius: p.cornerRadius ?? 999)
-                        .fill(LinearGradient(colors: p.colors.map { previewTint ?? (renderingMode == .fullColor ? WidgetStyle.color($0, scheme: scheme) : .primary) }, startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: p.colors.map { renderingMode == .fullColor ? WidgetStyle.color($0, scheme: scheme) : .primary }, startPoint: .leading, endPoint: .trailing))
                         .widgetAccentable().frame(width: max(0, g.size.width * frac)).animation(.spring(response: 0.45, dampingFraction: 0.8), value: frac)
                 }
             }.frame(height: p.height ?? 8)
-            .accessibilityValue(ctx.evalDoubleOptional(p.fraction)?.formatted(.percent) ?? "—")
+            .invalidatableContent(p.fraction.countsDoses)
+            .accessibilityHidden(true)
         case .sparkChart(let p):
             SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme,
                           summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) },
@@ -345,7 +365,7 @@ private struct RenderNodeView: View {
                     .background(alignment: .bottom) {
                         if selected {
                             if minimal {
-                                Rectangle().fill(previewTint ?? WidgetStyle.color("accent", scheme: scheme))
+                                Rectangle().fill(WidgetStyle.color(act.tint ?? "accent", scheme: scheme))
                                     .widgetAccentable()
                                     .frame(height: 2).padding(.horizontal, 10)
                             } else {
@@ -360,29 +380,33 @@ private struct RenderNodeView: View {
             if let dose = ctx.dose {
                 let home = ctx.evalBool("$medium") || ctx.evalBool("$large")
                 let due = dose.state == .open && ctx.evalBool("$item.past")
-                DoseControl(dose: dose, mode: mode, home: home, showClock: due)
+                DoseControl(dose: dose, day: ctx.evalString("$doses.today.day"), mode: mode, home: home, showClock: due)
             }
         }
     }
 }
 
+private nonisolated extension String {
+    /// Changes when a dose is logged, so iOS dims it until the new count is in.
+    var countsDoses: Bool { contains("doses.today.") }
+}
+
 private struct RingNodeView: View {
     let p: RingProps
-    let value: Double?
+    let value, reference: Double?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetRenderingMode) private var renderingMode
-    @Environment(\.previewTint) private var previewTint
 
     var body: some View {
         let fraction = min(max(value ?? 0, 0), 1)
         let size = p.size ?? 88, thickness = p.thickness ?? 12
         let start = p.startAngle ?? -90, sweep = p.sweep ?? 360
         let stroke = StrokeStyle(lineWidth: thickness, lineCap: .round)
-        let colors = p.colors.map { previewTint ?? WidgetStyle.color($0, scheme: scheme) }
+        let fullColor = renderingMode == .fullColor
+        let colors = p.colors.map { fullColor ? WidgetStyle.color($0, scheme: scheme) : .primary }
         let base = colors.first ?? .cyan
-        let fullColor = renderingMode == .fullColor && previewTint == nil
-        let track = previewTint?.opacity(0.18) ?? WidgetStyle.color(p.trackColor, scheme: scheme)
-            .opacity(p.trackColor == nil ? 0.16 : 1)
+        let track = fullColor ? WidgetStyle.color(p.trackColor, scheme: scheme).opacity(p.trackColor == nil ? 0.16 : 1)
+            : .primary.opacity(0.24)
         ZStack {
             Circle().trim(from: 0, to: sweep / 360)
                 .stroke(track, style: stroke)
@@ -392,11 +416,18 @@ private struct RingNodeView: View {
                 .rotationEffect(.degrees(start))
                 .widgetAccentable()
                 .shadow(color: fullColor && (p.glow ?? true) ? base.opacity(0.45) : .clear, radius: 4)
+            if let reference {
+                let radians = (start + min(max(reference, 0), 1) * sweep) * .pi / 180
+                Capsule().fill(fullColor ? WidgetStyle.color(p.referenceColor, scheme: scheme) : .primary)
+                    .frame(width: thickness + 7, height: 2)
+                    .rotationEffect(.radians(radians))
+                    .offset(x: cos(radians) * size / 2, y: sin(radians) * size / 2)
+            }
             if p.showMarker == true, fraction > 0.01 {
                 let radians = (start + fraction * sweep) * .pi / 180
                 let diameter = max(thickness + 2, 7)
                 let marker = p.markerColor.map { WidgetStyle.color($0, scheme: scheme) } ?? base
-                Circle().fill(fullColor ? marker : (previewTint ?? .primary).opacity(0.7))
+                Circle().fill(fullColor ? marker : .primary)
                     .frame(width: diameter, height: diameter)
                     .shadow(color: fullColor ? marker.opacity(0.6) : .clear, radius: 3)
                     .offset(x: cos(radians) * size / 2, y: sin(radians) * size / 2)
@@ -405,17 +436,16 @@ private struct RingNodeView: View {
         }
         .frame(width: size, height: size)
         .animation(.spring(response: 0.55, dampingFraction: 0.8), value: fraction)
-        .accessibilityValue(value?.formatted(.percent) ?? "—")
     }
 }
 
 private struct DoseControl: View {
     let dose: WidgetDose
+    let day: String
     let mode: WidgetRenderMode
     let home, showClock: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetSnapshot) private var snapshot
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 5) {
@@ -425,24 +455,33 @@ private struct DoseControl: View {
                     .foregroundStyle(WidgetStyle.color("#a4630a|#f5b041", scheme: scheme))
                     .accessibilityHidden(true)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Text(dose.time).fontWeight(.semibold).monospacedDigit().opacity(0.72)
-                    Text(dose.label).fontWeight(.medium)
-                }.fixedSize()
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(dose.name).font(home ? .caption : .caption2).fontWeight(.medium)
-                        .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
-                    Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
-                }
+            Group {
+                if home {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(dose.time).fontWeight(.semibold).monospacedDigit().opacity(0.72)
+                            Text(dose.label).fontWeight(.medium)
+                        }.fixedSize()
+                        stacked
+                    }
+                } else { stacked }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
             control
-                .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state == .taken ? "Taken, " : "")\(dose.status)")
         }
         .font(.caption).lineLimit(1)
+    }
+
+    /// The Lock Screen has room for one dose, so its name is as large as it can be.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(dose.name).font(home ? .caption : .subheadline).fontWeight(home ? .medium : .semibold)
+                .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
+            Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
+                .font(home ? .caption2 : .caption).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var control: some View {
@@ -450,31 +489,50 @@ private struct DoseControl: View {
             switch mode {
             case .widgetKit(let id):
                 if let snapshot {
-                    Button(intent: RunHealthHookIntent(id: id, snapshot: snapshot, dose: dose,
-                                                       accessibility: typeSize.isAccessibilitySize)) { label }
-                        .buttonStyle(.plain)
+                    // Not a Toggle, whose row can stay half faded on iOS 27 until the next touch, and
+                    // no `invalidatableContent`, which takes the tap away from the button.
+                    Button(intent: RunHealthHookIntent(id: id, snapshot: snapshot, day: day, dose: dose)) {
+                        DoseLabel(dose: dose)
+                    }
+                    .buttonStyle(.plain)
                 }
             case .inApp(_, let run):
-                Button { run(action) } label: { label }.buttonStyle(.plain)
+                Button { run(action) } label: { DoseLabel(dose: dose) }.buttonStyle(.plain)
             }
-        } else { label }
+        } else { DoseLabel(dose: dose) }
     }
+}
 
-    private var label: some View {
+private struct DoseLabel: View {
+    let dose: WidgetDose
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.rowReach) private var reach
+
+    var body: some View {
         let tint = WidgetStyle.color(dose.state == .taken ? "#045C45|#62dab0" : "#17606e|#5ac8d8", scheme: scheme)
-        return HStack(spacing: 3) {
+        let live = dose.action != nil
+        HStack(spacing: 3) {
             if dose.state == .taken { Image(systemName: "checkmark") }
             Text(dose.status)
         }
         .fontWeight(.semibold)
-        .foregroundStyle(dose.action == nil ? Color.primary.opacity(0.72) : tint)
+        .foregroundStyle(live ? tint : Color.primary.opacity(0.72))
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, live ? 7 : 0)
         .frame(minWidth: 48, minHeight: 26)
-        .background(tint.opacity(dose.action == nil ? 0 : 0.14), in: Capsule())
-        .widgetAccentable(dose.action != nil)
-        .frame(minHeight: 29).contentShape(Rectangle())
+        .background(tint.opacity(live ? 0.14 : 0), in: Capsule())
+        .widgetAccentable(live)
+        .frame(minHeight: 29)
+        .contentShape(Reach(x: 8, y: reach))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state == .taken ? "Taken, " : "")\(dose.status)")
     }
+}
+
+/// A touch area larger than what is drawn.
+private nonisolated struct Reach: Shape {
+    let x, y: CGFloat
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -x, dy: -y)) }
 }
 
 // MARK: - Focused Subviews
@@ -484,8 +542,9 @@ private struct ListNodeView: View {
     let props: ForEachProps, template: RenderNode, page: ExprContext.Page
     let ctx: ExprContext, mode: WidgetRenderMode, axis: ScrollProps.Axis
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             if page.rows.isEmpty, let empty = props.emptyText {
                 Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.primary.opacity(0.72))
             }
@@ -495,7 +554,18 @@ private struct ListNodeView: View {
                 VStack(alignment: .leading, spacing: props.spacing ?? 6) { rows }
             }
             if page.overflowCount > 0 {
-                Text("+\(page.overflowCount) more").font(.caption)
+                let more = Text("+\(page.overflowCount) more").font(.caption.weight(.semibold))
+                    .invalidatableContent()
+                if let url = props.overflowURL {
+                    Link(destination: url.runtimeURL) {
+                        more.foregroundStyle(WidgetStyle.color("#17606e|#5ac8d8", scheme: scheme))
+                            .padding(.leading, 17) // Under the times, past the clock.
+                            .frame(minWidth: 61, minHeight: 24, alignment: .leading).contentShape(Reach(x: 8, y: 8))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    more.foregroundStyle(.primary.opacity(0.72))
+                }
             }
             if let key = props.pageKey, page.last > 0 {
                 Spacer(minLength: 0)
@@ -507,6 +577,7 @@ private struct ListNodeView: View {
                         .foregroundStyle(.primary.opacity(0.72))
                     arrow(arrows[1], next: true, disabled: page.index == page.last)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -514,6 +585,7 @@ private struct ListNodeView: View {
     private var rows: some View {
         ForEach(page.rows) { row in
             RenderNodeView(node: template, ctx: ctx.binding(row.fields), mode: mode)
+                .environment(\.rowReach, page.rows.count > 1 ? min(8, (props.spacing ?? 6) / 2) : 8)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: page.rows.map(\.id))
     }
@@ -522,7 +594,7 @@ private struct ListNodeView: View {
         ActionButton(action: action, mode: mode) {
             Image(systemName: next ? "chevron.forward" : "chevron.backward")
                 .font(.caption2.bold())
-                .frame(width: 44, height: 32).contentShape(Rectangle())
+                .frame(width: 44, height: 32)
                 .background(.secondary.opacity(minimal ? 0 : 0.12), in: Capsule())
         }
         .accessibilityLabel(next ? "Next page" : "Previous page")
@@ -537,22 +609,23 @@ private struct ActionButton<Label: View>: View {
     let action: WidgetAction, mode: WidgetRenderMode
     @ViewBuilder let label: () -> Label
     var body: some View {
+        // The whole control answers a tap, its empty parts and a little around it too.
+        let target = label().contentShape(Reach(x: 1.5, y: 10))
         switch mode {
         case .widgetKit(let wid):
             Button(intent: SetWidgetUIStateIntent(id: wid, action: action, owner: snapshot?.ownerScope ?? "",
-                                                  accessibility: typeSize.isAccessibilitySize)) { label() }.buttonStyle(.plain)
+                                                  accessibility: typeSize.isAccessibilitySize)) { target }.buttonStyle(.plain)
         case .inApp(_, let onAction):
-            Button { onAction(action) } label: { label() }.buttonStyle(.plain)
+            Button { onAction(action) } label: { target }.buttonStyle(.plain)
         }
     }
 }
 
 private struct IconNodeView: View {
     @ScaledMetric private var scale: CGFloat = 1
-    @Environment(\.previewTint) private var previewTint
     let p: IconProps, ctx: ExprContext, scheme: ColorScheme
     var body: some View {
-        let primary = previewTint ?? WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme)
+        let primary = WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme)
         let img = Image(systemName: ctx.evalString(p.name), variableValue: p.variableValue.flatMap { ctx.evalDoubleOptional($0) }.map { min(max($0, 0), 1) })
             .symbolVariableValueMode(p.variableDraw == true ? .draw : nil)
             .font(WidgetStyle.font(role: nil, size: (p.size ?? 16) * scale, weight: p.weight ?? "semibold", design: nil))

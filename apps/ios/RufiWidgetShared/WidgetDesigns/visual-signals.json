@@ -23,7 +23,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": ["#FFF8EC|#1B1007", "#FDDFBA|#3D220E"],
+                "colors": ["#EFF0FF|#0B0B24", "#D9DAFB|#23235A"],
                 "angle": 145
               }
             },
@@ -36,7 +36,7 @@
               "offsetY": -62,
               "blur": 28,
               "fill": {
-                "colors": ["#FBBF2492|#F59E0B6C", "#F59E0B00|#EA580C00"],
+                "colors": ["#818CF892|#6366F16C", "#818CF800|#4F46E500"],
                 "radial": true
               }
             },
@@ -49,7 +49,7 @@
               "offsetY": 72,
               "blur": 32,
               "fill": {
-                "colors": ["#FB923C74|#D9770658", "#FB923C00|#D9770600"],
+                "colors": ["#A5B4FC74|#818CF858", "#A5B4FC00|#818CF800"],
                 "radial": true
               }
             },
@@ -57,7 +57,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 82 Q 22 75 44 79 Q 66 83 84 68 Q 93 62 100 66 L 100 100 Z",
               "fill": {
-                "colors": ["#F59E0B38|#F59E0B30", "#EA580C18|#B4530912"],
+                "colors": ["#6366F138|#6366F130", "#4F46E518|#3730A312"],
                 "angle": 90
               }
             },
@@ -65,7 +65,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 90 Q 28 84 54 88 Q 78 90 100 76 L 100 100 Z",
               "fill": {
-                "colors": ["#EA580C3D|#F9731634", "#C2410C22|#9A341216"],
+                "colors": ["#4F46E53D|#818CF834", "#4338CA22|#312E8116"],
                 "angle": 90
               }
             }
@@ -83,7 +83,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": ["#F0EFFF|#0A0D24", "#EDDBFA|#282260"],
+                "colors": ["#E9F6F8|#05161C", "#C9E7ED|#124452"],
                 "angle": 145
               }
             },
@@ -96,7 +96,7 @@
               "offsetY": -60,
               "blur": 28,
               "fill": {
-                "colors": ["#818CF87E|#7C3AED6E", "#A78BFA00|#4F46E500"],
+                "colors": ["#5AC8D87E|#2BA6BD6E", "#5AC8D800|#17748A00"],
                 "radial": true
               }
             },
@@ -109,7 +109,7 @@
               "offsetY": 72,
               "blur": 32,
               "fill": {
-                "colors": ["#E879F950|#22D3EE48", "#E879F900|#22D3EE00"],
+                "colors": ["#A6EAF370|#7FE3F048", "#A6EAF300|#7FE3F000"],
                 "radial": true
               }
             },
@@ -128,7 +128,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 84 Q 20 74 44 82 Q 68 90 88 76 Q 95 72 100 75 L 100 100 Z",
               "fill": {
-                "colors": ["#6366F138|#6366F138", "#4338CA1A|#312E8118"],
+                "colors": ["#247B8C38|#5AC8D830", "#17606E1A|#12445218"],
                 "angle": 90
               }
             }
@@ -146,7 +146,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": ["#FFF1F4|#1B0912", "#FCDCE5|#3F1429"],
+                "colors": ["#FFF3EF|#1D0B07", "#FADAD1|#46190F"],
                 "angle": 145
               }
             },
@@ -159,7 +159,7 @@
               "offsetY": -56,
               "blur": 28,
               "fill": {
-                "colors": ["#FB71857C|#E11D486A", "#F43F5E00|#BE123C00"],
+                "colors": ["#F08A737C|#D8553A6A", "#F08A7300|#C24A3200"],
                 "radial": true
               }
             },
@@ -172,7 +172,7 @@
               "offsetY": 74,
               "blur": 32,
               "fill": {
-                "colors": ["#FDA4AF70|#F43F5E4C", "#FDA4AF00|#F43F5E00"],
+                "colors": ["#F7B5A570|#F08A734C", "#F7B5A500|#F08A7300"],
                 "radial": true
               }
             },
@@ -180,7 +180,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 86 Q 28 78 55 86 Q 80 93 100 81 L 100 100 Z",
               "fill": {
-                "colors": ["#E11D482A|#F43F5E2E", "#BE123C14|#88133716"],
+                "colors": ["#C24A322A|#F08A732E", "#A63C2614|#7A2A1916"],
                 "angle": 90
               }
             }
@@ -198,7 +198,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": ["#ECFDF7|#061A17", "#CAF4EC|#113B34"],
+                "colors": ["#EDF8F1|#07190F", "#CDEBD9|#153B27"],
                 "angle": 145
               }
             },
@@ -211,7 +211,7 @@
               "offsetY": -56,
               "blur": 28,
               "fill": {
-                "colors": ["#34D3997C|#10B9816A", "#2DD4BF00|#0D948800"],
+                "colors": ["#5AC18E7C|#34A56E6A", "#5AC18E00|#2B7A5400"],
                 "radial": true
               }
             },
@@ -224,7 +224,7 @@
               "offsetY": 74,
               "blur": 32,
               "fill": {
-                "colors": ["#5EEAD46E|#2DD4BF4A", "#5EEAD400|#2DD4BF00"],
+                "colors": ["#9ADFBB6E|#5AC18E4A", "#9ADFBB00|#5AC18E00"],
                 "radial": true
               }
             },
@@ -232,7 +232,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 82 Q 25 71 50 80 Q 75 90 100 74 L 100 100 Z",
               "fill": {
-                "colors": ["#10B98130|#34D39932", "#0D948816|#065F4614"],
+                "colors": ["#2B7A5430|#5AC18E32", "#1F5F4016|#1A4A3114"],
                 "angle": 90
               }
             }
@@ -271,7 +271,7 @@
                     "type": "shape",
                     "kind": "capsule",
                     "fill": {
-                      "color": "#B43B0B|#C2410C"
+                      "color": "#4338CA|#4F46E5"
                     }
                   }
                 },
@@ -306,7 +306,7 @@
                     "type": "shape",
                     "kind": "capsule",
                     "fill": {
-                      "color": "#4338CA|#4F46E5"
+                      "color": "#17606E|#1F7A8C"
                     }
                   }
                 },
@@ -341,7 +341,7 @@
                     "type": "shape",
                     "kind": "capsule",
                     "fill": {
-                      "color": "#BE123C|#BE123C"
+                      "color": "#B23F28|#B5442C"
                     }
                   }
                 },
@@ -376,7 +376,7 @@
                     "type": "shape",
                     "kind": "capsule",
                     "fill": {
-                      "color": "#046C4E|#047857"
+                      "color": "#256B49|#2B7A54"
                     }
                   }
                 },
@@ -405,9 +405,9 @@
             "paddingV": 9,
             "cornerRadius": 12,
             "fill": {
-              "color": "#FFFFFFEA|#180E07DC"
+              "color": "#FFFFFFEA|#10102EDC"
             },
-            "stroke": "#FFFFFFDC|#F59E0B38",
+            "stroke": "#FFFFFFDC|#818CF838",
             "child": {
               "type": "vstack",
               "spacing": 5,
@@ -420,7 +420,7 @@
                       "type": "icon",
                       "name": "figure.walk",
                       "size": 14,
-                      "color": "#B43B0B|#FBBF24",
+                      "color": "steps",
                       "decorative": true
                     },
                     {
@@ -428,19 +428,19 @@
                       "content": "${signals.today.steps:comma}",
                       "size": 20,
                       "weight": "bold",
-                      "design": "rounded",
-                      "color": "#1E140B|#FFFFFF"
+                      "color": "#17163A|#FFFFFF",
+                      "design": "rounded"
                     },
                     {
                       "type": "when",
-                      "expr": "exists($signals.today.stepsDeltaText)",
+                      "expr": "exists($signals.today.stepsNote)",
                       "child": {
                         "type": "text",
-                        "content": "$signals.today.stepsDeltaText",
+                        "content": "$signals.today.stepsNote",
                         "size": 11.5,
-                        "weight": "bold",
-                        "design": "rounded",
-                        "color": "if($signals.today.stepsAboveAvg, '#046C4E|#6EE7B7', '#9A3412|#FDE68A')"
+                        "weight": "medium",
+                        "color": "#3F4A54|#CBD5DC",
+                        "design": "rounded"
                       }
                     },
                     {
@@ -448,23 +448,24 @@
                     },
                     {
                       "type": "text",
-                      "content": "7d avg ${signals.today.stepsAvg:comma}",
+                      "content": "if(exists($signals.today.stepsAvg), 7d avg ${signals.today.stepsAvg:comma}, '—')",
                       "size": 11,
                       "weight": "medium",
-                      "design": "rounded",
-                      "color": "#7C2D12|#FDE68A"
+                      "color": "#3F4A54|#CBD5DC",
+                      "design": "rounded"
                     }
                   ]
                 },
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.stepsWeek",
-                  "colors": ["#EA580C|#FDE68A", "#F59E0B|#F59E0B"],
+                  "colors": ["steps"],
+                  "quietColor": "stepsQuiet",
                   "mode": "bars",
+                  "baseline": "zero",
                   "referenceValue": "$signals.today.stepsAvg",
                   "accentLast": true,
                   "spacing": 8,
-                  "labelColor": "#1E140B|#FFE2BA",
                   "labels": [
                     "$signals.today.weekday0",
                     "$signals.today.weekday1",
@@ -474,7 +475,8 @@
                     "$signals.today.weekday5",
                     "$signals.today.weekday6"
                   ],
-                  "summary": "7-day Steps · latest ${signals.today.steps:comma}"
+                  "labelColor": "#17163A|#E2E1FF",
+                  "summary": "if(exists($signals.today.steps), 7-day Steps · latest ${signals.today.steps:comma}, 7-day Steps · no readings)"
                 }
               ]
             }
@@ -494,9 +496,9 @@
             "paddingV": 9,
             "cornerRadius": 12,
             "fill": {
-              "color": "#FFFFFFEA|#0E112EDC"
+              "color": "#FFFFFFEA|#08202ADC"
             },
-            "stroke": "#FFFFFFDC|#818CF838",
+            "stroke": "#FFFFFFDC|#5AC8D838",
             "child": {
               "type": "vstack",
               "spacing": 5,
@@ -509,7 +511,7 @@
                       "type": "icon",
                       "name": "moon.stars.fill",
                       "size": 14,
-                      "color": "#4338CA|#C4B5FD",
+                      "color": "sleep",
                       "decorative": true
                     },
                     {
@@ -517,19 +519,19 @@
                       "content": "$signals.today.sleepText",
                       "size": 20,
                       "weight": "bold",
-                      "design": "rounded",
-                      "color": "#181542|#FFFFFF"
+                      "color": "#0B2A33|#FFFFFF",
+                      "design": "rounded"
                     },
                     {
                       "type": "when",
-                      "expr": "exists($signals.today.sleepDeltaText)",
+                      "expr": "exists($signals.today.sleepNote)",
                       "child": {
                         "type": "text",
-                        "content": "$signals.today.sleepDeltaText",
+                        "content": "$signals.today.sleepNote",
                         "size": 11.5,
-                        "weight": "bold",
-                        "design": "rounded",
-                        "color": "if($signals.today.sleepAboveAvg, '#046C4E|#6EE7B7', '#3730A3|#DDD6FE')"
+                        "weight": "medium",
+                        "color": "#3F4A54|#CBD5DC",
+                        "design": "rounded"
                       }
                     },
                     {
@@ -537,24 +539,24 @@
                     },
                     {
                       "type": "text",
-                      "content": "7d avg ${signals.today.sleepAvgText}",
+                      "content": "if(exists($signals.today.sleepAvgText), 7d avg ${signals.today.sleepAvgText}, '—')",
                       "size": 11,
                       "weight": "medium",
-                      "design": "rounded",
-                      "color": "#3730A3|#DDD6FE"
+                      "color": "#3F4A54|#CBD5DC",
+                      "design": "rounded"
                     }
                   ]
                 },
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.sleepWeek",
-                  "colors": ["#4F46E5|#E0D7FF", "#8B5CF6|#818CF8"],
-                  "mode": "area",
-                  "baseline": "auto",
+                  "colors": ["sleep"],
+                  "quietColor": "sleepQuiet",
+                  "mode": "bars",
+                  "baseline": "zero",
                   "referenceValue": "$signals.today.sleepAvgMinutes",
                   "accentLast": true,
-                  "smooth": true,
-                  "labelColor": "#181542|#E2E1FF",
+                  "spacing": 8,
                   "labels": [
                     "$signals.today.weekday0",
                     "$signals.today.weekday1",
@@ -564,7 +566,8 @@
                     "$signals.today.weekday5",
                     "$signals.today.weekday6"
                   ],
-                  "summary": "7-day Sleep · latest ${signals.today.sleepText}"
+                  "labelColor": "#0B2A33|#D6F3F8",
+                  "summary": "if(exists($signals.today.sleepMinutes), 7-day Sleep · latest ${signals.today.sleepText}, 7-day Sleep · no readings)"
                 }
               ]
             }
@@ -584,9 +587,9 @@
             "paddingV": 9,
             "cornerRadius": 12,
             "fill": {
-              "color": "#FFFFFFEA|#1F0A14DC"
+              "color": "#FFFFFFEA|#210E09DC"
             },
-            "stroke": "#FFFFFFDC|#FB718538",
+            "stroke": "#FFFFFFDC|#F08A7338",
             "child": {
               "type": "vstack",
               "spacing": 5,
@@ -598,8 +601,8 @@
                     {
                       "type": "icon",
                       "name": "heart.fill",
-                      "size": 13.5,
-                      "color": "#BE123C|#FDA4AF",
+                      "size": 14,
+                      "color": "restingHr",
                       "decorative": true
                     },
                     {
@@ -607,19 +610,19 @@
                       "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
                       "size": 20,
                       "weight": "bold",
-                      "design": "rounded",
-                      "color": "#2A0C16|#FFFFFF"
+                      "color": "#2E110A|#FFFFFF",
+                      "design": "rounded"
                     },
                     {
                       "type": "when",
-                      "expr": "exists($signals.today.restingHrDeltaText)",
+                      "expr": "exists($signals.today.restingHrNote)",
                       "child": {
                         "type": "text",
-                        "content": "$signals.today.restingHrDeltaText",
+                        "content": "$signals.today.restingHrNote",
                         "size": 11.5,
-                        "weight": "bold",
-                        "design": "rounded",
-                        "color": "#9F1239|#FECDD3"
+                        "weight": "medium",
+                        "color": "#3F4A54|#CBD5DC",
+                        "design": "rounded"
                       }
                     },
                     {
@@ -630,21 +633,20 @@
                       "content": "if(exists($signals.today.restingHrAvg), 7d avg ${signals.today.restingHrAvg:int} bpm, '—')",
                       "size": 11,
                       "weight": "medium",
-                      "design": "rounded",
-                      "color": "#9F1239|#FECDD3"
+                      "color": "#3F4A54|#CBD5DC",
+                      "design": "rounded"
                     }
                   ]
                 },
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.restingHrWeek",
-                  "colors": ["#E11D48|#FECDD3", "#FB7185|#F43F5E"],
+                  "colors": ["#C24A32|#F5A995", "#E07A62|#F08A73"],
                   "mode": "area",
                   "baseline": "auto",
                   "referenceValue": "$signals.today.restingHrAvg",
                   "accentLast": true,
                   "smooth": true,
-                  "labelColor": "#2A0C16|#FFDCE6",
                   "labels": [
                     "$signals.today.weekday0",
                     "$signals.today.weekday1",
@@ -654,7 +656,8 @@
                     "$signals.today.weekday5",
                     "$signals.today.weekday6"
                   ],
-                  "summary": "if(exists($signals.today.restingHr), 7-day Resting HR · latest ${signals.today.restingHr:int} bpm, '—')"
+                  "labelColor": "#2E110A|#FFDCD2",
+                  "summary": "if(exists($signals.today.restingHr), 7-day Resting HR · latest ${signals.today.restingHr:int} bpm, 7-day Resting HR · no readings)"
                 }
               ]
             }
@@ -674,9 +677,9 @@
             "paddingV": 9,
             "cornerRadius": 12,
             "fill": {
-              "color": "#FFFFFFEA|#081F1CDC"
+              "color": "#FFFFFFEA|#0A2016DC"
             },
-            "stroke": "#FFFFFFDC|#34D39938",
+            "stroke": "#FFFFFFDC|#5AC18E38",
             "child": {
               "type": "vstack",
               "spacing": 5,
@@ -689,7 +692,7 @@
                       "type": "icon",
                       "name": "waveform.path.ecg",
                       "size": 14,
-                      "color": "#047857|#6EE7B7",
+                      "color": "hrv",
                       "decorative": true
                     },
                     {
@@ -697,19 +700,19 @@
                       "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
                       "size": 20,
                       "weight": "bold",
-                      "design": "rounded",
-                      "color": "#072822|#FFFFFF"
+                      "color": "#0B2417|#FFFFFF",
+                      "design": "rounded"
                     },
                     {
                       "type": "when",
-                      "expr": "exists($signals.today.hrvDeltaText)",
+                      "expr": "exists($signals.today.hrvNote)",
                       "child": {
                         "type": "text",
-                        "content": "$signals.today.hrvDeltaText",
+                        "content": "$signals.today.hrvNote",
                         "size": 11.5,
-                        "weight": "bold",
-                        "design": "rounded",
-                        "color": "#046C4E|#A7F3D0"
+                        "weight": "medium",
+                        "color": "#3F4A54|#CBD5DC",
+                        "design": "rounded"
                       }
                     },
                     {
@@ -720,21 +723,20 @@
                       "content": "if(exists($signals.today.hrvAvg), 7d avg ${signals.today.hrvAvg:int} ms, '—')",
                       "size": 11,
                       "weight": "medium",
-                      "design": "rounded",
-                      "color": "#046C4E|#A7F3D0"
+                      "color": "#3F4A54|#CBD5DC",
+                      "design": "rounded"
                     }
                   ]
                 },
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.hrvWeek",
-                  "colors": ["#059669|#A7F3D0", "#14B8A6|#10B981"],
+                  "colors": ["#2B7A54|#8ADBB0", "#5AA880|#5AC18E"],
                   "mode": "area",
                   "baseline": "auto",
                   "referenceValue": "$signals.today.hrvAvg",
                   "accentLast": true,
                   "smooth": true,
-                  "labelColor": "#072822|#C5F4E8",
                   "labels": [
                     "$signals.today.weekday0",
                     "$signals.today.weekday1",
@@ -744,7 +746,8 @@
                     "$signals.today.weekday5",
                     "$signals.today.weekday6"
                   ],
-                  "summary": "if(exists($signals.today.hrv), 7-day HRV · latest ${signals.today.hrv:int} ms, '—')"
+                  "labelColor": "#0B2417|#D2F2E0",
+                  "summary": "if(exists($signals.today.hrv), 7-day HRV · latest ${signals.today.hrv:int} ms, 7-day HRV · no readings)"
                 }
               ]
             }
@@ -782,18 +785,18 @@
                     "children": [
                       {
                         "type": "text",
-                        "content": "Steps",
+                        "content": "if(exists($signals.today.stepsDay), Steps · ${signals.today.stepsDay}, Steps)",
                         "size": 11,
                         "weight": "semibold",
-                        "color": "#9A3412|#FBBF24"
+                        "color": "steps"
                       },
                       {
                         "type": "text",
                         "content": "${signals.today.steps:comma}",
                         "size": 14.5,
                         "weight": "bold",
-                        "design": "rounded",
-                        "color": "#0F172A|#FFFFFF"
+                        "color": "#0F172A|#FFFFFF",
+                        "design": "rounded"
                       }
                     ]
                   }
@@ -813,18 +816,18 @@
                     "children": [
                       {
                         "type": "text",
-                        "content": "Sleep",
+                        "content": "if(exists($signals.today.sleepDay), Sleep · ${signals.today.sleepDay}, Sleep)",
                         "size": 11,
                         "weight": "semibold",
-                        "color": "#3730A3|#C4B5FD"
+                        "color": "sleep"
                       },
                       {
                         "type": "text",
                         "content": "$signals.today.sleepText",
                         "size": 14.5,
                         "weight": "bold",
-                        "design": "rounded",
-                        "color": "#0F172A|#FFFFFF"
+                        "color": "#0F172A|#FFFFFF",
+                        "design": "rounded"
                       }
                     ]
                   }
@@ -844,18 +847,18 @@
                     "children": [
                       {
                         "type": "text",
-                        "content": "RHR",
+                        "content": "if(exists($signals.today.restingHrDay), RHR · ${signals.today.restingHrDay}, RHR)",
                         "size": 11,
                         "weight": "semibold",
-                        "color": "#9F1239|#FDA4AF"
+                        "color": "restingHr"
                       },
                       {
                         "type": "text",
                         "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
                         "size": 14.5,
                         "weight": "bold",
-                        "design": "rounded",
-                        "color": "#0F172A|#FFFFFF"
+                        "color": "#0F172A|#FFFFFF",
+                        "design": "rounded"
                       }
                     ]
                   }
@@ -875,18 +878,18 @@
                     "children": [
                       {
                         "type": "text",
-                        "content": "HRV",
+                        "content": "if(exists($signals.today.hrvDay), HRV · ${signals.today.hrvDay}, HRV)",
                         "size": 11,
                         "weight": "semibold",
-                        "color": "#046C4E|#6EE7B7"
+                        "color": "hrv"
                       },
                       {
                         "type": "text",
                         "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
                         "size": 14.5,
                         "weight": "bold",
-                        "design": "rounded",
-                        "color": "#0F172A|#FFFFFF"
+                        "color": "#0F172A|#FFFFFF",
+                        "design": "rounded"
                       }
                     ]
                   }

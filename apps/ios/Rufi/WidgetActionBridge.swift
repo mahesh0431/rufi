@@ -16,7 +16,7 @@ enum WidgetActionBridge {
             if widgets.current()?.ownerScope != shell.pairing.widgetScope { widgets.clearAll() }
             return
         }
-        if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
+        await shell.hydrate(WidgetSnapshotPublisher.pages)
         guard !shell.ended, Pairing.saved() == shell.pairing else { return }
         guard (try? widgets.apply(intent, shell: shell)) == true else {
             widgets.publish(shell)

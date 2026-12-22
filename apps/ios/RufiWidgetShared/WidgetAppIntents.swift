@@ -20,6 +20,15 @@ struct RufiWidgetStyleIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Widget style"
     @Parameter(title: "Style", default: .visual, supportedValues: [.visual, .minimal]) var style: WidgetStyleChoice?
 
+    // The Lock Screen has one design, so there is nothing to choose.
+    static var parameterSummary: some ParameterSummary {
+        When(widgetFamily: .oneOf, [.accessoryRectangular, .accessoryCircular, .accessoryInline]) {
+            Summary()
+        } otherwise: {
+            Summary { \.$style }
+        }
+    }
+
     func resolved(in ui: WidgetUIStateSnapshot) -> WidgetVisualStyle {
         switch style {
         case .automatic, nil: ui.defaultStyle ?? .visual
@@ -52,7 +61,7 @@ struct SetWidgetUIStateIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        if let spec = WidgetSpecLibrary.specs[widgetId], let kind = RufiWidgetKind.matching(widgetId) {
+        if let spec = WidgetSpecLibrary.design(widgetId), let kind = RufiWidgetKind.matching(spec.id) {
             let action = WidgetAction(kind: "local", op: op, key: key, value: value)
             try? await WidgetStorage.shared()?.update(action, spec: spec, owner: owner, accessibility: accessibility)
             WidgetCenter.shared.reloadTimelines(ofKind: kind.kind)
@@ -70,23 +79,27 @@ struct RunHealthHookIntent: AppIntent {
 
     @Parameter(title: "Widget") var widgetId: String
     @Parameter(title: "Pairing") var owner: String
-    @Parameter(title: "Snapshot") var revision: String
     @Parameter(title: "Day") var day: String
+    @Parameter(title: "Time zone") var zone: String
     @Parameter(title: "Medicine") var medicineId: String
+    @Parameter(title: "Name") var name: String
+    @Parameter(title: "Strength") var strength: String?
     @Parameter(title: "Time") var time: String
     @Parameter(title: "State") var targetState: String
-    @Parameter(title: "Large text") var accessibility: Bool
 
     init() {}
-    init(id: String, snapshot: RufiWidgetSnapshot, dose: WidgetDose, accessibility: Bool) {
+    /// Names the dose as it was drawn. The app checks it against the record,
+    /// so a widget iOS hasn't redrawn yet still logs what it shows.
+    init(id: String, snapshot: RufiWidgetSnapshot, day: String, dose: WidgetDose) {
         widgetId = id
         owner = snapshot.ownerScope
-        revision = snapshot.revision
-        day = snapshot.day
+        self.day = day
+        zone = snapshot.zone
         medicineId = dose.medicineId
+        name = dose.name
+        strength = dose.strength
         time = dose.time
         targetState = dose.action?.value ?? ""
-        self.accessibility = accessibility
     }
 
     @MainActor func perform() async throws -> some IntentResult {

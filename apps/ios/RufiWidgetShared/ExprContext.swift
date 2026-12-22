@@ -35,100 +35,89 @@ nonisolated struct ExprContext: Sendable {
             .reduce(providers[id]) { $0?[String($1)] }
     }
 
-    func evalString(_ expr: String, depth: Int = 0) -> String {
-        guard depth < 12, expr.utf8.count <= 512 else { return "—" }
-        let t = expr.trimmingCharacters(in: .whitespaces)
-        if t.hasPrefix("if("), t.hasSuffix(")"), let a = splitArgs(String(t.dropFirst(3).dropLast())), a.count == 3 {
-            return evalBool(a[0], depth: depth + 1) ? evalString(a[1], depth: depth + 1) : evalString(a[2], depth: depth + 1)
-        }
-        if t.hasPrefix("'"), t.hasSuffix("'"), t.count >= 2 { return String(t.dropFirst().dropLast()) }
-        if t.hasPrefix("$"), !t.contains(" "), !t.contains("{") { return lookup(t)?.stringValue ?? "—" }
-        var rest = expr[...], output = ""
-        while let start = rest.range(of: "${") {
-            output += rest[..<start.lowerBound]
-            rest = rest[start.upperBound...]
-            guard let end = rest.firstIndex(of: "}") else { return "—" }
-            let fields = rest[..<end].split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            rest = rest[rest.index(after: end)...]
-            guard let key = fields.first, !key.isEmpty, let value = lookup(String(key)), value != .null else {
-                output += "—"
-                continue
+    /// The words to show; a dash for a missing value or anything that doesn't parse.
+    func evalString(_ source: String) -> String {
+        guard let expression = try? WidgetExpression.text(source) else { return "—" }
+        let text = value(expression)?.stringValue ?? "—"
+        return text.utf8.count <= 1024 ? text : "—"
+    }
+
+    func evalDoubleOptional(_ source: String) -> Double? {
+        (try? WidgetExpression.value(source)).flatMap(number)
+    }
+
+    func evalBool(_ source: String) -> Bool {
+        (try? WidgetExpression.value(source)).flatMap { value($0)?.boolValue } ?? false
+    }
+
+    private func number(_ expression: WidgetExpression) -> Double? {
+        value(expression)?.doubleValue.flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    /// None for a missing reading, which stays missing through a calculation
+    /// and never becomes zero, false or its opposite.
+    private func value(_ expression: WidgetExpression) -> WidgetValue? {
+        switch expression {
+        case .literal(let value): return value
+        case .path(let path): return lookup(path).flatMap { $0 == .null ? nil : $0 }
+        case .exists(let path): return .bool((lookup(path) ?? .null) != .null)
+        case .not(let inner): return value(inner)?.boolValue.map { .bool(!$0) }
+        case .all(let a, let b):
+            let sides = [value(a)?.boolValue, value(b)?.boolValue]
+            return sides.contains(false) ? .bool(false) : sides.contains(nil) ? nil : .bool(true)
+        case .any(let a, let b):
+            let sides = [value(a)?.boolValue, value(b)?.boolValue]
+            return sides.contains(true) ? .bool(true) : sides.contains(nil) ? nil : .bool(false)
+        case .compare(let comparison, let a, let b):
+            guard let left = value(a), let right = value(b) else { return nil }
+            guard let x = left.doubleValue, let y = right.doubleValue else {
+                let same = left.stringValue == right.stringValue
+                return comparison == .equal ? .bool(same) : comparison == .unequal ? .bool(!same) : nil
             }
-            if fields.count == 1 {
-                output += value.stringValue
-            } else {
-                guard let n = value.doubleValue, let integer = Int(exactly: n.rounded()) else { return "—" }
-                switch fields[1] {
-                case "int": output += String(integer)
-                case "comma": output += integer.formatted(.number.grouping(.automatic))
-                case "pct": output += "\(integer)%"
-                case "plus1": output += String(integer + 1)
-                default: return "—"
+            return switch comparison {
+            case .equal: .bool(x == y)
+            case .unequal: .bool(x != y)
+            case .atLeast: .bool(x >= y)
+            case .atMost: .bool(x <= y)
+            case .above: .bool(x > y)
+            case .below: .bool(x < y)
+            }
+        case .math(let arithmetic, let a, let b):
+            guard let x = number(a), let y = number(b) else { return nil }
+            return switch arithmetic {
+            case .plus: .number(x + y)
+            case .minus: .number(x - y)
+            case .times: .number(x * y)
+            case .over: y == 0 ? nil : .number(x / y)
+            }
+        case .ratio(let a, let b):
+            guard let x = number(a), let y = number(b), y != 0 else { return nil }
+            return .number(x / y)
+        case .clamp(let inner, let low, let high):
+            guard let x = number(inner), let low = number(low), let high = number(high) else { return nil }
+            return .number(min(max(x, low), high))
+        case .choose(let test, let a, let b):
+            return value(test)?.boolValue == true ? value(a) : value(b)
+        case .template(let pieces):
+            var text = ""
+            for piece in pieces {
+                switch piece {
+                case .words(let words): text += words
+                case .path(let path, let format):
+                    guard let found = value(.path(path)) else { text += "—"; continue }
+                    guard let format else { text += found.stringValue; continue }
+                    guard let number = found.doubleValue, let integer = Int(exactly: number.rounded()) else { return nil }
+                    let shown = switch format {
+                    case .int: String(integer)
+                    case .comma: integer.formatted(.number.grouping(.automatic))
+                    case .pct: "\(integer)%"
+                    case .plus1: String(integer + 1)
+                    }
+                    text += shown
                 }
             }
-            guard output.utf8.count <= 1024 else { return "—" }
+            return .string(text)
         }
-        return output + rest
-    }
-
-    func evalDoubleOptional(_ expr: String, depth: Int = 0) -> Double? {
-        guard depth < 12, expr.utf8.count <= 512, let value = number(expr, depth: depth), value.isFinite else { return nil }
-        return value
-    }
-
-    private func number(_ expr: String, depth: Int) -> Double? {
-        let t = expr.trimmingCharacters(in: .whitespaces)
-        if let n = Double(t) { return n }
-        if let (lhs, op, rhs) = operation(t, levels: [["+","-"], ["*","/"]]) {
-            guard let a = evalDoubleOptional(lhs, depth: depth + 1), let b = evalDoubleOptional(rhs, depth: depth + 1) else { return nil }
-            switch op {
-            case "+": return a + b
-            case "-": return a - b
-            case "*": return a * b
-            default: return b == 0 ? nil : a / b
-            }
-        }
-        if t.hasPrefix("ratio("), t.hasSuffix(")"), let a = splitArgs(String(t.dropFirst(6).dropLast())), a.count == 2 {
-            guard let n = evalDoubleOptional(a[0], depth: depth + 1),
-                  let d = evalDoubleOptional(a[1], depth: depth + 1), d != 0 else { return nil }
-            return n / d
-        }
-        if t.hasPrefix("clamp("), t.hasSuffix(")"), let a = splitArgs(String(t.dropFirst(6).dropLast())), a.count == 3 {
-            let args = a.compactMap { evalDoubleOptional($0, depth: depth + 1) }
-            guard args.count == 3 else { return nil }
-            return min(max(args[0], args[1]), args[2])
-        }
-        if t.hasPrefix("if("), t.hasSuffix(")"), let a = splitArgs(String(t.dropFirst(3).dropLast())), a.count == 3 {
-            return evalBool(a[0], depth: depth + 1) ? evalDoubleOptional(a[1], depth: depth + 1) : evalDoubleOptional(a[2], depth: depth + 1)
-        }
-        return lookup(t)?.doubleValue
-    }
-
-    func evalBool(_ expr: String, depth: Int = 0) -> Bool {
-        boolean(expr, depth: depth) ?? false
-    }
-
-    private func boolean(_ expr: String, depth: Int) -> Bool? {
-        guard depth < 12, expr.utf8.count <= 512 else { return nil }
-        let t = expr.trimmingCharacters(in: .whitespaces)
-        if t == "true" { return true }; if t == "false" { return false }
-        if t.hasPrefix("!") { return boolean(String(t.dropFirst()), depth: depth + 1).map(!) }
-        if t.hasPrefix("exists("), t.hasSuffix(")") {
-            return (lookup(String(t.dropFirst(7).dropLast())) ?? .null) != .null
-        }
-        if let (lhs, op, rhs) = operation(t, levels: [["==", "!=", ">=", "<=", ">", "<"]]) {
-            if op == "==" || op == "!=" {
-                if let a = evalDoubleOptional(lhs, depth: depth + 1), let b = evalDoubleOptional(rhs, depth: depth + 1) {
-                    return op == "==" ? a == b : a != b
-                }
-                let a = evalString(lhs, depth: depth + 1), b = evalString(rhs, depth: depth + 1)
-                guard a != "—", b != "—" else { return nil }
-                return op == "==" ? a == b : a != b
-            }
-            guard let a = evalDoubleOptional(lhs, depth: depth + 1), let b = evalDoubleOptional(rhs, depth: depth + 1) else { return nil }
-            return op == ">=" ? a >= b : op == "<=" ? a <= b : op == ">" ? a > b : a < b
-        }
-        return lookup(t)?.boolValue
     }
 
     func evalSeries(_ e: String) -> [Double?] {
@@ -201,14 +190,21 @@ nonisolated struct ExprContext: Sendable {
             }
         }
         let count = min(candidates.count, max(0, props.limit ?? WidgetLimits.candidates))
-        let size = min(WidgetLimits.rows, max(1, props.capacity - (accessibility && props.pageKey != nil ? 1 : 0)))
+        // Larger text needs the height of a row for the line under the list.
+        let footer = props.pageKey != nil || props.overflowURL != nil
+        let size = min(WidgetLimits.rows, max(1, props.capacity - (accessibility && footer ? 1 : 0)))
         let last = max(0, count - 1) / size
+        // The page someone turned to, else the design's own first page.
+        var sized = self
+        sized.providers["page.size"] = .number(Double(size))
         let requested = props.pageKey.flatMap { local[$0] }.flatMap(Int.init).map(Double.init)
-            ?? props.pageExpr.flatMap { evalDoubleOptional($0) } ?? 0
+            ?? props.pageExpr.flatMap { sized.evalDoubleOptional($0) } ?? 0
         let index = Int(min(Double(last), max(0, requested)))
         let slice = candidates.prefix(count).dropFirst(index * size).prefix(size)
-        return Page(rows: Array(slice), index: index, last: last,
-                    overflowCount: props.pageKey == nil ? max(0, candidates.count - slice.count) : 0)
+        let hidden = candidates.count { row in
+            !slice.contains { $0.id == row.id } && props.overflowFilter.map { binding(row.fields).evalBool($0) } != false
+        }
+        return Page(rows: Array(slice), index: index, last: last, overflowCount: props.pageKey == nil ? hidden : 0)
     }
 
     // A consistent ordering even for heterogeneous provider fields.
@@ -222,44 +218,5 @@ nonisolated struct ExprContext: Sendable {
             default: return nil
             }
         }
-    }
-
-    // Only split top-level, space-delimited operators. The last match at the
-    // lowest precedence makes subtraction and division left-associative.
-    private func operation(_ text: String, levels: [[String]]) -> (String, String, String)? {
-        guard text.contains(" ") else { return nil }
-        var nesting = 0, quoted = false, best = levels.count
-        var result: (String, String, String)?
-        for i in text.indices {
-            switch text[i] {
-            case "'": quoted.toggle()
-            case "(" where !quoted: nesting += 1
-            case ")" where !quoted: nesting -= 1
-            case " " where !quoted && nesting == 0:
-                let tail = text[text.index(after: i)...]
-                guard let end = tail.firstIndex(of: " ") else { continue }
-                let op = String(tail[..<end])
-                if let rank = levels.firstIndex(where: { $0.contains(op) }), rank <= best {
-                    best = rank
-                    result = (String(text[..<i]), op, String(tail[tail.index(after: end)...]))
-                }
-            default: break
-            }
-        }
-        return result
-    }
-
-    private func splitArgs(_ s: String) -> [String]? {
-        var out: [String] = [], cur = "", d = 0, q = false
-        for ch in s {
-            if ch == "'" { q.toggle(); cur.append(ch) }
-            else if !q && ch == "(" { d += 1; cur.append(ch) }
-            else if !q && ch == ")" { d -= 1; cur.append(ch) }
-            else if !q && d == 0 && ch == "," { out.append(cur.trimmingCharacters(in: .whitespaces)); cur = "" }
-            else { cur.append(ch) }
-        }
-        guard d == 0, !q, !cur.isEmpty else { return nil }
-        out.append(cur.trimmingCharacters(in: .whitespaces))
-        return out
     }
 }

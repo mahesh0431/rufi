@@ -67,6 +67,8 @@ final class Shell {
     var pageProblems: [OfflinePage: String] = [:]
     var syncTask: Task<Void, Never>?
     var clock = Date.now
+    /// The dose last tapped on a widget here or on the Home Screen, for a moment.
+    private(set) var heldDose: HeldDose?
     @ObservationIgnored var ended = false
     @ObservationIgnored var queued: Set<OfflinePage> = []
     @ObservationIgnored var waitingPages: Set<OfflinePage> = []
@@ -455,13 +457,15 @@ final class Shell {
     /// Taken, Skipped or Undo on Today: kept in the outbox first, as a
     /// reminder's are, then sent; the reminders follow. Out of reach, it
     /// waits there, Pending. Why it couldn't be kept, in a few words.
-    func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String) async -> String? {
+    func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, holding held: HeldDose? = nil,
+             kept: () -> Void = {}) async -> String? {
         guard !ended else { return nil }
         do {
-            try enqueueDose(state, medicine: medicine, doseAt: doseAt, at: .now)
+            try enqueueDose(state, medicine: medicine, doseAt: doseAt, at: .now, holding: held)
         } catch {
             return "Rufi couldn't keep that. Try again."
         }
+        kept()
         do {
             try await outbox.send(to: pairing, door.log)
         } catch {
@@ -471,12 +475,27 @@ final class Shell {
         return nil
     }
 
-    func enqueueDose(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, at date: Date) throws {
+    /// `held` keeps the tapped row where it is for a moment; then the next dose
+    /// takes its place. It is set first, as adding the log publishes the widgets.
+    func enqueueDose(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, at date: Date,
+                     holding held: HeldDose? = nil) throws {
         let now = HealthDates.isoUTC(date)
         let log = UnsentLog(id: UUID().uuidString.lowercased(), made: .init(pairing), medicine: medicine.id,
                             label: [medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "),
                             doseAt: doseAt, state: state, loggedAt: now, takenAt: state == .taken ? now : nil)
-        try outbox.add([log])
+        let before = heldDose
+        if let held { heldDose = held }
+        do {
+            try outbox.add([log])
+        } catch {
+            heldDose = before
+            throw error
+        }
+        guard let held else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(HeldDose.duration))
+            if heldDose == held { heldDose = nil }
+        }
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.

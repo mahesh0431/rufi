@@ -967,6 +967,20 @@ describe("remote door", () => {
       ).status,
     ).toBe(200);
 
+    // The app shows these from midnight, before it can read again.
+    const today = await door(again.port, "GET", "/api/people/asha/today", {
+      key: again.key,
+    });
+    const { tomorrow } = today.body as {
+      tomorrow: { doses: { at: string; medicine: { id: string } }[] };
+    };
+    expect(tomorrow.doses.map(({ at, medicine }) => [at, medicine.id])).toEqual(
+      [
+        ["08:00", "med-a1"],
+        ["21:00", "med-a1"],
+      ],
+    );
+
     await stop();
     const db = new DatabaseSync(databasePath(home), { readOnly: true });
     try {

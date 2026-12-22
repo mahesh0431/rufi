@@ -2,12 +2,16 @@ import Foundation
 import WidgetKit
 
 nonisolated struct RufiWidgetTimelineProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> RufiWidgetEntry { .init(date: .now) }
+    let kind: RufiWidgetKind
+
+    func placeholder(in context: Context) -> RufiWidgetEntry { .placeholder(kind, family: context.family) }
 
     private func current(_ configuration: RufiWidgetStyleIntent) -> RufiWidgetEntry {
-        guard let storage = WidgetStorage.shared(), let snapshot = try? storage.load() else { return .init(date: .now) }
-        let ui = (try? storage.state(for: snapshot.ownerScope)) ?? .init()
-        return .init(date: .now, snapshot: snapshot, ui: ui, style: configuration.resolved(in: ui))
+        guard let storage = WidgetStorage.shared(), let snapshot = try? storage.load() else {
+            return .init(date: .now, subject: kind)
+        }
+        let ui = storage.state(for: snapshot.ownerScope)
+        return .init(date: .now, snapshot: snapshot, ui: ui, style: configuration.resolved(in: ui), subject: kind)
     }
 
     func snapshot(for configuration: RufiWidgetStyleIntent, in context: Context) async -> RufiWidgetEntry {
@@ -20,16 +24,17 @@ nonisolated struct RufiWidgetTimelineProvider: AppIntentTimelineProvider {
 }
 
 nonisolated struct FavoriteProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> RufiWidgetEntry { .init(date: .now) }
+    func placeholder(in context: Context) -> RufiWidgetEntry { .placeholder(nil, family: context.family) }
 
     private func current(_ configuration: FavoriteWidgetIntent, family: WidgetFamily) -> RufiWidgetEntry {
         guard let storage = WidgetStorage.shared(), let snapshot = try? storage.load() else { return .init(date: .now) }
-        let ui = (try? storage.state(for: snapshot.ownerScope)) ?? .init()
+        let ui = storage.state(for: snapshot.ownerScope)
         guard let favorite = configuration.selection(for: family) else {
             return .init(date: .now, snapshot: snapshot, ui: ui)
         }
         guard favorite.owner == snapshot.ownerScope else { return .init(date: .now) }
-        return .init(date: .now, snapshot: snapshot, ui: ui, style: favorite.design.style, subject: favorite.design.subject)
+        return .init(date: .now, snapshot: snapshot, ui: ui, style: favorite.design.style ?? .visual,
+                     subject: favorite.design.subject)
     }
 
     func snapshot(for configuration: FavoriteWidgetIntent, in context: Context) async -> RufiWidgetEntry {

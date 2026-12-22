@@ -51,37 +51,17 @@
         "source": "$doses.today.items",
         "sortBy": [
           {
-            "key": "done"
-          },
-          {
-            "key": "pending"
-          },
-          {
             "key": "time"
           }
         ],
         "pageSize": 2,
-        "pageKey": "page",
+        "pageExpr": "$doses.today.nextIndex / $page.size",
+        "overflowFilter": "$item.open",
+        "overflowURL": "rufi://medicines",
         "spacing": 7,
+        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')",
         "child": {
           "type": "doseAction"
-        },
-        "emptyText": "if(exists($doses.today), 'No doses today', 'Open Rufi')"
-      },
-      {
-        "type": "when",
-        "expr": "!exists($doses.today)",
-        "child": {
-          "type": "spacer",
-          "minLength": 0
-        }
-      },
-      {
-        "type": "when",
-        "expr": "$doses.today.totalCount <= 2",
-        "child": {
-          "type": "spacer",
-          "minLength": 0
         }
       }
     ]

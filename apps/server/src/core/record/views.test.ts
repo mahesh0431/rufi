@@ -189,6 +189,42 @@ describe("record views", () => {
     ]);
   });
 
+  it("today carries the next day's own doses, bounded and logged like today's", async () => {
+    store.db
+      .exec(`INSERT INTO medicine_uses (id, person_id, name, strength, status, times, days, started, until, removed) VALUES
+      ('m-ends', 'asha', 'Amoxicillin', '500 mg', 'current', '["08:00","21:00"]', NULL, NULL, '2026-11-03T08:00', 0),
+      ('m-starts', 'asha', 'Folic acid', '5 mg', 'current', '["07:00"]', NULL, '2026-11-03', NULL, 0),
+      ('m-sunday', 'asha', 'Vitamin D', NULL, 'current', '["09:00"]', 'FREQ=WEEKLY;BYDAY=SU', NULL, NULL, 0),
+      ('m-ravi', 'ravi', 'Amlodipine', '5 mg', 'current', '["07:00"]', NULL, NULL, NULL, 0);
+      INSERT INTO dose_log (id, person_id, medicine_use_id, dose_at, state, logged_at, received_at, logged_by) VALUES
+      ('d-early', 'asha', 'm-ends', '2026-11-03T08:00', 'skipped', '2026-11-02T18:00:00.000Z', '2026-11-02T18:00:00.000Z', 'mac');`);
+    const today = await recordViews(
+      reader,
+      () => new Date(2026, 10, 2, 23, 59),
+    ).today("asha");
+    const brief = ({
+      at,
+      past,
+      medicine,
+      logged,
+    }: (typeof today.doses)[number]) => [
+      at,
+      medicine.name,
+      past,
+      logged?.state,
+    ];
+    expect(today.day).toBe("2026-11-02");
+    expect(today.doses.map(brief)).toEqual([
+      ["08:00", "Amoxicillin", true, undefined],
+      ["21:00", "Amoxicillin", true, undefined],
+    ]);
+    expect(today.tomorrow?.day).toBe("2026-11-03");
+    expect(today.tomorrow?.doses.map(brief)).toEqual([
+      ["07:00", "Folic acid", false, undefined],
+      ["08:00", "Amoxicillin", false, "skipped"],
+    ]);
+  });
+
   it("Mac notices hide follow-up titles and medicine names by default, show names only when opted in, and exclude iPhone-only reminders", async () => {
     store.db.exec(`
       INSERT INTO follow_ups (id, person_id, title, due, status, removed)

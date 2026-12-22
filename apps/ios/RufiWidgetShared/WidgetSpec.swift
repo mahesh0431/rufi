@@ -75,6 +75,8 @@ nonisolated struct WidgetRoute: Codable, Sendable, Equatable {
 nonisolated struct WidgetAction: Codable, Sendable, Equatable {
     var kind: String // "local" | "hook"
     var op, key, value, name, payload, label: String?
+    /// The selected tab's colour in Minimal.
+    var tint: String?
     var maxValue: Int?
 }
 
@@ -191,7 +193,12 @@ nonisolated struct ForEachProps: Codable, Sendable, Equatable {
     var filter: String?
     var sortBy: [RowSort]?
     var limit, pageSize: Int?
+    /// `pageExpr` is the page to open on, with `$page.size` for the rows a
+    /// page holds; `pageKey` keeps the page someone turned to.
     var pageExpr, pageKey, emptyText: String?
+    /// Which hidden rows "+N more" counts, and where it goes.
+    var overflowFilter: String?
+    var overflowURL: WidgetRoute?
     var spacing: Double?
 
     var capacity: Int { min(limit ?? WidgetLimits.rows, pageSize ?? WidgetLimits.rows) }
@@ -205,10 +212,11 @@ nonisolated extension RenderNode {
         props.pageSize = nil
         props.pageExpr = nil
         props.pageKey = nil
+        props.overflowURL = nil
         return .forEach(props, child)
     }
 }
-nonisolated struct TextProps: Codable, Sendable, Equatable { var content: String; var role, weight, design, color: String?; var size, tracking: Double?; var lineLimit: Int? }
+nonisolated struct TextProps: Codable, Sendable, Equatable { var content: String; var role, weight, design, color, label: String?; var size, tracking: Double?; var lineLimit: Int? }
 nonisolated struct RollingProps: Codable, Sendable, Equatable { var value: String; var suffix, weight, design, color: String?; var size: Double?; var grouped: Bool? }
 nonisolated struct TimerProps: Codable, Sendable, Equatable { var date: String; var style, weight, design, color: String?; var size: Double? }
 nonisolated struct IconProps: Codable, Sendable, Equatable {
@@ -243,7 +251,9 @@ nonisolated struct RingProps: Codable, Sendable, Equatable {
     var startAngle, sweep: Double?
     var showMarker: Bool?
     var markerColor: String?
+    /// A tick on the scale, such as the average, and its colour.
+    var referenceFraction, referenceColor: String?
 }
 nonisolated struct ProgressProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var height, cornerRadius: Double? }
-nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, baseline, referenceValue, labelColor, summary: String?; var smooth, accentLast: Bool?; var height, spacing: Double?; var labels: [String]? }
+nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, baseline, referenceValue, labelColor, quietColor, summary: String?; var smooth, accentLast: Bool?; var height, spacing: Double?; var labels: [String]? }
 nonisolated struct DotProps: Codable, Sendable, Equatable { var values: String; var columns: Int?; var activeColor, inactiveColor: String?; var dotSize, spacing: Double? }

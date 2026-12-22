@@ -60,11 +60,17 @@ final class NewestRead {
 
 extension Today {
     /// Whether the Mac's day has ended since Today was read.
-    func isOver(at now: Date) -> Bool {
-        var mac = Calendar(identifier: .gregorian)
-        mac.timeZone = TimeZone(identifier: zone) ?? .current
-        let at = mac.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", at.year ?? 0, at.month ?? 0, at.day ?? 0) != day
+    func isOver(at now: Date) -> Bool { HealthDay.name(of: now, zone: zone) != day }
+
+    /// The day it is at `now`, from what was read: today, or the next day
+    /// once it has come. None when neither is it.
+    func on(_ now: Date) -> Today? {
+        guard isOver(at: now) else { return self }
+        guard let tomorrow, tomorrow.day == HealthDay.name(of: now, zone: zone) else { return nil }
+        let time = HealthDay.time(of: now, zone: zone)
+        return Today(day: tomorrow.day, zone: zone, doses: tomorrow.doses.map {
+            Dose(at: $0.at, past: $0.at < time, medicine: $0.medicine, logged: $0.logged)
+        }, upcoming: upcoming)
     }
 }
 

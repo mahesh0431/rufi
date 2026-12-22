@@ -310,12 +310,12 @@ extension RecordTests {
         let colWidth: CGFloat = (361 - FocusTileMetrics.columnSpacing) / 2
         #expect(placement.frames.count == 4)
         // Lone compact stays in left column; wide card starts on next row rather than moving ahead.
-        #expect(placement.frames[0] == CGRect(x: 0, y: 0, width: colWidth, height: 148))
-        #expect(placement.frames[1] == CGRect(x: 0, y: 160, width: 361, height: 116))
+        #expect(placement.frames[0] == CGRect(x: 0, y: 0, width: colWidth, height: 158))
+        #expect(placement.frames[1] == CGRect(x: 0, y: 170, width: 361, height: 158))
         // Adjacent compact tiles share the next row at equal height and spacing.
-        #expect(placement.frames[2] == CGRect(x: 0, y: 288, width: colWidth, height: 148))
-        #expect(placement.frames[3] == CGRect(x: colWidth + 11, y: 288, width: colWidth, height: 148))
-        #expect(placement.totalHeight == 436)
+        #expect(placement.frames[2] == CGRect(x: 0, y: 340, width: colWidth, height: 158))
+        #expect(placement.frames[3] == CGRect(x: colWidth + 11, y: 340, width: colWidth, height: 158))
+        #expect(placement.totalHeight == 498)
     }
 
     @Test func focusReorderEnginePreventsTallCardOscillationAndSupportsEmptyRightSlot() {
@@ -512,25 +512,25 @@ extension RecordTests {
         // Fast 2-row drag (0 -> 1 -> 2 within 80ms) must not be swallowed by any global cooldown.
         var engine = FocusReorderEngine()
         var order = [steps, spo2, sleep]
-        let hop1 = engine.targetIndex(currentIndex: 0, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 275, y: 74), now: 1.0)
+        let hop1 = engine.targetIndex(currentIndex: 0, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 275, y: 79), now: 1.0)
         #expect(hop1 == 1)
         order.insert(order.remove(at: 0), at: 1)
-        let hop2 = engine.targetIndex(currentIndex: 1, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 80, y: 234), now: 1.08)
+        let hop2 = engine.targetIndex(currentIndex: 1, blocks: order, frames: framesFor(order), dragCenter: CGPoint(x: 80, y: 249), now: 1.08)
         #expect(hop2 == 2)
 
         // Final drop resolution resolves a fast release directly on drop with no extra move event.
         let session = FocusDragSession(blockId: "steps", home: home, visibleBlocks: [steps, spo2, sleep])
-        let startViewport = CGPoint(x: 16 + 87.5, y: FocusTileMetrics.gridTopPadding + 74)
+        let startViewport = CGPoint(x: 16 + 87.5, y: FocusTileMetrics.gridTopPadding + 79)
         _ = session.updateMove(
             startViewportPoint: startViewport,
-            viewportPoint: CGPoint(x: 16 + 275, y: FocusTileMetrics.gridTopPadding + 74),
+            viewportPoint: CGPoint(x: 16 + 275, y: FocusTileMetrics.gridTopPadding + 79),
             frames: framesFor(session.order),
             scrollOffsetY: 0,
             now: 1.0
         )
         #expect(session.order == [spo2, steps, sleep])
         let droppedSwap = session.resolveFinalDrop(
-            finalViewportPoint: CGPoint(x: 16 + 80, y: FocusTileMetrics.gridTopPadding + 234),
+            finalViewportPoint: CGPoint(x: 16 + 80, y: FocusTileMetrics.gridTopPadding + 249),
             framesProvider: framesFor,
             scrollOffsetY: 0,
             now: 1.05

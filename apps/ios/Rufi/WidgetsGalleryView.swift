@@ -5,6 +5,7 @@ struct FocusGallery: View {
     let shell: Shell
     let added: (HomeBlock) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var catalog = WidgetCatalog()
     @State private var selected: HomeBlock?
     @State private var saving: HomeBlock?
@@ -31,19 +32,7 @@ struct FocusGallery: View {
                 if !catalog.daily.isEmpty {
                     Section("Daily lists") {
                         ForEach(catalog.daily) { block in
-                            Button { toggle(block) } label: {
-                                HStack {
-                                    IconBadge(symbol: block.id == "needs" ? "tray" : block.id == "upcoming" ? "calendar" : "clock", tint: theme.accent)
-                                    Text(block.title)
-                                    Spacer()
-                                    Image(systemName: current(block) == nil ? "plus.circle" : "checkmark.circle.fill")
-                                        .font(.title2).foregroundStyle(theme.accent)
-                                }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityValue(current(block) == nil ? "Add to Focus" : "On Focus")
-                            .disabled(!canSave)
+                            row(block, symbol: block.id == "needs" ? "tray" : block.id == "upcoming" ? "calendar" : "clock", tint: theme.accent)
                         }
                     }
                 }
@@ -80,16 +69,10 @@ struct FocusGallery: View {
         }
     }
 
-    private func toggle(_ block: HomeBlock) {
-        guard canSave, let home = shell.home else { return }
-        let next: HomeLayout
-        if current(block) != nil {
-            next = HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id })
-        } else {
-            next = home.layout.setting(block, size: block.focusSize, look: block.look)
-            saving = block
-        }
-        shell.saveHome(next, baseRevision: home.revision)
+    private func add(_ block: HomeBlock) {
+        guard canSave, let home = shell.home, current(block) == nil else { return }
+        saving = block
+        shell.saveHome(home.layout.setting(block, size: block.focusSize, look: block.look), baseRevision: home.revision)
     }
 
     private func featured(_ kind: RufiWidgetKind, snapshot: RufiWidgetSnapshot?) -> some View {
@@ -97,59 +80,62 @@ struct FocusGallery: View {
         let block = pinned ?? .widget(kind)
         let preview = WidgetCatalogPreview(kind, snapshot: snapshot, now: shell.clock)
         return Button { selected = block } label: {
-            HStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    designPreview(kind, style: block.look, family: .systemMedium, preview: preview)
-                        .frame(width: 338, height: 158)
-                        .scaleEffect(0.32)
-                        .frame(width: 109, height: 51)
-                        .shadow(color: theme.ink.opacity(0.09), radius: 3, y: 1)
-                        .accessibilityHidden(true)
-                    if preview.example { Text("Example").font(.caption2).foregroundStyle(.secondary) }
-                }
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(spacing: 10) {
+                designPreview(kind, style: block.look, family: .systemMedium, preview: preview, theme: theme)
+                HStack(spacing: 6) {
                     Text(block.title).font(.headline)
-                    Text(block.sizes.map(\.title).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                    if pinned != nil {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark")
-                            Text("On Focus")
-                        }
-                        .font(.caption.weight(.medium)).foregroundStyle(theme.accentInk)
-                    }
+                    if preview.example { Text("Example").font(.caption).foregroundStyle(.secondary) }
+                    Spacer(minLength: 8)
+                    if pinned != nil { onFocus }
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                .frame(maxWidth: 338)
             }
-            .padding(.vertical, 5)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
     }
 
+    private var onFocus: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark")
+            Text("On Focus")
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(theme.accentInk)
+    }
+
     private func signal(_ block: HomeBlock) -> some View {
+        let item = SignalCatalogItem.byKey(block.id)
+        return row(block, symbol: item?.symbol ?? "waveform", tint: item?.tintColor(dark: colorScheme == .dark) ?? theme.accent)
+    }
+
+    /// The row opens a block; only + adds it, and nothing here takes one off.
+    private func row(_ block: HomeBlock, symbol: String, tint: Color) -> some View {
         let pinned = current(block)
         return HStack {
             Button { selected = pinned ?? block } label: {
                 HStack {
-                    IconBadge(symbol: SignalCatalogItem.byKey(block.id)?.symbol ?? "waveform", tint: theme.accent)
+                    IconBadge(symbol: symbol, tint: tint)
                     Text(block.title)
                     Spacer()
-                    if pinned != nil { Text("On Focus").font(.caption).foregroundStyle(theme.accentInk) }
+                    if pinned != nil { onFocus }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             if pinned == nil {
-                Button { toggle(block) } label: {
+                Button { add(block) } label: {
                     Image(systemName: "plus.circle").font(.title2).frame(width: 44, height: 44)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("Add \(block.title) Small")
+                .accessibilityLabel("Add \(block.title)")
                 .disabled(!canSave)
             } else {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .frame(minHeight: 44)
             }
         }
     }
@@ -164,10 +150,9 @@ private struct FocusSaveNotice: View {
 }
 
 @ViewBuilder private func designPreview(_ kind: RufiWidgetKind, style: WidgetVisualStyle, family: WidgetFamily,
-                                        preview: WidgetCatalogPreview) -> some View {
+                                        preview: WidgetCatalogPreview, theme: Theme) -> some View {
     if let id = kind.design(family, style: style), let spec = WidgetSpecLibrary.specs[id] {
-        WidgetPreview(spec: spec, family: family, data: preview.providers)
-            .accessibilityHidden(true)
+        WidgetPreview(spec: spec, family: family, data: preview.providers, edge: style == .minimal ? theme : nil)
     }
 }
 
@@ -191,7 +176,7 @@ struct FocusWidgetSheet: View {
     }
 
     private var current: HomeBlock? { shell.home?.layout.blocks.first { $0.id == block.id } }
-    private var matched: Bool { current?.focusSize == size && current?.look == style }
+    private var matched: Bool { current != nil && (block.sizes.isEmpty || current?.focusSize == size && current?.look == style) }
     private var canSave: Bool { !shell.homeBusy && !shell.away && shell.home != nil }
     private var theme: Theme { shell.theme }
     private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
@@ -247,7 +232,7 @@ struct FocusWidgetSheet: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: size == .large ? 354 : 158)
+                .frame(height: size == .large ? FocusTileMetrics.largeHeight : FocusTileMetrics.compactHeight)
                 .animation(animation, value: size)
                 if preview?.example == true {
                     Text("Example").font(.caption).foregroundStyle(.secondary)
@@ -258,7 +243,7 @@ struct FocusWidgetSheet: View {
 
     @ViewBuilder private func page(_ option: FocusSize, preview: WidgetCatalogPreview?) -> some View {
         if let kind = block.widgetKind, let preview {
-            designPreview(kind, style: style, family: option.family, preview: preview)
+            designPreview(kind, style: style, family: option.family, preview: preview, theme: theme)
                 .id(style).transition(.opacity).animation(animation, value: style)
         } else {
             let tile = HomeBlock(kind: block.kind, metric: block.metric, size: option.rawValue)
@@ -291,7 +276,7 @@ struct FocusWidgetSheet: View {
 
     private var actions: some View {
         VStack(spacing: 8) {
-            if !block.sizes.isEmpty {
+            if !block.sizes.isEmpty || block.kind != "widget" {
                 if matched {
                     Label("On Focus", systemImage: "checkmark")
                         .foregroundStyle(theme.accentInk)
@@ -299,7 +284,7 @@ struct FocusWidgetSheet: View {
                         .background(theme.accentSoft, in: .capsule)
                 } else {
                     Button { save(remove: false) } label: {
-                        Text(current == nil ? "Add \(size.title)" : "Save changes")
+                        Text(current != nil ? "Save changes" : block.sizes.isEmpty ? "Add to Focus" : "Add \(size.title)")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -330,17 +315,20 @@ struct WidgetPreview: View {
     let family: WidgetFamily
     let data: [String: WidgetValue]
     var localState: [String: String]?
+    /// Draws a card's edge, for a design with no picture behind it.
+    var edge: Theme?
 
     var body: some View {
         let width: CGFloat = family == .systemSmall ? 158 : 338
-        let height: CGFloat = family == .systemLarge ? 354 : 158
+        let height = family == .systemLarge ? FocusTileMetrics.largeHeight : FocusTileMetrics.compactHeight
         GeometryReader { geometry in
             let scale = min(1, geometry.size.width / width)
             RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
                            localState: localState ?? spec.defaultLocalState ?? [:], mode: .inApp(focus: false) { _ in },
                            contentMargin: family.rufiMargin)
                 .frame(width: width, height: height)
-                .clipShape(.rect(cornerRadius: 23, style: .continuous))
+                .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous))
+                .overlay { if let edge { FocusHairline(theme: edge) } }
                 .scaleEffect(scale)
                 .position(x: geometry.size.width / 2, y: height / 2)
                 .allowsHitTesting(false)
