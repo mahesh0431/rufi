@@ -9,11 +9,14 @@ import {
   type MedicineUseRow,
   type Today,
 } from "@rufi/contracts/record";
+import { hashKey } from "@tanstack/react-query";
 import { Option, Schema } from "effect";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useStore } from "zustand/react";
+import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError } from "./api.ts";
 import { dayIn } from "./dates.ts";
-import { dosesChanged, logDose } from "./reads.ts";
+import { dosesChanged, logDose, queries, todayKey } from "./reads.ts";
 import { doseId } from "./widgets/focus-providers.ts";
 import type { WidgetHandlers } from "./widgets/WidgetRenderer.tsx";
 
@@ -49,23 +52,74 @@ function keptLogs(personId: string): Sent[] {
   }
 }
 
-/** Sends a log, and answers once what shows the doses has read them again. */
-async function sendDose(
-  personId: string,
-  { log, name }: Sent,
-): Promise<"logged" | "unsure" | { refused: string }> {
+/**
+ * Where a log is: on its way, `logged` until Today is read again, without an
+ * answer, or refused.
+ */
+type State = "sending" | "logged" | "unsure" | { refused: string };
+type Entry = Sent & { state: State };
+interface Active {
+  entries: readonly Entry[];
+  /** The dose just pressed, for a moment. */
+  held: { id: string } | undefined;
+}
+
+/**
+ * A person's logs that Today doesn't show yet. Focus and Medicines share
+ * them, so a dose pressed on one is as far along on the other.
+ */
+const stores = new Map<string, StoreApi<Active>>();
+function activeOf(personId: string): StoreApi<Active> {
+  const found = stores.get(personId);
+  if (found) return found;
+  const store = createStore<Active>(() => ({
+    entries: keptLogs(personId).map((kept) => ({ ...kept, state: "unsure" })),
+    held: undefined,
+  }));
+  stores.set(personId, store);
+  return store;
+}
+
+const drop = (personId: string, gone: (state: State) => boolean) => {
+  activeOf(personId).setState(({ entries }) => ({
+    entries: entries.filter(({ state }) => !gone(state)),
+  }));
+};
+
+// Today was read: it has every log that was `logged` by then.
+queries.getQueryCache().subscribe((event) => {
+  if (event.type !== "updated" || event.action.type !== "success") return;
+  for (const personId of stores.keys()) {
+    if (event.query.queryHash === hashKey(todayKey(personId))) {
+      drop(personId, (state) => state === "logged");
+    }
+  }
+});
+
+async function send(personId: string, sent: Sent): Promise<void> {
+  const { log, name } = sent;
+  const store = activeOf(personId);
+  const put = (state: State) => {
+    store.setState(({ entries }) => ({
+      entries: [
+        ...entries.filter((each) => each.log.id !== log.id),
+        { ...sent, state },
+      ],
+    }));
+  };
+  // A new log ends what was said of a refused one.
+  drop(personId, (state) => typeof state === "object");
+  put("sending");
   const key = `${PREFIX(personId)}${log.medicineUseId}:${log.doseAt}`;
   try {
     sessionStorage.setItem(key, JSON.stringify({ ...log, name }));
   } catch (error) {
     // Not kept, so not sent: a lost answer could never be resolved.
-    return { refused: error instanceof Error ? error.message : String(error) };
+    put({ refused: error instanceof Error ? error.message : String(error) });
+    return;
   }
   try {
     await logDose(personId, log);
-    sessionStorage.removeItem(key);
-    await dosesChanged(personId);
-    return "logged";
   } catch (error) {
     // No answer, or the core failed: it may have stored it.
     if (
@@ -73,18 +127,31 @@ async function sendDose(
       error.status === 0 ||
       error.status >= 500
     ) {
-      return "unsure";
+      put("unsure");
+      return;
     }
     sessionStorage.removeItem(key);
-    return { refused: error.message };
+    put({ refused: error.message });
+    return;
   }
+  sessionStorage.removeItem(key);
+  // A read already on its way may be from before the log: it is dropped, so
+  // the next that comes has it.
+  await queries.cancelQueries({ queryKey: todayKey(personId) });
+  put("logged");
+  await dosesChanged(personId);
 }
 
 /** How long a pressed dose keeps its row, so the next never takes its place. */
 const HOLD_MS = 30_000;
-
-type Dose = Today["doses"][number];
-type Entry = Sent & { state: "sending" | "unsure" | { refused: string } };
+function hold(personId: string, id: string) {
+  const store = activeOf(personId);
+  const held = { id };
+  store.setState({ held });
+  setTimeout(() => {
+    if (store.getState().held === held) store.setState({ held: undefined });
+  }, HOLD_MS);
+}
 
 /**
  * The person's dose logs on a page: what a press sends, and what became of
@@ -92,47 +159,36 @@ type Entry = Sent & { state: "sending" | "unsure" | { refused: string } };
  * and the logs that need the person stay.
  */
 export function useDoseLogs(personId: string, today: Today | undefined) {
-  const [entries, setEntries] = useState<readonly Entry[]>(() =>
-    keptLogs(personId).map((kept) => ({ ...kept, state: "unsure" })),
+  const { entries, held } = useStore(activeOf(personId));
+  // Why a log was refused is said until the person leaves the page.
+  useEffect(
+    () => () => {
+      drop(personId, (state) => typeof state === "object");
+    },
+    [personId],
   );
-  const [held, setHeld] = useState<{ id: string }>();
-  useEffect(() => {
-    if (!held) return;
-    const timer = setTimeout(() => {
-      setHeld(undefined);
-    }, HOLD_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [held]);
-
-  const send = async (sent: Sent) => {
-    const others = (all: readonly Entry[]) =>
-      all.filter(({ log }) => log.id !== sent.log.id);
-    setEntries((all) => [
-      // A new log ends what was said of a refused one.
-      ...others(all).filter(({ state }) => typeof state === "string"),
-      { ...sent, state: "sending" },
-    ]);
-    const state = await sendDose(personId, sent);
-    setEntries((all) =>
-      state === "logged" ? others(all) : [...others(all), { ...sent, state }],
-    );
-  };
 
   // Each by its own day, so another day's log never marks today's dose.
-  const logs = entries.map(({ log, name, state }) => ({
-    id: doseId(log.medicineUseId, log.doseAt),
-    log,
-    name,
-    state,
-    again: () => void send({ log, name }),
-  }));
+  const rows = today?.doses.map(({ at, medicine }) =>
+    doseId(medicine.id, `${today.day}T${at}`),
+  );
+  const logs = entries.map(({ log, name, state }) => {
+    const id = doseId(log.medicineUseId, log.doseAt);
+    return {
+      id,
+      log,
+      name,
+      state,
+      /** Its dose is one of today's. */
+      onToday: rows?.includes(id) ?? false,
+      again: () => void send(personId, { log, name }),
+    };
+  });
   const pending = logs.flatMap(({ id, state }) =>
     typeof state === "string" ? [id] : [],
   );
 
-  /** Logs a dose of today, unless its last log is still on its way. */
+  /** Logs a dose of today, unless Today doesn't show its last log yet. */
   const press = (
     { at, medicine }: { at: string; medicine: MedicineUseRow },
     state: DoseState,
@@ -147,9 +203,9 @@ export function useDoseLogs(personId: string, today: Today | undefined) {
     const doseAt = `${today.day}T${at}`;
     const id = doseId(medicine.id, doseAt);
     if (pending.includes(id)) return;
-    setHeld({ id });
+    hold(personId, id);
     const loggedAt = now.toISOString();
-    void send({
+    void send(personId, {
       log: {
         id: crypto.randomUUID(),
         medicineUseId: medicine.id,
@@ -182,5 +238,8 @@ export function useDoseLogs(personId: string, today: Today | undefined) {
 export type DoseLogs = ReturnType<typeof useDoseLogs>["logs"];
 
 /** What became of the log of one of today's doses, if anything needs saying. */
-export const logOf = (logs: DoseLogs, today: Today, { at, medicine }: Dose) =>
-  logs.find(({ id }) => id === doseId(medicine.id, `${today.day}T${at}`));
+export const logOf = (
+  logs: DoseLogs,
+  today: Today,
+  { at, medicine }: Today["doses"][number],
+) => logs.find(({ id }) => id === doseId(medicine.id, `${today.day}T${at}`));

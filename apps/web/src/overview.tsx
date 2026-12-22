@@ -326,9 +326,7 @@ export function OverviewPage({ person }: { person: Person }) {
           }}
         />
       )}
-      {!todayDoses.isPending && (
-        <DoseTroubles logs={logs.logs} day={dosesDay?.day} />
-      )}
+      {!todayDoses.isPending && <DoseTroubles logs={logs.logs} />}
       {edit.error && (
         <p role="status" className="mb-3 text-muted">
           {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}

@@ -59,23 +59,17 @@ type Dose = Today["doses"][number];
 const UNSURE = "Not sure it was logged";
 
 /**
- * Logs that need the person and have no dose in sight: unanswered ones, sent
- * again as they were made, and refused ones, each with its day unless today.
+ * Logs that need the person: unanswered ones, sent again as they were made,
+ * and refused ones, each with its day unless it is one of today's doses.
  */
-export function DoseTroubles({
-  logs,
-  day,
-}: {
-  logs: DoseLogs;
-  day: Today["day"] | undefined;
-}) {
-  return logs.map(({ id, log, name, state, again }) => {
-    if (state === "sending") return null;
+export function DoseTroubles({ logs }: { logs: DoseLogs }) {
+  return logs.map(({ id, log, name, state, onToday, again }) => {
+    if (state === "sending" || state === "logged") return null;
     const [date = "", at] = log.doseAt.split("T");
     return (
       <div key={id} className="mb-3 flex min-h-9 flex-wrap items-center gap-2">
         <span role="alert">
-          {date !== day && `${shortDate(date)}, `}
+          {!onToday && `${shortDate(date)}, `}
           {[at, name].filter(Boolean).join(" ")} ·{" "}
           {state === "unsure" ? UNSURE : state.refused}
         </span>
@@ -99,7 +93,7 @@ function DoseLogged({
   press,
 }: {
   dose: Dose;
-  /** Its log on its way, unanswered or refused. */
+  /** Its log, when Today doesn't show it yet. */
   log: DoseLogs[number] | undefined;
   press: (state: DoseState) => void;
 }) {
@@ -113,7 +107,7 @@ function DoseLogged({
       </span>
     );
   }
-  const sending = log?.state === "sending";
+  const sending = log?.state === "sending" || log?.state === "logged";
   const busy = (state: DoseState, label: string) =>
     sending && log.log.state === state && label;
   const pressed = (state: DoseState) => (event: MouseEvent) => {
@@ -191,14 +185,10 @@ export function MedicinesToday({
   // A read that failed leaves the one before: what it says may be over.
   const today = read.isError ? undefined : read.data;
   const { logs, press } = useDoseLogs(personId, today);
-  const inRows = today?.doses.map((dose) => logOf(logs, today, dose)) ?? [];
   return (
     <>
       {!read.isPending && (
-        <DoseTroubles
-          logs={logs.filter((log) => !inRows.includes(log))}
-          day={today?.day}
-        />
+        <DoseTroubles logs={logs.filter(({ onToday }) => !onToday)} />
       )}
       {read.error && (
         <div className="mb-4">

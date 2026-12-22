@@ -843,6 +843,148 @@ test("a logged dose whose Today can't be read again offers no dose until it can"
   expect(logs.map(({ state }) => state)).toEqual(["taken", "cleared"]);
 });
 
+/** Holds the requests to a path while `shut()`, until `open()`. */
+async function gate(page: Page, path: string) {
+  let opened = Promise.resolve();
+  let open = () => {};
+  await page.route(path, async (route) => {
+    await opened;
+    return route.fallback();
+  });
+  return {
+    shut: () => {
+      opened = new Promise((resolve) => {
+        open = resolve;
+      });
+    },
+    open: () => {
+      open();
+    },
+  };
+}
+
+test("a dose still being logged stays so on Medicines, and once logged is never offered or sent again", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(metforminAt("08:00"), layout([{ kind: "doses" }]));
+  await rufi.start();
+  const logs = sentLogs(page);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const today = page.getByRole("region", { name: /^Today/ });
+  const button = (name: string) => today.getByRole("button", { name });
+  let down = false;
+  await page.route("**/api/people/asha/today", (route) =>
+    down
+      ? route.fulfill({ status: 500, json: { error: "Today can't be read" } })
+      : route.continue(),
+  );
+  const post = await gate(page, "**/api/people/asha/doses");
+  post.shut();
+  await main.getByRole("button", { name: /08:00, Take$/ }).click();
+  await main.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
+  await expect(button("Taken")).toBeDisabled();
+  await expect(button("Skipped")).toBeDisabled();
+  await expect(main.getByRole("alert")).toHaveCount(0);
+
+  // It is logged, and only Today is missing.
+  down = true;
+  post.open();
+  const retry = main.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await expect(today).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  down = false;
+  await retry.click();
+  await expect(button("Undo")).toBeEnabled();
+  expect(logs.map(({ state }) => state)).toEqual(["taken"]);
+});
+
+test("a logged dose waits for Today on every page, also when none was reading it", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(metforminAt("08:00"), layout([{ kind: "doses" }]));
+  await rufi.start();
+  const logs = sentLogs(page);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const today = page.getByRole("region", { name: /^Today/ });
+  const button = (name: string) => today.getByRole("button", { name });
+  const read = await gate(page, "**/api/people/asha/today");
+  const post = await gate(page, "**/api/people/asha/doses");
+  const answered = () => page.waitForResponse("**/api/people/asha/doses");
+  const take = main.getByRole("button", { name: /08:00, Take$/ });
+  await expect(take).toBeVisible();
+
+  read.shut();
+  const taken = answered();
+  await take.click();
+  await taken;
+  await main.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
+  await expect(button("Taken")).toBeDisabled();
+  await expect(button("Skipped")).toBeDisabled();
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  read.open();
+  await expect(button("Undo")).toBeEnabled();
+
+  // Logged while a page without doses is open: nothing reads Today then.
+  post.shut();
+  const cleared = answered();
+  await button("Undo").click();
+  await page.getByRole("link", { name: "Follow-ups" }).click();
+  await expect(today).toHaveCount(0);
+  read.shut();
+  post.open();
+  await cleared;
+  await page.getByRole("link", { name: "Focus", exact: true }).click();
+  await expect(main.getByRole("region")).toContainText("Pending");
+  await expect(main.getByRole("button", { name: /08:00/ })).toHaveCount(0);
+  read.open();
+  await expect(take).toBeEnabled();
+  expect(logs.map(({ state }) => state)).toEqual(["taken", "cleared"]);
+});
+
+test("a dose left unanswered says its day once its time changes, also the same day", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(metforminAt("08:00"), layout([{ kind: "doses" }]));
+  await rufi.start();
+  const logs = sentLogs(page);
+  await page.route("**/doses", (route) => route.abort());
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: /08:00, Take$/ }).click();
+  await expect(main.getByRole("alert")).toHaveText(
+    "08:00 Metformin · Not sure it was logged",
+  );
+  await page.unroute("**/doses");
+  await page.route("**/api/people/asha/today", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { doses: object[] };
+    const doses = body.doses.map((dose) => ({ ...dose, at: "14:00" }));
+    await route.fulfill({ response, json: { ...body, doses } });
+  });
+  await page.reload();
+  const day = Number(logs[0]?.doseAt.slice(8, 10));
+  const dated = new RegExp(
+    `^${String(day)} .*, 08:00 Metformin · Not sure it was logged$`,
+  );
+  await expect(main.getByRole("alert")).toHaveText(dated);
+  await expect(
+    main.getByRole("button", { name: /14:00, Take$/ }),
+  ).toBeEnabled();
+  await main.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
+  await expect(main.getByRole("alert")).toHaveText(dated);
+  await expect(
+    page
+      .getByRole("region", { name: /^Today/ })
+      .getByRole("button", { name: "Taken" }),
+  ).toBeEnabled();
+});
+
 test("a dose left unanswered can be sent again the next day, and leaves that day's dose alone", async ({
   page,
   rufi,
