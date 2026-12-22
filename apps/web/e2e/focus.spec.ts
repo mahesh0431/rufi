@@ -583,6 +583,49 @@ test("widgets show what the record has today, and their tabs and links work", as
   ).toHaveValue("Morning brief");
 });
 
+/** Asha takes Metformin at these times, and nothing else. */
+const metforminAt = (...times: string[]) => `
+  UPDATE medicine_uses SET times = NULL WHERE person_id = 'asha';
+  UPDATE medicine_uses SET times = '${JSON.stringify(times)}' WHERE id = 'med-a1';
+`;
+
+/** Every dose log the page sends, as it was sent. */
+function sentLogs(page: Page): { doseAt: string; state: string }[] {
+  const logs: { doseAt: string; state: string }[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/doses")) {
+      logs.push(request.postDataJSON() as (typeof logs)[number]);
+    }
+  });
+  return logs;
+}
+
+/** Opens a page of Asha's, once signed in. */
+const open = (page: Page, path: string) =>
+  page.goto(new URL(`/people/asha/${path}`, page.url()).href);
+
+/**
+ * Today as the page would still have it from the day before, with that day's
+ * first dose alone, while `day.past`.
+ */
+async function yesterdayFirst(page: Page) {
+  const day = { past: true, yesterday: "", today: "" };
+  await page.route("**/api/people/asha/today", async (route) => {
+    if (!day.past) return route.continue();
+    const response = await route.fetch();
+    const body = (await response.json()) as { day: string; doses: object[] };
+    day.today = body.day;
+    day.yesterday = new Date(Date.parse(body.day) - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    return route.fulfill({
+      response,
+      json: { ...body, day: day.yesterday, doses: body.doses.slice(0, 1) },
+    });
+  });
+  return day;
+}
+
 test("Take and Undo log the dose shown, for every widget and Medicines", async ({
   page,
   rufi,
@@ -663,4 +706,244 @@ test("a dose whose answer is lost says so on Focus, and Try again logs it once",
   await expect(main.getByRole("alert")).toHaveCount(0);
   expect(ids).toHaveLength(2);
   expect(ids[0]).toBe(ids[1]);
+});
+
+test("a press after midnight, before the new day is read, logs nothing until it is chosen again", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    metforminAt("08:00", "20:00"),
+    layout([{ kind: "doses", size: "large", style: "visual" }]),
+  );
+  await rufi.start();
+  const logs = sentLogs(page);
+  const day = await yesterdayFirst(page);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const dose = (name: string) =>
+    main.getByRole("button", { name: new RegExp(`${name}$`) });
+  await expect(dose("08:00, Take")).toBeVisible();
+  day.past = false;
+  await dose("08:00, Take").click();
+  // The press read the new day, which has the evening's dose too.
+  await expect(dose("20:00, Take")).toBeVisible();
+  await expect(dose("08:00, Take")).toBeEnabled();
+  expect(logs).toEqual([]);
+  await dose("08:00, Take").click();
+  await expect(dose("08:00, Undo")).toBeVisible();
+  expect(logs.map(({ doseAt }) => doseAt)).toEqual([`${day.today}T08:00`]);
+
+  // The same on Medicines.
+  day.past = true;
+  await open(page, "record/medicine_use");
+  const today = page.getByRole("region", { name: /^Today/ });
+  await expect(today.getByRole("listitem")).toHaveCount(1);
+  day.past = false;
+  await today.getByRole("button", { name: "Undo" }).click();
+  await expect(today.getByRole("listitem")).toHaveCount(2);
+  await expect(today.getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(logs).toHaveLength(1);
+});
+
+test("the second click of a double one never undoes the first, also once it is logged", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(metforminAt("08:00"), layout([{ kind: "doses" }]));
+  await rufi.start();
+  const logs = sentLogs(page);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const states = () => logs.map(({ state }) => state);
+  const press = async (clickCount: number) => {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  };
+
+  const dose = (word: string) =>
+    main.getByRole("button", { name: new RegExp(`08:00, ${word}$`) });
+  await dose("Take").hover();
+  await press(1);
+  // The answer came between the clicks: Undo is under the pointer now.
+  await expect(dose("Undo")).toBeEnabled();
+  await press(2);
+  // A press of its own undoes, so nothing of the second click was waiting.
+  await expect(dose("Undo")).toBeEnabled();
+  expect(states()).toEqual(["taken"]);
+  await press(1);
+  await expect(dose("Take")).toBeEnabled();
+  await press(2);
+  await expect(dose("Take")).toBeEnabled();
+  expect(states()).toEqual(["taken", "cleared"]);
+
+  // On Medicines, Undo comes where Skipped was.
+  await open(page, "record/medicine_use");
+  const today = page.getByRole("region", { name: /^Today/ });
+  await today.getByRole("button", { name: "Skipped" }).hover();
+  await press(1);
+  await expect(today.getByRole("button", { name: "Undo" })).toBeEnabled();
+  await press(2);
+  await expect(today).toContainText("Skipped · Mac");
+  expect(states()).toEqual(["taken", "cleared", "skipped"]);
+});
+
+test("a logged dose whose Today can't be read again offers no dose until it can", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    metforminAt("08:00", "20:00"),
+    layout([{ kind: "doses", size: "large", style: "visual" }]),
+  );
+  await rufi.start();
+  const logs = sentLogs(page);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const doses = main.getByRole("button", { name: /Metformin/ });
+  await expect(doses).toHaveCount(2);
+  let down = true;
+  await page.route("**/api/people/asha/today", (route) =>
+    down
+      ? route.fulfill({ status: 500, json: { error: "Today can't be read" } })
+      : route.continue(),
+  );
+  await doses.first().click();
+  const retry = main.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await expect(doses).toHaveCount(0);
+  await expect(main).not.toContainText("0/2");
+  await expect(main).not.toContainText("Nothing waiting today");
+  // Nothing kept to stand in for it.
+  await page.reload();
+  await expect(retry).toBeVisible();
+  await expect(main).not.toContainText("Nothing waiting today");
+
+  await open(page, "record/medicine_use");
+  const today = page.getByRole("region", { name: /^Today/ });
+  await expect(retry).toBeVisible();
+  await expect(today).toHaveCount(0);
+  down = false;
+  await retry.click();
+  await expect(today.getByText(/^Taken .* · Mac$/)).toHaveCount(1);
+  // The same on Medicines, with a day already read.
+  down = true;
+  await today.getByRole("button", { name: "Undo" }).click();
+  await expect(retry).toBeVisible();
+  await expect(today).toHaveCount(0);
+
+  await page.goto(rufi.link());
+  await expect(retry).toBeVisible();
+  down = false;
+  await retry.click();
+  await expect(
+    main.getByRole("button", { name: /08:00, Take$/ }),
+  ).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(logs.map(({ state }) => state)).toEqual(["taken", "cleared"]);
+});
+
+test("a dose left unanswered can be sent again the next day, and leaves that day's dose alone", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(metforminAt("08:00"), layout([{ kind: "doses" }]));
+  await rufi.start();
+  const logs = sentLogs(page);
+  const day = await yesterdayFirst(page);
+  let lost = true;
+  await page.route("**/doses", (route) =>
+    lost ? route.abort() : route.continue(),
+  );
+  await page.clock.setFixedTime(Date.now() - 86_400_000);
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const take = main.getByRole("button", { name: /08:00, Take$/ });
+  await take.click();
+  await expect(main.getByRole("alert")).toHaveText(
+    "08:00 Metformin · Not sure it was logged",
+  );
+
+  day.past = false;
+  lost = false;
+  await page.clock.setFixedTime(Date.now());
+  const yesterdays = new RegExp(
+    `^${String(Number(day.yesterday.slice(8)))} .*, 08:00 Metformin · Not sure it was logged$`,
+  );
+  await page.reload();
+  await expect(main.getByRole("alert")).toHaveText(yesterdays);
+  await expect(take).toBeVisible();
+  await open(page, "record/medicine_use");
+  await expect(main.getByRole("alert")).toHaveText(yesterdays);
+  const taken = page
+    .getByRole("region", { name: /^Today/ })
+    .getByRole("button", { name: "Taken" });
+  await expect(taken).toBeEnabled();
+
+  await page.goto(rufi.link());
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  await expect(take).toBeVisible();
+  expect(logs).toHaveLength(2);
+  expect(logs[1]).toEqual(logs[0]);
+  expect(logs[0]).toMatchObject({
+    doseAt: `${day.yesterday}T08:00`,
+    state: "taken",
+  });
+});
+
+test("a style picked in Add to Focus keeps a size changed elsewhere, and the keyboard goes on from the card", async ({
+  page,
+  rufi,
+  context,
+}) => {
+  await rufi.family(
+    layout([
+      {
+        kind: "widget",
+        widgetId: "morning-brief",
+        size: "wide",
+        style: "visual",
+      },
+    ]),
+  );
+  await rufi.start();
+  const other = await context.newPage();
+  await other.goto(rufi.link());
+  await page.goto(rufi.link());
+  const button = (name: string, on = page) =>
+    on.getByRole("main").getByRole("button", { name, exact: true });
+  const morning = page
+    .getByRole("dialog")
+    .getByRole("region", { name: "Morning Brief" });
+  const update = morning.getByRole("button", { name: "Update Morning Brief" });
+  await button("Edit Focus").click();
+  await button("Add").click();
+  await morning.getByRole("radio", { name: "Minimal" }).check();
+
+  await button("Edit Focus", other).click();
+  await button("Size and style, Morning Brief: Medium", other).click();
+  await other.getByRole("menuitemradio", { name: "Large" }).click();
+  await expect(morning.getByRole("radio", { name: "Large" })).toBeChecked();
+  await expect(morning.getByRole("radio", { name: "Minimal" })).toBeChecked();
+  await update.press("Enter");
+  await expect(button("Move Morning Brief")).toBeFocused();
+
+  // A save that fails leaves the keyboard on Add.
+  await page.route("**/home-layout", (route) =>
+    route.request().method() === "PUT" ? route.abort() : route.continue(),
+  );
+  await button("Add").press("Enter");
+  await morning.getByRole("radio", { name: "Medium" }).check();
+  await update.press("Enter");
+  await expect(button("Add")).toBeFocused();
+  await page.unroute("**/home-layout");
+  expect(await savedBlocks(page)).toEqual([
+    {
+      kind: "widget",
+      widgetId: "morning-brief",
+      size: "large",
+      style: "minimal",
+    },
+  ]);
 });

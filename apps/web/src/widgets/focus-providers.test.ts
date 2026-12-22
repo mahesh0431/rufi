@@ -165,7 +165,11 @@ describe("doses", () => {
         dose("med-1", "13:00", undefined, true),
         dose("med-1", "20:00"),
       ),
-      pending: ["med-1@13:00"],
+      pending: [
+        "med-1@2026-10-14T13:00",
+        // Yesterday's, at a time today has too.
+        "med-1@2026-10-13T20:00",
+      ],
     });
     expect(doses).toMatchObject({
       day: DAY,
@@ -200,12 +204,15 @@ describe("doses", () => {
       dose("med-1", "13:00", "taken"),
       dose("med-1", "20:00"),
     );
-    expect(read({ today: day, held: "med-1@13:00" })).toMatchObject({
+    expect(read({ today: day, held: "med-1@2026-10-14T13:00" })).toMatchObject({
       "doses.today": { held: true, nextIndex: 1 },
     });
-    expect(read({ today: day })).toMatchObject({
-      "doses.today": { held: false, nextIndex: 2 },
-    });
+    // None pressed, or one at that time the day before.
+    for (const held of [undefined, "med-1@2026-10-13T13:00"]) {
+      expect(read({ today: day, held })).toMatchObject({
+        "doses.today": { held: false, nextIndex: 2 },
+      });
+    }
   });
 
   it("is done once every dose is taken or skipped, and not when there is none", () => {

@@ -2,8 +2,8 @@
 import type { Person } from "@rufi/contracts";
 import type { HomeBlock } from "@rufi/contracts/home";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FileUp, MessageCircle, Pencil, Plus, RotateCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FileUp, MessageCircle, Pencil, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useDoseLogs } from "./dose-log.ts";
 import {
   focusReading,
@@ -19,7 +19,8 @@ import { FocusGrid } from "./focus.tsx";
 import { askRufi, chatPage, openPanel } from "./panel.ts";
 import { useDeviceOverview, useHome, useOverview, useToday } from "./reads.ts";
 import { formatDayShort, localIsoDate } from "./signals.tsx";
-import { Button, buttonLook, ICON, Problem } from "./ui.tsx";
+import { DoseTroubles } from "./today.tsx";
+import { buttonLook, ICON, Problem } from "./ui.tsx";
 import { focusProviders } from "./widgets/focus-providers.ts";
 import type { WidgetPlace } from "./widgets/routes.ts";
 
@@ -54,6 +55,23 @@ export function OverviewPage({ person }: { person: Person }) {
       clearTimeout(timeout);
     };
   }, [added]);
+  // Add to Focus closes on a choice, and every button waits for the save:
+  // then the keyboard goes to the card, or to Add when it isn't there.
+  const page = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const chosen = useRef<string>(undefined);
+  useEffect(() => {
+    if (edit.isPending || chosen.current === undefined) return;
+    const card = edit.isError
+      ? null
+      : page.current?.querySelector<HTMLElement>(
+          `[data-card=${JSON.stringify(chosen.current)}] > button`,
+        );
+    chosen.current = undefined;
+    // Someone who moved on meanwhile stays where they are.
+    if (document.activeElement !== document.body) return;
+    (card ?? addButton.current)?.focus({ preventScroll: true });
+  }, [edit.isPending, edit.isError]);
   const askToChange = (draft: string) => {
     setAdding(false);
     setEditing(false);
@@ -72,7 +90,9 @@ export function OverviewPage({ person }: { person: Person }) {
       })
     : null;
 
-  const dosesDay = todayDoses.data;
+  // A read that failed leaves the one before, whose doses may be logged by
+  // now: none show until it is read again.
+  const dosesDay = todayDoses.isError ? undefined : todayDoses.data;
   const logs = useDoseLogs(person.id, dosesDay);
   const focusData = {
     now,
@@ -188,7 +208,7 @@ export function OverviewPage({ person }: { person: Person }) {
           block={block}
           widget={widget}
           providers={providers}
-          onDose={logs.press}
+          onDose={logs.onDose}
           open={openPlace}
         />
       );
@@ -224,13 +244,17 @@ export function OverviewPage({ person }: { person: Person }) {
     }
   };
   return (
-    <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
+    <div
+      ref={page}
+      className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10"
+    >
       <div
         className={`mb-4 flex min-h-[48px] items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page/90 py-1 backdrop-blur-md" : ""}`}
       >
         {editing ? (
           <>
             <button
+              ref={addButton}
               className="flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 font-semibold text-accent-ink shadow-sm transition-colors hover:bg-side"
               disabled={edit.isPending}
               onClick={() => {
@@ -293,6 +317,7 @@ export function OverviewPage({ person }: { person: Person }) {
             const key = blockKey(block);
             setAdding(false);
             setAdded(key);
+            chosen.current = key;
             save(
               blocks.some((item) => blockKey(item) === key)
                 ? blocks.map((item) => (blockKey(item) === key ? block : item))
@@ -301,22 +326,9 @@ export function OverviewPage({ person }: { person: Person }) {
           }}
         />
       )}
-      {logs.troubles.map(({ dose, words, again }) => (
-        <div
-          key={`${dose?.at ?? ""}${dose?.medicine.id ?? ""}${words}`}
-          className="mb-3 flex min-h-9 flex-wrap items-center gap-2"
-        >
-          <span role="alert">
-            {dose && `${dose.at} ${dose.medicine.name} · `}
-            {words}
-          </span>
-          {again && (
-            <Button look="quiet" icon={RotateCw} onClick={again}>
-              Try again
-            </Button>
-          )}
-        </div>
-      ))}
+      {!todayDoses.isPending && (
+        <DoseTroubles logs={logs.logs} day={dosesDay?.day} />
+      )}
       {edit.error && (
         <p role="status" className="mb-3 text-muted">
           {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
@@ -328,17 +340,25 @@ export function OverviewPage({ person }: { person: Person }) {
       {overview.error && (
         <Problem error={overview.error} retry={() => void overview.refetch()} />
       )}
+      {todayDoses.error && (
+        <div className="mb-3">
+          <Problem
+            error={todayDoses.error}
+            retry={() => void todayDoses.refetch()}
+          />
+        </div>
+      )}
       {state &&
         (visible.length === 0 &&
         (editing || !state.isDefault || synced || hasClinicalRecords) ? (
           data &&
-          !todayDoses.isPending &&
+          dosesDay &&
           !devices.isPending && (
             <p className="text-muted">Nothing waiting today</p>
           )
         ) : visible.length === 0 ? (
           data &&
-          !todayDoses.isPending &&
+          dosesDay &&
           !devices.isPending && (
             <section
               aria-label="Get started"

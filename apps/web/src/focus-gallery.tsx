@@ -21,8 +21,7 @@ import { useState } from "react";
 import { FocusSignal, IconChip } from "./focus-cards.tsx";
 import {
   blockName,
-  type FocusSize,
-  type FocusStyle,
+  type Look,
   RICH_BLOCKS,
   type RichWidget,
   SIZE_NAMES,
@@ -101,10 +100,12 @@ function WidgetChoice({
   put: (block: HomeBlock) => void;
 }) {
   const block = saved ?? RICH_BLOCKS[widget];
-  const [size, setSize] = useState<FocusSize>(homeSize(block) ?? "wide");
-  const [style, setStyle] = useState<FocusStyle>(
-    saved ? (homeStyle(saved) ?? "minimal") : "visual",
-  );
+  // Only what was picked here: the rest follows the saved card, which
+  // another device may change meanwhile.
+  const [picked, setPicked] = useState<Look>({});
+  const size = picked.size ?? homeSize(block) ?? "wide";
+  const style =
+    picked.style ?? (saved ? (homeStyle(saved) ?? "minimal") : "visual");
   const { example, providers } = previewProviders(widget, data);
   const design = designFor(widget, size, style);
   const name = blockName(block);
@@ -154,7 +155,7 @@ function WidgetChoice({
                 // A new card keeps both choices; a saved one, what changed.
                 put(
                   saved
-                    ? withLook(saved, { size, style })
+                    ? withLook(saved, picked)
                     : ({ ...block, size, style } as HomeBlock),
                 );
               }}
@@ -175,7 +176,9 @@ function WidgetChoice({
             names={SIZE_NAMES}
             options={sizesOf(block)}
             value={size}
-            pick={setSize}
+            pick={(next) => {
+              setPicked({ ...picked, size: next });
+            }}
           />
           <Segments
             name={`${widget}-style`}
@@ -183,7 +186,9 @@ function WidgetChoice({
             names={STYLE_NAMES}
             options={STYLES}
             value={style}
-            pick={setStyle}
+            pick={(next) => {
+              setPicked({ ...picked, style: next });
+            }}
           />
         </div>
       </div>

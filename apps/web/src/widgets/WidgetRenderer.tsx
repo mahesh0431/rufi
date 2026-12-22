@@ -1065,7 +1065,10 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
             background: wash(tint, 0.14),
             opacity: readable ? 1 : 0.35,
           }}
-          onClick={() => {
+          onClick={(event) => {
+            // The second click of a double one is never a press of its own:
+            // Undo may have taken Take's place between them.
+            if (event.detail > 1) return;
             if (!row.current || !isReadable(row.current)) return;
             draw.onDose?.(
               { medicineId, time, name },

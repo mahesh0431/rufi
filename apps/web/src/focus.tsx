@@ -232,6 +232,7 @@ function FocusCard({
       >
         <div
           ref={highlighted ? revealCard : undefined}
+          data-card={blockKey(block)}
           className={`relative h-full scroll-mt-16 scroll-mb-20 rounded-3xl transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
         >
           <div inert className="h-full">

@@ -23,9 +23,8 @@ interface ShownDose {
 type Week = readonly (number | null)[];
 type Weeks = Readonly<Record<"steps" | "sleep" | "restingHr" | "hrv", Week>>;
 
-/** Names one dose of a day, as its row does. */
-export const doseId = (medicineId: string, time: string) =>
-  `${medicineId}@${time}`;
+/** Names a dose: by its time on its own day, by day and time among days. */
+export const doseId = (medicineId: string, at: string) => `${medicineId}@${at}`;
 
 /** Halves away from zero, as the iPhone rounds. */
 const rounded = (value: number) =>
@@ -128,7 +127,9 @@ function dosesToday(
   // The dose just pressed keeps its place; else the first one left, else
   // the last one still on its way.
   const [heldAt, openAt, pendingAt] = [
-    doses.findIndex((dose) => doseId(dose.medicineId, dose.time) === held),
+    doses.findIndex(
+      (dose) => doseId(dose.medicineId, `${day}T${dose.time}`) === held,
+    ),
     doses.findIndex((dose) => dose.state === "open"),
     doses.findLastIndex((dose) => dose.state === "pending"),
   ];
@@ -175,9 +176,9 @@ export interface FocusData {
   today: Today | undefined;
   overview: Overview | undefined;
   devices: typeof DeviceOverviewSchema.Type | undefined;
-  /** Doses whose log is on its way, by `doseId`. */
+  /** Doses whose log is on its way, by `doseId` with their day. */
   pending?: readonly string[] | undefined;
-  /** The dose just pressed: its row stays a moment. */
+  /** The dose just pressed, named the same: its row stays a moment. */
   held?: string | undefined;
 }
 
@@ -210,7 +211,7 @@ export function focusProviders(data: FocusData): Providers {
           name: medicine.name,
           strength: medicine.strength ?? null,
           past,
-          state: pending.includes(doseId(medicine.id, at))
+          state: pending.includes(doseId(medicine.id, `${day}T${at}`))
             ? "pending"
             : (logged?.state ?? "open"),
         })),

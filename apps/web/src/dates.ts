@@ -35,6 +35,23 @@ export function printedDate(value: string): string {
   return time === undefined ? date : `${date} ${time}`;
 }
 
+/** "2026-08-12" → "12 Aug", with its year only when it isn't this one. */
+export const shortDate = (value: string): string =>
+  printedDate(value).replace(` ${String(new Date().getFullYear())}`, "");
+
+/** The date it is in a time zone at an instant: "2026-08-12". */
+export function dayIn(zone: string, at: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(at);
+  const part = (type: string) =>
+    parts.find((each) => each.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
 /** "Sunday, 4 October" for today's heading. */
 export function today(now: Date): string {
   return now.toLocaleDateString("en-GB", {
