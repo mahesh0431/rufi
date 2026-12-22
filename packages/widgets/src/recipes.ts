@@ -2,6 +2,7 @@
  * Ready-made parts an author names in one line. Each is made of the plain
  * nodes anyone may write, so a recipe is a start and never a fence.
  */
+import { JSON_DEPTH } from "./bounds.ts";
 import {
   isMetric,
   type Metric,
@@ -474,8 +475,12 @@ export const RECIPE_NAMES = Object.keys(RECIPES);
 /** The keys of every tab row in a source, so order doesn't matter. */
 export function tabsIn(given: Json): Map<string, readonly MetricName[]> {
   const found = new Map<string, readonly MetricName[]>();
-  const look = (value: Json) => {
-    if (isList(value)) value.forEach(look);
+  const look = (value: Json, level: number) => {
+    if (level > JSON_DEPTH) return;
+    const inside = (each: Json) => {
+      look(each, level + 1);
+    };
+    if (isList(value)) value.forEach(inside);
     if (!isObject(value)) return;
     if (value["type"] === "metricTabs") {
       const { key, metrics } = value;
@@ -484,8 +489,8 @@ export function tabsIn(given: Json): Map<string, readonly MetricName[]> {
         isList(metrics) ? metrics.filter(isMetric) : METRIC_NAMES,
       );
     }
-    Object.values(value).forEach(look);
+    Object.values(value).forEach(inside);
   };
-  look(given);
+  look(given, 0);
   return found;
 }

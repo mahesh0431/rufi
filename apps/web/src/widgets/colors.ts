@@ -2,7 +2,7 @@
  * A widget's colours as CSS. A `light|dark` pair follows the appearance of
  * where it is drawn (`color-scheme`), so the same drawing serves both.
  */
-import { COLOURS, type Fill } from "@rufi/widgets";
+import { COLOURS, type Fill, isColour } from "@rufi/widgets";
 
 /** The colour a side means: a name's own pair, else what is written. */
 const side = (pair: string, dark: boolean): string => {
@@ -12,14 +12,21 @@ const side = (pair: string, dark: boolean): string => {
   return named === undefined ? own : side(named, dark);
 };
 
+/**
+ * A colour as CSS. Anything that isn't one is drawn as `otherwise`, so no
+ * other CSS gets in, whoever wrote it.
+ */
 export const css = (colour: string | undefined, otherwise = "primary") => {
-  const pair = colour ?? otherwise;
+  const pair = colour !== undefined && isColour(colour) ? colour : otherwise;
   return `light-dark(${side(pair, false)}, ${side(pair, true)})`;
 };
 
 /** The same colour, let through by a share from 0 to 1. */
 export const wash = (colour: string, share: number) =>
   `color-mix(in srgb, ${css(colour)} ${String(share * 100)}%, transparent)`;
+
+/** The soft dark under a raised card. */
+export const SHADOW = "color-mix(in srgb, black 14%, transparent)";
 
 /**
  * A fill for a box this wide and high. The iPhone sets a gradient's ends as

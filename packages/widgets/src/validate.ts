@@ -3,6 +3,7 @@
  * draw (WidgetLimits.swift). It finds every mistake at once, each with its
  * place and something to try, so an AI can fix them in one go.
  */
+import { inBrief, JSON_DEPTH, overLimit, utf8Bytes } from "./bounds.ts";
 import {
   DOSE_ROWS,
   type FieldKind,
@@ -10,12 +11,14 @@ import {
   readable,
   ROUTE_HINTS,
 } from "./catalog.ts";
+import { holdsDose, neverTogether } from "./covered.ts";
 import {
   type Expression,
   ExpressionError,
   parseText,
   parseValue,
   pathsIn,
+  SAMPLES,
 } from "./expr.ts";
 import { ICONS, ICON_NAMES, lucideFor } from "./icons.ts";
 import { COLOURS, isColour, TOKENS } from "./palette.ts";
@@ -38,7 +41,7 @@ export const LIMITS = {
   artNodes: 48,
   rows: 12,
   candidates: 128,
-  samples: 64,
+  samples: SAMPLES,
   segments: 128,
 } as const;
 
@@ -87,7 +90,7 @@ export function nearest(
     }
     return row.at(-1) ?? 0;
   };
-  const wanted = got.toLowerCase();
+  const wanted = got.toLowerCase().slice(0, 64);
   return [...all]
     .map((name) => ({ name, far: distance(wanted, name.toLowerCase()) }))
     .sort((a, b) => a.far - b.far)
@@ -117,7 +120,7 @@ const report = (
   walk.errors.push({
     path,
     problem,
-    got,
+    got: inBrief(got),
     ...(hint === undefined || hint.length === 0 ? {} : { try: hint }),
   });
 };
@@ -147,7 +150,10 @@ const text = (
 ) => typed("text", isString, then);
 const number = (low: number, high: number, whole = false) =>
   typed("a number", isNumber, (value, path, walk) => {
-    if (value < low || value > high || (whole && !Number.isInteger(value))) {
+    if (
+      !(value >= low && value <= high) ||
+      (whole && !Number.isInteger(value))
+    ) {
       const kind = whole ? "a whole number" : "a number";
       report(
         walk,
@@ -160,14 +166,8 @@ const number = (low: number, high: number, whole = false) =>
   });
 const length = (most: number) =>
   text((value, path, walk) => {
-    if (value === "" || new TextEncoder().encode(value).length > most) {
-      report(
-        walk,
-        path,
-        "bad_length",
-        value,
-        `1 to ${String(most)} characters`,
-      );
+    if (value === "" || utf8Bytes(value) > most) {
+      report(walk, path, "bad_length", value, `1 to ${String(most)} bytes`);
     }
   });
 const oneOf = (problem: string, all: readonly string[]) =>
@@ -185,7 +185,7 @@ const some = (each: Check, most: number, least = 1): Check =>
         `${String(least)} to ${String(most)} of them`,
       );
     }
-    values.forEach((value, at) => {
+    values.slice(0, most).forEach((value, at) => {
       each(value, `${path}[${String(at)}]`, walk, scope);
     });
   });
@@ -209,15 +209,18 @@ const colour = text((value, path, walk) => {
   if (!isColour(value)) unknownColour(walk, path, value);
 });
 
-/** What the expression can come to, for one that must be a known word. */
-const outcomes = (expression: Expression): string[] => {
+/**
+ * What the expression can come to, for one that must be a known word: null
+ * for anything read from data or a tab, which could be any words at all.
+ */
+const outcomes = (expression: Expression): (string | null)[] => {
   if (expression.is === "if") {
     return [expression.a, expression.b].flatMap(outcomes);
   }
   if (expression.is === "literal") return [String(expression.value)];
-  if (expression.is !== "template") return [];
+  if (expression.is !== "template") return [null];
   const [only, ...more] = expression.pieces;
-  return typeof only === "string" && more.length === 0 ? [only.trim()] : [];
+  return typeof only === "string" && more.length === 0 ? [only] : [null];
 };
 
 /** Parses an expression, and checks every value it reads. */
@@ -249,14 +252,12 @@ const words = text((value, path, walk, scope) => {
 const value = text((source, path, walk, scope) => {
   expression(source, path, walk, scope, "value");
 });
-/** Words that must come to a known name whichever way the expression goes. */
+/** Words that must be a known name whichever way the expression goes. */
 const chosen = (check: (name: string, path: string, walk: Walk) => void) =>
   text((source, path, walk, scope) => {
     const parsed = expression(source, path, walk, scope, "text");
     if (!parsed) return;
-    const names = outcomes(parsed);
-    if (names.length === 0) check(source, path, walk);
-    for (const name of names) check(name, path, walk);
+    for (const name of outcomes(parsed)) check(name ?? source, path, walk);
   });
 const colourText = chosen((name, path, walk) => {
   if (!isColour(name)) unknownColour(walk, path, name);
@@ -580,7 +581,7 @@ const NODES: Readonly<
 export const NODE_NAMES = Object.keys(NODES);
 /** Why a path can't be drawn, or null. */
 function pathProblem(path: string): string | null {
-  if (path.length > 4096) return "at most 4096 characters";
+  if (utf8Bytes(path) > 4096) return "at most 4096 bytes";
   const points: Readonly<Record<string, number>> = {
     M: 2,
     L: 2,
@@ -588,7 +589,7 @@ function pathProblem(path: string): string | null {
     C: 6,
     Z: 0,
   };
-  const parts = path.split(/[\s,]+/).filter((part) => part !== "");
+  const parts = path.split(/[ \t\r\n,]+/).filter((part) => part !== "");
   const use =
     "M, L, Q, C and Z with spaces between: M 0 100 L 50 20 L 100 100 Z";
   let count = 0;
@@ -599,7 +600,10 @@ function pathProblem(path: string): string | null {
     const numbers = parts.slice(at + 1, at + 1 + wanted);
     if (
       numbers.length < wanted ||
-      !numbers.every((part) => /^-?(\d+\.?\d*|\.\d+)$/.test(part))
+      !numbers.every(
+        (part) =>
+          /^-?(\d+\.?\d*|\.\d+)$/.test(part) && Number.isFinite(Number(part)),
+      )
     ) {
       return `${command} takes ${String(wanted)} numbers`;
     }
@@ -620,6 +624,9 @@ class Walk {
   readonly #state: ReadonlySet<string>;
   readonly #count = { root: 0, art: 0 };
   readonly #tooDeep = new Set<string>();
+  #hasDose = false;
+  /** Parts moved from where they stand, which could land on a dose. */
+  readonly #moved: string[] = [];
   /** The values each tab's buttons set, and those the design compares it to. */
   readonly #choices = new Map<string, Set<string>>();
   readonly #pages = new Set<string>();
@@ -638,6 +645,16 @@ class Walk {
       return;
     }
     const path = this.written?.get(given) ?? at;
+    const most = scope.part === "art" ? LIMITS.artDepth : LIMITS.depth;
+    if (scope.depth > most) {
+      // What is deeper isn't looked at; its neighbours still are.
+      if (!this.#tooDeep.has(scope.part)) {
+        this.#tooDeep.add(scope.part);
+        const levels = `at most ${String(most)} levels`;
+        report(this, path, "too_deep", scope.depth, levels);
+      }
+      return;
+    }
     const type = given["type"];
     const kind =
       isString(type) && Object.hasOwn(NODES, type) ? NODES[type] : undefined;
@@ -650,17 +667,6 @@ class Walk {
         nearest(isString(type) ? type : "", NODE_NAMES),
       );
       return;
-    }
-    const most = scope.part === "art" ? LIMITS.artDepth : LIMITS.depth;
-    if (scope.depth > most && !this.#tooDeep.has(scope.part)) {
-      this.#tooDeep.add(scope.part);
-      report(
-        this,
-        path,
-        "too_deep",
-        scope.depth,
-        `at most ${String(most)} levels`,
-      );
     }
     this.#count[scope.part] += scope.copies * this.#cost(given, type);
     this.#placed(given, type, path, scope);
@@ -717,6 +723,7 @@ class Walk {
         "take it out of the button or link around it",
       );
     }
+    if (scope.part === "root") this.#overDoses(given, type, path);
     if (type === "doseAction" && scope.rows !== DOSE_ROWS) {
       report(
         this,
@@ -774,13 +781,36 @@ class Walk {
     }
   }
 
+  /** Nothing may be drawn over a dose: later in a pile, or moved onto it. */
+  #overDoses(given: JsonObject, type: string, path: string): void {
+    if (type === "doseAction") this.#hasDose = true;
+    const { offsetX = 0, offsetY = 0, children } = given;
+    if (offsetX !== 0 || offsetY !== 0) this.#moved.push(path);
+    if (type !== "zstack" || !isList(children)) return;
+    const under: Json[] = [];
+    children.slice(0, LIMITS.nodes).forEach((each: Json, at) => {
+      if (under.some((dose) => !neverTogether(dose, each, LIMITS.depth))) {
+        const own = isObject(each) ? this.written?.get(each) : undefined;
+        report(
+          this,
+          own ?? `${path}.children[${String(at)}]`,
+          "covers_dose",
+          isObject(each) ? (each["type"] ?? null) : each,
+          "put it before the doses or beside them, or in a when that is never true together with theirs",
+        );
+      }
+      if (holdsDose(each, LIMITS.depth)) under.push(each);
+    });
+  }
+
   reads(
     path: string,
     at: string,
     scope: Scope,
     kind: FieldKind = "value",
   ): void {
-    if (path.startsWith("$local.")) {
+    // A tab is one word, never a list.
+    if (path.startsWith("$local.") && kind === "value") {
       this.#local.push({ path: at, key: path.slice(7) });
       return;
     }
@@ -870,6 +900,15 @@ class Walk {
         );
       }
     }
+    for (const path of this.#hasDose ? this.#moved : []) {
+      report(
+        this,
+        path,
+        "covers_dose",
+        "offset",
+        "nothing is moved in a root with doses; art goes in backgroundArt",
+      );
+    }
     const parts = [
       ["root", this.#count.root, LIMITS.nodes],
       ["backgroundArt", this.#count.art, LIMITS.artNodes],
@@ -911,15 +950,15 @@ const SPEC: Readonly<Record<string, Check>> = {
       if (
         !isString(given) ||
         name === "" ||
-        name.length > 64 ||
-        given.length > 64
+        utf8Bytes(name) > 64 ||
+        utf8Bytes(given) > 64
       ) {
         report(
           walk,
           `${path}.${name}`,
           "wrong_type",
           given,
-          "text of at most 64 characters",
+          "text of at most 64 bytes",
         );
       }
     }
@@ -953,8 +992,11 @@ export function validateRuntimeSpec(
   const scope: Scope = { copies: 1, depth: 0, part: "root", inControl: false };
   fieldsOf(given, "", walk, scope, SPEC, ["id", "title", "root"]);
   walk.finish(local);
-  const bytes = new TextEncoder().encode(JSON.stringify(given)).length;
-  if (bytes > LIMITS.bytes) {
+  // Written out to be measured only when that can end. No field goes this
+  // deep, so what does is already a mistake above.
+  const over = overLimit(given, JSON_DEPTH, LIMITS.bytes);
+  const bytes = over === null ? utf8Bytes(JSON.stringify(given)) : null;
+  if (over === "large" || (bytes ?? 0) > LIMITS.bytes) {
     report(
       walk,
       "",

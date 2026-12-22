@@ -10,6 +10,7 @@ import {
   type ForEachNode,
   type LocalAction,
   type Providers,
+  routeLabel,
   SIZES,
   SPEC_VERSION,
   type WidgetNode,
@@ -25,9 +26,16 @@ import {
   useState,
 } from "react";
 import { arcPath } from "./arc.ts";
-import { css, fillCss, wash } from "./colors.ts";
+import { css, fillCss, SHADOW, wash } from "./colors.ts";
 import { iconFor } from "./icons.ts";
-import { aligned, type Axis, hasContent, place, shows } from "./layout.ts";
+import {
+  aligned,
+  type Axis,
+  hasContent,
+  hasWords,
+  place,
+  shows,
+} from "./layout.ts";
 import { RingGaugeSvg } from "./RingGaugeSvg.tsx";
 import { SparkChartSvg } from "./SparkChartSvg.tsx";
 
@@ -175,6 +183,13 @@ function Widget({
         userSelect: "none",
         WebkitFontSmoothing: "antialiased",
       }}
+      onClick={({ target }) => {
+        // Words and pictures lead where the widget does, as its gaps do.
+        const pressed = target instanceof Element && target.closest("button");
+        if (!newer && widgetURL !== undefined && !pressed) {
+          onNavigate?.(widgetURL);
+        }
+      }}
     >
       <div
         aria-hidden
@@ -221,6 +236,7 @@ function Widget({
           flexDirection: "column",
           alignItems: "center",
           pointerEvents: "none",
+          cursor: widgetURL === undefined ? undefined : "pointer",
         }}
       >
         {newer ? (
@@ -371,9 +387,7 @@ function Node({
                 : []),
               ...(shadowRadius === undefined
                 ? []
-                : [
-                    `0 4px ${String(shadowRadius * 2)}px ${wash("black", 0.14)}`,
-                  ]),
+                : [`0 4px ${String(shadowRadius * 2)}px ${SHADOW}`]),
             ].join(", "),
           }}
         >
@@ -442,7 +456,8 @@ function Node({
                 : values.text(node.textColor),
             ),
             background: css(
-              node.fill === undefined ? "soft" : values.text(node.fill),
+              node.fill === undefined ? undefined : values.text(node.fill),
+              "soft",
             ),
           }}
         >
@@ -534,6 +549,9 @@ function Node({
         <button
           type="button"
           role="link"
+          aria-label={
+            hasWords(node.child, values) ? undefined : routeLabel(url)
+          }
           style={{ ...BARE, ...at, display: "grid" }}
           onClick={() => draw.onNavigate?.(url)}
         >
@@ -841,7 +859,7 @@ function List({
       }}
     >
       {rows.length === 0 && node.emptyText !== undefined && (
-        <div style={{ ...QUIET, fontSize: 12 }}>
+        <div style={{ ...QUIET, fontSize: 12, pointerEvents: "auto" }}>
           {values.text(node.emptyText)}
         </div>
       )}
@@ -865,7 +883,7 @@ function List({
       </div>
       {overflow > 0 &&
         (overflowURL === undefined ? (
-          <div style={{ fontSize: 12 }}>{more}</div>
+          <div style={{ fontSize: 12, pointerEvents: "auto" }}>{more}</div>
         ) : (
           <button
             type="button"
@@ -897,6 +915,7 @@ function List({
               fontSize: 11,
               fontWeight: 500,
               fontVariantNumeric: "tabular-nums",
+              pointerEvents: "auto",
             }}
           >
             {`${String(index + 1)} / ${String(last + 1)}`}

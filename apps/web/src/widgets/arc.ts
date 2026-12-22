@@ -5,14 +5,16 @@ export function arcPath(
   from: number,
   to: number,
 ): string {
-  // A whole turn ends where it starts, so it stops just short.
-  const end = Math.min(to, from + 359.99);
+  const turn = Math.min(360, to - from);
+  // SVG draws nothing between a point and itself, where a whole turn ends,
+  // so more than half a turn is two arcs.
+  const ends = turn > 180 ? [from + turn / 2, from + turn] : [from + turn];
   const point = (degrees: number) => {
     const { x, y } = onCircle(centre, radius, degrees);
     return `${x.toFixed(2)} ${y.toFixed(2)}`;
   };
   const r = String(radius);
-  return `M ${point(from)} A ${r} ${r} 0 ${end - from > 180 ? "1" : "0"} 1 ${point(end)}`;
+  return `M ${point(from)}${ends.map((end) => ` A ${r} ${r} 0 0 1 ${point(end)}`).join("")}`;
 }
 
 export function onCircle(centre: number, radius: number, degrees: number) {

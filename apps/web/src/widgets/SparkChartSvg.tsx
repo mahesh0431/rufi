@@ -63,10 +63,11 @@ export function SparkChartSvg({
     spacing: node.spacing ?? 6,
     ...size,
   });
-  // The reading shown beside the chart, which can be an earlier day's.
-  const latest = node.accentLast
-    ? values.findLastIndex((value) => value !== null)
-    : -1;
+  // The reading shown beside the chart. In a week it can be an earlier day's;
+  // by date it is the last one, or none when that has no number.
+  const last = values.findLastIndex((value) => value !== null);
+  const shown = dates === undefined || last === values.length - 1;
+  const latest = node.accentLast && shown ? last : -1;
   const gradient = `url(#${id})`;
   const stops = colors.length > 1 ? colors : [...colors, ...colors];
   const bar = (at: number): CSSProperties =>

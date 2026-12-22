@@ -142,24 +142,35 @@ export function readable(
     for (const [name, kind] of all) paths.set(`$${source}.${name}`, kind);
   }
   if (rows !== undefined) {
-    for (const name of (ROW_FIELDS[rows] ?? DATA_ROW).split(" ")) {
+    for (const name of (Object.hasOwn(ROW_FIELDS, rows)
+      ? (ROW_FIELDS[rows] ?? DATA_ROW)
+      : DATA_ROW
+    ).split(" ")) {
       paths.set(`$item.${name}`, "value");
     }
   }
   return paths;
 }
 
-const ROUTES = [
-  "rufi://focus",
-  "rufi://medicines",
-  "rufi://follow-ups",
-  "rufi://signals",
-  "rufi://chat",
-  ...METRIC_NAMES.map(metricURL),
-  "rufi://signal/active_energy",
-];
+/** Where a widget can lead, and what that place is called. */
+const PLACES = new Map([
+  ["rufi://focus", "Focus"],
+  ["rufi://medicines", "Medicines"],
+  ["rufi://follow-ups", "Follow-ups"],
+  ["rufi://signals", "Signals"],
+  ["rufi://chat", "Chat"],
+  ...METRIC_NAMES.map(
+    (name) => [metricURL(name), METRICS[name].label] as const,
+  ),
+  ["rufi://signal/active_energy", "Active energy"],
+]);
+const ROUTES = [...PLACES.keys()];
 const PROMPT = "rufi://chat?prompt=";
 export const ROUTE_HINTS = [...ROUTES, `${PROMPT}Show%20my%20HbA1c`];
+
+/** What a link without words of its own is called. */
+export const routeLabel = (url: string): string =>
+  `Open ${PLACES.get(url) ?? (url.startsWith(PROMPT) ? "Chat" : "Rufi")}`;
 
 /** Routes are written out in full; none is built from a person's data. */
 export function isRoute(url: string): boolean {
@@ -169,7 +180,8 @@ export function isRoute(url: string): boolean {
   // One value, percent-encoded, with no second one and no fragment.
   if (!/^(?:[\w.~!$'()*+,;:@/?-]|%[\da-f]{2})+$/i.test(prompt)) return false;
   try {
-    return !/\p{Cc}/u.test(decodeURIComponent(prompt));
+    // Control and format characters, as the iPhone refuses them.
+    return !/[\p{Cc}\p{Cf}]/u.test(decodeURIComponent(prompt));
   } catch (error) {
     if (error instanceof URIError) return false;
     throw error;

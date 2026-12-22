@@ -16,6 +16,7 @@
  * A def is a node with `@name` where its parts go: `"defs": { "stat": { …,
  * "content": "@value" } }`, used as `{ "type": "stat", "value": "…" }`.
  */
+import { inBrief, JSON_DEPTH } from "./bounds.ts";
 import { METRIC_NAMES, type MetricName } from "./catalog.ts";
 import { symbolFor } from "./icons.ts";
 import { scene, sky } from "./look.ts";
@@ -47,6 +48,7 @@ import {
   type WidgetSpec,
 } from "./spec.ts";
 import {
+  LIMITS,
   nearest,
   NODE_NAMES,
   type Problem,
@@ -93,6 +95,14 @@ const json = (node: object) => node as JsonObject;
 
 /** A deeper use of defs inside defs is a loop, or as good as one. */
 const DEF_DEPTH = 6;
+/** Nodes made before stopping: enough past the limit to find every mistake. */
+const MOST_NODES = LIMITS.nodes * 4;
+/** Characters a def's parts add to one text: past what any text may have. */
+const PART_ROOM = 4097;
+
+/** A part by its name, and never what every JavaScript object has. */
+const part = (given: JsonObject, name: string): Json | undefined =>
+  Object.hasOwn(given, name) ? given[name] : undefined;
 
 class Compiler implements Kitchen {
   readonly errors: Problem[] = [];
@@ -104,6 +114,7 @@ class Compiler implements Kitchen {
   readonly #defs: JsonObject;
   readonly #names: string[];
   #at = "";
+  #made = 0;
 
   constructor(source: JsonObject) {
     const look = this.#object(source, "look");
@@ -152,12 +163,12 @@ class Compiler implements Kitchen {
           spacing: 9,
           alignment: "leading",
           children: given.map((each: Json, at) =>
-            this.#node(each, `root[${String(at)}]`, []),
+            this.#node(each, `root[${String(at)}]`, [], 2),
           ),
         }
       : given === undefined
         ? undefined
-        : this.#node(given, "root", []);
+        : this.#node(given, "root", [], 1);
     const state = source["defaultLocalState"];
     const first = [...this.tabs].flatMap(([key, [metric]]) =>
       metric === undefined ? [] : [[key, metric] as const],
@@ -197,7 +208,7 @@ class Compiler implements Kitchen {
     this.errors.push({
       path,
       problem,
-      got,
+      got: inBrief(got),
       ...(hint.length > 0 ? { try: hint } : {}),
     });
   }
@@ -272,9 +283,24 @@ class Compiler implements Kitchen {
 
   // MARK: Nodes
 
-  #node(given: Json, path: string, within: readonly string[]): Json {
+  #node(
+    given: Json,
+    path: string,
+    within: readonly string[],
+    depth: number,
+  ): Json {
     // What isn't a node is left for the validator to name.
     if (!isObject(given)) return given;
+    this.#made += 1;
+    if (this.#made === MOST_NODES + 1) {
+      this.#report("root", "too_many_nodes", this.#made, [
+        `at most ${String(LIMITS.nodes)}`,
+      ]);
+    }
+    // Nothing past a limit is made; the validator names one that is too deep.
+    if (depth > LIMITS.depth || this.#made > MOST_NODES) {
+      return this.#mark({ type: "spacer" }, path);
+    }
     const type = given["type"];
     if (typeof type !== "string") return this.#mark({ ...given }, path);
     const recipe = Object.hasOwn(RECIPES, type) ? RECIPES[type] : undefined;
@@ -293,7 +319,7 @@ class Compiler implements Kitchen {
     }
     const def = Object.hasOwn(this.#defs, type) ? this.#defs[type] : undefined;
     if (def !== undefined && !NODE_NAMES.includes(type)) {
-      return this.#own(given, type, def, path, within);
+      return this.#own(given, type, def, path, within, depth);
     }
     if (!NODE_NAMES.includes(type)) {
       this.#report(
@@ -304,7 +330,7 @@ class Compiler implements Kitchen {
       );
       return this.#mark({ type: "spacer" }, path);
     }
-    return this.#plain(given, type, path, within);
+    return this.#plain(given, type, path, within, depth);
   }
 
   #mark(node: JsonObject, path: string): JsonObject {
@@ -319,6 +345,7 @@ class Compiler implements Kitchen {
     def: Json,
     path: string,
     within: readonly string[],
+    depth: number,
   ): Json {
     if (within.includes(name) || within.length >= DEF_DEPTH) {
       this.#report(`${path}.type`, "def_loop", name, [
@@ -327,32 +354,42 @@ class Compiler implements Kitchen {
       return this.#mark({ type: "spacer" }, path);
     }
     const wanted = new Set<string>();
-    const fill = (value: Json): Json => {
+    const fill = (value: Json, level: number): Json => {
+      if (level > JSON_DEPTH) return null;
       if (typeof value === "string") {
         const whole = /^@(\w+)$/.exec(value)?.[1];
         if (whole !== undefined) {
           wanted.add(whole);
-          return given[whole] ?? "—";
+          return part(given, whole) ?? "—";
         }
-        return value.replace(/@\{(\w+)\}/g, (_, part: string) => {
-          wanted.add(part);
-          const word = given[part];
-          return typeof word === "string" || typeof word === "number"
-            ? String(word)
-            : "—";
+        let room = PART_ROOM;
+        return value.replace(/@\{(\w+)\}/g, (_, name: string) => {
+          wanted.add(name);
+          const word = part(given, name);
+          const words =
+            typeof word === "string" || typeof word === "number"
+              ? String(word).slice(0, room)
+              : "—";
+          room = Math.max(0, room - words.length);
+          return words;
         });
       }
-      if (isList(value)) return value.map(fill);
+      if (isList(value)) {
+        return value.map((each: Json) => fill(each, level + 1));
+      }
       if (!isObject(value)) return value;
       return Object.fromEntries(
-        Object.entries(value).map(([field, inner]) => [field, fill(inner)]),
+        Object.entries(value).map(([field, inner]) => [
+          field,
+          fill(inner, level + 1),
+        ]),
       );
     };
-    const filled = fill(def);
-    for (const part of wanted) {
-      if (given[part] === undefined) {
-        this.#report(`${path}.${part}`, "missing_property", null, [
-          `add ${part}`,
+    const filled = fill(def, 0);
+    for (const each of wanted) {
+      if (part(given, each) === undefined) {
+        this.#report(`${path}.${each}`, "missing_property", null, [
+          `add ${each}`,
         ]);
       }
     }
@@ -366,7 +403,9 @@ class Compiler implements Kitchen {
         );
       }
     }
-    return this.#node(filled, `defs.${name}`, [...within, name]);
+    // The def and what it makes are one node.
+    this.#made -= 1;
+    return this.#node(filled, `defs.${name}`, [...within, name], depth);
   }
 
   /** A plain node, with Rufi's names turned into what the iPhone draws. */
@@ -375,31 +414,37 @@ class Compiler implements Kitchen {
     type: string,
     path: string,
     within: readonly string[],
+    depth: number,
   ): JsonObject {
-    const node: Record<string, Json> = { type };
-    if (type === "text") Object.assign(node, this.#style(given, path));
+    // Set in a map, so a field called `__proto__` stays a field.
+    const node = new Map<string, Json>(
+      Object.entries(type === "text" ? this.#style(given, path) : {}),
+    ).set("type", type);
     for (const [field, value] of Object.entries(given)) {
       const at = `${path}.${field}`;
       if (field === "type" || (field === "style" && type === "text")) continue;
       if (field === "children" && isList(value)) {
-        node[field] = value.map((child: Json, index) =>
-          this.#node(child, `${at}[${String(index)}]`, within),
+        node.set(
+          field,
+          value.map((child: Json, index) =>
+            this.#node(child, `${at}[${String(index)}]`, within, depth + 1),
+          ),
         );
       } else if (field === "child") {
-        node[field] = this.#node(value, at, within);
+        node.set(field, this.#node(value, at, within, depth + 1));
       } else if (this.#isIcon(type, field)) {
-        node[field] = this.#named(value, symbolFor);
+        node.set(field, this.#named(value, symbolFor));
       } else if (field === "action" && isObject(value)) {
-        node[field] = this.#colours(value, at);
+        node.set(field, this.#colours(value, at));
       } else if (field === "fill" && isObject(value)) {
-        node[field] = this.#colours(value, at);
+        node.set(field, this.#colours(value, at));
       } else if (COLOUR_FIELDS.has(field) || field === "fill") {
-        node[field] = this.#colour(value, at);
+        node.set(field, this.#colour(value, at));
       } else {
-        node[field] = value;
+        node.set(field, value);
       }
     }
-    return this.#mark(node, path);
+    return this.#mark(Object.fromEntries(node), path);
   }
 
   #isIcon(type: string, field: string): boolean {
@@ -441,7 +486,7 @@ class Compiler implements Kitchen {
   #colour(value: Json, path: string): Json {
     if (isList(value)) {
       return value.map((each: Json, at) =>
-        this.#colour(each, `${path}[${String(at)}]`),
+        isList(each) ? each : this.#colour(each, `${path}[${String(at)}]`),
       );
     }
     // A raw value could judge a reading, or be lost in the dark.

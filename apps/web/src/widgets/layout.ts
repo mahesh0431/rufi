@@ -115,6 +115,58 @@ export function hasContent(node: WidgetNode, values: ExprContext): boolean {
   }
 }
 
+/** Whether a part has words of its own to be called by. */
+export function hasWords(node: WidgetNode, values: ExprContext): boolean {
+  const says = (text: string | undefined) =>
+    text !== undefined && values.text(text).trim() !== "";
+  switch (node.type) {
+    case "text":
+      return says(node.label ?? node.content);
+    case "badge":
+      return says(node.text);
+    case "sparkChart":
+    case "doseAction":
+      return true;
+    case "when":
+      return shows(node, values) && hasWords(node.child, values);
+    case "card":
+    case "button":
+    case "link":
+      return hasWords(node.child, values);
+    case "vstack":
+    case "hstack":
+    case "zstack":
+    case "grid":
+      return node.children.some((child) => hasWords(child, values));
+    case "forEach": {
+      const { rows, overflow } = values.page(node);
+      return (
+        overflow > 0 ||
+        (rows.length === 0 && says(node.emptyText)) ||
+        rows.some(({ item }) => hasWords(node.child, values.row(item)))
+      );
+    }
+    case "spacer":
+    case "divider":
+    case "icon":
+    case "shape":
+    case "vectorPath":
+    case "ringGauge":
+    case "progressBar":
+      return false;
+  }
+}
+
+/** What only arranges other parts: it paints nothing, so a press goes by. */
+const ARRANGES: readonly WidgetNode["type"][] = [
+  "vstack",
+  "hstack",
+  "zstack",
+  "grid",
+  "forEach",
+  "spacer",
+];
+
 /** The box of a part inside its row, column or pile. */
 export function place(
   node: WidgetNode,
@@ -127,6 +179,10 @@ export function place(
     minWidth: 0,
     minHeight: 0,
     boxSizing: "border-box",
+    // Later parts lie on earlier ones, whichever of them is moved or blurred,
+    // and what is painted on top is also what is pressed.
+    isolation: "isolate",
+    pointerEvents: ARRANGES.includes(node.type) ? "none" : "auto",
   };
   if (axis === "z") {
     return {

@@ -197,3 +197,90 @@ test("a source names its colours, so a hex value can't judge a reading", () => {
     errors(small({ type: "text", content: "Hi", color: "#16A34A" })),
   ).toMatchObject([{ path: "root.color", problem: "raw_colour" }]);
 });
+
+test("a source nested past any limit is refused, and its neighbours still checked", () => {
+  for (const levels of [1250, 100_000]) {
+    const deep = JSON.parse(
+      `${'{"type":"card","child":'.repeat(levels)}{"type":"text","content":"Hi"}${"}".repeat(levels)}`,
+    ) as Json;
+    const found = errors(
+      small(
+        [deep, { type: "deep" }, { type: "text", content: "Hi", colour: 1 }],
+        {
+          defs: { deep },
+        },
+      ),
+    );
+    expect(found.map(({ problem }) => problem)).toEqual([
+      "too_deep",
+      "unknown_property",
+    ]);
+    expect(found[0]?.path).toMatch(/^root\[0\](\.child)+$/);
+    expect(found[1]?.path).toBe("root[2].colour");
+  }
+});
+
+test("a few defs that multiply stop at the limit instead of filling memory", () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  /** Each def uses the next one many times over. */
+  const defs = (use: (next: string) => Json, last: Json) =>
+    Object.fromEntries(
+      names.map((name, at) => {
+        const next = names[at + 1];
+        return [name, next === undefined ? last : use(next)];
+      }),
+    );
+  const nodes = defs(
+    (next) => ({
+      type: "hstack",
+      children: Array.from({ length: 40 }, () => ({ type: next })),
+    }),
+    { type: "text", content: "Hi" },
+  );
+  expect(errors(small({ type: "a" }, { defs: nodes }))).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "root", problem: "too_many_nodes" }),
+    ]),
+  );
+  const words = defs((next) => ({ type: next, x: "@{x}".repeat(100) }), {
+    type: "text",
+    content: "@x",
+  });
+  expect(errors(small({ type: "a", x: "Hi" }, { defs: words }))).toMatchObject([
+    { problem: "bad_expression" },
+  ]);
+  const lists = defs(
+    (next) => ({ type: next, x: Array.from({ length: 40 }, () => "@x") }),
+    { type: "progressBar", fraction: "1", colors: "@x" },
+  );
+  expect(
+    errors(small({ type: "a", x: "tint" }, { defs: lists })).map(
+      ({ problem }) => problem,
+    ),
+  ).toContain("too_large");
+});
+
+test("a widget of many small parts of the author's own is within the limit", () => {
+  const chain = { a: { type: "b" }, b: { type: "c" }, c: { type: "d" } };
+  const d = { type: "e" };
+  const e = { type: "text", content: "Hi" };
+  const root = Array.from({ length: 120 }, () => ({ type: "a" }));
+  expect(errors(small(root, { defs: { ...chain, d, e } }))).toEqual([]);
+});
+
+test("a special property name is an unknown property, not a hidden setting", () => {
+  const card = JSON.parse(
+    '{"type":"card","__proto__":{"padding":-10},"child":{"type":"text","content":"Hi"}}',
+  ) as Json;
+  expect(errors(small(card))).toMatchObject([
+    { path: "root.__proto__", problem: "unknown_property" },
+  ]);
+  const list = { type: "forEach", source: "constructor" };
+  expect(
+    errors(small({ ...list, child: { type: "text", content: "Hi" } })),
+  ).toMatchObject([{ path: "root.source", problem: "unknown_data" }]);
+  const part = { type: "text", content: "@constructor" };
+  expect(errors(small({ type: "part" }, { defs: { part } }))).toMatchObject([
+    { path: "root.constructor", problem: "missing_property" },
+  ]);
+});

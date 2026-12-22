@@ -10,6 +10,7 @@
  * - A **text** is plain words with `${path}` or `${path:int}` in them, a lone
  *   path, `'quoted text'`, or `if(test, text, text)`.
  */
+import { utf8Bytes as bytes } from "./bounds.ts";
 import {
   type ForEachNode,
   isList,
@@ -23,7 +24,7 @@ const DEPTH = 12;
 const TEXT_BYTES = 1024;
 const ROWS = 12;
 const CANDIDATES = 128;
-const SAMPLES = 64;
+export const SAMPLES = 64;
 
 /** Shown for a missing value, never a zero. */
 export const MISSING = "—";
@@ -56,7 +57,6 @@ const refuse = (message: string): never => {
   throw new ExpressionError(message);
 };
 
-const bytes = (text: string) => new TextEncoder().encode(text).length;
 const oneOf = <T extends string>(all: readonly T[], text: string) =>
   all.find((each) => each === text);
 
@@ -539,9 +539,10 @@ export class ExprContext {
     );
   }
 
+  /** Oldest first, so the newest are the ones kept. */
   #list(path: string): readonly Json[] {
     const list = this.lookup(path);
-    return isList(list) ? list.slice(0, SAMPLES) : [];
+    return isList(list) ? list.slice(-SAMPLES) : [];
   }
 
   /** The rows a list shows: filtered, sorted, cut to a page. */
@@ -573,13 +574,15 @@ export class ExprContext {
     );
     const last = Math.floor(Math.max(0, count - 1) / size);
     const turned =
-      list.pageKey === undefined ? undefined : this.#from.local?.[list.pageKey];
+      list.pageKey === undefined
+        ? undefined
+        : field(this.#from.local, list.pageKey);
     const sized = new ExprContext({
       ...this.#from,
       providers: { ...this.#from.providers, "page.size": size },
     });
     const wanted =
-      turned !== undefined && /^\d+$/.test(turned)
+      typeof turned === "string" && /^\d+$/.test(turned)
         ? Number(turned)
         : (sized.number(list.pageExpr ?? "0") ?? 0);
     const index = Math.floor(Math.min(last, Math.max(0, wanted)));

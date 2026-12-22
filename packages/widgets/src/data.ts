@@ -1,4 +1,5 @@
 /** The values behind `$data.<name>`, made from readings as they were printed. */
+import { SAMPLES } from "./expr.ts";
 import type { JsonObject } from "./spec.ts";
 
 export interface Reading {
@@ -30,7 +31,8 @@ function shortDay(date: string, today: string): string {
 }
 
 /**
- * The latest reading by itself, and all of them for a chart and a list. A
+ * The latest reading by itself, the newest 64 for a chart, and all of them,
+ * newest first, for a list. A
  * printed `<5.7%` stays those words: it has no point on the chart, and is
  * never read as 5.7 or 0.
  */
@@ -51,6 +53,8 @@ export function readingsData(
     }))
     .toReversed();
   const latest = ordered.at(-1);
+  // Cut together, so each value keeps its date and the last is the latest.
+  const charted = ordered.slice(-SAMPLES);
   return {
     text: latest?.text ?? null,
     value: latest?.value ?? null,
@@ -60,9 +64,9 @@ export function readingsData(
     high: latest?.high ?? null,
     previous: items[1]?.text ?? null,
     previousDay: items[1]?.day ?? null,
-    values: ordered.map(({ value }) => value),
-    lows: ordered.map(({ lowValue }) => lowValue ?? null),
-    dates: ordered.map(({ date }) => date),
+    values: charted.map(({ value }) => value),
+    lows: charted.map(({ lowValue }) => lowValue ?? null),
+    dates: charted.map(({ date }) => date),
     items,
   };
 }

@@ -8,6 +8,7 @@ import {
   compileWidgetSource,
   SIZES,
   validateRuntimeSpec,
+  type WidgetNode,
   type WidgetSpec,
 } from "@rufi/widgets";
 import { DOSES, dosesData, sparse, usual } from "@rufi/widgets/samples";
@@ -113,6 +114,105 @@ test("Take, Undo, pages and links tell who draws the widget", async ({
     "calcium@13:00 cleared",
     "rufi://medicines",
   ]);
+});
+
+test("what lies over a button is what is pressed, never the dose under it", async ({
+  page,
+}) => {
+  // Refused before it is drawn; drawn all the same, it still can't log a dose.
+  const covered = {
+    id: "covered",
+    title: "Covered",
+    widgetURL: "rufi://focus",
+    root: {
+      type: "zstack",
+      alignment: "top",
+      children: [
+        {
+          type: "forEach",
+          source: "$doses.today.items",
+          filter: "$item.open",
+          limit: 2,
+          overflowFilter: "false",
+          child: { type: "doseAction" },
+        },
+        {
+          type: "card",
+          width: 314,
+          height: 30,
+          padding: 0,
+          fill: { color: "surface" },
+          child: { type: "text", content: "Weekly overview" },
+        },
+      ],
+    },
+  } satisfies WidgetSpec;
+  expect(validateRuntimeSpec(covered)).toMatchObject({
+    errors: [{ path: "root.children[1]", problem: "covers_dose" }],
+  });
+  await openPreview(page, `<div data-card="0"></div>`);
+  await page.evaluate(
+    (drawn) => {
+      const all: string[] = [];
+      Object.assign(globalThis, { pressed: all });
+      const element = document.querySelector("[data-card]");
+      if (!element) throw new Error("No place for the widget");
+      rufiWidgets.show(element, JSON.parse(drawn) as Card, {
+        onDose: ({ medicineId }, state) => all.push(`${medicineId} ${state}`),
+        onNavigate: (url) => all.push(url),
+      });
+    },
+    JSON.stringify({ spec: covered, size: "medium", providers: usual }),
+  );
+  const [hidden, shown] = await page
+    .getByRole("button", { name: /Take$/ })
+    .all();
+  const box = await hidden?.boundingBox();
+  if (!box || !shown) throw new Error("Two doses are drawn");
+  for (const x of [4, box.width / 2, box.width - 4]) {
+    await page.mouse.click(box.x + x, box.y + box.height / 2);
+  }
+  await shown.click();
+  expect(await page.evaluate(() => pressed)).toEqual([
+    "rufi://focus",
+    "rufi://focus",
+    "rufi://focus",
+    "metformin taken",
+  ]);
+});
+
+test("a link that is only an icon says where it leads", async ({ page }) => {
+  const link = (url: string, name: string): WidgetNode => ({
+    type: "link",
+    url,
+    child: { type: "icon", name, decorative: false },
+  });
+  const spec: WidgetSpec = {
+    id: "links",
+    title: "Links",
+    root: {
+      type: "hstack",
+      children: [
+        link("rufi://signals", "figure.walk"),
+        link("rufi://signal/sleep", "moon.fill"),
+        link("rufi://chat?prompt=Hi", "bubble.left.fill"),
+        {
+          type: "link",
+          url: "rufi://medicines",
+          child: { type: "text", content: "Today’s doses" },
+        },
+      ],
+    },
+  };
+  expect(validateRuntimeSpec(spec)).toMatchObject({ ok: true });
+  await draw(page, [{ spec, size: "medium", providers: usual }]);
+  await expect(page.locator("section")).toMatchAriaSnapshot(`
+    - region "Links":
+      - link "Open Signals"
+      - link "Open Sleep"
+      - link "Open Chat"
+      - link "Today’s doses"
+  `);
 });
 
 test("a missing reading is a dash and never a zero", async ({ page }) => {

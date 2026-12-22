@@ -133,3 +133,117 @@ test("a row's values are only read inside its own list", () => {
     ),
   ).toEqual(["root.baseline cut_bars"]);
 });
+
+test("nothing in a design can be drawn over a dose", () => {
+  const doses = {
+    type: "forEach",
+    source: "$doses.today.items",
+    limit: 3,
+    child: { type: "doseAction" },
+  };
+  const card = { type: "card", fill: { color: "surface" }, child: text() };
+  const pile = (...children: Json[]) => widget({ type: "zstack", children });
+  const when = (expr: string, child: Json) => ({ type: "when", expr, child });
+  expect(problems(pile(doses, card))).toEqual(["root.children[1] covers_dose"]);
+  expect(problems(pile(when("$small", doses), card))).toEqual([
+    "root.children[1] covers_dose",
+  ]);
+  expect(
+    problems(
+      widget({
+        type: "vstack",
+        children: [doses, { ...card, offsetY: -40 }],
+      }),
+    ),
+  ).toEqual(["root.children[1] covers_dose"]);
+  // Behind the doses, or in their place when there are none, is fine.
+  expect(problems(pile(card, doses))).toEqual([]);
+  for (const [one, other] of [
+    ["$doses.today.hasDoses && !$doses.today.allDone", "$doses.today.allDone"],
+    ["$doses.today.hasDoses", "!exists($doses.today)"],
+    ["$local.tab == 'doses'", "$local.tab == 'sleep'"],
+  ] as const) {
+    const spec = pile(when(one, doses), when(other, card));
+    expect(
+      problems({ ...spec, defaultLocalState: { tab: "doses" } }),
+      other,
+    ).toEqual([]);
+  }
+  expect(problems(pile(when("$small", doses), when("!$large", card)))).toEqual([
+    "root.children[1] covers_dose",
+  ]);
+});
+
+test("a colour or icon that depends on something is a known one either way", () => {
+  const state = { defaultLocalState: { paint: "accent" } };
+  const badge = (fill: string) =>
+    widget({ type: "badge", text: "Hi", fill }, state);
+  for (const fill of [
+    "$local.paint",
+    "${local.paint}",
+    "if(true, $local.paint, 'accent')",
+    "if($small, 'accent', if($medium, 'soft', ${local.paint}))",
+  ]) {
+    expect(problems(badge(fill)), fill).toEqual(["root.fill unknown_colour"]);
+  }
+  expect(
+    problems(badge("if($small, 'accent', if($medium, 'soft', '#1F7A8C'))")),
+  ).toEqual([]);
+  expect(
+    problems(
+      widget(
+        { type: "icon", name: "if($small, 'heart.fill', $local.paint)" },
+        state,
+      ),
+    ),
+  ).toEqual(["root.name unknown_icon"]);
+});
+
+test("a widget nested past any limit is refused, and its neighbours still checked", () => {
+  for (const levels of [1250, 100_000]) {
+    const deep = JSON.parse(
+      `${'{"type":"card","child":'.repeat(levels)}{"type":"text","content":"Hi"}${"}".repeat(levels)}`,
+    ) as Json;
+    const wrong = text({ colour: "accent" });
+    const spec = widget({ type: "vstack", children: [deep, wrong], deep });
+    const found = problems(spec);
+    expect(found).toHaveLength(3);
+    expect(found[0]).toMatch(/^root\.children\[0\](\.child)+ too_deep$/);
+    expect(found.slice(1)).toEqual([
+      "root.children[1].colour unknown_property",
+      "root.deep unknown_property",
+    ]);
+    // What was written is told in short, so the answer can be sent.
+    expect(JSON.stringify(validateRuntimeSpec(spec)).length).toBeLessThan(2000);
+  }
+});
+
+test("limits are the iPhone's own: bytes, finite numbers, no hidden characters", () => {
+  const tab = (value: string) =>
+    widget(text(), { defaultLocalState: { value } });
+  expect(problems(tab("睡".repeat(21)))).toEqual([]);
+  expect(problems(tab("睡".repeat(22)))).toEqual([
+    "defaultLocalState.value wrong_type",
+  ]);
+  const path = (x: string) =>
+    widget({ type: "vectorPath", path: `M 0 0 L ${x} 100 Z` });
+  expect(problems(path("9".repeat(300)))).toEqual([]);
+  expect(problems(path("9".repeat(320)))).toEqual(["root.path bad_path"]);
+  const ask = (prompt: string) =>
+    widget(text(), { widgetURL: `rufi://chat?prompt=${prompt}` });
+  expect(problems(ask("%E7%9D%A1"))).toEqual([]);
+  expect(problems(ask("Hi%E2%80%8B"))).toEqual(["widgetURL unknown_route"]);
+});
+
+test("a name every JavaScript object has is only an unknown name", () => {
+  const list = { type: "forEach", source: "constructor", child: text() };
+  expect(problems(widget(list))).toEqual(["root.source unknown_data"]);
+  const chart = {
+    type: "sparkChart",
+    colors: ["accent"],
+    series: "$local.tab",
+  };
+  expect(
+    problems(widget(chart, { defaultLocalState: { tab: "steps" } })),
+  ).toEqual(["root.series unknown_data"]);
+});
