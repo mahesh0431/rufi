@@ -18,7 +18,7 @@
             "type": "icon",
             "name": "moon.stars.fill",
             "size": 21,
-            "color": "#17606e|#7cd4e2",
+            "color": "primary",
             "decorative": true
           },
           {
@@ -31,7 +31,7 @@
                 "content": "${signals.today.sleepText}",
                 "size": 22,
                 "weight": "bold",
-                "color": "#202128|#f7f5ef",
+                "color": "primary",
                 "design": "rounded",
                 "tracking": -0.3
               },
@@ -43,7 +43,7 @@
                   "content": "7d avg  ${signals.today.sleepAvgText}",
                   "size": 11.5,
                   "weight": "medium",
-                  "color": "#5e606b|#b9b9c4"
+                  "color": "secondary"
                 }
               }
             ]

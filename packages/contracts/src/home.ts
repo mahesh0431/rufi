@@ -20,6 +20,7 @@ export const HOME_WIDGETS = ["morning-brief", "signals"] as const;
 const style = Schema.optionalKey(
   Schema.Literals(["standard", "visual", "minimal"]),
 );
+const fullSize = Schema.optionalKey(Schema.Literals(["wide", "large"]));
 const SignalSettings = {
   style,
   /** Pins stay visible unless explicitly conditional. Omitted size is compact. */
@@ -28,9 +29,10 @@ const SignalSettings = {
 };
 
 export const HomeBlock = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("doses"), style }),
+  Schema.Struct({ kind: Schema.Literal("doses"), style, size: fullSize }),
   Schema.Struct({
     kind: Schema.Literal("widget"),
+    size: fullSize,
     widgetId: Schema.String.check(Schema.isMinLength(1)),
     style: Schema.optionalKey(Schema.Literals(["visual", "minimal"])),
   }),
@@ -44,6 +46,21 @@ export const HomeBlock = Schema.Union([
   }),
 ]);
 export type HomeBlock = typeof HomeBlock.Type;
+
+export const homeSize = (block: HomeBlock) =>
+  block.kind === "signal"
+    ? (block.size ?? "compact")
+    : block.kind === "widget" || block.kind === "doses"
+      ? (block.size ?? "wide")
+      : undefined;
+export const homeStyle = (block: HomeBlock) =>
+  block.kind === "widget"
+    ? (block.style ?? "visual")
+    : block.kind === "signal" || block.kind === "doses"
+      ? block.style === "visual"
+        ? "visual"
+        : "minimal"
+      : undefined;
 
 export const HomeLayoutV1 = Schema.Struct({
   v: Schema.Literal(1),
@@ -116,6 +133,7 @@ export const HomeBlockInput = Schema.Struct({
   widgetId: Schema.optionalKey(Schema.String),
   metric: Schema.optionalKey(Schema.String),
   ...SignalSettings,
+  size: Schema.optionalKey(Schema.Literals(["compact", "wide", "large"])),
 });
 export const SaveHomeLayout = Schema.Struct({
   ...ApplyHomeProposal.fields,

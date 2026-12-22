@@ -431,9 +431,6 @@ export function OverviewPage({ person }: { person: Person }) {
             setAdded(blockKey(block));
             save([...blocks, block]);
           }}
-          ask={() => {
-            askToChange("Pin a lab or medicine to my Focus");
-          }}
         />
       )}
       {edit.error && (

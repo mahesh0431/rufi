@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
+import WidgetKit
 @testable import Rufi
 
 @MainActor
@@ -25,27 +26,52 @@ struct WidgetIntegrationTests {
         return (shell, publisher, try #require(publisher.current()))
     }
 
-    @Test func settingsSurviveTheFirstSnapshot() throws {
+    @Test func legacySettingsSurviveTheFirstSnapshotAndClearOnUnpair() throws {
         defer { clean() }
         let owner = "home|asha|app-1"
-        let design = FavoriteDesign(subject: .sleep, style: .minimal)
-        try storage.toggleFavorite(design, owner: owner)
-        try storage.setDefaultStyle(.minimal, owner: owner)
-        let (_, publisher, snapshot) = try fixture()
-        let ui = publisher.uiState(for: snapshot.ownerScope)
-        #expect(ui.favorites == [design])
-        #expect(ui.defaultStyle == .minimal)
-    }
-
-    @Test func favoriteReloadsOnToggleAndNewProjection() throws {
-        defer { clean() }
+        let file = storage.directory.appending(path: "widget_ui_state.json")
+        try FileManager.default.createDirectory(at: storage.directory, withIntermediateDirectories: true)
+        let legacy = #"{"ownerScope":"home|asha|app-1","favorites":[{"subject":"sleep","style":"minimal"}],"defaultStyle":"minimal","byWidget":{}}"#
+        try Data(legacy.utf8).write(to: file)
         let reloads = Mutex(0)
-        let (_, publisher, snapshot) = try fixture { kind in
+        let (_, publisher, _) = try fixture { kind in
             if kind == RufiWidgetGroup.favoriteKind { reloads.withLock { $0 += 1 } }
         }
         #expect(reloads.withLock { $0 } == 1)
-        try publisher.toggleFavorite(.init(subject: .sleep, style: .minimal), owner: snapshot.ownerScope)
-        #expect(reloads.withLock { $0 } == 2)
+        let ui = try storage.state(for: owner)
+        let intent = RufiWidgetStyleIntent()
+        intent.style = .automatic
+        #expect(intent.resolved(in: ui) == .minimal)
+        #expect(ui.favorites?.first?.subject == .sleep)
+        publisher.clearAll()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func tomorrowSurvivesSixOverdueFollowUps() throws {
+        defer { clean() }
+        let (shell, _, _) = try fixture()
+        let row = try JSONDecoder().decode(RecordRow.self, from: Data(#"{"kind":"follow_up","id":"a","title":"Dental checkup","due":{"date":"2026-10-07"}}"#.utf8))
+        let items = Array(repeating: Overview.Need(state: "overdue", followUp: row), count: 6)
+            + [Overview.Need(state: "coming_up", followUp: row)]
+        let overview = Overview(person: "Asha", needsYou: .init(documents: [], followUps: items),
+                                tiles: [], recent: [], openFollowUps: 7)
+        shell.pages[.overview] = .init(value: overview, at: now)
+        let next = WidgetSnapshotPublisher.projection(shell, now: now)?.comingUp
+        #expect(next?["state"] == .string("coming_up"))
+        #expect(next?["title"] == .string("Dental checkup"))
+    }
+
+    @Test func fictionalExamplesStayOutOfLiveAndExpiredTimelines() throws {
+        defer { clean() }
+        let (_, _, snapshot) = try fixture()
+        let empty = RufiWidgetEntry(date: now)
+        #expect(!empty.gallery(isPreview: false, family: .systemSmall).example)
+        let preview = empty.gallery(isPreview: true, family: .systemLarge)
+        #expect(preview.example && preview.snapshot == nil && preview.subject == .morning)
+        let live = RufiWidgetEntry(date: now, snapshot: snapshot)
+        #expect(!live.gallery(isPreview: true, family: .systemMedium).example)
+        #expect(live.timeline.entries.allSatisfy { !$0.example })
+        #expect(live.timeline.entries.last?.snapshot?.providers(at: snapshot.midnight)["doses.today"] == nil)
     }
 
     @Test func explicitTakeThenUndoAreDistinctDurableLogsAndCannotReplay() async throws {
@@ -138,14 +164,11 @@ struct WidgetIntegrationTests {
         async let tab: Void = store.update(.init(kind: "local", op: "setTab", key: "tab", value: "hrv_sdnn"),
                                            spec: signals, owner: owner, accessibility: false)
         _ = try await (next, tab)
-        try publisher.setDefaultStyle(.minimal, owner: owner)
         let ui = try store.state(for: owner)
-        let configuration = RufiWidgetStyleIntent()
-        #expect(configuration.resolved(in: ui) == .minimal)
-        #expect(configuration.resolved(in: try store.state(for: "other")) == .visual)
-        configuration.style = .visual
-        #expect(configuration.resolved(in: ui) == .visual)
-        #expect(throws: StorageError.self) { try publisher.setDefaultStyle(.visual, owner: "other") }
+        await #expect(throws: StorageError.self) {
+            try await store.update(.init(kind: "local", op: "nextPage", key: "page", value: "0"),
+                                   spec: page, owner: "other", accessibility: false)
+        }
         #expect(ui.state(for: page)["page"] == "1")
         #expect(ui.state(for: signals)["tab"] == "hrv_sdnn")
         #expect(try store.state(for: "other").byWidget.isEmpty)
@@ -157,24 +180,29 @@ struct WidgetIntegrationTests {
         #expect(try store.state(for: owner).byWidget.isEmpty)
     }
 
-    @Test func favoritesAreScopedAndPlacedDesignsSurviveUnstarringOnlyUntilUnpair() async throws {
+    @Test func customOffersCompatibleDesignsAndResolvesOldIDsAcrossSizes() async throws {
         defer { clean() }
         let (_, publisher, snapshot) = try fixture()
         let owner = snapshot.ownerScope
-        let query = FavoriteWidgetQuery(storage: storage)
-        let first = FavoriteDesign(subject: .sleep, style: .minimal)
-        let second = FavoriteDesign(subject: .morning, style: .visual)
-        #expect(try await query.suggestedEntities().isEmpty)
-        try publisher.toggleFavorite(first, owner: owner)
-        try publisher.toggleFavorite(second, owner: owner)
-        try publisher.setDefaultStyle(.visual, owner: owner)
-        let choices = try await query.suggestedEntities()
-        #expect(choices.map(\.design) == [first, second])
-        let ids = choices.map(\.id)
-        try publisher.toggleFavorite(first, owner: owner)
-        #expect(try await query.suggestedEntities().map(\.design) == [second])
-        #expect(try await query.entities(for: ids).map(\.design) == [first, second])
-        #expect(throws: StorageError.self) { try publisher.toggleFavorite(first, owner: "different") }
+        var query = FavoriteWidgetQuery(storage: storage)
+        let ids = [owner + "|sleep|minimal", owner + "|morning-brief|visual"]
+        let previous = try await query.entities(for: ids)
+        #expect(previous.map(\.id) == ids)
+        let intent = FavoriteWidgetIntent()
+        intent.favorite = previous.first
+        #expect(intent.selection(for: .accessoryInline)?.id == ids[0])
+        #expect(intent.selection(for: .systemSmall)?.id == ids[0])
+        intent.large = previous.last
+        #expect(intent.selection(for: .systemLarge)?.id == ids[1])
+        #expect(intent.selection(for: .systemMedium)?.id == ids[0])
+        for (family, count) in [(WidgetFamily.systemSmall, 2), (.systemMedium, 8), (.systemLarge, 6),
+                                (.accessoryRectangular, 4), (.accessoryCircular, 2), (.accessoryInline, 2)] {
+            query.family = family
+            let choices = try await query.suggestedEntities()
+            #expect(Set(choices.map(\.id)).count == count)
+            #expect(choices.allSatisfy { $0.design.subject.families.contains(family) })
+            #expect(try await query.entities(for: ids).map(\.id) == ids)
+        }
         publisher.clearAll()
         #expect(try await query.suggestedEntities().isEmpty)
         #expect(try await query.entities(for: ids).isEmpty)
@@ -195,7 +223,7 @@ struct WidgetIntegrationTests {
         #expect(WidgetCatalogPreview(.signals, snapshot: nil, now: now).example)
         let filtered = WidgetCatalog(query: "hrv")
         #expect(filtered.metrics(recorded: []).map(\.id) == ["hrv_sdnn"])
-        #expect(WidgetCatalog(filter: .visual).metrics(recorded: []).isEmpty)
+        #expect(WidgetCatalog().metrics(recorded: []).count == 24)
         #expect(WidgetCatalog(query: "Sleep").styled == [.sleep])
         #expect(!WidgetCatalog().metrics(recorded: []).contains { $0.id == "sleep" })
     }

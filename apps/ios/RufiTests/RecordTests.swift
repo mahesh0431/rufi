@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Testing
+import WidgetKit
 @testable import Rufi
 
 /// Every JSON fixture the Mac's routes produce decodes cleanly into the
@@ -11,17 +12,39 @@ struct RecordTests {
         let json = #"""
         {"v":1,"blocks":[{"kind":"widget","widgetId":"morning-brief","style":"minimal"},
         {"kind":"signal","metric":"sleep","when":"available","size":"wide"},
-        {"kind":"widget","widgetId":"custom:42"},{"kind":"doses","style":"visual"}]}
+        {"kind":"widget","widgetId":"custom:42","size":"large"},{"kind":"doses","style":"visual"}]}
         """#
         let layout = try JSONDecoder().decode(HomeLayout.self, from: Data(json.utf8))
         let b = layout.blocks
-        let changed = layout.reordering([b[2], b[0], b[3]]).setting(.sleep, look: "minimal").setting(.doses, look: "standard")
+        let changed = layout.reordering([b[2], b[0], b[3]])
+            .setting(b[1], size: .medium, look: .visual)
+            .setting(b[3], size: .large, look: .minimal)
         let saved = try JSONDecoder().decode(HomeLayout.self, from: JSONEncoder().encode(changed))
         #expect(saved.blocks.map(\.id) == ["widget:custom:42", "sleep", "widget:morning-brief", "doses"])
         #expect(saved.blocks[0] == b[2])
-        #expect(saved.blocks[1] == HomeBlock(kind: "signal", metric: "sleep", when: "available", size: "wide", style: "minimal"))
+        #expect(saved.blocks[1] == HomeBlock(kind: "signal", metric: "sleep", when: "available", size: "wide", style: "visual"))
         #expect(saved.blocks[2] == b[0])
-        #expect(saved.blocks[3].look == "standard")
+        #expect(saved.blocks[3].look == .minimal)
+        #expect(saved.blocks[3].focusSize.family == .systemLarge)
+    }
+
+    @Test func focusSavesThePreviewAndKeepsImplicitAndLegacyLooks() throws {
+        let old = HomeBlock(kind: "doses", style: "standard")
+        let original = HomeLayout(blocks: [old])
+        #expect(old.look == .minimal && old.focusSize == .medium)
+        #expect(original.setting(old, size: .large, look: .minimal).blocks.first?.style == "standard")
+        #expect(HomeBlock(kind: "signal", metric: "sleep").look == .minimal)
+        #expect(HomeBlock(kind: "widget", widgetId: "signals").look == .visual)
+        for kind in RufiWidgetKind.allCases {
+            let block = HomeBlock.widget(kind)
+            for size in block.sizes {
+                let layout = HomeLayout(blocks: []).setting(block, size: size, look: .minimal)
+                let saved = try #require(layout.blocks.first)
+                #expect(saved.size == size.rawValue && saved.style == "minimal")
+                let design = try #require(saved.widgetKind?.design(saved.focusSize.family, style: saved.look))
+                #expect(WidgetSpecLibrary.specs[design] != nil)
+            }
+        }
     }
 
     /// A fixture as the route answered it.
@@ -613,15 +636,15 @@ extension RecordTests {
         let rightCard = placement.frames[1]
         let row2Left = placement.frames[2]
 
-        let leftResize = FocusBadgeGeometry.resizeHitRect(for: leftCard)
+        let leftRemove = FocusBadgeGeometry.removeHitRect(for: leftCard)
         let rightRemove = FocusBadgeGeometry.removeHitRect(for: rightCard)
         let row2Remove = FocusBadgeGeometry.removeHitRect(for: row2Left)
 
-        #expect(leftResize.size == CGSize(width: 44, height: 44))
+        #expect(leftRemove.size == CGSize(width: 44, height: 44))
         #expect(rightRemove.size == CGSize(width: 44, height: 44))
         // Strictly disjoint across the 11 pt gutter with margin for simultaneous opposite ±1.15° + 0.5 pt wobble (~4 pt).
-        #expect(!leftResize.intersects(rightRemove))
-        #expect(rightRemove.minX - leftResize.maxX >= 7)
+        #expect(!leftRemove.intersects(rightRemove))
+        #expect(rightRemove.minX - leftRemove.maxX >= 7)
         // First row top hit rect stays strictly inside the scroll top inset even under wobble.
         #expect(FocusTileMetrics.gridTopPadding + rightRemove.minY >= 8)
         // Second row top hit rect stays strictly clear of first row bottom edge across the 12 pt row gap.

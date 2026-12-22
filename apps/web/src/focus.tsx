@@ -16,7 +16,12 @@ import { CSS } from "@dnd-kit/utilities";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { blockKey } from "./focus-order.ts";
-import type { HomeBlock, HomeLayoutProposal } from "@rufi/contracts/home";
+import {
+  homeSize,
+  homeStyle,
+  type HomeBlock,
+  type HomeLayoutProposal,
+} from "@rufi/contracts/home";
 import { useHome } from "./reads.ts";
 import { buttonLook } from "./ui.tsx";
 
@@ -62,8 +67,7 @@ export const blockName = (block: HomeBlock) =>
         ? "Health Signals"
         : block.widgetId
     : names[block.kind === "signal" ? block.metric : block.kind];
-const compact = (block: HomeBlock) =>
-  block.kind === "signal" && block.size !== "wide";
+const compact = (block: HomeBlock) => homeSize(block) === "compact";
 
 type CardActions = {
   editing: boolean;
@@ -288,15 +292,23 @@ export function FocusPreview({
             className="flex flex-wrap items-center gap-1.5 py-2"
           >
             <span className="mr-auto">{blockName(block)}</span>
-            {"style" in block && block.style && (
-              <span className={badge}>{block.style}</span>
+            {(block.kind === "widget" ||
+              block.kind === "doses" ||
+              (block.kind === "signal" && block.metric === "sleep")) && (
+              <span className={badge}>
+                {homeStyle(block) === "visual" ? "Visual" : "Minimal"}
+              </span>
             )}
             {block.kind === "signal" && block.when === "available" && (
               <span className={badge}>If available</span>
             )}
-            {block.kind === "signal" && (
+            {homeSize(block) && (
               <span className={badge}>
-                {compact(block) ? "Compact" : "Wide"}
+                {compact(block)
+                  ? "Small"
+                  : homeSize(block) === "large"
+                    ? "Large"
+                    : "Medium"}
               </span>
             )}
             {changes.map(

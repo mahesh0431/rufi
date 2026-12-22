@@ -663,7 +663,7 @@ describe("remote door", () => {
     ).toBe(403);
 
     const me = await door(port, "GET", "/api/me", { key });
-    expect(me.body["api"]).toBe(3);
+    expect(me.body["api"]).toBe(4);
     expect(me.headers["content-security-policy"]).toContain(
       "default-src 'self'",
     );
@@ -708,7 +708,10 @@ describe("remote door", () => {
     const store = openWritable(databasePath(home));
     const layout = {
       v: 1,
-      blocks: [{ kind: "signal", metric: "weight", size: "wide" }],
+      blocks: [
+        { kind: "signal", metric: "weight", size: "wide" },
+        { kind: "doses", size: "large", style: "visual" },
+      ],
     } as const;
     const stage = (personId: string, callId: string, baseRevision = 0) =>
       stageHomeProposal(store, personId, {

@@ -440,7 +440,7 @@
                             },
                             {
                               "type": "text",
-                              "content": "${signals.today.hrv:int} ms",
+                              "content": "if(exists($signals.today.hrv), ${signals.today.hrv:int} ms, '—')",
                               "size": 11.5,
                               "weight": "bold",
                               "design": "rounded",
@@ -472,7 +472,7 @@
                             },
                             {
                               "type": "text",
-                              "content": "${signals.today.restingHr:int} bpm",
+                              "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
                               "size": 11.5,
                               "weight": "bold",
                               "design": "rounded",

@@ -72,19 +72,6 @@ nonisolated struct WidgetStorage: Sendable {
     }
 
     #if !RUFI_WIDGET_EXTENSION
-    func toggleFavorite(_ design: FavoriteDesign, owner: String) throws {
-        try editState(owner: owner) { ui, _ in
-            var favorites = ui.favorites ?? []
-            if let index = favorites.firstIndex(of: design) { favorites.remove(at: index) }
-            else { favorites.append(design) }
-            ui.favorites = favorites
-        }
-    }
-
-    func setDefaultStyle(_ style: WidgetVisualStyle, owner: String) throws {
-        try editState(owner: owner) { ui, _ in ui.defaultStyle = style }
-    }
-
     func publish(_ snapshot: RufiWidgetSnapshot) throws {
         try write(snapshot, to: snapshotURL)
     }

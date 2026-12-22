@@ -128,6 +128,7 @@ struct WidgetEngineTests {
         var ui = WidgetUIStateSnapshot()
         ui.defaultStyle = .minimal
         let intent = RufiWidgetStyleIntent()
+        #expect(intent.resolved(in: ui) == .visual)
         intent.style = WidgetStyleChoice(rawValue: "visual")
         #expect(intent.resolved(in: ui) == .visual)
         intent.style = .automatic
@@ -166,6 +167,58 @@ struct WidgetEngineTests {
             if family.rufiMargin > 0 {
                 #expect(try pixels(.open) != pixels(.open, past: true))
             }
+        }
+    }
+
+    @Test func openDosePrecedesEarlierPendingDoseOnEverySurface() throws {
+        let doses = [WidgetDose(medicineId: "a", time: "07:00", name: "A", strength: nil, state: .pending, scheduled: nil),
+                     WidgetDose(medicineId: "b", time: "09:00", name: "B", strength: nil, state: .open, scheduled: nil)]
+        let snapshot = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-12-22", zone: "GMT",
+                                          midnight: .distantFuture, doses: doses, signals: nil, comingUp: nil)
+        for kind in [RufiWidgetKind.morning, .doses] {
+            for family in kind.families {
+                for style in WidgetVisualStyle.allCases {
+                    let id = try #require(kind.design(family, style: style))
+                    let spec = try WidgetSpecLibrary.load(id)
+                    let data = snapshot.providers(at: .now).merging(family.rufiFlags) { _, new in new }
+                    let ctx = ExprContext(providers: data, local: [:])
+                    #expect(spec.root.actions(in: ctx).first { $0.kind == "hook" }?.payload == doses[1].id)
+                }
+            }
+        }
+    }
+
+    @Test func missingPulseAndVariabilityHaveNoDanglingUnits() throws {
+        let ctx = ExprContext(providers: [:])
+        for id in ["visual-signals", "visual-sleep", "visual-morning-brief-large", "visual-morning-brief-medium"] {
+            let encoded = try JSONEncoder().encode(WidgetSpecLibrary.load(id))
+            func check(_ object: Any) {
+                if let map = object as? [String: Any] { map.values.forEach(check) }
+                if let array = object as? [Any] { array.forEach(check) }
+                if let expression = object as? String, expression.contains("signals.today.") {
+                    let text = ctx.evalString(expression)
+                    #expect(!text.contains("— bpm") && !text.contains("— ms"))
+                }
+            }
+            check(try JSONSerialization.jsonObject(with: encoded))
+        }
+    }
+
+    @Test func minimalSelectionAndLockSleepRemainVisibleWithTint() throws {
+        let tab = RenderNode.button(.init(kind: "local", op: "setTab", key: "tab", value: "steps"),
+                                     .text(.init(content: "          ")))
+        let spec = WidgetSpec(id: "minimal-test", title: "Test", root: tab)
+        func pixels(_ spec: WidgetSpec, tint: Color, selected: Bool = true) throws -> Data {
+            let view = RufiWidgetView(spec: spec, providers: RufiWidgetSnapshot.exampleProviders,
+                                      localState: ["tab": selected ? "steps" : "sleep"], mode: .inApp(focus: false) { _ in })
+                .frame(width: 158, height: 72).environment(\.previewTint, tint)
+            return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+        }
+        #expect(try pixels(spec, tint: .blue, selected: false) == pixels(spec, tint: .purple, selected: false))
+        #expect(try pixels(spec, tint: .blue) != pixels(spec, tint: .purple))
+        for id in ["minimal-sleep-rectangular", "minimal-sleep-inline", "minimal-sleep-circular", "visual-sleep-rectangular"] {
+            let sleep = try WidgetSpecLibrary.load(id)
+            #expect(try pixels(sleep, tint: .blue) != pixels(sleep, tint: .purple))
         }
     }
 

@@ -345,7 +345,8 @@ private struct RenderNodeView: View {
                     .background(alignment: .bottom) {
                         if selected {
                             if minimal {
-                                Rectangle().fill(WidgetStyle.color("accent", scheme: scheme))
+                                Rectangle().fill(previewTint ?? WidgetStyle.color("accent", scheme: scheme))
+                                    .widgetAccentable()
                                     .frame(height: 2).padding(.horizontal, 10)
                             } else {
                                 Capsule().fill(.secondary.opacity(0.14))

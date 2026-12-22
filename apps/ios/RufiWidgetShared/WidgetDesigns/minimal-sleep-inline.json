@@ -10,7 +10,7 @@
         "type": "icon",
         "name": "moon.fill",
         "size": 12,
-        "color": "#17606e|#7cd4e2",
+        "color": "primary",
         "decorative": true
       },
       {
@@ -18,7 +18,7 @@
         "content": "Sleep ${signals.today.sleepText}",
         "size": 13,
         "weight": "semibold",
-        "color": "#202128|#f7f5ef"
+        "color": "primary"
       }
     ]
   }

@@ -90,16 +90,6 @@ struct ThisIPhoneView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if inSheet {
-                        NavigationLink("Widgets") { WidgetsGalleryView(shell: shell) }
-                    } else {
-                        Button {
-                            Task { await shell.go(Navigator.widgetsPath(pairing.person.id)) }
-                        } label: {
-                            settingsNavRow(title: "Widgets", value: "")
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
 
                 Section("Appearance") {

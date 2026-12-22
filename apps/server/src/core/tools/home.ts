@@ -54,7 +54,7 @@ export const proposalResult = (preview: HomeLayoutProposal) => ({
 export const proposeHome = defineTool({
   name: "propose_home",
   description:
-    "Preview a complete ordered Focus layout from get_home. Only signals take metric, size (default compact) and when (default always). Widgets take widgetId and visual or minimal style. Sleep and doses take standard, visual or minimal style. Preserve all unchanged blocks and settings, including custom widget IDs. The user applies it.",
+    "Preview a complete ordered Focus layout from get_home. Signals take metric, compact (Small, default) or wide (Medium) size and when (default always). Doses and widgets take wide (Medium, default) or large size. Widgets take widgetId. Choose visual or minimal style for widgets (default visual), Sleep and doses (default minimal). Preserve all unchanged blocks and settings, including custom widget IDs. The user applies it.",
   input: ProposalInput,
   callers: "model",
   readOnly: false,

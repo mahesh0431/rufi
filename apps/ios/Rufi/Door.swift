@@ -4,7 +4,7 @@ import Foundation
 /// app's key. Redirects are never followed. Small calls wait 20 seconds.
 nonisolated struct Door: Sendable {
     /// The shape of the calls this app makes; the door says its own in `/api/me`.
-    static let api = 3
+    static let api = 4
 
     let origin: URL
     let key: String

@@ -56,7 +56,7 @@
               "content": "7d avg ${signals.today.sleepAvgText}",
               "size": 11,
               "weight": "medium",
-              "color": "#5e606b|#b9b9c4"
+              "color": "secondary"
             }
           }
         ]

@@ -9,7 +9,7 @@ nonisolated struct FavoriteDesign: Codable, Hashable, Sendable {
 }
 
 nonisolated struct FavoriteWidgetEntity: AppEntity {
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Favorite"
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Design"
     static let defaultQuery = FavoriteWidgetQuery()
 
     let owner: String
@@ -20,27 +20,65 @@ nonisolated struct FavoriteWidgetEntity: AppEntity {
 
 nonisolated struct FavoriteWidgetQuery: EntityQuery {
     var storage: WidgetStorage? = .shared()
+    var family: WidgetFamily = .systemMedium
 
-    func suggestedEntities() async throws -> [FavoriteWidgetEntity] {
-        guard let storage, let owner = try? storage.load().ownerScope else { return [] }
-        let ui = try storage.state(for: owner)
-        return (ui.favorites ?? []).map { FavoriteWidgetEntity(owner: owner, design: $0) }
-    }
-
-    func entities(for identifiers: [String]) async throws -> [FavoriteWidgetEntity] {
+    private var designs: [FavoriteWidgetEntity] {
         guard let owner = try? storage?.load().ownerScope else { return [] }
-        // Placement survives unstarring, but never a change of pairing.
-        let designs = RufiWidgetKind.allCases.flatMap { subject in
+        return RufiWidgetKind.allCases.flatMap { subject in
             WidgetVisualStyle.allCases.map { style in
                 FavoriteWidgetEntity(owner: owner, design: .init(subject: subject, style: style))
             }
         }
-        return identifiers.compactMap { id in designs.first { $0.id == id } }
+    }
+
+    func suggestedEntities() async throws -> [FavoriteWidgetEntity] {
+        designs.filter { $0.design.subject.families.contains(family) }
+    }
+
+    func entities(for identifiers: [String]) async throws -> [FavoriteWidgetEntity] {
+        let available = designs
+        return identifiers.compactMap { id in available.first { $0.id == id } }
     }
 }
 
 struct FavoriteWidgetIntent: WidgetConfigurationIntent {
-    static let title: LocalizedStringResource = "Favorite"
-    static let description = IntentDescription("Star a design in Settings → Widgets.")
-    @Parameter(title: "Favorite") var favorite: FavoriteWidgetEntity?
+    static let title: LocalizedStringResource = "Custom"
+    static let description = IntentDescription("Choose a design for this widget.")
+
+    // Medium keeps the original parameter. Small, circular and inline all offer Sleep.
+    @Parameter(title: "Design") var favorite: FavoriteWidgetEntity?
+    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .systemSmall))
+    var small: FavoriteWidgetEntity?
+    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .systemLarge))
+    var large: FavoriteWidgetEntity?
+    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .accessoryRectangular))
+    var rectangular: FavoriteWidgetEntity?
+
+    static var parameterSummary: some ParameterSummary {
+        When(widgetFamily: .equalTo, .systemMedium) {
+            Summary { \.$favorite }
+        } otherwise: {
+            When(widgetFamily: .equalTo, .systemLarge) {
+                Summary { \.$large }
+            } otherwise: {
+                When(widgetFamily: .equalTo, .accessoryRectangular) {
+                    Summary { \.$rectangular }
+                } otherwise: {
+                    Summary { \.$small }
+                }
+            }
+        }
+    }
+
+    func selection(for family: WidgetFamily) -> FavoriteWidgetEntity? {
+        let selected = switch family {
+        case .systemMedium: favorite
+        case .systemLarge: large
+        case .accessoryRectangular: rectangular
+        default: small
+        }
+        // On upgrade or resize, carry the original choice even if unsupported.
+        // The card asks for reselection instead of silently changing subjects.
+        return selected ?? favorite ?? large ?? small ?? rectangular
+    }
 }

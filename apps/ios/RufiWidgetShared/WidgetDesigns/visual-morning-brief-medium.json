@@ -180,7 +180,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "${signals.today.restingHr:int} bpm",
+                  "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
                   "size": 17,
                   "weight": "bold",
                   "design": "rounded",

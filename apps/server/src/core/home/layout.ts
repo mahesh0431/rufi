@@ -1,6 +1,8 @@
 import {
   DEFAULT_HOME_LAYOUT as initial,
   HomeBlock,
+  homeSize as size,
+  homeStyle as style,
   HomeLayoutProposal,
   type HomeLayoutEvent,
   type HomeLayoutState,
@@ -92,16 +94,8 @@ function validate(layout: Save["layout"]): HomeLayoutV1 {
   return { v: 1, blocks };
 }
 
-const size = (block: HomeBlock) =>
-  block.kind === "signal" ? (block.size ?? "compact") : undefined;
 const when = (block: HomeBlock) =>
   block.kind === "signal" ? (block.when ?? "always") : undefined;
-const style = (block: HomeBlock) =>
-  block.kind === "widget"
-    ? (block.style ?? "visual")
-    : block.kind === "signal" || block.kind === "doses"
-      ? (block.style ?? "standard")
-      : undefined;
 function diff(
   before: HomeLayoutV1,
   after: HomeLayoutV1,
