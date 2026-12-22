@@ -92,7 +92,7 @@
                 "url": "rufi://signal/sleep",
                 "child": {
                   "type": "vstack",
-                  "spacing": 10,
+                  "spacing": 15,
                   "width": 124,
                   "children": [
                     {
@@ -147,7 +147,7 @@
                 "type": "shape",
                 "kind": "rectangle",
                 "width": 1,
-                "height": 96,
+                "height": 116,
                 "cornerRadius": 0,
                 "fill": {
                   "color": "#24222b1c|#ffffff20"
@@ -173,7 +173,7 @@
                       "referenceValue": "$signals.today.sleepAvgMinutes",
                       "accentLast": true,
                       "summary": "if(exists($signals.today.sleepMinutes), 7-day Sleep · latest ${signals.today.sleepText}, 7-day Sleep · no readings)",
-                      "height": 60,
+                      "height": 70,
                       "spacing": 9,
                       "labels": [
                         "$signals.today.weekday0",

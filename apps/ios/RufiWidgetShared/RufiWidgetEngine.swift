@@ -279,6 +279,8 @@ private struct RenderNodeView: View {
             Text(ctx.evalString(p.content))
                 .font(WidgetStyle.font(role: p.role, size: p.size.map { $0 * scale }, weight: p.weight, design: p.design))
                 .tracking(p.tracking ?? 0).lineLimit(p.lineLimit ?? 1)
+                // A line shrinks to fit a width, never because its column is short.
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(WidgetStyle.color(p.color.map { ctx.evalString($0) }, scheme: scheme))
                 .accessibilityLabel(Text(ctx.evalString(p.label ?? "")), isEnabled: p.label != nil)
                 .invalidatableContent(p.content.countsDoses)
@@ -453,23 +455,33 @@ private struct DoseControl: View {
                     .foregroundStyle(WidgetStyle.color("#a4630a|#f5b041", scheme: scheme))
                     .accessibilityHidden(true)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Text(dose.time).fontWeight(.semibold).monospacedDigit().opacity(0.72)
-                    Text(dose.label).fontWeight(.medium)
-                }.fixedSize()
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(dose.name).font(home ? .caption : .caption2).fontWeight(.medium)
-                        .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
-                    Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
-                }
+            Group {
+                if home {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(dose.time).fontWeight(.semibold).monospacedDigit().opacity(0.72)
+                            Text(dose.label).fontWeight(.medium)
+                        }.fixedSize()
+                        stacked
+                    }
+                } else { stacked }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
             control
         }
         .font(.caption).lineLimit(1)
+    }
+
+    /// The Lock Screen has room for one dose, so its name is as large as it can be.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(dose.name).font(home ? .caption : .subheadline).fontWeight(home ? .medium : .semibold)
+                .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
+            Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
+                .font(home ? .caption2 : .caption).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var control: some View {
@@ -539,7 +551,7 @@ private struct ListNodeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             if page.rows.isEmpty, let empty = props.emptyText {
                 Text(ctx.evalString(empty)).font(.caption).foregroundStyle(.primary.opacity(0.72))
             }
@@ -554,7 +566,8 @@ private struct ListNodeView: View {
                 if let url = props.overflowURL {
                     Link(destination: url.runtimeURL) {
                         more.foregroundStyle(WidgetStyle.color("#17606e|#5ac8d8", scheme: scheme))
-                            .frame(minWidth: 44, minHeight: 24).contentShape(Reach(x: 8, y: 8))
+                            .padding(.leading, 17) // Under the times, past the clock.
+                            .frame(minWidth: 61, minHeight: 24, alignment: .leading).contentShape(Reach(x: 8, y: 8))
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -571,6 +584,7 @@ private struct ListNodeView: View {
                         .foregroundStyle(.primary.opacity(0.72))
                     arrow(arrows[1], next: true, disabled: page.index == page.last)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
     }

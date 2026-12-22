@@ -280,7 +280,7 @@
                       "content": "${signals.today.sleepDeltaText} ·",
                       "size": 11,
                       "weight": "medium",
-                      "color": "#3F4A54|#CBD5DC",
+                      "color": "#17363F|#CBD5DC",
                       "design": "rounded"
                     }
                   },
@@ -289,7 +289,7 @@
                     "content": "7d avg ${signals.today.sleepAvgText}",
                     "size": 11,
                     "weight": "medium",
-                    "color": "#3F4A54|#CBD5DC",
+                    "color": "#17363F|#CBD5DC",
                     "design": "rounded"
                   }
                 ]
