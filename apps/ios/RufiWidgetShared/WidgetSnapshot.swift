@@ -30,7 +30,8 @@ nonisolated struct WidgetDose: Codable, Sendable, Equatable {
             "time": .string(time), "name": .string(name), "strength": strength.map(WidgetValue.string) ?? .null,
             "past": scheduled.map { .bool($0 <= date) } ?? .null, "state": .string(state.rawValue),
             "taken": .bool(state == .taken), "pending": .bool(state == .pending),
-            "done": .bool(state == .taken || state == .skipped), "statusText": .string(status)
+            "open": .bool(state == .open), "done": .bool(state == .taken || state == .skipped),
+            "statusText": .string(status)
         ])
     }
 }
@@ -45,9 +46,25 @@ nonisolated extension ExprContext {
     }
 }
 
+/// One day on the Mac's clock: what is due on it, and when it ends.
+nonisolated struct WidgetDay: Codable, Sendable, Equatable {
+    let day: String
+    let midnight: Date
+    let doses: [WidgetDose]?
+    let comingUp: WidgetValue?
+}
+
+/// The dose just tapped. Its row keeps its place for a moment, so the next
+/// medicine never lands under the same finger.
+nonisolated struct HeldDose: Codable, Sendable, Equatable {
+    static let duration: TimeInterval = 30
+    let id: String
+    let day: String
+    let until: Date
+}
+
 nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
     var schemaVersion = 1
-    var revision = UUID().uuidString
     let ownerScope: String
     let generatedAt: Date
     let day: String
@@ -56,33 +73,92 @@ nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
     let doses: [WidgetDose]?
     let signals: WidgetValue?
     let comingUp: WidgetValue?
+    /// Drawn from midnight on, before Rufi can reach the Mac again.
+    var tomorrow: WidgetDay?
+    var held: HeldDose?
 
+    /// The day a widget shows at `date`: today, tomorrow once it has come, then none.
+    func current(at date: Date) -> WidgetDay? {
+        if date < midnight { return WidgetDay(day: day, midnight: midnight, doses: doses, comingUp: comingUp) }
+        return tomorrow.flatMap { date < $0.midnight ? $0 : nil }
+    }
+
+    func heldDose(at date: Date) -> HeldDose? {
+        held.flatMap { date < $0.until && $0.day == current(at: date)?.day ? $0 : nil }
+    }
+
+    /// When the widget has something new to draw without the app: a dose
+    /// comes due, a held row moves on, a day ends.
     func boundaries(from now: Date) -> [Date] {
-        guard now < midnight else { return [now] }
-        let times = (doses ?? []).compactMap(\.scheduled).filter { now < $0 && $0 < midnight }
-        return [now] + Set(times).sorted() + [midnight]
+        let days = [current(at: midnight.addingTimeInterval(-1)), tomorrow].compactMap(\.self)
+        let times = days.flatMap { day in (day.doses ?? []).compactMap(\.scheduled) + [day.midnight] }
+            + [held?.until].compactMap(\.self)
+        return [now] + Set(times.filter { $0 > now }).sorted()
     }
 
     func providers(at date: Date) -> [String: WidgetValue] {
-        let stale = date >= midnight
+        let shown = current(at: date)
+        let today = shown?.day ?? HealthDay.name(of: date, zone: zone)
         var data: [String: WidgetValue] = [
-            "meta": .object(["day": .string(day), "zone": .string(zone), "isStale": .bool(stale),
+            "meta": .object(["day": .string(today), "zone": .string(zone),
                              "updatedAt": .string(generatedAt.ISO8601Format())])
         ]
-        guard !stale else { return data }
-        data["signals.today"] = signals
-        data["comingUp.next"] = comingUp
-        if let doses {
+        data["signals.today"] = signals.map { Self.dated($0, on: today, recorded: day) }
+        data["comingUp.next"] = shown?.comingUp
+        if let doses = shown?.doses?.sorted(by: { $0.time < $1.time }) {
             func count(_ state: WidgetDose.State) -> WidgetValue { .number(Double(doses.count { $0.state == state })) }
+            let held = heldDose(at: date).flatMap { held in doses.firstIndex { $0.id == held.id } }
+            // Skipping ahead to the first dose left; a last one waiting for the Mac stays.
+            let next = held ?? doses.firstIndex { $0.state == .open } ?? doses.lastIndex { $0.state == .pending } ?? 0
             data["doses.today"] = .object([
-                "day": .string(day), "zone": .string(zone), "takenCount": count(.taken),
+                "day": .string(today), "zone": .string(zone), "takenCount": count(.taken),
                 "pendingCount": count(.pending), "skippedCount": count(.skipped), "remainingCount": count(.open),
                 "totalCount": .number(Double(doses.count)), "hasDoses": .bool(!doses.isEmpty),
                 "allDone": .bool(!doses.isEmpty && doses.allSatisfy { $0.state == .taken || $0.state == .skipped }),
-                "items": .array(doses.map { $0.fields(day: day, at: date) })
+                "held": .bool(held != nil), "nextIndex": .number(Double(next)),
+                "items": .array(doses.map { $0.fields(day: today, at: date) })
             ])
         }
         return data
+    }
+
+    /// Adds each reading's day ("Mon") when it isn't `today`'s, and a note to
+    /// put beside it: that day, else its difference from the average.
+    private static func dated(_ signals: WidgetValue, on today: String, recorded: String) -> WidgetValue {
+        guard case .object(var fields) = signals else { return signals }
+        var earlier = false
+        for (name, value) in [("sleep", "sleepMinutes"), ("steps", "steps"), ("restingHr", "restingHr"), ("hrv", "hrv")] {
+            var from = recorded
+            if case .string(let date) = fields[name + "Date"] { from = date }
+            let label: WidgetValue? = fields[value]?.doubleValue == nil || from == today ? nil
+                : HealthDay.short(from, before: today).map(WidgetValue.string)
+            if label != nil { earlier = true }
+            fields[name + "Day"] = label ?? .null
+            fields[name + "Note"] = label ?? fields[name + "DeltaText"] ?? .null
+        }
+        fields["hasEarlier"] = .bool(earlier)
+        return .object(fields)
+    }
+}
+
+/// Calendar days as the Mac names them, `2026-10-06`.
+nonisolated enum HealthDay {
+    static func name(of date: Date, zone: String) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).year().month().day())
+    }
+
+    static func time(of date: Date, zone: String) -> String {
+        date.formatted(Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+                                                timeZone: TimeZone(identifier: zone) ?? .current, calendar: Calendar(identifier: .gregorian)))
+    }
+
+    /// A day in the last week by its weekday, an earlier one by its date.
+    static func short(_ day: String, before today: String) -> String? {
+        let style = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+        guard let date = try? style.parse(day), let now = try? style.parse(today) else { return nil }
+        let words = Date.FormatStyle(timeZone: .gmt)
+        return now.timeIntervalSince(date) < 7 * 86400 ? date.formatted(words.weekday(.abbreviated))
+            : date.formatted(words.day().month(.abbreviated))
     }
 }
 
@@ -90,10 +166,9 @@ nonisolated extension RufiWidgetSnapshot {
     /// Provider values only. A preview never supplies a snapshot to a dose intent.
     static let exampleProviders: [String: WidgetValue] = {
         var fields: [String: WidgetValue] = [
-            "sleepText": .string("7h 32m"), "sleepAvgText": .string("7h 13m"),
+            "sleepText": .string("7h 32m"), "sleepClock": .string("7:32"), "sleepAvgText": .string("7h 13m"),
             "sleepMinutes": .number(452), "sleepAvgMinutes": .number(433),
-            "sleepDeltaText": .string("+19m"), "sleepAboveAvg": .bool(true),
-            "stepsDeltaText": .string("+10%"), "stepsAboveAvg": .bool(true),
+            "sleepDeltaText": .string("+19m"), "stepsDeltaText": .string("+10%"),
             "restingHrDeltaText": .string("0 bpm"), "hrvDeltaText": .string("+2 ms")
         ]
         for (index, day) in "MTWTFSS".enumerated() { fields["weekday\(index)"] = .string(String(day)) }
@@ -112,7 +187,7 @@ nonisolated extension RufiWidgetSnapshot {
             doses: [.init(medicineId: "a", time: "08:00", name: "Vitamin D", strength: nil, state: .taken, scheduled: nil),
                     .init(medicineId: "b", time: "19:00", name: "Calcium", strength: nil, state: .open, scheduled: nil)],
             signals: .object(fields),
-            comingUp: .object(["hasNext": .bool(true), "title": .string("Dental checkup"), "dueLabel": .string("Tomorrow")]))
+            comingUp: .object(["hasNext": .bool(true), "title": .string("Dental checkup"), "dueLabel": .string("Due tomorrow")]))
             .providers(at: .now)
     }()
 }

@@ -12,7 +12,7 @@ nonisolated struct SparkPaths {
     var reference = Path()
 
     init(_ values: [Double?], in size: CGSize, bars showBars: Bool, spacing: Double,
-         auto: Bool = false, referenceValue: Double? = nil, smooth: Bool = false, accentLast: Bool = false) {
+         auto: Bool = false, referenceValue: Double? = nil, smooth: Bool = false, highlight: Int? = nil) {
         guard !values.isEmpty else { return }
         let numbers = (values + [referenceValue]).compactMap { $0 }
         let minimum = numbers.min() ?? 0, maximum = numbers.max() ?? 0
@@ -39,7 +39,7 @@ nonisolated struct SparkPaths {
                 continue
             }
             let point = CGPoint(x: x, y: y(value))
-            let highlight = accentLast && i == values.count - 1
+            let highlighted = i == highlight
             if showBars {
                 if value == 0 {
                     ticks.move(to: CGPoint(x: x - width/2, y: base))
@@ -47,11 +47,11 @@ nonisolated struct SparkPaths {
                 } else {
                     let rect = CGRect(x: x - width/2, y: min(point.y, base), width: width, height: abs(point.y - base))
                     let bar = Path(roundedRect: rect, cornerRadius: 3)
-                    if highlight { accent.addPath(bar) } else { bars.addPath(bar) }
+                    if highlighted { accent.addPath(bar) } else { bars.addPath(bar) }
                 }
             } else {
                 run.append(point)
-                if highlight { accent.addEllipse(in: dot(point, 3)) }
+                if highlighted { accent.addEllipse(in: dot(point, 3)) }
                 if i == values.count - 1 || values[i+1] == nil {
                     if run.count == 1 {
                         line.addEllipse(in: dot(point, 1.8))
@@ -97,20 +97,25 @@ struct SparkNodeView: View {
     let summary: String
     var labels: [String]?
     var referenceValue: Double?
+    @Environment(\.widgetRenderingMode) private var renderingMode
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 11
     var body: some View {
         let colors = p.colors.map { WidgetStyle.color($0, scheme: scheme) }
+        // The reading shown beside the chart, which can be an earlier day's.
+        let latest = p.accentLast == true ? values.lastIndex { $0 != nil } : nil
+        // Tinted, iOS keeps only how opaque a bar is.
+        let past = renderingMode == .fullColor ? p.quietColor.map { AnyShapeStyle(WidgetStyle.color($0, scheme: scheme)) } : nil
         let gradient = LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
         VStack(spacing: 3) {
             GeometryReader { g in
                 let paths = SparkPaths(values, in: g.size, bars: p.mode == "bars", spacing: p.spacing ?? 6,
                                        auto: p.baseline == "auto", referenceValue: referenceValue,
-                                       smooth: p.smooth == true, accentLast: p.accentLast == true)
+                                       smooth: p.smooth == true, highlight: latest)
                 ZStack {
                     paths.reference.stroke(.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     paths.gaps.fill(.secondary.opacity(0.4))
                     paths.ticks.stroke(.secondary, lineWidth: 1.5)
-                    paths.bars.fill(gradient).opacity(p.accentLast == true ? 0.56 : 1).widgetAccentable()
+                    paths.bars.fill(past ?? AnyShapeStyle(gradient)).opacity(past == nil && latest != nil ? 0.56 : 1).widgetAccentable()
                     if p.mode == "area" { paths.area.fill(gradient).opacity(0.15) }
                     paths.line.stroke(gradient, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                         .widgetAccentable()
@@ -127,6 +132,8 @@ struct SparkNodeView: View {
                             .opacity(today ? 1 : 0.7).frame(maxWidth: .infinity)
                     }
                 }
+                // Every chart's days are one size, however tight its height.
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(summary)

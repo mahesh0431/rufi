@@ -49,7 +49,10 @@
         "offsetY": -38,
         "blur": 30,
         "fill": {
-          "colors": ["#FBCFE87C|#22D3EE3E", "#FBCFE800|#22D3EE00"],
+          "colors": [
+            "#FBCFE87C|#22D3EE3E",
+            "#FBCFE800|#22D3EE00"
+          ],
           "radial": true
         }
       },
@@ -62,7 +65,10 @@
         "offsetY": 52,
         "blur": 24,
         "fill": {
-          "colors": ["#FFE0B27A|#8B5CF632", "#FFE0B200|#8B5CF600"],
+          "colors": [
+            "#FFE0B27A|#8B5CF632",
+            "#FFE0B200|#8B5CF600"
+          ],
           "radial": true
         }
       },
@@ -81,7 +87,10 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 78 Q 20 69 40 76 Q 62 84 82 68 Q 92 62 100 69 L 100 100 Z",
         "fill": {
-          "colors": ["#BB91BC82|#51439EAC", "#906BAA7E|#272450A0"],
+          "colors": [
+            "#BB91BC82|#51439EAC",
+            "#906BAA7E|#272450A0"
+          ],
           "angle": 90
         }
       },
@@ -89,7 +98,10 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 88 Q 26 80 54 88 Q 78 94 100 82 L 100 100 Z",
         "fill": {
-          "colors": ["#8E7BAE62|#1C1A489A", "#6C5D966E|#101030AC"],
+          "colors": [
+            "#8E7BAE62|#1C1A489A",
+            "#6C5D966E|#101030AC"
+          ],
           "angle": 90
         }
       }
@@ -105,28 +117,47 @@
         "spacing": 6,
         "paddingH": 4,
         "alignment": "center",
+        "height": 36,
         "children": [
           {
             "type": "link",
             "url": "rufi://signal/sleep",
             "child": {
-              "type": "hstack",
-              "spacing": 5,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "moon.stars.fill",
-                  "size": 13,
-                  "color": "#3730A3|#FDE68A",
-                  "decorative": true
+                  "type": "hstack",
+                  "spacing": 5,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "moon.stars.fill",
+                      "size": 13,
+                      "color": "sleep",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "$signals.today.sleepText",
+                      "size": 17,
+                      "weight": "bold",
+                      "color": "#181542|#FFFFFF",
+                      "design": "rounded"
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "$signals.today.sleepText",
-                  "size": 17,
-                  "weight": "bold",
-                  "design": "rounded",
-                  "color": "#181542|#FFFFFF"
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.sleepDay), $signals.today.sleepDay, 'Today')",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#3B3670|#CCC8F6"
+                  }
                 }
               ]
             }
@@ -139,23 +170,41 @@
             "type": "link",
             "url": "rufi://signal/steps",
             "child": {
-              "type": "hstack",
-              "spacing": 4,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "figure.walk",
-                  "size": 13,
-                  "color": "#9A3412|#FBBF24",
-                  "decorative": true
+                  "type": "hstack",
+                  "spacing": 4,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "figure.walk",
+                      "size": 13,
+                      "color": "steps",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "${signals.today.steps:comma}",
+                      "size": 17,
+                      "weight": "bold",
+                      "color": "#181542|#FFFFFF",
+                      "design": "rounded"
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "${signals.today.steps:comma}",
-                  "size": 17,
-                  "weight": "bold",
-                  "design": "rounded",
-                  "color": "#181542|#FFFFFF"
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.stepsDay), $signals.today.stepsDay, 'Today')",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#3B3670|#CCC8F6"
+                  }
                 }
               ]
             }
@@ -168,35 +217,52 @@
             "type": "link",
             "url": "rufi://signal/resting_heart_rate",
             "child": {
-              "type": "hstack",
-              "spacing": 4,
+              "type": "vstack",
+              "spacing": 1,
+              "alignment": "center",
               "children": [
                 {
-                  "type": "icon",
-                  "name": "heart.fill",
-                  "size": 12,
-                  "color": "#BE123C|#FDA4AF",
-                  "decorative": true
+                  "type": "hstack",
+                  "spacing": 4,
+                  "children": [
+                    {
+                      "type": "icon",
+                      "name": "heart.fill",
+                      "size": 12,
+                      "color": "restingHr",
+                      "decorative": true
+                    },
+                    {
+                      "type": "text",
+                      "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
+                      "size": 17,
+                      "weight": "bold",
+                      "color": "#181542|#FFFFFF",
+                      "design": "rounded"
+                    }
+                  ]
                 },
                 {
-                  "type": "text",
-                  "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
-                  "size": 17,
-                  "weight": "bold",
-                  "design": "rounded",
-                  "color": "#181542|#FFFFFF"
+                  "type": "when",
+                  "expr": "$signals.today.hasEarlier",
+                  "child": {
+                    "type": "text",
+                    "content": "if(exists($signals.today.restingHrDay), $signals.today.restingHrDay, 'Today')",
+                    "size": 10.5,
+                    "weight": "medium",
+                    "color": "#3B3670|#CCC8F6"
+                  }
                 }
               ]
             }
           }
-        ],
-        "height": 34
+        ]
       },
       {
         "type": "card",
         "flex": true,
         "paddingH": 12,
-        "paddingV": 10,
+        "paddingV": 11,
         "cornerRadius": 12,
         "fill": {
           "color": "#FFFFFFE8|#0D132CD6"
@@ -204,40 +270,34 @@
         "stroke": "#FFFFFFF2|#FFFFFF24",
         "strokeWidth": 0.75,
         "child": {
-          "type": "zstack",
+          "type": "vstack",
+          "spacing": 0,
+          "alignment": "leading",
           "children": [
             {
               "type": "when",
-              "expr": "$doses.today.hasDoses",
+              "expr": "$doses.today.hasDoses && (!$doses.today.allDone || $doses.today.held)",
               "child": {
-                "type": "when",
-                "expr": "!$doses.today.allDone",
-                "child": {
-                  "type": "forEach",
-                  "source": "$doses.today.items",
-                  "sortBy": [
-                    {
-                      "key": "done"
-                    },
-                    {
-                      "key": "pending"
-                    },
-                    {
-                      "key": "time"
-                    }
-                  ],
-                  "pageSize": 1,
-                  "pageKey": "page",
-                  "spacing": 0,
-                  "child": {
-                    "type": "doseAction"
+                "type": "forEach",
+                "source": "$doses.today.items",
+                "sortBy": [
+                  {
+                    "key": "time"
                   }
+                ],
+                "pageSize": 1,
+                "pageExpr": "$doses.today.nextIndex / $page.size",
+                "overflowFilter": "$item.open",
+                "overflowURL": "rufi://medicines",
+                "spacing": 0,
+                "child": {
+                  "type": "doseAction"
                 }
               }
             },
             {
               "type": "when",
-              "expr": "$doses.today.allDone",
+              "expr": "$doses.today.allDone && !$doses.today.held",
               "child": {
                 "type": "link",
                 "url": "rufi://medicines",
@@ -333,8 +393,7 @@
               }
             }
           ]
-        },
-        "height": 90
+        }
       }
     ]
   }

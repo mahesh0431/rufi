@@ -127,6 +127,12 @@ final class AppModel {
         await reminders?.refresh()
     }
 
+    /// iOS gave Rufi a moment while closed: the widgets get the new day's doses too.
+    func refreshInBackground() async {
+        await refresh()
+        if widgets != nil, case .open(let shell) = stage { await shell.readTodayInBackground() }
+    }
+
     /// Taken or Skipped on a reminder: the group is kept in the outbox, the
     /// notice goes, then the logs are sent and the reminders follow.
     func log(_ state: UnsentLog.State, notice: UNNotification) async {

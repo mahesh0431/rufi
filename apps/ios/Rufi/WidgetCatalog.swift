@@ -19,7 +19,7 @@ struct WidgetCatalogPreview {
             case .signals: return readings
             }
         }
-        if let snapshot, now < snapshot.midnight, hasData(snapshot) {
+        if let snapshot, snapshot.current(at: now) != nil, hasData(snapshot) {
             example = false
             providers = snapshot.providers(at: now)
         } else {

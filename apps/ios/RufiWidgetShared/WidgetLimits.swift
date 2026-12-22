@@ -61,6 +61,17 @@ private nonisolated extension RenderNode {
         func palette(_ colors: [String]) throws {
             guard (1...8).contains(colors.count) else { throw SpecError.limit }
         }
+        // Everything a design writes must parse here, so nothing can fail on screen.
+        func text(_ sources: String?...) throws {
+            for source in sources.compactMap(\.self) { _ = try WidgetExpression.text(source) }
+        }
+        func value(_ sources: String?...) throws {
+            for source in sources.compactMap(\.self) { _ = try WidgetExpression.value(source) }
+        }
+        func list(_ source: String) throws {
+            guard source.hasPrefix("$") else { throw SpecError.invalid }
+            _ = try WidgetExpression.path(source.dropFirst())
+        }
         func children(_ nodes: [RenderNode]) throws {
             guard !nodes.isEmpty else { throw SpecError.invalid }
             for child in nodes {
@@ -93,26 +104,35 @@ private nonisolated extension RenderNode {
             }
         case .forEach(let p, let child):
             if let key = p.pageKey {
-                guard !inControl, (1...64).contains(key.utf8.count), p.pageSize != nil, p.pageExpr == nil else {
+                guard !inControl, (1...64).contains(key.utf8.count), p.pageSize != nil else {
                     throw SpecError.invalid
                 }
                 remaining -= 3 * copies // arrows and page number
             }
             guard (1...WidgetLimits.rows).contains(p.pageSize ?? 1),
                   (1...WidgetLimits.candidates).contains(p.limit ?? 1),
-                  (p.emptyText?.utf8.count ?? 0) <= 512, !p.source.isEmpty, p.source.utf8.count <= 512,
-                  (p.filter?.utf8.count ?? 1) <= 512, p.filter?.isEmpty != true,
-                  (p.pageExpr?.utf8.count ?? 0) <= 512,
                   (p.sortBy?.count ?? 0) <= 4,
                   p.sortBy?.allSatisfy({ (1...64).contains($0.key.utf8.count) }) != false else {
                 throw SpecError.limit
             }
+            try list(p.source)
+            try text(p.emptyText)
+            try value(p.filter, p.pageExpr, p.overflowFilter)
+            if p.overflowURL != nil {
+                guard !inControl else { throw SpecError.invalid }
+                remaining -= copies
+            }
             try dimensions(p.spacing)
             try child.validate(copies: copies * p.capacity, remaining: &remaining, inControl: inControl, source: p.source)
-        case .when(_, let child): try children([child])
+        case .when(let condition, let child):
+            try value(condition)
+            try children([child])
         case .button(_, let child), .link(_, let child):
             guard !inControl else { throw SpecError.invalid }
-            if case .button(let action, _) = self { try action.validate() }
+            if case .button(let action, _) = self {
+                try action.validate()
+                try text(action.value, action.label)
+            }
             try child.validate(copies: copies, remaining: &remaining, inControl: true)
         case .doseAction:
             guard !inControl, source == "$doses.today.items" else { throw SpecError.invalid }
@@ -121,19 +141,28 @@ private nonisolated extension RenderNode {
             guard (0...1).contains(opacity ?? 1) else { throw SpecError.limit }
         case .text(let p):
             guard (1...8).contains(p.lineLimit ?? 1), abs(p.tracking ?? 0) <= 16,
-                  !p.content.isEmpty, p.content.utf8.count <= 512 else { throw SpecError.invalid }
+                  !p.content.isEmpty else { throw SpecError.invalid }
+            try text(p.content, p.color, p.label)
             try font(p.size)
-        case .rollingNumber(let p): try font(p.size)
-        case .timerText(let p): try font(p.size)
+        case .rollingNumber(let p):
+            try value(p.value)
+            try font(p.size)
+        case .timerText(let p):
+            try text(p.date)
+            try font(p.size)
         case .icon(let p):
+            try text(p.name, p.color, p.secondaryColor)
+            try value(p.variableValue)
             try effects(p.offsetX, p.offsetY)
             try font(p.size)
         case .badge(let p):
+            try text(p.text, p.icon, p.fill, p.textColor)
             guard (0...999).contains(p.cornerRadius ?? 0) else { throw SpecError.limit }
         case .shape(let p):
             try effects(p.offsetX, p.offsetY, blur: p.blur)
             try dimensions(p.width, p.height, p.lineWidth, p.cornerRadius)
             guard (0...1).contains(p.trimFrom ?? 0) else { throw SpecError.limit }
+            try value(p.trimTo)
             try p.fill?.validate()
         case .vectorPath(let p):
             try effects(p.offsetX, p.offsetY, blur: p.blur)
@@ -141,23 +170,31 @@ private nonisolated extension RenderNode {
             try p.fill?.validate()
             _ = try NormalizedVectorPath.parse(p.path)
         case .silhouetteFill(let p):
+            try value(p.fraction)
             try dimensions(p.width, p.height, p.strokeWidth)
             try palette(p.colors)
             _ = try NormalizedVectorPath.parse(p.path)
         case .ringGauge(let p):
             guard (-360...360).contains(p.startAngle ?? -90), (1...360).contains(p.sweep ?? 360) else { throw SpecError.limit }
+            try value(p.fraction, p.referenceFraction)
             try dimensions(p.size, p.thickness)
             try palette(p.colors)
         case .progressBar(let p):
+            try value(p.fraction)
             try dimensions(p.height, p.cornerRadius)
             try palette(p.colors)
         case .sparkChart(let p):
             try dimensions(p.height, p.spacing)
             try palette(p.colors)
             guard (p.labels?.count ?? 0) <= WidgetLimits.samples else { throw SpecError.limit }
+            try list(p.series)
+            try value(p.referenceValue)
+            try text(p.summary)
+            for label in p.labels ?? [] { try text(label) }
             remaining -= copies * (p.labels?.count ?? 0)
         case .dotMatrix(let p):
             guard (1...12).contains(p.columns ?? 7) else { throw SpecError.limit }
+            try list(p.values)
             try dimensions(p.dotSize, p.spacing)
             remaining -= copies * WidgetLimits.samples
         }

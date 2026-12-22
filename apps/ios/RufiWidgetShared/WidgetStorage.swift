@@ -24,13 +24,13 @@ nonisolated struct WidgetStorage: Sendable {
         return snapshot
     }
 
-    func state(for owner: String) throws -> WidgetUIStateSnapshot {
-        do {
-            let state = try JSONDecoder().decode(WidgetUIStateSnapshot.self, from: Data(contentsOf: stateURL))
-            return state.ownerScope == owner ? state : .init()
-        } catch CocoaError.fileReadNoSuchFile {
-            return .init()
-        }
+    /// Only tabs, pages and an old style default. A file that can't be read,
+    /// such as one from a newer Rufi, counts as empty, so the next tap replaces it.
+    func state(for owner: String) -> WidgetUIStateSnapshot {
+        guard let data = try? Data(contentsOf: stateURL),
+              let state = try? JSONDecoder().decode(WidgetUIStateSnapshot.self, from: data),
+              state.ownerScope == owner else { return .init() }
+        return state
     }
 
     private func write(_ value: some Encodable, to file: URL) throws {
@@ -57,7 +57,7 @@ nonisolated struct WidgetStorage: Sendable {
             do { snapshot = try load() }
             catch CocoaError.fileReadNoSuchFile { snapshot = nil }
             if let snapshot, snapshot.ownerScope != owner { throw StorageError.staleAction }
-            var ui = try state(for: owner)
+            var ui = state(for: owner)
             ui.ownerScope = owner
             try edit(&ui, snapshot)
             try write(ui, to: stateURL)

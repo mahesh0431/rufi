@@ -3,9 +3,10 @@ import WidgetKit
 
 nonisolated struct FavoriteDesign: Codable, Hashable, Sendable {
     let subject: RufiWidgetKind
-    let style: WidgetVisualStyle
+    /// None for the Lock Screen, which has one design.
+    let style: WidgetVisualStyle?
 
-    var title: String { subject.title + " · " + style.title }
+    var title: String { [subject.title, style?.title].compactMap(\.self).joined(separator: " · ") }
 }
 
 nonisolated struct FavoriteWidgetEntity: AppEntity {
@@ -14,7 +15,7 @@ nonisolated struct FavoriteWidgetEntity: AppEntity {
 
     let owner: String
     let design: FavoriteDesign
-    var id: String { owner + "|" + design.subject.rawValue + "|" + design.style.rawValue }
+    var id: String { [owner, design.subject.rawValue, design.style?.rawValue].compactMap(\.self).joined(separator: "|") }
     var displayRepresentation: DisplayRepresentation { .init(title: "\(design.title)") }
 }
 
@@ -25,14 +26,14 @@ nonisolated struct FavoriteWidgetQuery: EntityQuery {
     private var designs: [FavoriteWidgetEntity] {
         guard let owner = try? storage?.load().ownerScope else { return [] }
         return RufiWidgetKind.allCases.flatMap { subject in
-            WidgetVisualStyle.allCases.map { style in
+            ([nil] + WidgetVisualStyle.allCases).map { style in
                 FavoriteWidgetEntity(owner: owner, design: .init(subject: subject, style: style))
             }
         }
     }
 
     func suggestedEntities() async throws -> [FavoriteWidgetEntity] {
-        designs.filter { $0.design.subject.families.contains(family) }
+        designs.filter { $0.design.subject.families.contains(family) && ($0.design.style == nil) == family.isLockScreen }
     }
 
     func entities(for identifiers: [String]) async throws -> [FavoriteWidgetEntity] {
@@ -45,7 +46,7 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Custom"
     static let description = IntentDescription("Choose a design for this widget.")
 
-    // Medium keeps the original parameter. Small, circular and inline all offer Sleep.
+    // Medium keeps the original parameter. Circular and inline once used Small's.
     @Parameter(title: "Design") var favorite: FavoriteWidgetEntity?
     @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .systemSmall))
     var small: FavoriteWidgetEntity?
@@ -53,6 +54,8 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
     var large: FavoriteWidgetEntity?
     @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .accessoryRectangular))
     var rectangular: FavoriteWidgetEntity?
+    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .accessoryCircular))
+    var compact: FavoriteWidgetEntity?
 
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .equalTo, .systemMedium) {
@@ -64,7 +67,11 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
                 When(widgetFamily: .equalTo, .accessoryRectangular) {
                     Summary { \.$rectangular }
                 } otherwise: {
-                    Summary { \.$small }
+                    When(widgetFamily: .equalTo, .systemSmall) {
+                        Summary { \.$small }
+                    } otherwise: {
+                        Summary { \.$compact }
+                    }
                 }
             }
         }
@@ -75,10 +82,11 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
         case .systemMedium: favorite
         case .systemLarge: large
         case .accessoryRectangular: rectangular
-        default: small
+        case .systemSmall: small
+        default: compact ?? small
         }
         // On upgrade or resize, carry the original choice even if unsupported.
         // The card asks for reselection instead of silently changing subjects.
-        return selected ?? favorite ?? large ?? small ?? rectangular
+        return selected ?? favorite ?? large ?? small ?? rectangular ?? compact
     }
 }

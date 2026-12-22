@@ -1,0 +1,72 @@
+{
+  "id": "sleep-circular",
+  "title": "Sleep",
+  "widgetURL": "rufi://signal/sleep",
+  "root": {
+    "type": "zstack",
+    "children": [
+      {
+        "type": "ringGauge",
+        "fraction": "clamp(ratio($signals.today.sleepMinutes, 600), 0, 1)",
+        "referenceFraction": "clamp(ratio($signals.today.sleepAvgMinutes, 600), 0, 1)",
+        "referenceColor": "#0E3640|#FFFFFF",
+        "size": 54,
+        "thickness": 5,
+        "startAngle": 135,
+        "sweep": 270,
+        "showMarker": true,
+        "markerColor": "#0F4A58|#E9FCFF",
+        "colors": [
+          "#1B6C7E|#3FB4C6",
+          "#2F93A6|#5AC8D8",
+          "#63BDCC|#A6EAF3"
+        ],
+        "trackColor": "#1B6C7E24|#FFFFFF2E",
+        "glow": false
+      },
+      {
+        "type": "text",
+        "content": "$signals.today.sleepClock",
+        "size": 18.5,
+        "weight": "bold",
+        "color": "primary",
+        "design": "rounded",
+        "label": "Sleep ${signals.today.sleepText}"
+      },
+      {
+        "type": "when",
+        "expr": "!exists($signals.today.sleepDay)",
+        "child": {
+          "type": "icon",
+          "name": "moon.fill",
+          "size": 10,
+          "color": "primary",
+          "decorative": true,
+          "offsetY": 22
+        }
+      },
+      {
+        "type": "when",
+        "expr": "exists($signals.today.sleepDay)",
+        "child": {
+          "type": "vstack",
+          "height": 58,
+          "children": [
+            {
+              "type": "spacer",
+              "minLength": 0
+            },
+            {
+              "type": "text",
+              "content": "$signals.today.sleepDay",
+              "size": 10.5,
+              "weight": "semibold",
+              "color": "primary",
+              "design": "rounded"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

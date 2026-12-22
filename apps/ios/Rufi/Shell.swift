@@ -67,6 +67,8 @@ final class Shell {
     var pageProblems: [OfflinePage: String] = [:]
     var syncTask: Task<Void, Never>?
     var clock = Date.now
+    /// The dose last tapped on a widget here or on the Home Screen, for a moment.
+    private(set) var heldDose: HeldDose?
     @ObservationIgnored var ended = false
     @ObservationIgnored var queued: Set<OfflinePage> = []
     @ObservationIgnored var waitingPages: Set<OfflinePage> = []
@@ -455,13 +457,14 @@ final class Shell {
     /// Taken, Skipped or Undo on Today: kept in the outbox first, as a
     /// reminder's are, then sent; the reminders follow. Out of reach, it
     /// waits there, Pending. Why it couldn't be kept, in a few words.
-    func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String) async -> String? {
+    func log(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, kept: () -> Void = {}) async -> String? {
         guard !ended else { return nil }
         do {
             try enqueueDose(state, medicine: medicine, doseAt: doseAt, at: .now)
         } catch {
             return "Rufi couldn't keep that. Try again."
         }
+        kept()
         do {
             try await outbox.send(to: pairing, door.log)
         } catch {
@@ -469,6 +472,16 @@ final class Shell {
         }
         changed(.doses)
         return nil
+    }
+
+    /// Keeps the tapped row where it is; then the next dose takes its place.
+    func hold(_ dose: String, on day: String, at now: Date) {
+        let held = HeldDose(id: dose, day: day, until: now.addingTimeInterval(HeldDose.duration))
+        heldDose = held
+        Task {
+            try? await Task.sleep(for: .seconds(HeldDose.duration))
+            if heldDose == held { heldDose = nil }
+        }
     }
 
     func enqueueDose(_ state: UnsentLog.State, medicine: RecordRow, doseAt: String, at date: Date) throws {

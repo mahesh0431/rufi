@@ -23,9 +23,10 @@ nonisolated enum RufiWidgetKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// iOS draws the Lock Screen in one tint, so those designs have no style.
     func design(_ family: WidgetFamily, style: WidgetVisualStyle) -> String? {
         guard let base = layout(family) else { return nil }
-        return style.rawValue + "-" + base
+        return family.isLockScreen ? base : style.rawValue + "-" + base
     }
 
     private func layout(_ family: WidgetFamily) -> String? {
@@ -65,6 +66,13 @@ nonisolated enum WidgetSpecLibrary {
         return spec
     }
 
+    /// A widget drawn before the Lock Screen had one design still names its old one.
+    static func design(_ id: String) -> WidgetSpec? {
+        specs[id] ?? WidgetVisualStyle.allCases.lazy.compactMap { style in
+            id.hasPrefix(style.rawValue + "-") ? specs[String(id.dropFirst(style.rawValue.count + 1))] : nil
+        }.first
+    }
+
     static let specs: [String: WidgetSpec] = {
         var specs: [String: WidgetSpec] = [:]
         for kind in RufiWidgetKind.allCases {
@@ -79,6 +87,13 @@ nonisolated enum WidgetSpecLibrary {
 }
 
 nonisolated extension WidgetFamily {
+    var isLockScreen: Bool {
+        switch self {
+        case .accessoryRectangular, .accessoryCircular, .accessoryInline: true
+        default: false
+        }
+    }
+
     var rufiMargin: CGFloat {
         switch self {
         case .systemSmall, .systemMedium, .systemLarge: 12

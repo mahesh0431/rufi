@@ -47,7 +47,8 @@ private protocol RufiWidget: Widget {
 
 private extension RufiWidget {
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind.kind, intent: RufiWidgetStyleIntent.self, provider: RufiWidgetTimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind.kind, intent: RufiWidgetStyleIntent.self,
+                               provider: RufiWidgetTimelineProvider(kind: kind)) { entry in
             WidgetCard(kind: kind, entry: entry)
         }
         .configurationDisplayName(Text(verbatim: kind.title))
@@ -64,12 +65,16 @@ private struct WidgetCard: View {
     var body: some View {
         let spec = kind.design(family, style: entry.style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
         let data = entry.example ? RufiWidgetSnapshot.exampleProviders : entry.snapshot?.providers(at: entry.date) ?? [:]
-        let unavailable = data["meta"]?["isStale"] != .bool(false) || (kind == .doses && data["doses.today"] == nil)
+        let day = data["meta"]?["day"]?.stringValue
+        let unavailable = day == nil || (kind == .doses && data["doses.today"] == nil)
         let widget = RufiWidgetView(spec: unavailable ? .unavailable : spec,
                                     providers: data.merging(family.rufiFlags) { _, new in new },
-                                    localState: entry.ui.state(for: spec), mode: entry.example ? .inApp(focus: false) { _ in } : .widgetKit(widgetId: spec.id),
+                                    localState: entry.ui.state(for: spec, on: day),
+                                    mode: entry.example ? .inApp(focus: false) { _ in } : .widgetKit(widgetId: spec.id),
                                     contentMargin: family.rufiMargin)
-        widget
+        Group {
+            if entry.placeholder { widget.redacted(reason: .placeholder) } else { widget }
+        }
             .allowsHitTesting(!entry.example)
             .environment(\.widgetSnapshot, entry.snapshot)
             .containerBackground(for: .widget) { widget.backgroundLayer }
