@@ -890,8 +890,9 @@ async function followUps(
 
 /**
  * Today: the doses on the local day of `now` of the person's medicines
- * taken now with times, reminders on or off, every one of them (no pages).
- * Start, until and days bound them as for the notices (../timing).
+ * taken now with times, reminders on or off, every one of them (no pages),
+ * and the next day's. Start, until and days bound them as for the notices
+ * (../timing).
  */
 async function today(db: Db, personId: string, now: Date): Promise<Today> {
   const kind = kindOf("medicine_use");
@@ -899,45 +900,62 @@ async function today(db: Db, personId: string, now: Date): Promise<Today> {
     WHERE r.person_id = ${personId} AND ${isCurrent(kind, "r")}
       AND r.status = 'current' AND r.times IS NOT NULL
     ORDER BY r.rowid`.execute(db);
+  // Midday, so a clock change can't move it to another day.
+  const next = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    12,
+  );
   const day = localTime(now.toISOString()).slice(0, 10);
-  const logs = await latestLogs(db, personId, `${day}T00:00`, `${day}T23:59`);
-  const doses: Today["doses"][number][] = [];
-  let upcoming = false;
-  for (const row of rows) {
+  const nextDay = localTime(next.toISOString()).slice(0, 10);
+  const logs = await latestLogs(
+    db,
+    personId,
+    `${day}T00:00`,
+    `${nextDay}T23:59`,
+  );
+  const medicines = rows.flatMap((row) => {
     const medicine = shown(kind, row);
-    if (medicine.kind !== "medicine_use" || "problem" in medicine) continue;
-    const timing = timingOf(row);
-    for (const dose of dosesOn(timing, now)) {
-      const at = localTime(dose.toISOString());
-      const log = logs.get(
-        doseKey({ medicine_use_id: medicine.id, dose_at: at }),
+    return medicine.kind !== "medicine_use" || "problem" in medicine
+      ? []
+      : [{ medicine, timing: timingOf(row) }];
+  });
+  const dosesOf = (date: Date): Today["doses"] =>
+    medicines
+      .flatMap(({ medicine, timing }) =>
+        dosesOn(timing, date).map((dose) => {
+          const at = localTime(dose.toISOString());
+          const log = logs.get(
+            doseKey({ medicine_use_id: medicine.id, dose_at: at }),
+          );
+          return {
+            at: at.slice(11),
+            past: dose < now,
+            medicine,
+            ...(log &&
+              log.state !== "cleared" && {
+                logged: {
+                  state: log.state as "taken" | "skipped",
+                  ...(log.taken_at !== null && { takenAt: log.taken_at }),
+                  loggedAt: log.logged_at,
+                  by: log.logged_by,
+                },
+              }),
+          };
+        }),
+      )
+      .toSorted(
+        (a, b) =>
+          a.at.localeCompare(b.at) ||
+          a.medicine.name.localeCompare(b.medicine.name),
       );
-      doses.push({
-        at: at.slice(11),
-        past: dose < now,
-        medicine,
-        ...(log &&
-          log.state !== "cleared" && {
-            logged: {
-              state: log.state as "taken" | "skipped",
-              ...(log.taken_at !== null && { takenAt: log.taken_at }),
-              loggedAt: log.logged_at,
-              by: log.logged_by,
-            },
-          }),
-      });
-    }
-    upcoming ||= laterDose(timing, now);
-  }
   return {
     day,
     zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    doses: doses.toSorted(
-      (a, b) =>
-        a.at.localeCompare(b.at) ||
-        a.medicine.name.localeCompare(b.medicine.name),
-    ),
-    upcoming,
+    doses: dosesOf(now),
+    upcoming: medicines.some(({ timing }) => laterDose(timing, now)),
+    tomorrow: { day: nextDay, doses: dosesOf(next) },
   };
 }
 
