@@ -1,0 +1,8 @@
+{
+  "id": "hba1c-trend",
+  "title": "HbA1c trend",
+  "widgetURL": "rufi://chat?prompt=Show%20my%20HbA1c%20trend",
+  "data": ["a1c"],
+  "look": { "style": "visual", "world": "lab" },
+  "root": { "type": "labTrendCard", "data": "a1c", "title": "HbA1c" }
+}

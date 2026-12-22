@@ -59,7 +59,9 @@
       },
       "apps/web": {
         "entry": [
-          "src/frame/visual.ts"
+          "src/frame/visual.ts",
+          "src/widgets/preview.tsx",
+          "scripts/*.ts"
         ]
       }
     }

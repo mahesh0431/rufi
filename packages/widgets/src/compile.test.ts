@@ -1,0 +1,199 @@
+import { readFile } from "node:fs/promises";
+import { expect, test } from "vitest";
+import { compileWidgetSource } from "./compile.ts";
+import { ExprContext } from "./expr.ts";
+import { sparse } from "./samples.ts";
+import { type Json, type JsonObject, isObject, SIZES } from "./spec.ts";
+
+const source = async (name: string) =>
+  JSON.parse(
+    await readFile(new URL(`sources/${name}.json`, import.meta.url), "utf8"),
+  ) as JsonObject;
+const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/** The widget a source makes, or a failure that shows its mistakes. */
+function compiled(given: JsonObject) {
+  const made = compileWidgetSource(given);
+  if (!made.ok) throw new Error(JSON.stringify(made.errors, null, 2));
+  return made;
+}
+const errors = (given: JsonObject) => {
+  const made = compileWidgetSource(given);
+  return made.ok ? [] : made.errors;
+};
+/** Every node of one type, wherever it is. */
+function all(value: unknown, type: string): JsonObject[] {
+  if (Array.isArray(value)) return value.flatMap((each) => all(each, type));
+  if (!isObject(value)) return [];
+  const inside = Object.values(value).flatMap((each) => all(each, type));
+  return value["type"] === type ? [value, ...inside] : inside;
+}
+const small = (root: Json, more: JsonObject = {}) => ({
+  id: "test",
+  title: "Test",
+  root,
+  ...more,
+});
+
+test("Health Signals from under 1 KB of source", async () => {
+  const short = await source("health-signals");
+  expect(size(short)).toBeLessThan(1000);
+  const { spec } = compiled(short);
+  expect(spec).toMatchObject({
+    v: 1,
+    sizes: ["medium", "large"],
+    defaultLocalState: { tab: "steps" },
+  });
+  expect(all(spec, "button").map(({ action }) => action)).toMatchObject(
+    ["steps", "sleep", "resting_heart_rate", "hrv_sdnn"].map((value) => ({
+      op: "setTab",
+      key: "tab",
+      value,
+    })),
+  );
+  expect(all(spec, "sparkChart").map(({ mode }) => mode)).toEqual([
+    "bars",
+    "bars",
+    "area",
+    "area",
+  ]);
+  expect(compiled(short)).toEqual(compiled(short));
+});
+
+test("an HbA1c trend from under 1 KB of source, for every size", async () => {
+  const short = await source("hba1c-trend");
+  expect(size(short)).toBeLessThan(1000);
+  const { spec, data } = compiled(short);
+  expect(data).toEqual(["a1c"]);
+  expect(spec.sizes).toEqual(Object.keys(SIZES));
+  const charts = all(spec, "sparkChart");
+  expect(charts).toHaveLength(3);
+  for (const chart of charts) {
+    expect(chart).toMatchObject({
+      series: "$data.a1c.values",
+      dates: "$data.a1c.dates",
+      band: { low: "$data.a1c.low", high: "$data.a1c.high" },
+    });
+  }
+});
+
+test("a result printed as <5.7% stays those words and never becomes a number", () => {
+  const values = new ExprContext({ providers: sparse });
+  expect(values.text("$data.a1c.text")).toBe("<5.7%");
+  expect(values.series("$data.a1c.values")).toEqual([5.4, null]);
+  expect(values.number("$data.a1c.low")).toBeNull();
+  expect(values.number("$data.a1c.high")).toBe(5.7);
+});
+
+test("plain nodes take Rufi's names, and an author's own parts", () => {
+  const { spec } = compiled(
+    small(
+      [
+        { type: "stat", name: "Steps", value: "$signals.today.steps" },
+        {
+          type: "text",
+          content: "$local.tab",
+          color: "if($local.tab == 'sleep', 'tint', sleep.tint)",
+        },
+        { type: "icon", name: "sleep", color: "tint/20" },
+      ],
+      {
+        look: { world: "steps" },
+        defaultLocalState: { tab: "sleep" },
+        defs: {
+          stat: {
+            type: "vstack",
+            children: [
+              { type: "text", style: "note", content: "@{name} today" },
+              { type: "text", style: "reading", content: "@value" },
+            ],
+          },
+        },
+      },
+    ),
+  );
+  const [name, value, tab] = all(spec, "text");
+  expect(name).toMatchObject({ content: "Steps today", size: 11 });
+  expect(value).toMatchObject({
+    content: "$signals.today.steps",
+    weight: "bold",
+  });
+  expect(tab?.["color"]).toBe(
+    "if($local.tab == 'sleep', '#4F46E5|#A5ADFB', '#247B8C|#5AC8D8')",
+  );
+  expect(all(spec.root, "icon")).toMatchObject([
+    { name: "moon.stars.fill", color: "#4F46E533|#A5ADFB33" },
+  ]);
+});
+
+test("the common mistakes all come back at once, each with its place and a fix", () => {
+  const found = errors(
+    small(
+      [
+        { type: "text", content: "Hi", colour: "ink" },
+        { type: "text", content: "Hi", color: "tealish" },
+        { type: "text", content: "Hi", weight: "bolder" },
+        { type: "text", content: "$signals.today.stpes" },
+        { type: "icon", name: "figure.sleeping" },
+        { type: "text", content: "if($medium, You're ahead, Behind)" },
+        {
+          type: "sparkChart",
+          series: "$signals.today.stepsWeek",
+          colors: ["tint"],
+          mode: "bar",
+        },
+        { type: "vstack", alignment: "left", children: [] },
+        { type: "metricTabs", key: "tab" },
+        { type: "metricWeek", selected: "tabb" },
+        { type: "metricRow", metrics: ["steps", "slep"] },
+        { type: "txt", content: "Hi" },
+        {
+          type: "button",
+          action: { kind: "hook", name: "doses.log", value: "taken" },
+          child: { type: "text", content: "Take" },
+        },
+      ],
+      { widgetURL: "rufi://signal/step" },
+    ),
+  );
+  const expected: [path: string, problem: string, fix: string][] = [
+    ["widgetURL", "unknown_route", "rufi://signal/steps"],
+    ["root[0].colour", "unknown_property", "color"],
+    ["root[1].color", "unknown_colour", "tint"],
+    ["root[2].weight", "unknown_weight", "bold"],
+    ["root[3].content", "unknown_data", "$signals.today.steps"],
+    ["root[4].name", "unknown_icon", "sleep"],
+    ["root[5].content", "bad_expression", "’"],
+    ["root[6].mode", "unknown_mode", "bars"],
+    ["root[7].alignment", "unknown_alignment", "leading"],
+    ["root[9].expr", "unknown_tab_key", "tab"],
+    ["root[10].metrics[1]", "unknown_metric", "sleep"],
+    ["root[11].type", "unknown_node", "text"],
+    ["root[12].action", "health_write", "doseAction"],
+  ];
+  for (const [path, problem, fix] of expected) {
+    const error = found.find((each) => each.path === path);
+    expect(error, path).toMatchObject({ problem });
+    expect([error?.try].flat().join(" "), path).toContain(fix);
+  }
+});
+
+test("a def that uses itself, or misses a part, is a mistake and not a loop", () => {
+  const loop = { type: "vstack", children: [{ type: "again" }] };
+  expect(errors(small({ type: "again" }, { defs: { again: loop } }))).toEqual([
+    expect.objectContaining({ problem: "def_loop" }),
+  ]);
+  const stat = { type: "text", content: "@value" };
+  expect(
+    errors(small({ type: "stat", valeu: "1" }, { defs: { stat } })),
+  ).toMatchObject([
+    { path: "root.value", problem: "missing_property" },
+    { path: "root.valeu", problem: "unknown_property", try: ["value"] },
+  ]);
+});
+
+test("a source names its colours, so a hex value can't judge a reading", () => {
+  expect(
+    errors(small({ type: "text", content: "Hi", color: "#16A34A" })),
+  ).toMatchObject([{ path: "root.color", problem: "raw_colour" }]);
+});
