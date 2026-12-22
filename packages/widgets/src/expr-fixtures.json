@@ -1,0 +1,633 @@
+{
+  "about": "What a widget's expression means. Swift (apps/ios) and TypeScript (expr.ts) must both give `expected` for `input` in `context`; a `refused` one doesn't parse and shows nothing of its source. Numbers are formatted for en-US.",
+  "context": {
+    "providers": {
+      "signals.today": {
+        "steps": 8432,
+        "stepsAvg": 7650.4,
+        "sleepText": "7h 38m",
+        "sleepMinutes": 458,
+        "zero": 0,
+        "none": null,
+        "half": 2.5,
+        "minusHalf": -2.5,
+        "a1c": 5.6,
+        "tieEven": 7.25,
+        "tieOdd": 7.75,
+        "above": true,
+        "below": false,
+        "week": [1, null, 3]
+      },
+      "data.a1c": {
+        "text": "<5.7%",
+        "value": null,
+        "title": "$signals.today.steps"
+      },
+      "medium": true,
+      "large": false
+    },
+    "local": {
+      "tab": "steps",
+      "page": "2"
+    },
+    "item": {
+      "name": "Vitamin D",
+      "past": true,
+      "strength": null
+    }
+  },
+  "cases": [
+    {
+      "kind": "text",
+      "input": "Health Signals",
+      "expected": "Health Signals"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.sleepText",
+      "expected": "7h 38m"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.steps:comma}",
+      "expected": "8,432"
+    },
+    {
+      "kind": "text",
+      "input": "7d avg ${signals.today.stepsAvg:int}",
+      "expected": "7d avg 7650"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.steps} steps",
+      "expected": "8432 steps"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.a1c}%",
+      "expected": "5.6%"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.stepsAvg",
+      "expected": "7650.4"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.tieEven",
+      "expected": "7.2",
+      "note": "one decimal, a tie goes to the even digit"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.tieOdd",
+      "expected": "7.8"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.half:int}",
+      "expected": "3",
+      "note": "half away from zero"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.minusHalf:int}",
+      "expected": "-3"
+    },
+    {
+      "kind": "text",
+      "input": "${local.page:plus1}",
+      "expected": "3"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.half:pct}",
+      "expected": "3%"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.none",
+      "expected": "—"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.nothing",
+      "expected": "—"
+    },
+    {
+      "kind": "text",
+      "input": "latest ${signals.today.none:int} bpm",
+      "expected": "latest — bpm",
+      "note": "missing is a dash, never a zero"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.zero",
+      "expected": "0"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.zero:comma}",
+      "expected": "0"
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.sleepText:int}",
+      "expected": "—",
+      "note": "words have no number format"
+    },
+    {
+      "kind": "text",
+      "input": "$data.a1c.text",
+      "expected": "<5.7%",
+      "note": "a printed value stays as printed"
+    },
+    {
+      "kind": "text",
+      "input": "$data.a1c.title",
+      "expected": "$signals.today.steps",
+      "note": "data is shown, never read as an expression"
+    },
+    {
+      "kind": "text",
+      "input": "$item.name",
+      "expected": "Vitamin D"
+    },
+    {
+      "kind": "text",
+      "input": "'All caught up'",
+      "expected": "All caught up"
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.above, 'Above', 'Below')",
+      "expected": "Above"
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.none > 1, 'Above', 'Below')",
+      "expected": "Below"
+    },
+    {
+      "kind": "text",
+      "input": "if(exists($signals.today.none), ${signals.today.none:int} bpm, '—')",
+      "expected": "—"
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.above, ${signals.today.steps:comma} steps, Rest day)",
+      "expected": "8,432 steps"
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.above, 'Good, solid day', 'Rest day')",
+      "expected": "Good, solid day"
+    },
+    {
+      "kind": "text",
+      "input": "if($local.tab == 'sleep', 'A', if($local.tab == 'steps', 'B', 'C'))",
+      "expected": "B"
+    },
+    {
+      "kind": "text",
+      "input": "if($local.tab == 'steps' && $medium, 'B', 'C')",
+      "expected": "B"
+    },
+    {
+      "kind": "number",
+      "input": "42",
+      "expected": 42
+    },
+    {
+      "kind": "number",
+      "input": "$signals.today.steps",
+      "expected": 8432
+    },
+    {
+      "kind": "number",
+      "input": "1 + 2 * 3",
+      "expected": 7
+    },
+    {
+      "kind": "number",
+      "input": "(1 + 2) * 3",
+      "expected": 9
+    },
+    {
+      "kind": "number",
+      "input": "10 - 4 - 3",
+      "expected": 3
+    },
+    {
+      "kind": "number",
+      "input": "8 / 4 / 2",
+      "expected": 1
+    },
+    {
+      "kind": "number",
+      "input": "1+2",
+      "expected": 3
+    },
+    {
+      "kind": "number",
+      "input": "-3 + 5",
+      "expected": 2
+    },
+    {
+      "kind": "number",
+      "input": "2 * -3",
+      "expected": -6
+    },
+    {
+      "kind": "number",
+      "input": "1 / 0",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "ratio(3, 4)",
+      "expected": 0.75
+    },
+    {
+      "kind": "number",
+      "input": "ratio(3, 0)",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "ratio($signals.today.none, 4)",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "clamp(ratio($signals.today.sleepMinutes, 229), 0, 1)",
+      "expected": 1
+    },
+    {
+      "kind": "number",
+      "input": "clamp(5, 0, 10)",
+      "expected": 5
+    },
+    {
+      "kind": "number",
+      "input": "clamp(-5, 0, 10)",
+      "expected": 0
+    },
+    {
+      "kind": "number",
+      "input": "clamp($signals.today.none, 0, 1)",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "if($signals.today.above, 1, 2)",
+      "expected": 1
+    },
+    {
+      "kind": "number",
+      "input": "$signals.today.none",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "$signals.today.none + 1",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "$signals.today.sleepText",
+      "expected": null
+    },
+    {
+      "kind": "number",
+      "input": "$local.page",
+      "expected": 2
+    },
+    {
+      "kind": "number",
+      "input": "$signals.today.above",
+      "expected": 1
+    },
+    {
+      "kind": "boolean",
+      "input": "true",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "!true",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$medium",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$large",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$medium && $large",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$medium || $large",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$medium&&$local.tab=='steps'",
+      "expected": true,
+      "note": "spaces are optional"
+    },
+    {
+      "kind": "boolean",
+      "input": "$large || $medium && $local.tab == 'steps'",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "($large || $medium) && $local.tab == 'sleep'",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.tab == 'steps'",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.tab != 'steps'",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.tab == 'sleep'",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.steps > $signals.today.stepsAvg",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.steps >= 8432",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.steps < 100",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.page == 2",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "exists($signals.today.steps)",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "exists($signals.today.none)",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "!exists($signals.today.none)",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "exists($signals.today.zero)",
+      "expected": true,
+      "note": "a real zero is there"
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.none",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "!$signals.today.none",
+      "expected": false,
+      "note": "missing has no opposite"
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.none == 0",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.none != 0",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.none && true",
+      "expected": false
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.none || true",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$item.past",
+      "expected": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$signals.today.zero",
+      "expected": false
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.above, You're ahead, Behind)",
+      "expected": "—",
+      "refused": true,
+      "note": "an apostrophe opens a quote"
+    },
+    {
+      "kind": "text",
+      "input": "if($signals.today.above, Good, solid day, Behind)",
+      "expected": "—",
+      "refused": true,
+      "note": "a comma outside quotes"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.steps steps",
+      "expected": "—",
+      "refused": true,
+      "note": "a path among words needs ${}"
+    },
+    {
+      "kind": "text",
+      "input": "steps $signals.today.steps",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.steps",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "${signals.today.steps:money}",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "ratio(1, 2)",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "$signals..today",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium, 'A')",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": " \t$signals.today.steps ",
+      "expected": "8432"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.steps\n",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium,\n $signals.today.steps, 'no')",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium, 'yes', 'no')\n",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium\n, 'yes', 'no')",
+      "expected": "yes"
+    },
+    {
+      "kind": "text",
+      "input": "Steps\n${signals.today.steps}\n",
+      "expected": "Steps\n8432\n"
+    },
+    {
+      "kind": "number",
+      "input": "min(1, 2)",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "round(1.2)",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "1 +",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "(1 + 2",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "1 2",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "1.2.3",
+      "expected": null,
+      "refused": true
+    },
+    {
+      "kind": "number",
+      "input": "signals.today.steps",
+      "expected": null,
+      "refused": true,
+      "note": "no $"
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.tab == \"steps\"",
+      "expected": false,
+      "refused": true,
+      "note": "double quotes"
+    },
+    {
+      "kind": "boolean",
+      "input": "$local.tab = 'steps'",
+      "expected": false,
+      "refused": true
+    },
+    {
+      "kind": "boolean",
+      "input": "$medium & $large",
+      "expected": false,
+      "refused": true
+    },
+    {
+      "kind": "boolean",
+      "input": "exists(1)",
+      "expected": false,
+      "refused": true
+    },
+    {
+      "kind": "boolean",
+      "input": "",
+      "expected": false,
+      "refused": true
+    },
+    {
+      "kind": "boolean",
+      "input": "!!!!!!!!!!!!!$medium",
+      "expected": false,
+      "refused": true,
+      "note": "nested too deeply"
+    },
+    {
+      "kind": "boolean",
+      "input": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' == 'a'",
+      "expected": false,
+      "refused": true,
+      "note": "over 512 bytes"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@rufi/widgets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./samples": "./src/samples.ts"
+  },
+  "scripts": {
+    "test": "vitest run --root ../.. packages/widgets"
+  }
+}

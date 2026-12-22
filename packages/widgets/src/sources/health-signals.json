@@ -1,0 +1,16 @@
+{
+  "id": "health-signals",
+  "title": "Health Signals",
+  "widgetURL": "rufi://signals",
+  "sizes": ["medium", "large"],
+  "look": { "style": "visual", "world": "$local.tab" },
+  "root": [
+    { "type": "metricTabs", "key": "tab" },
+    { "type": "metricWeek", "selected": "tab" },
+    {
+      "type": "when",
+      "expr": "$large",
+      "child": { "type": "metricRow", "except": "tab" }
+    }
+  ]
+}
