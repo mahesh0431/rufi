@@ -489,25 +489,17 @@ private struct DoseControl: View {
             switch mode {
             case .widgetKit(let id):
                 if let snapshot {
-                    // iOS flips a toggle at once, before Rufi has answered.
-                    Toggle(isOn: dose.state == .taken, intent: RunHealthHookIntent(id: id, snapshot: snapshot, day: day, dose: dose)) {}
-                        .toggleStyle(DoseToggleStyle(dose: dose))
+                    // Not a Toggle, whose row can stay half faded on iOS 27 until the next touch, and
+                    // no `invalidatableContent`, which takes the tap away from the button.
+                    Button(intent: RunHealthHookIntent(id: id, snapshot: snapshot, day: day, dose: dose)) {
+                        DoseLabel(dose: dose)
+                    }
+                    .buttonStyle(.plain)
                 }
             case .inApp(_, let run):
                 Button { run(action) } label: { DoseLabel(dose: dose) }.buttonStyle(.plain)
             }
         } else { DoseLabel(dose: dose) }
-    }
-}
-
-/// Says Pending from the tap until the app's answer is drawn.
-private struct DoseToggleStyle: ToggleStyle {
-    let dose: WidgetDose
-
-    func makeBody(configuration: Configuration) -> some View {
-        let tapped = configuration.isOn != (dose.state == .taken)
-        DoseLabel(dose: tapped ? WidgetDose(medicineId: dose.medicineId, time: dose.time, name: dose.name,
-                                            strength: dose.strength, state: .pending, scheduled: nil) : dose)
     }
 }
 
@@ -532,6 +524,7 @@ private struct DoseLabel: View {
         .widgetAccentable(live)
         .frame(minHeight: 29)
         .contentShape(Reach(x: 8, y: reach))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(dose.label), \(dose.time), \(dose.state == .taken ? "Taken, " : "")\(dose.status)")
     }
 }

@@ -72,12 +72,15 @@ private struct WidgetCard: View {
                                     localState: entry.ui.state(for: spec, on: day),
                                     mode: entry.example ? .inApp(focus: false) { _ in } : .widgetKit(widgetId: spec.id),
                                     contentMargin: family.rufiMargin)
-        Group {
-            if entry.placeholder { widget.redacted(reason: .placeholder) } else { widget }
-        }
+        // iOS marks a loading widget private too, but an example has nothing of anyone's in it.
+        let redaction = entry.example ? (entry.placeholder ? RedactionReasons.placeholder : []) : nil
+        widget
+            .transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
             .allowsHitTesting(!entry.example)
             .environment(\.widgetSnapshot, entry.snapshot)
-            .containerBackground(for: .widget) { widget.backgroundLayer }
+            .containerBackground(for: .widget) {
+                widget.backgroundLayer.transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
+            }
     }
 }
 

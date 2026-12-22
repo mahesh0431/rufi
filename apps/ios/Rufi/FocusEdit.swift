@@ -663,13 +663,11 @@ struct FocusSignalCardView: View {
             Spacer(minLength: 2)
             if let badge, !badge.isEmpty {
                 Text(badge)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(theme.accentSoft, in: .capsule)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
+                    .opacity(editing ? 0 : 1) // The card's size is written here.
             }
         }
     }
