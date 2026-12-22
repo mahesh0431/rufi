@@ -1140,9 +1140,7 @@ extension Shell {
         case ("cleared", .logged(let log)) where log.state == "taken": state = .cleared
         default: return nil
         }
-        return await log(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at) {
-            hold(shown.id, on: today.day, at: now)
-            kept()
-        }
+        return await log(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at,
+                         holding: HeldDose(id: shown.id, day: today.day, from: now), kept: kept)
     }
 }

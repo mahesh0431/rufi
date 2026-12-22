@@ -27,12 +27,18 @@ final class WidgetSnapshotPublisher {
     }
 
     func publish(_ shell: Shell, now: Date = .now) {
-        guard !shell.ended, let next = Self.projection(shell, now: now) else { return }
+        guard !shell.ended, let projection = Self.projection(shell, now: now) else { return }
+        let followUpsRead = shell.pages[.overview] != nil
         writer.async { [storage, reload] in
             let old = try? storage.load()
+            var next = projection
             if let old, old.ownerScope != next.ownerScope { storage.clearAll() }
+            else if let old { next.keep(old, followUps: !followUpsRead) }
             let same = old?.ownerScope == next.ownerScope && old?.day == next.day && old?.zone == next.zone
-            let dosesChanged = !same || old?.doses != next.doses || old?.tomorrow != next.tomorrow
+            // Rufi can close and open again before a held row moves on.
+            let held = same ? old?.heldDose(at: now) : nil
+            if next.held == nil { next.held = held }
+            let dosesChanged = !same || old?.doses != next.doses || old?.tomorrow != next.tomorrow || held != next.held
             let comingUpChanged = old?.comingUp != next.comingUp
             func changed(_ readings: [String]) -> Bool {
                 !same || (old?.signals == nil) != (next.signals == nil) || next.signals?.differs(from: old?.signals, in: readings) == true
@@ -41,10 +47,7 @@ final class WidgetSnapshotPublisher {
             let signalsChanged = changed(["steps"] + sleep)
             guard dosesChanged || comingUpChanged || signalsChanged else { return }
             do {
-                var written = next
-                // Rufi can close and open again before a held row moves on.
-                if same, written.held == nil { written.held = old?.heldDose(at: now) }
-                try storage.publish(written)
+                try storage.publish(next)
             } catch {
                 // Never leave an earlier actionable projection after a failed replacement.
                 storage.clearAll()
@@ -195,8 +198,8 @@ final class WidgetSnapshotPublisher {
         case ("cleared", .logged(let log)) where log.state == "taken": state = .cleared
         default: return false
         }
-        try shell.enqueueDose(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at, at: now)
-        shell.hold(intent.medicineId + "@" + intent.time, on: today.day, at: now)
+        try shell.enqueueDose(state, medicine: dose.medicine, doseAt: today.day + "T" + dose.at, at: now,
+                              holding: HeldDose(id: intent.medicineId + "@" + intent.time, day: today.day, from: now))
         publish(shell, now: now)
         writer.sync {} // The pending projection is on disk before the intent returns.
         return true

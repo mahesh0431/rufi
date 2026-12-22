@@ -120,7 +120,7 @@ final class AppModel {
     /// reminders in line with the Mac's plan, which lists them as logged.
     func refresh() async {
         if widgets != nil, case .open(let shell) = stage {
-            if shell.today == nil { await shell.hydrate(WidgetSnapshotPublisher.pages) }
+            await shell.hydrate(WidgetSnapshotPublisher.pages)
             widgets?.publish(shell)
         }
         await sendUnsent()

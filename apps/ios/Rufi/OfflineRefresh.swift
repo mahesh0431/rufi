@@ -208,7 +208,10 @@ extension Shell {
 extension Shell {
     /// Today and tomorrow's doses for the widgets, while the Mac is being
     /// reached in the background anyway. Out of reach, the saved ones stay.
+    /// A locked iPhone can't save them, and has tomorrow's doses already.
     func readTodayInBackground() async {
+        guard !ended, protectedDataAvailable() else { return }
+        await hydrate(WidgetSnapshotPublisher.pages)
         do {
             try await loadToday { try await door.read("today", for: pairing.person.id) }
         } catch {

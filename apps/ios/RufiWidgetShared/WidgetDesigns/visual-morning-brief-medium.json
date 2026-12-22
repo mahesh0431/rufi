@@ -141,7 +141,7 @@
                   "expr": "$signals.today.hasEarlier",
                   "child": {
                     "type": "text",
-                    "content": "if(exists($signals.today.sleepDay), $signals.today.sleepDay, 'Today')",
+                    "content": "if(exists($signals.today.sleepDay), $signals.today.sleepDay, if(exists($signals.today.sleepMinutes), 'Today', ' '))",
                     "size": 10.5,
                     "weight": "medium",
                     "color": "#3B3670|#CCC8F6"
@@ -188,7 +188,7 @@
                   "expr": "$signals.today.hasEarlier",
                   "child": {
                     "type": "text",
-                    "content": "if(exists($signals.today.stepsDay), $signals.today.stepsDay, 'Today')",
+                    "content": "if(exists($signals.today.stepsDay), $signals.today.stepsDay, if(exists($signals.today.steps), 'Today', ' '))",
                     "size": 10.5,
                     "weight": "medium",
                     "color": "#3B3670|#CCC8F6"
@@ -235,7 +235,7 @@
                   "expr": "$signals.today.hasEarlier",
                   "child": {
                     "type": "text",
-                    "content": "if(exists($signals.today.restingHrDay), $signals.today.restingHrDay, 'Today')",
+                    "content": "if(exists($signals.today.restingHrDay), $signals.today.restingHrDay, if(exists($signals.today.restingHr), 'Today', ' '))",
                     "size": 10.5,
                     "weight": "medium",
                     "color": "#3B3670|#CCC8F6"

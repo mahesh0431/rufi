@@ -51,7 +51,7 @@ nonisolated struct WidgetDay: Codable, Sendable, Equatable {
     let day: String
     let midnight: Date
     let doses: [WidgetDose]?
-    let comingUp: WidgetValue?
+    var comingUp: WidgetValue?
 }
 
 /// The dose just tapped. Its row keeps its place for a moment, so the next
@@ -61,6 +61,16 @@ nonisolated struct HeldDose: Codable, Sendable, Equatable {
     let id: String
     let day: String
     let until: Date
+
+    init(id: String, day: String, until: Date) {
+        self.id = id
+        self.day = day
+        self.until = until
+    }
+
+    init(id: String, day: String, from now: Date) {
+        self.init(id: id, day: day, until: now.addingTimeInterval(Self.duration))
+    }
 }
 
 nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
@@ -71,11 +81,24 @@ nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
     let zone: String
     let midnight: Date
     let doses: [WidgetDose]?
-    let signals: WidgetValue?
-    let comingUp: WidgetValue?
+    var signals: WidgetValue?
+    var comingUp: WidgetValue?
     /// Drawn from midnight on, before Rufi can reach the Mac again.
     var tomorrow: WidgetDay?
     var held: HeldDose?
+
+    /// Keeps what `old` showed for pages Rufi hasn't read since it opened:
+    /// readings carry their own day, a follow-up's words belong to one day.
+    mutating func keep(_ old: Self, followUps: Bool) {
+        if signals == nil { signals = old.signals }
+        guard followUps else { return }
+        func words(_ day: String?) -> WidgetValue? {
+            day == old.day ? old.comingUp : day == old.tomorrow?.day ? old.tomorrow?.comingUp : nil
+        }
+        comingUp = words(day)
+        let next = words(tomorrow?.day)
+        tomorrow?.comingUp = next
+    }
 
     /// The day a widget shows at `date`: today, tomorrow once it has come, then none.
     func current(at date: Date) -> WidgetDay? {
@@ -132,7 +155,8 @@ nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
             if case .string(let date) = fields[name + "Date"] { from = date }
             let label: WidgetValue? = fields[value]?.doubleValue == nil || from == today ? nil
                 : HealthDay.short(from, before: today).map(WidgetValue.string)
-            if label != nil { earlier = true }
+            // Only Morning Brief asks, and it doesn't show HRV.
+            if label != nil, name != "hrv" { earlier = true }
             fields[name + "Day"] = label ?? .null
             fields[name + "Note"] = label ?? fields[name + "DeltaText"] ?? .null
         }

@@ -227,7 +227,7 @@ struct WidgetEngineTests {
         #expect(ctx.evalBool("$off && $off || $a == 4"))
         #expect(ctx.evalString("if($a > 3 && !$off, 'yes || no', 'x')") == "yes || no")
         #expect(ctx.evalDoubleOptional("clamp(ratio($a, 8), 0, 1)") == 0.5)
-        for broken in ["if($a > 3", "$a >", "ratio($a)", "$a && ", "(($a > 3)"] {
+        for broken in ["if($a > 3", "$a >", "ratio($a)", "$a && ", "(($a > 3)", "$a < " + String(repeating: "9", count: 400)] {
             #expect(ctx.evalString(broken) == "—")
             #expect(ctx.evalDoubleOptional(broken) == nil)
             #expect(!ctx.evalBool(broken))
@@ -291,6 +291,32 @@ struct WidgetEngineTests {
             }
             check(try JSONSerialization.jsonObject(with: encoded))
         }
+    }
+
+    /// Under each of the brief's three readings: its day, once one of them is earlier.
+    @Test func onlyAReadingFromTodaySaysToday() throws {
+        func captions(_ fields: [String: WidgetValue]) throws -> [[String]] {
+            let shown = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-10-07", zone: "GMT", midnight: .distantFuture,
+                                           doses: nil, signals: .object(fields), comingUp: nil).providers(at: .now)
+            func texts(_ node: RenderNode, _ ctx: ExprContext) -> [String] {
+                switch node {
+                case .when(let test, .text(let props)) where test.contains("hasEarlier"):
+                    ctx.evalBool(test) ? [ctx.evalString(props.content)] : []
+                case .vstack(_, let kids), .hstack(_, let kids): kids.flatMap { texts($0, ctx) }
+                case .card(_, let kid), .when(_, let kid), .link(_, let kid): texts(kid, ctx)
+                default: []
+                }
+            }
+            return try ["visual", "minimal"].map {
+                texts(try WidgetSpecLibrary.load($0 + "-morning-brief-medium").root, ExprContext(providers: shown))
+            }
+        }
+        let steps: [String: WidgetValue] = ["steps": .number(900), "stepsDate": .string("2026-10-07")]
+        let sleep: [String: WidgetValue] = ["sleepMinutes": .number(458), "sleepDate": .string("2026-10-06")]
+        let hrv: [String: WidgetValue] = ["hrv": .number(54), "hrvDate": .string("2026-10-06")]
+        #expect(try captions(steps.merging(sleep) { $1 }) == Array(repeating: ["Tue", "Today", " "], count: 2))
+        // The brief doesn't show HRV.
+        #expect(try captions(steps.merging(hrv) { $1 }) == [[], []])
     }
 
     @Test func minimalSelectionAndLockSleepRemainVisibleWithTint() throws {

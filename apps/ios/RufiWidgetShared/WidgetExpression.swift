@@ -144,7 +144,7 @@ nonisolated indirect enum WidgetExpression: Sendable, Equatable {
                 rest.removeFirst()
                 tokens.append(.quoted(String(text)))
             } else if first.isASCII, first.isNumber || first == "." {
-                guard let number = Double(take { $0.isASCII && ($0.isNumber || $0 == ".") }) else { throw SpecError.invalid }
+                guard let number = Double(take { $0.isASCII && ($0.isNumber || $0 == ".") }), number.isFinite else { throw SpecError.invalid }
                 tokens.append(.number(number))
             } else if first.isASCII, first.isLetter {
                 tokens.append(.word(String(take(isPath))))

@@ -12,16 +12,22 @@ struct WidgetIntegrationTests {
     private var file: URL { root.appending(path: "Outbox/logs.json") }
     private func clean() { try? FileManager.default.removeItem(at: root) }
 
-    private func fixture(reload: @escaping @Sendable (String?) -> Void = { _ in }) throws -> (Shell, WidgetSnapshotPublisher, RufiWidgetSnapshot) {
-        let pairing = Pairing(origin: URL(string: "https://widgets.test")!, app: "app-1",
+    /// Wired as the app wires it: each write of the outbox publishes too.
+    private func open(_ publisher: WidgetSnapshotPublisher, host: String = "widgets.test", unlocked: Bool = true) -> Shell {
+        let pairing = Pairing(origin: URL(string: "https://\(host)")!, app: "app-1",
                               person: .init(id: "asha", name: "Asha"), mac: "Mac", folder: "home")
-        let shell = Shell(pairing: pairing, key: "test", theme: Theme(), pending: Pending(file: root.appending(path: "Pending/log")),
-                          outbox: Outbox(file: file), cache: nil, offline: OfflineStore(pairing, root: root.appending(path: "Offline")),
-                          seen: { false }, refresh: {}, unpaired: {})
+        return Shell(pairing: pairing, key: "test", theme: Theme(), pending: Pending(file: root.appending(path: "Pending/log")),
+                     outbox: Outbox(file: file), widgets: publisher, cache: nil,
+                     offline: OfflineStore(pairing, root: root.appending(path: "Offline")),
+                     protectedDataAvailable: { unlocked }, seen: { false }, refresh: {}, unpaired: {})
+    }
+
+    private func fixture(reload: @escaping @Sendable (String?) -> Void = { _ in }) throws -> (Shell, WidgetSnapshotPublisher, RufiWidgetSnapshot) {
+        let publisher = WidgetSnapshotPublisher(storage: storage, reload: reload)
+        let shell = open(publisher)
         let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/today.json")
         let today = try JSONDecoder().decode(Today.self, from: Data(contentsOf: url))
         shell.pages[.today] = .init(value: today, at: now)
-        let publisher = WidgetSnapshotPublisher(storage: storage, reload: reload)
         publisher.publish(shell, now: now)
         return (shell, publisher, try #require(publisher.current()))
     }
@@ -154,6 +160,120 @@ struct WidgetIntegrationTests {
         #expect(held.boundaries(from: now).contains(later))
         #expect(held.providers(at: now)["doses.today"]?["nextIndex"] == .number(0))
         #expect(held.providers(at: later)["doses.today"]?["nextIndex"] == .number(1))
+    }
+
+    private var actualDay: String { HealthDates.localDate(of: .now, in: .gmt) }
+
+    private func actualToday() throws -> Today {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/today.json")
+        let medicine = try JSONDecoder().decode(Today.self, from: Data(contentsOf: url)).doses[1].medicine
+        let doses = ["09:00", "20:00"].map { Today.Dose(at: $0, past: false, medicine: medicine, logged: nil) }
+        return Today(day: actualDay, zone: "GMT", doses: doses, upcoming: true)
+    }
+
+    /// Saving the log publishes by itself, on the real clock: that write must
+    /// already hold the row, or the next dose lands under the finger.
+    @Test func theRowIsHeldFromTheFirstDrawingAfterATap() async throws {
+        Door.standIn = StandInDoor.self
+        let host = "held-\(UUID().uuidString.lowercased()).test"
+        StandInDoor.register(host: host) { _ in (500, "{}") }
+        defer { clean(); StandInDoor.unregister(host: host) }
+        let reloads = Mutex<[String?]>([])
+        let publisher = WidgetSnapshotPublisher(storage: storage) { kind in reloads.withLock { $0.append(kind) } }
+        let shell = open(publisher, host: host)
+        defer { shell.end() }
+        shell.pages[.today] = .init(value: try actualToday(), at: .now)
+        publisher.publish(shell)
+        let drawn = try #require(publisher.current())
+        let doses = try #require(drawn.doses)
+        reloads.withLock { $0 = [] }
+        #expect(try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: shell))
+        #expect(publisher.current()?.held?.id == doses[0].id)
+        #expect(reloads.withLock { $0.count { $0 == RufiWidgetKind.doses.kind } } == 1)
+
+        let after = try #require(publisher.current())
+        _ = await shell.logFocusDose(try #require(doses[1].action), snapshot: after)
+        #expect(publisher.current()?.held?.id == doses[1].id)
+
+        // The row of a tap that couldn't be kept isn't held.
+        let blocked = root.appending(path: "Blocked")
+        try Data().write(to: blocked)
+        let failing = Shell(pairing: shell.pairing, key: "test", theme: Theme(), pending: Pending(file: root.appending(path: "Pending/log")),
+                            outbox: Outbox(file: blocked.appending(path: "logs.json")), cache: nil,
+                            offline: OfflineStore(shell.pairing, root: root.appending(path: "Other")),
+                            seen: { false }, refresh: {}, unpaired: {})
+        failing.pages[.today] = .init(value: try actualToday(), at: .now)
+        #expect(throws: (any Error).self) {
+            try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: failing)
+        }
+        #expect(failing.heldDose == nil)
+    }
+
+    /// iOS wakes a closed Rufi: only Today is read from the Mac.
+    @Test func aBackgroundReadKeepsTheReadingsAndFollowUp() async throws {
+        Door.standIn = StandInDoor.self
+        let host = "background-\(UUID().uuidString.lowercased()).test"
+        let reads = Mutex<[String]>([])
+        let body = String(decoding: try JSONEncoder().encode(try actualToday()), as: UTF8.self)
+        StandInDoor.register(host: host) { request in
+            reads.withLock { $0.append(request.url?.lastPathComponent ?? "") }
+            return (200, body)
+        }
+        defer { clean(); StandInDoor.unregister(host: host) }
+        let publisher = WidgetSnapshotPublisher(storage: storage) { _ in }
+        let ahead = HealthDates.localDate(of: .now.addingTimeInterval(86400), in: .gmt)
+        let history = #"{"from":"\#(actualDay)","to":"\#(actualDay)","reportingZone":"GMT","days":[{"date":"\#(actualDay)","sleepAsleepMin":458,"steps":900,"workouts":[]}]}"#
+        let overview = #"{"overview":{"person":"Asha","needsYou":{"documents":[],"followUps":[{"state":"coming_up","followUp":{"kind":"follow_up","id":"a","title":"Dental checkup","due":{"date":"\#(ahead)"}}}]},"tiles":[],"recent":[],"openFollowUps":1}}"#
+        let saved = open(publisher, host: host)
+        #expect(await saved.offline.save(Data(history.utf8), for: .history))
+        #expect(await saved.offline.save(Data(overview.utf8), for: .overview))
+
+        // Closed until now: the pages saved on this iPhone come first.
+        let cold = open(publisher, host: host)
+        await cold.readTodayInBackground()
+        let drawn = try #require(publisher.current())
+        #expect(drawn.doses?.count == 2)
+        #expect(drawn.signals?["sleepText"] == .string("7h 38m"))
+        #expect(drawn.comingUp?["title"] == .string("Dental checkup"))
+
+        // Those pages can't be read: what the widget had stays.
+        let folder = root.appending(path: "Offline")
+        try FileManager.default.removeItem(at: folder)
+        let bare = open(publisher, host: host)
+        await bare.readTodayInBackground()
+        #expect(bare.pages.keys.map(\.self) == [.today])
+        #expect(publisher.current()?.signals == drawn.signals)
+        #expect(publisher.current()?.comingUp == drawn.comingUp)
+        // A follow-up list that was read and is empty still clears it.
+        bare.pages[.overview] = .init(value: Overview(person: "Asha", needsYou: .init(documents: [], followUps: []),
+                                                      tiles: [], recent: [], openFollowUps: 0), at: .now)
+        publisher.publish(bare)
+        #expect(publisher.current()?.comingUp?["hasNext"] == .bool(false))
+
+        // Locked: nothing could be saved, so nothing is read.
+        reads.withLock { $0 = [] }
+        let before = publisher.current()
+        let locked = open(publisher, host: host, unlocked: false)
+        await locked.readTodayInBackground()
+        #expect(reads.withLock { $0.isEmpty })
+        #expect(locked.pages.isEmpty && locked.pageProblems.isEmpty)
+        #expect(publisher.current() == before)
+    }
+
+    /// Words such as "Due tomorrow" belong to one day: a later day takes its own.
+    @Test func aKeptFollowUpTurnsOverWithTheDay() throws {
+        defer { clean() }
+        let (shell, publisher, _) = try fixture()
+        let row = try JSONDecoder().decode(RecordRow.self, from: Data(#"{"kind":"follow_up","id":"a","title":"Dental checkup","due":{"date":"2026-10-07"}}"#.utf8))
+        shell.pages[.overview] = .init(value: Overview(person: "Asha", needsYou: .init(documents: [], followUps: [.init(state: "coming_up", followUp: row)]),
+                                                       tiles: [], recent: [], openFollowUps: 1), at: now)
+        publisher.publish(shell, now: now)
+        #expect(publisher.current()?.comingUp?["dueLabel"] == .string("Due tomorrow"))
+        shell.pages[.overview] = nil
+        let midnight = try #require(publisher.current()).midnight
+        publisher.publish(shell, now: midnight)
+        #expect(publisher.current()?.day == "2026-10-07")
+        #expect(publisher.current()?.comingUp?["dueLabel"] == .string("Due today"))
     }
 
     @Test func theNextDayOpensAtMidnightAndTakesItsOwnDoses() throws {
@@ -325,6 +445,11 @@ struct WidgetIntegrationTests {
         #expect(!WidgetCatalogPreview(.doses, snapshot: snapshot, now: snapshot.midnight).example)
         #expect(WidgetCatalogPreview(.doses, snapshot: snapshot, now: try #require(snapshot.tomorrow).midnight).example)
         #expect(WidgetCatalogPreview(.sleep, snapshot: snapshot, now: now).example)
+        // The day it shows decides, not the day it was published on.
+        let turning = RufiWidgetSnapshot(ownerScope: snapshot.ownerScope, generatedAt: now, day: snapshot.day, zone: snapshot.zone,
+                                         midnight: snapshot.midnight, doses: [], signals: nil, comingUp: nil, tomorrow: snapshot.tomorrow)
+        #expect(WidgetCatalogPreview(.doses, snapshot: turning, now: now).example)
+        #expect(!WidgetCatalogPreview(.doses, snapshot: turning, now: snapshot.midnight).example)
         #expect(WidgetCatalogPreview(.signals, snapshot: nil, now: now).example)
         let filtered = WidgetCatalog(query: "hrv")
         #expect(filtered.metrics(recorded: []).map(\.id) == ["hrv_sdnn"])
