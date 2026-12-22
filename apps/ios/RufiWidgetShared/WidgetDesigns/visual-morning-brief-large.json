@@ -247,7 +247,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "${signals.today.restingHr:int} bpm",
+                  "content": "if(exists($signals.today.restingHr), ${signals.today.restingHr:int} bpm, '—')",
                   "size": 19,
                   "weight": "bold",
                   "design": "rounded",
@@ -369,7 +369,7 @@
                   "key": "done"
                 },
                 {
-                  "key": "taken"
+                  "key": "pending"
                 },
                 {
                   "key": "time"

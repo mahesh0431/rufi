@@ -85,3 +85,34 @@ nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
         return data
     }
 }
+
+nonisolated extension RufiWidgetSnapshot {
+    /// Provider values only. A preview never supplies a snapshot to a dose intent.
+    static let exampleProviders: [String: WidgetValue] = {
+        var fields: [String: WidgetValue] = [
+            "sleepText": .string("7h 32m"), "sleepAvgText": .string("7h 13m"),
+            "sleepMinutes": .number(452), "sleepAvgMinutes": .number(433),
+            "sleepDeltaText": .string("+19m"), "sleepAboveAvg": .bool(true),
+            "stepsDeltaText": .string("+10%"), "stepsAboveAvg": .bool(true),
+            "restingHrDeltaText": .string("0 bpm"), "hrvDeltaText": .string("+2 ms")
+        ]
+        for (index, day) in "MTWTFSS".enumerated() { fields["weekday\(index)"] = .string(String(day)) }
+        func week(_ key: String, _ values: [Double]) {
+            fields[key + "Week"] = .array(values.map(WidgetValue.number))
+            if key != "sleep" {
+                fields[key] = values.last.map(WidgetValue.number)
+                fields[key + "Avg"] = .number(values.reduce(0, +) / Double(values.count))
+            }
+        }
+        week("sleep", [417, 465, 389, 428, 484, 395, 452])
+        week("steps", [4720, 8512, 6351, 3928, 9620, 5302, 7140])
+        week("restingHr", [62, 61, 64, 59, 60, 62, 61])
+        week("hrv", [42, 38, 49, 53, 44, 39, 47])
+        return RufiWidgetSnapshot(ownerScope: "", generatedAt: .distantPast, day: "2026-10-11", zone: "GMT", midnight: .distantFuture,
+            doses: [.init(medicineId: "a", time: "08:00", name: "Vitamin D", strength: nil, state: .taken, scheduled: nil),
+                    .init(medicineId: "b", time: "19:00", name: "Calcium", strength: nil, state: .open, scheduled: nil)],
+            signals: .object(fields),
+            comingUp: .object(["hasNext": .bool(true), "title": .string("Dental checkup"), "dueLabel": .string("Tomorrow")]))
+            .providers(at: .now)
+    }()
+}

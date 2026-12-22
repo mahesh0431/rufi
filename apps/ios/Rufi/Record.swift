@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 // What the record's routes answer, as the iPhone reads them: the shapes of
 // packages/contracts/src/record.ts, only the fields the native screens show.
@@ -1060,6 +1061,26 @@ nonisolated struct SignalCatalogItem: Equatable, Identifiable, Sendable {
     }
 }
 
+nonisolated enum FocusSize: String, CaseIterable, Sendable {
+    case small = "compact", medium = "wide", large
+
+    var title: String {
+        switch self {
+        case .small: "Small"
+        case .medium: "Medium"
+        case .large: "Large"
+        }
+    }
+
+    var family: WidgetFamily {
+        switch self {
+        case .small: .systemSmall
+        case .medium: .systemMedium
+        case .large: .systemLarge
+        }
+    }
+}
+
 /// Focus keeps signal settings exactly as received. Omitted size and visibility
 /// mean compact and always, including for newly added signals.
 nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
@@ -1072,7 +1093,26 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
     var style: String?
 
     var id: String { widgetId.map { "widget:" + $0 } ?? metric ?? kind }
-    var look: String { style ?? (kind == "widget" ? "visual" : "standard") }
+    var look: WidgetVisualStyle {
+        if let style { return WidgetVisualStyle(rawValue: style) ?? .minimal }
+        return kind == "widget" ? .visual : .minimal
+    }
+
+    var sizes: [FocusSize] {
+        if let widgetKind { return FocusSize.allCases.filter { widgetKind.families.contains($0.family) } }
+        return kind == "signal" ? [.small, .medium] : []
+    }
+
+    var focusSize: FocusSize { size.flatMap(FocusSize.init) ?? (kind == "signal" ? .small : .medium) }
+
+    static func widget(_ subject: RufiWidgetKind) -> Self {
+        switch subject {
+        case .sleep: HomeBlock(kind: "signal", metric: "sleep", style: "visual")
+        case .doses: HomeBlock(kind: "doses", style: "visual")
+        case .morning, .signals: HomeBlock(kind: "widget", widgetId: subject.rawValue, style: "visual")
+        }
+    }
+
     var widgetKind: RufiWidgetKind? {
         switch id {
         case "widget:morning-brief": .morning
@@ -1082,14 +1122,14 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
         default: nil
         }
     }
-    var compact: Bool { kind == "signal" && size != "wide" }
+    var compact: Bool { focusSize == .small }
     var title: String {
         switch id {
-        case "doses": "Today's doses"
+        case "doses": "Today’s Doses"
         case "needs": "Needs you"
         case "upcoming": "Coming up"
         case "recent": "Recent saves"
-        case "sleep": "Main sleep"
+        case "sleep": "Sleep"
         case "resting_heart_rate": "Resting HR"
         default: widgetKind?.title ?? widgetId ?? HealthMetricKey.displayName(for: id)
         }
@@ -1114,16 +1154,17 @@ nonisolated struct HomeLayout: Codable, Hashable, Sendable {
     var v = 1
     var blocks: [HomeBlock]
 
-    func setting(_ subject: RufiWidgetKind, look: String) -> Self {
+    /// Keep implicit defaults and legacy values until that setting actually changes.
+    func setting(_ block: HomeBlock, size: FocusSize, look: WidgetVisualStyle) -> Self {
         var result = self
-        let block: HomeBlock = switch subject {
-        case .sleep: HomeBlock(kind: "signal", metric: "sleep")
-        case .doses: HomeBlock(kind: "doses")
-        case .morning, .signals: HomeBlock(kind: "widget", widgetId: subject.rawValue)
-        }
-        if !blocks.contains(where: { $0.id == block.id }) { result.blocks.append(block) }
-        if let index = result.blocks.firstIndex(where: { $0.id == block.id }) {
-            result.blocks[index].style = look
+        if let index = blocks.firstIndex(where: { $0.id == block.id }) {
+            if blocks[index].focusSize != size { result.blocks[index].size = size.rawValue }
+            if block.widgetKind != nil, blocks[index].look != look { result.blocks[index].style = look.rawValue }
+        } else {
+            var added = block
+            if !block.sizes.isEmpty { added.size = size.rawValue }
+            if block.widgetKind != nil { added.style = look.rawValue }
+            result.blocks.append(added)
         }
         return result
     }

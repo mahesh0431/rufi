@@ -52,20 +52,6 @@ final class WidgetSnapshotPublisher {
 
     func current() -> RufiWidgetSnapshot? { writer.sync { try? storage.load() } }
 
-    func uiState(for owner: String) -> WidgetUIStateSnapshot {
-        (try? storage.state(for: owner)) ?? .init()
-    }
-
-    func setDefaultStyle(_ style: WidgetVisualStyle, owner: String) throws {
-        try writer.sync { try storage.setDefaultStyle(style, owner: owner) }
-        reload(nil)
-    }
-
-    func toggleFavorite(_ design: FavoriteDesign, owner: String) throws {
-        try writer.sync { try storage.toggleFavorite(design, owner: owner) }
-        reload(RufiWidgetGroup.favoriteKind)
-    }
-
     static func projection(_ shell: Shell, now: Date) -> RufiWidgetSnapshot? {
         let today = shell.today
         let device = shell.device
@@ -91,7 +77,7 @@ final class WidgetSnapshotPublisher {
         }
         let comingUp = shell.overview.flatMap { overview -> WidgetValue? in
             guard shell.pages[.overview].map({ calendar.isDate($0.at, inSameDayAs: now) }) == true else { return nil }
-            let items: [WidgetValue] = overview.needsYou.followUps.prefix(6).map { need in
+            let items: [WidgetValue] = overview.needsYou.followUps.filter { $0.state == "coming_up" }.prefix(6).map { need in
                 let row = need.followUp
                 let due: WidgetValue = if case .date(let when) = row.due { .string(when.date) } else { .null }
                 return .object(["id": .string(row.id), "title": .string(row.title ?? "Follow-up"),

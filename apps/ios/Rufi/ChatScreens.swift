@@ -1840,12 +1840,12 @@ private struct FocusPreview: View {
                     HStack {
                         Text(block.title).font(.subheadline.weight(.medium))
                         Spacer(minLength: 4)
-                        if block.kind == "signal" {
-                            chip(block.compact ? "Compact" : "Wide")
+                        if !block.sizes.isEmpty || block.kind == "widget" {
+                            chip(block.focusSize.title)
                         }
                     }
                     let changes = proposal.diffSummary.changes(for: block)
-                    if !changes.isEmpty || block.style != nil || block.when == "available" {
+                    if !changes.isEmpty || block.widgetKind != nil || block.kind == "widget" || block.when == "available" {
                         ViewThatFits(in: .horizontal) {
                             HStack { badges(block, changes: changes) }
                             VStack(alignment: .leading) { badges(block, changes: changes) }
@@ -1870,7 +1870,7 @@ private struct FocusPreview: View {
     @ViewBuilder private func badges(_ block: HomeBlock, changes: [String]) -> some View {
         if block.when == "available" { chip("If available") }
         ForEach(changes, id: \.self) { chip($0, change: true) }
-        if let style = block.style { chip(style.capitalized) }
+        if block.widgetKind != nil || block.kind == "widget" { chip(block.look.title) }
     }
 
     private func chip(_ text: String, change: Bool = false) -> some View {

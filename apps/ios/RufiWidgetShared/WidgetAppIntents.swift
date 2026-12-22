@@ -18,7 +18,7 @@ nonisolated enum WidgetStyleChoice: String, AppEnum {
 
 struct RufiWidgetStyleIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Widget style"
-    @Parameter(title: "Style", default: .automatic) var style: WidgetStyleChoice?
+    @Parameter(title: "Style", default: .visual, supportedValues: [.visual, .minimal]) var style: WidgetStyleChoice?
 
     func resolved(in ui: WidgetUIStateSnapshot) -> WidgetVisualStyle {
         switch style {

@@ -15,6 +15,7 @@ struct TodayScreen: View {
     private var overviewAt: Date { shell.pages[.overview]?.at ?? .now }
     @State private var editing = false
     @State private var adding = false
+    @State private var customizing: HomeBlock?
     @State private var pendingReveal: String?
     @State private var highlighted: String?
     @State private var offlineResize = false
@@ -119,10 +120,10 @@ struct TodayScreen: View {
                     FocusGallery(shell: shell) { block in
                         pendingReveal = visible(block, in: shown) ? block.id : nil
                         adding = false
-                    } ask: {
-                        adding = false
-                        askToChange()
                     }
+                }
+                .sheet(item: $customizing) { block in
+                    FocusWidgetSheet(shell: shell, block: block) { _ in customizing = nil }
                 }
                 .sheet(isPresented: $doseDetails) {
                     NavigationStack {
@@ -215,12 +216,6 @@ struct TodayScreen: View {
         }
     }
 
-    private func askToChange(_ block: HomeBlock? = nil) {
-        finishEditing(haptic: false)
-        shell.chat.append(block.map { "Change \($0.title) on my Focus" } ?? "Pin a lab or medicine to my Focus", [])
-        shell.openChat(focus: true)
-    }
-
     private func finishEditing(haptic: Bool = true) {
         cancelActiveDrag()
         settling = nil
@@ -238,18 +233,13 @@ struct TodayScreen: View {
         shell.saveHome(layout, baseRevision: home.revision)
     }
 
-    private func resize(_ block: HomeBlock, home: HomeLayoutState) {
-        guard !shell.away else {
-            offlineResize = true
-            return
-        }
-        var layout = home.layout
-        guard let index = layout.blocks.firstIndex(of: block) else { return }
-        layout.blocks[index].size = block.compact ? "wide" : "compact"
+    private func change(_ block: HomeBlock, size: FocusSize? = nil, look: WidgetVisualStyle? = nil) {
+        guard !shell.away else { offlineResize = true; return }
+        guard let home = shell.home, home.layout.blocks.contains(block) else { return }
+        let next = home.layout.setting(block, size: size ?? block.focusSize, look: look ?? block.look)
+        guard next != home.layout else { return }
         resizeTrigger += 1
-        withAnimation(Self.resizeSpring) {
-            save(layout, home: home)
-        }
+        withAnimation(reduceMotion ? nil : Self.resizeSpring) { save(next, home: home) }
     }
 
     /// Fixed-height top bar so entering/exiting edit mode crossfades smoothly with 0 pt vertical shift.
@@ -274,7 +264,6 @@ struct TodayScreen: View {
         HStack {
             Button("Add", systemImage: "plus") { adding = true }
                 .buttonStyle(.bordered)
-                .disabled(shell.away)
             Spacer()
             Button("Done") { finishEditing() }
                 .foregroundStyle(theme.onAccent)
@@ -287,24 +276,28 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private func focusActions(_ block: HomeBlock) -> some View {
-        Button("Ask Rufi to change this", systemImage: "message") { askToChange(block) }
-        Button("Edit Focus", systemImage: "pencil") { enterEditing() }
-        if let subject = block.widgetKind, let home = shell.home {
-            Menu("Look", systemImage: "paintbrush") {
-                Picker("Look", selection: Binding(get: { block.look }, set: { look in
-                    guard !shell.away else { offlineResize = true; return }
-                    save(home.layout.setting(subject, look: look), home: home)
-                })) {
-                    if subject == .sleep || subject == .doses { Text("Standard").tag("standard") }
-                    ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-                }
+        if !block.sizes.isEmpty {
+            Picker("Size", selection: Binding(get: { block.focusSize }, set: { change(block, size: $0) })) {
+                ForEach(block.sizes, id: \.self) { Text($0.title).tag($0) }
             }
+            .pickerStyle(.inline)
             .disabled(shell.homeBusy)
         }
-        if block.kind == "signal", let home = shell.home {
-            Button(block.resizeLabel, systemImage: block.resizeIcon) { resize(block, home: home) }
-                .disabled(shell.homeBusy)
+        if block.widgetKind != nil {
+            Picker("Style", selection: Binding(get: { block.look }, set: { change(block, look: $0) })) {
+                ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .disabled(shell.homeBusy)
         }
+        Button("Customize…", systemImage: "slider.horizontal.3") { customizing = block }
+        Button("Remove", systemImage: "minus.circle", role: .destructive) {
+            guard !shell.away else { offlineResize = true; return }
+            if let home = shell.home {
+                save(HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id }), home: home)
+            }
+        }
+        .disabled(shell.homeBusy)
     }
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
@@ -333,13 +326,7 @@ struct TodayScreen: View {
 
     private func slotFrames(for blocks: [HomeBlock]) -> [CGRect] {
         let items: [FocusGridGeometry.Item] = blocks.map { block in
-            let height: CGFloat
-            if block.kind == "signal" {
-                height = block.compact ? FocusTileMetrics.compactHeight :
-                    (block.widgetKind == .sleep && block.look != "standard" ? 158 : FocusTileMetrics.wideHeight)
-            } else {
-                height = measuredHeights[block.id] ?? FocusTileMetrics.compactHeight
-            }
+            let height = measuredHeights[block.id] ?? FocusTileMetrics.compactHeight
             return FocusGridGeometry.Item(isCompact: block.compact, height: height)
         }
         return FocusGridGeometry.layout(items: items, width: gridWidth).frames
@@ -468,7 +455,7 @@ struct TodayScreen: View {
 
     @ViewBuilder private func dashboard(_ shown: Overview, home: HomeLayoutState) -> some View {
         let layout = shell.pendingLayout ?? home.layout
-        let visibleBlocks = layout.blocks.filter { visible($0, in: shown) }
+        let visibleBlocks = layout.blocks.filter { editing || visible($0, in: shown) }
         let displayedBlocks = dragSession?.order ?? visibleBlocks
         // Keep this offset on the grid item so it shares the slot's spring.
         let correction = dragSession?.slotCorrection(in: slotFrames(for: displayedBlocks))
@@ -502,9 +489,7 @@ struct TodayScreen: View {
                                 save(HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id }), home: home)
                             }
                         },
-                        resize: {
-                            resize(block, home: home)
-                        },
+                        customize: { customizing = block },
                         accessibleMove: { destination in
                             var moved = visibleBlocks
                             guard let source = moved.firstIndex(where: { $0.id == block.id }),
@@ -538,7 +523,7 @@ struct TodayScreen: View {
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { height in
-                        if block.kind != "signal", abs((measuredHeights[block.id] ?? 0) - height) > 0.5 {
+                        if abs((measuredHeights[block.id] ?? 0) - height) > 0.5 {
                             measuredHeights[block.id] = height
                         }
                     }
@@ -568,9 +553,16 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private func card(_ block: HomeBlock, shown: Overview) -> some View {
-        if let subject = block.widgetKind, let style = WidgetVisualStyle(rawValue: block.look) {
+        if editing && !visible(block, in: shown) {
+            VStack(spacing: 5) {
+                Text(block.title).font(.headline)
+                Text("When available").font(.caption).foregroundStyle(theme.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: block.compact ? FocusTileMetrics.compactHeight : 86)
+            .background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
+        } else if let subject = block.widgetKind {
             VStack(spacing: 6) {
-                FocusWidgetCard(shell: shell, subject: subject, style: style, compact: block.compact)
+                FocusWidgetCard(shell: shell, subject: subject, style: block.look, family: block.focusSize.family)
                 if subject == .doses {
                     Button("Dose details", systemImage: "list.bullet") { doseDetails = true }
                         .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 36)
@@ -586,8 +578,6 @@ struct TodayScreen: View {
         case "widget":
             LabeledContent(block.title, value: "iPhone widget")
                 .padding().background(theme.card, in: .rect(cornerRadius: FocusTileMetrics.cornerRadius))
-        case "doses":
-            if let today = shell.currentToday { dosesCard(today: today) }
         case "needs":
             needsYouCard(block: block, documents: shown.needsYou.documents,
                          followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
@@ -1112,13 +1102,12 @@ private struct FocusWidgetCard: View {
     let shell: Shell
     let subject: RufiWidgetKind
     let style: WidgetVisualStyle
-    let compact: Bool
+    let family: WidgetFamily
     @State private var ui = WidgetUIStateSnapshot()
     @State private var problem: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let family: WidgetFamily = compact ? .systemSmall : .systemMedium
         let spec = subject.design(family, style: style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
         let snapshot = WidgetSnapshotPublisher.projection(shell, now: shell.clock)
         let providers = (snapshot?.providers(at: shell.clock) ?? [:]).merging(family.rufiFlags) { _, flag in flag }
@@ -1132,7 +1121,7 @@ private struct FocusWidgetCard: View {
                     Task { problem = await shell.logFocusDose(action, snapshot: snapshot) }
                 }
             }, contentMargin: family.rufiMargin)
-            .frame(height: compact ? FocusTileMetrics.compactHeight : 158)
+            .frame(height: family == .systemSmall ? FocusTileMetrics.compactHeight : family == .systemLarge ? 354 : 158)
             .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
             .environment(\.openURL, OpenURLAction { url in
                 guard let route = WidgetRoute(incoming: url) else { return .discarded }

@@ -1,10 +1,5 @@
 import SwiftUI
 
-extension HomeBlock {
-    var resizeLabel: String { compact ? "Make wide" : "Make compact" }
-    var resizeIcon: String { compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left" }
-}
-
 // MARK: - Pixel-Locked Focus Grid Constants & Geometry
 
 nonisolated enum FocusTileMetrics {
@@ -38,14 +33,6 @@ nonisolated enum FocusBadgeGeometry {
         )
     }
 
-    static func resizeHitRect(for cardFrame: CGRect) -> CGRect {
-        CGRect(
-            x: cardFrame.maxX + horizontalOutset - hitSize,
-            y: cardFrame.minY - verticalOutset,
-            width: hitSize,
-            height: hitSize
-        )
-    }
 }
 
 nonisolated struct FocusGridGeometry: Sendable {
@@ -746,7 +733,7 @@ struct FocusEditableTile<Content: View>: View {
     let activeDragToken: UUID?
     let theme: Theme
     let remove: () -> Void
-    let resize: () -> Void
+    let customize: () -> Void
     let accessibleMove: (Int) -> Void
     let onDragLift: () -> UUID?
     let onDragMove: (UUID, CGPoint, CGPoint) -> Void
@@ -817,13 +804,15 @@ struct FocusEditableTile<Content: View>: View {
                 Color.clear
                     .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
                     .gesture(dragGesture)
-                    .padding(.top, 20)
+                    .onTapGesture(perform: customize)
                     .accessibilityElement()
-                    .accessibilityLabel("Move \(block.title)")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { customize() }
+                    .accessibilityLabel("Customize \(block.title)")
                     .accessibilityAdjustableAction { direction in
                         let delta = direction == .increment ? 1 : -1
                         let destination = index + delta
-                        if (0..<totalCount).contains(destination) {
+                        if !busy, (0..<totalCount).contains(destination) {
                             accessibleMove(destination)
                         }
                     }
@@ -853,23 +842,6 @@ struct FocusEditableTile<Content: View>: View {
                 .zIndex(10)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            if editing && block.kind == "signal" {
-                FocusEditBadge(
-                    symbol: block.resizeIcon,
-                    label: "\(block.resizeLabel), \(block.title)",
-                    alignment: .topTrailing,
-                    theme: theme,
-                    action: resize
-                )
-                .offset(x: FocusBadgeGeometry.horizontalOutset, y: -FocusBadgeGeometry.verticalOutset)
-                .opacity(isDragged ? 0 : 1)
-                .disabled(busy)
-                .transition(.scale(scale: 0.5).combined(with: .opacity))
-                .zIndex(10)
-            }
-        }
-        .allowsHitTesting(!editing || !busy)
     }
 
     private var dragGesture: some Gesture {
@@ -918,24 +890,6 @@ private func galleryDate(_ date: String, today: String) -> String {
     return Words.printed(date).replacingOccurrences(of: " \(today.prefix(4))", with: "")
 }
 
-struct FocusGallery: View {
-    let shell: Shell
-    let added: (HomeBlock) -> Void
-    let ask: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            WidgetsGalleryView(shell: shell, added: added, ask: ask)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close", systemImage: "xmark") { dismiss() }
-                    }
-                }
-        }
-    }
-}
-
 struct FocusTilePreview: View {
     let shell: Shell
     let block: HomeBlock
@@ -958,7 +912,7 @@ struct FocusTilePreview: View {
                 display: history.bentoDisplay(for: metric, day: day),
                 theme: theme,
                 dark: scheme == .dark,
-                previewDate: galleryDate(day.localDate, today: today)
+                previewDate: galleryDate(day.localDate, today: today), wide: !block.compact
             )
         } else {
             let zone = shell.device.flatMap { TimeZone(identifier: $0.overview.reportingZone) } ?? history.zone
@@ -976,10 +930,6 @@ struct FocusTilePreview: View {
         let example: String
         let icon: String
         switch block.kind {
-        case "doses":
-            row = shell.currentToday?.doses.first.map { [$0.at, $0.medicine.name].compactMap { $0 }.joined(separator: "   ") }
-            example = "08:00   Vitamin D"
-            icon = "pills"
         case "needs":
             row = shell.overview?.needsYou.documents.first?.name ?? shell.overview?.needsYou.followUps.first { $0.state != "coming_up" }?.followUp.title
             example = "Lab report"

@@ -1,150 +1,151 @@
 import SwiftUI
 import WidgetKit
 
-struct WidgetsGalleryView: View {
+struct FocusGallery: View {
     let shell: Shell
-    var added: ((HomeBlock) -> Void)?
-    var ask: (() -> Void)?
+    let added: (HomeBlock) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var catalog = WidgetCatalog()
-    @State private var ui = WidgetUIStateSnapshot()
-    @State private var selected: RufiWidgetKind?
+    @State private var selected: HomeBlock?
     @State private var saving: HomeBlock?
-    @State private var saveFailed = false
-    private var owner: String { shell.pairing.widgetScope }
     private var theme: Theme { shell.theme }
-    private var layout: HomeLayout { shell.home?.layout ?? HomeLayout(blocks: []) }
+    private var canSave: Bool { !shell.away && !shell.homeBusy && shell.home != nil }
+
+    private func current(_ block: HomeBlock) -> HomeBlock? {
+        shell.home?.layout.blocks.first { $0.id == block.id }
+    }
 
     var body: some View {
         let snapshot = WidgetSnapshotPublisher.projection(shell, now: shell.clock)
         let recorded = WidgetCatalog.recordedMetrics(overview: shell.device?.overview, history: shell.history)
         let metrics = catalog.metrics(recorded: recorded)
-        VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search widgets", text: $catalog.query).autocorrectionDisabled()
-                    if !catalog.query.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle.fill") { catalog.query = "" }
-                            .labelStyle(.iconOnly).foregroundStyle(.secondary)
+        NavigationStack {
+            List {
+                if !catalog.styled.isEmpty {
+                    Section("Widgets") {
+                        ForEach(catalog.styled, id: \.self) { kind in
+                            featured(kind, snapshot: snapshot)
+                        }
                     }
                 }
-                .padding(.horizontal, 12).frame(minHeight: 42).background(theme.card, in: .capsule)
-                Picker("Show styles", selection: $catalog.filter) {
-                    Text("All").tag(nil as WidgetVisualStyle?)
-                    ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                if !catalog.daily.isEmpty {
+                    Section("Daily lists") {
+                        ForEach(catalog.daily) { block in
+                            Button { toggle(block) } label: {
+                                HStack {
+                                    IconBadge(symbol: block.id == "needs" ? "tray" : block.id == "upcoming" ? "calendar" : "clock", tint: theme.accent)
+                                    Text(block.title)
+                                    Spacer()
+                                    Image(systemName: current(block) == nil ? "plus.circle" : "checkmark.circle.fill")
+                                        .font(.title2).foregroundStyle(theme.accent)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(current(block) == nil ? "Add to Focus" : "On Focus")
+                            .disabled(!canSave)
+                        }
+                    }
                 }
-                .pickerStyle(.segmented)
+                if !metrics.isEmpty {
+                    Section("Health signals") {
+                        ForEach(metrics) { block in signal(block) }
+                    }
+                }
+                if metrics.isEmpty && catalog.daily.isEmpty && catalog.styled.isEmpty {
+                    ContentUnavailableView.search(text: catalog.query)
+                }
             }
-            .padding(.horizontal)
-            .padding(.top)
-            .padding(.bottom, 4)
-            ScrollView {
-                LazyVStack(spacing: 20) {
-                    if saveFailed { Text("Can’t save style").font(.footnote) }
-                    FocusSaveNotice(shell: shell)
-                    ForEach(catalog.styled, id: \.self) { kind in
-                        featured(kind, snapshot: snapshot)
-                    }
-                    ForEach(catalog.daily) { plain($0) }
-                    LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 14) {
-                        ForEach(metrics) { plain($0) }
-                    }
-                    if metrics.isEmpty && catalog.daily.isEmpty && catalog.styled.isEmpty {
-                        ContentUnavailableView.search(text: catalog.query)
-                    }
-                    if let ask {
-                        Button("Ask Rufi to pin a lab or medicine", systemImage: "message", action: ask)
-                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                    }
-                }
-                .padding()
-            }
-            .id(catalog)
+            .safeAreaInset(edge: .top) { FocusSaveNotice(shell: shell) }
+            .searchable(text: $catalog.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search widgets")
             .scrollDismissesKeyboard(.immediately)
-        }
-        .background(theme.canvas)
-        .navigationTitle(added == nil ? "Widgets" : "Add Widget")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if added == nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Widget options", systemImage: "ellipsis") {
-                        Picker("Default style", selection: Binding(get: { ui.defaultStyle ?? .visual }, set: save)) {
-                            ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.menu)
-                    }
+            .navigationTitle("Add to Focus")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+            .sheet(item: $selected) { block in
+                FocusWidgetSheet(shell: shell, block: block) { saved in
+                    selected = nil
+                    if let saved { added(saved) }
                 }
             }
         }
-        .onAppear { ui = shell.widgets?.uiState(for: owner) ?? .init() }
         .onChange(of: shell.homeBusy) { _, busy in
             guard !busy, let saving else { return }
             self.saving = nil
-            if layout.blocks.contains(saving) { added?(saving) }
+            if let saved = current(saving), shell.homeNotice == nil { added(saved) }
         }
-        .sheet(item: $selected) { kind in
-            WidgetDetail(shell: shell, kind: kind, ui: $ui, added: added, look: catalog.filter?.rawValue ?? "visual")
+    }
+
+    private func toggle(_ block: HomeBlock) {
+        guard canSave, let home = shell.home else { return }
+        let next: HomeLayout
+        if current(block) != nil {
+            next = HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id })
+        } else {
+            next = home.layout.setting(block, size: block.focusSize, look: block.look)
+            saving = block
         }
+        shell.saveHome(next, baseRevision: home.revision)
     }
 
     private func featured(_ kind: RufiWidgetKind, snapshot: RufiWidgetSnapshot?) -> some View {
-        let style = catalog.filter ?? .visual
+        let pinned = current(.widget(kind))
+        let block = pinned ?? .widget(kind)
         let preview = WidgetCatalogPreview(kind, snapshot: snapshot, now: shell.clock)
-        let starred = ui.favorites?.contains { $0.subject == kind && (catalog.filter == nil || $0.style == style) } == true
-        return Button { selected = kind } label: {
-            VStack(spacing: 9) {
-                HStack(spacing: 6) {
-                    Text(kind.title).font(.headline)
-                    if starred { Image(systemName: "star.fill").font(.caption).foregroundStyle(theme.accentInk) }
-                    Spacer()
-                    if preview.example { Text("Example").font(.caption).foregroundStyle(.secondary) }
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        return Button { selected = block } label: {
+            HStack(spacing: 14) {
+                designPreview(kind, style: block.look, family: .systemMedium, preview: preview)
+                    .frame(width: 338, height: 158)
+                    .scaleEffect(0.32)
+                    .frame(width: 109, height: 51)
+                    .shadow(color: theme.ink.opacity(0.09), radius: 3, y: 1)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(block.title).font(.headline)
+                    Text(block.sizes.map(\.title).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                    if pinned != nil {
+                        Label("On Focus", systemImage: "checkmark").font(.caption.weight(.medium)).foregroundStyle(theme.accentInk)
+                    }
                 }
-                .padding(.horizontal, 4)
-                designPreview(kind, style: style, family: .systemMedium, preview: preview)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
+            .padding(.vertical, 5)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(kind.title)
-        .accessibilityValue([preview.example ? "Example" : nil, starred ? "Favorite" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityElement(children: .combine)
     }
 
-    private func plain(_ block: HomeBlock) -> some View {
-        let pinned = layout.blocks.contains { $0.id == block.id }
-        return Button {
-            guard let home = shell.home else { return }
-            saving = block
-            shell.saveHome(HomeLayout(blocks: home.layout.blocks + [block]), baseRevision: home.revision)
-        } label: {
-            FocusTilePreview(shell: shell, block: block)
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: pinned ? "checkmark" : "plus")
-                        .font(.caption.bold()).foregroundStyle(pinned ? theme.accentInk : theme.onAccent)
-                        .frame(width: 24, height: 24)
-                        .background(pinned ? theme.accentSoft : theme.accent, in: .circle)
-                        .offset(x: 3, y: -5).accessibilityHidden(true)
+    private func signal(_ block: HomeBlock) -> some View {
+        let pinned = current(block)
+        return HStack {
+            Button { selected = pinned ?? block } label: {
+                HStack {
+                    IconBadge(symbol: SignalCatalogItem.byKey(block.id)?.symbol ?? "waveform", tint: theme.accent)
+                    Text(block.title)
+                    Spacer()
+                    if pinned != nil { Text("On Focus").font(.caption).foregroundStyle(theme.accentInk) }
                 }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if pinned == nil {
+                Button { toggle(block) } label: {
+                    Image(systemName: "plus.circle").font(.title2).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add \(block.title) Small")
+                .disabled(!canSave)
+            } else {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(block.title)
-        .accessibilityValue(pinned ? "On Focus" : "Add to Focus")
-        .disabled(pinned || shell.homeBusy || shell.away || shell.home == nil)
     }
-
-    private func save(_ style: WidgetVisualStyle) {
-        do {
-            guard let widgets = shell.widgets else { throw StorageError.unavailable }
-            try widgets.setDefaultStyle(style, owner: owner)
-            ui.defaultStyle = style
-            saveFailed = false
-        } catch { saveFailed = true }
-    }
-}
-
-extension RufiWidgetKind: Identifiable {
-    var id: String { rawValue }
 }
 
 private struct FocusSaveNotice: View {
@@ -163,110 +164,149 @@ private struct FocusSaveNotice: View {
     }
 }
 
-private struct WidgetDetail: View {
+struct FocusWidgetSheet: View {
     let shell: Shell
-    let kind: RufiWidgetKind
-    @Binding var ui: WidgetUIStateSnapshot
-    let added: ((HomeBlock) -> Void)?
-    @State var look: String
-    @State private var family = WidgetFamily.systemMedium
-    @State private var detent = PresentationDetent.fraction(0.74)
-    @State private var saving = false
-    @State private var starFailed = false
+    let block: HomeBlock
+    let saved: (HomeBlock?) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var size: FocusSize
+    @State private var style: WidgetVisualStyle
+    @State private var saving: HomeLayout?
+    @State private var contentHeight: CGFloat = 0
 
-    private var sizes: [WidgetFamily] { kind == .sleep ? [.systemSmall, .systemMedium] : [.systemMedium, .systemLarge] }
-    private var current: HomeBlock? { shell.home?.layout.blocks.first { $0.widgetKind == kind } }
-    private var matched: Bool { current?.look == look }
-    private var style: WidgetVisualStyle? { WidgetVisualStyle(rawValue: look) }
+    init(shell: Shell, block: HomeBlock, saved: @escaping (HomeBlock?) -> Void) {
+        self.shell = shell
+        self.block = block
+        self.saved = saved
+        _size = State(initialValue: block.focusSize)
+        _style = State(initialValue: block.look)
+    }
+
+    private var current: HomeBlock? { shell.home?.layout.blocks.first { $0.id == block.id } }
+    private var matched: Bool { current?.focusSize == size && current?.look == style }
+    private var canSave: Bool { !shell.homeBusy && !shell.away && shell.home != nil }
+    private var theme: Theme { shell.theme }
+    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
 
     var body: some View {
-        let preview = WidgetCatalogPreview(kind, snapshot: WidgetSnapshotPublisher.projection(shell, now: shell.clock), now: shell.clock)
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
-                    if let style {
-                        if preview.example { Text("Example").font(.caption).foregroundStyle(.secondary) }
-                        TabView(selection: $family) {
-                            ForEach(sizes, id: \.self) { size in
-                                designPreview(kind, style: style, family: size, preview: preview).tag(size)
-                            }
-                        }
-                        .tabViewStyle(.page(indexDisplayMode: .never))
-                        .frame(height: family == .systemLarge ? 354 : 158)
-                        .animation(.snappy, value: family)
-                        HStack(spacing: 10) {
-                            ForEach(sizes, id: \.self) { size in
-                                if size != sizes.first { Text("·") }
-                                Button(size == .systemSmall ? "Small" : size == .systemLarge ? "Large" : "Medium") {
-                                    family = size
-                                }
-                                .fontWeight(size == family ? .semibold : .regular)
-                                .foregroundStyle(size == family ? shell.theme.ink : shell.theme.muted)
-                                .accessibilityAddTraits(size == family ? .isSelected : [])
-                            }
-                        }.font(.subheadline)
-                    } else {
-                        FocusTilePreview(shell: shell, block: current ?? (kind == .sleep ? HomeBlock(kind: "signal", metric: "sleep") : HomeBlock(kind: "doses")))
+                VStack(spacing: 20) {
+                    hero
+                    if !block.sizes.isEmpty {
+                        controls
                     }
-                    Picker("Look", selection: $look) {
-                        if added != nil && (kind == .sleep || kind == .doses) { Text("Standard").tag("standard") }
-                        ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-                    }.pickerStyle(.segmented).disabled(saving)
-                    Button {
-                        guard let home = shell.home else { return }
-                        saving = true
-                        shell.saveHome(home.layout.setting(kind, look: look), baseRevision: home.revision)
-                    } label: {
-                        Label(matched ? "On Focus" : "Add to Focus", systemImage: matched ? "checkmark" : "plus")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .foregroundStyle(shell.theme.onAccent)
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(matched || shell.homeBusy || shell.away || shell.home == nil)
+                    actions
                     FocusSaveNotice(shell: shell)
-                    if added == nil, let style { favorite(.init(subject: kind, style: style)) }
                 }
-                .padding()
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    contentHeight = height
+                }
             }
-            .background(shell.theme.canvas)
-            .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(theme.canvas)
+            .navigationTitle(block.title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.fraction(0.74), .large], selection: $detent)
-        .onChange(of: family) { _, size in
-            if size == .systemLarge { detent = .large }
-        }
+        .presentationDetents([.height(contentHeight == 0 ? (size == .large ? 700 : 500) : contentHeight + 60)])
+        .presentationDragIndicator(.visible)
         .onChange(of: shell.homeBusy) { _, busy in
-            guard saving, !busy else { return }
-            saving = false
-            if let added, matched, let current { added(current) }
+            guard !busy, let saving else { return }
+            self.saving = nil
+            if shell.home?.layout == saving { saved(current) }
         }
     }
 
-    @ViewBuilder private func favorite(_ design: FavoriteDesign) -> some View {
-        let starred = ui.favorites?.contains(design) == true
-        Button {
-            do {
-                guard let widgets = shell.widgets else { throw StorageError.unavailable }
-                let owner = shell.pairing.widgetScope
-                try widgets.toggleFavorite(design, owner: owner)
-                ui = widgets.uiState(for: owner)
-                starFailed = false
-            } catch { starFailed = true }
-        } label: {
-            Label(starred ? "Favorited for Home Screen" : "Favorite for Home Screen", systemImage: starred ? "star.fill" : "star")
-                .frame(maxWidth: .infinity)
+    @ViewBuilder private var hero: some View {
+        if block.sizes.isEmpty {
+            if block.kind == "widget" { Text("iPhone widget") }
+            else { FocusTilePreview(shell: shell, block: block) }
+        } else {
+            let preview = block.widgetKind.map {
+                WidgetCatalogPreview($0, snapshot: WidgetSnapshotPublisher.projection(shell, now: shell.clock), now: shell.clock)
+            }
+            VStack(spacing: 8) {
+                TabView(selection: $size) {
+                    ForEach(block.sizes, id: \.self) { option in
+                        page(option, preview: preview).tag(option)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(height: size == .large ? 354 : 158)
+                .animation(animation, value: size)
+                if preview?.example == true {
+                    Text("Example").font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
-        .buttonStyle(.bordered).controlSize(.large)
-        if starFailed { Text("Can’t save favorite").font(.footnote) }
-        if starred {
-            Text("Long-press Home Screen → + → Rufi → Favorite").font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func page(_ option: FocusSize, preview: WidgetCatalogPreview?) -> some View {
+        if let kind = block.widgetKind, let preview {
+            designPreview(kind, style: style, family: option.family, preview: preview)
+                .id(style).transition(.opacity).animation(animation, value: style)
+        } else {
+            let tile = HomeBlock(kind: block.kind, metric: block.metric, size: option.rawValue)
+            FocusTilePreview(shell: shell, block: tile)
+                .frame(maxWidth: option == .small ? 170 : .infinity)
         }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Size").frame(width: 50, alignment: .leading)
+                Picker("Size", selection: $size.animation(animation)) {
+                    ForEach(block.sizes, id: \.self) { Text($0.title).tag($0) }
+                }
+            }
+            if block.widgetKind != nil {
+                HStack {
+                    Text("Style").frame(width: 50, alignment: .leading)
+                    Picker("Style", selection: $style.animation(animation)) {
+                        ForEach(WidgetVisualStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .pickerStyle(.segmented)
+        .disabled(shell.homeBusy)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 8) {
+            if !block.sizes.isEmpty {
+                Button { save(remove: false) } label: {
+                    Text(current == nil ? "Add \(size.title)" : matched ? "On Focus" : "Save changes")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(theme.onAccent)
+                .disabled(matched || !canSave)
+            }
+            if current != nil {
+                Button("Remove from Focus", role: .destructive) { save(remove: true) }
+                    .disabled(!canSave)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    private func save(remove: Bool) {
+        guard canSave, let home = shell.home else { return }
+        let next = remove ? HomeLayout(blocks: home.layout.blocks.filter { $0.id != block.id })
+            : home.layout.setting(block, size: size, look: style)
+        saving = next
+        shell.saveHome(next, baseRevision: home.revision)
     }
 }
 
