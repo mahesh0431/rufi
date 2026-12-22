@@ -6,17 +6,11 @@
 // its sources and history. The page only shows: changes start in the chat,
 // with Ask Rufi on a row.
 import type { Person } from "@rufi/contracts";
-import type {
-  DueClass,
-  FollowUpRow,
-  FollowUps,
-  RecordRow,
-  ShownRow,
-} from "@rufi/contracts/record";
+import type { FollowUps, RecordRow, ShownRow } from "@rufi/contracts/record";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AskRufi } from "./ask.tsx";
-import { printedDate } from "./dates.ts";
+import { whenDue } from "./due.ts";
 import { askRufi } from "./panel.ts";
 import { cellsOf, chipOf, pageOf, RowDetail, rowElementId } from "./record.tsx";
 import { useFollowUps, useRecordDetail } from "./reads.ts";
@@ -44,62 +38,6 @@ const HEADINGS: Record<Group, string> = {
   done: "Done",
   dropped: "Dropped",
 };
-
-/** The local day of `at`, as stored dates write it: "2026-10-11". */
-function dayOf(at: Date): string {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-}
-
-/**
- * A due as people read it, at its precision, with today and tomorrow as
- * words: "Sep 2026", "today at 16:00", "tomorrow", "3 Dec 2026".
- */
-function dueDate(date: string, now: Date): string {
-  const time = /T(\d{2}:\d{2})$/.exec(date)?.[1];
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const day = date.slice(0, 10);
-  const named =
-    day === dayOf(now)
-      ? "today"
-      : day === dayOf(tomorrow)
-        ? "tomorrow"
-        : printedDate(day);
-  return time === undefined ? named : `${named} at ${time}`;
-}
-
-/**
- * When a follow-up is due, from where it stands at the local time `now`:
- * "Overdue · was due Sep 2026", "Due this month", "Due today at 16:00",
- * "Due tomorrow", "Due 3 Nov 2026". A rough date stays rough.
- */
-export function whenDue(
-  group: Group | DueClass,
-  due: FollowUpRow["due"],
-  now: Date,
-): string {
-  if (due === "next_visit") return "At the next visit";
-  if (due === undefined) return "No date";
-  const date = due.date;
-  switch (group) {
-    case "overdue":
-      return `Overdue · was due ${dueDate(date, now)}`;
-    case "due":
-      if (date.length === 4) return "Due this year";
-      if (date.length === 7) return "Due this month";
-      return `Due ${dueDate(date, now)}`;
-    case "done":
-    case "dropped":
-      return `Was due ${dueDate(date, now)}`;
-    // Not due yet. A date can't stand at the next visit or at no date.
-    case "coming_up":
-    case "later":
-    case "next_visit":
-    case "no_date":
-      return date.length === 4 ? `Due in ${date}` : `Due ${dueDate(date, now)}`;
-  }
-}
 
 export function FollowUpsPage({
   person,

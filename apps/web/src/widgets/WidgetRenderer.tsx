@@ -58,7 +58,11 @@ export interface WidgetHandlers {
 export interface WidgetRendererProps extends WidgetHandlers {
   spec: WidgetSpec;
   size: WidgetSize;
+  /** The space it is given, as on a phone; else what its size is drawn for. */
+  box?: { width: number; height: number };
   providers: Providers;
+  /** A design Rufi ships: a dose row needs no ground against the rest of it. */
+  shipped?: boolean;
   /** The tabs and pages to open on, in place of the design's own. */
   localState?: Record<string, string>;
 }
@@ -118,6 +122,7 @@ interface Draw extends WidgetHandlers {
   home: boolean;
   /** There are doses to press. */
   doses: boolean;
+  shipped: boolean;
   local: Readonly<Record<string, string>>;
   setLocal: (key: string, value: string) => void;
 }
@@ -130,7 +135,9 @@ export function WidgetRenderer(props: WidgetRendererProps) {
 function Widget({
   spec,
   size,
+  box = SIZES[size],
   providers,
+  shipped = false,
   localState,
   ...handlers
 }: WidgetRendererProps) {
@@ -138,7 +145,6 @@ function Widget({
     ...spec.defaultLocalState,
     ...localState,
   });
-  const box = SIZES[size];
   const values = new ExprContext({
     providers: {
       ...providers,
@@ -155,6 +161,7 @@ function Widget({
     minimal: spec.id.startsWith("minimal-"),
     home: size !== "small",
     doses: holdsDoses(spec.root),
+    shipped,
     local,
     setLocal: (key, value) => {
       setState((old) => ({ ...old, [key]: value }));
@@ -1013,17 +1020,19 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
       }}
     >
       {/* Its own ground, so no design can hide its words or show others. */}
-      <span
-        aria-hidden
-        data-part="dose-ground"
-        style={{
-          position: "absolute",
-          zIndex: -1,
-          inset: "0 -6px",
-          borderRadius: 10,
-          background: css("surface"),
-        }}
-      />
+      {!draw.shipped && (
+        <span
+          aria-hidden
+          data-part="dose-ground"
+          style={{
+            position: "absolute",
+            zIndex: -1,
+            inset: "0 -6px",
+            borderRadius: 10,
+            background: css("surface"),
+          }}
+        />
+      )}
       {home && (
         <span
           aria-hidden

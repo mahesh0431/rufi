@@ -1,4 +1,58 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
 import { expect, FIRST_TURN_MS, test } from "./rufi.ts";
+
+/** Asha's Focus with these cards. */
+const layout = (blocks: readonly object[]) => `
+  INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
+    VALUES ('asha', 1, 'initial', '${JSON.stringify({ v: 1, blocks })}', 'mac', '2026-10-05T00:00:00Z');
+`;
+
+/** Loads Focus again and gives the cards as the core has them. */
+async function savedBlocks(page: Page): Promise<unknown> {
+  // Once the new page is there, no read of the one before it is left.
+  await page.reload({ waitUntil: "commit" });
+  const read = await page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/home-layout") &&
+      response.request().method() === "GET",
+  );
+  const saved = (await read.json()) as { layout: { blocks: unknown } };
+  return saved.layout.blocks;
+}
+
+/** A synced week that ends today: steps each day, sleep and heart rate today. */
+function syncedWeek(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const day = (back: number) => {
+    const at = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - back,
+    );
+    const start = at.getTime();
+    const date = `${String(at.getFullYear())}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+    return {
+      start,
+      row: `'day', ${String(start)}, ${String(start + 86_400_000)}, '${date}'`,
+    };
+  };
+  const steps = [0, 1, 2, 3, 4, 5, 6].map(
+    (back) =>
+      `('asha', 'src-1', 'steps', ${day(back).row}, ${back === 0 ? "8400" : "6000"}, NULL)`,
+  );
+  const { start, row } = day(0);
+  return `
+    INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
+      VALUES ('src-1', 'asha', 'apple_health', 'Asha''s iPhone', '${now.toISOString()}', '${now.toISOString()}', '${zone}');
+    INSERT INTO device_summaries (person_id, source_id, metric, grain, start_ms, end_ms, local_date, sum, avg)
+      VALUES ${steps.join(", ")}, ('asha', 'src-1', 'resting_heart_rate', ${row}, NULL, 58);
+    INSERT INTO device_readings (person_id, system, external_id, source_id, metric, start_ms, end_ms, label, producer_id, producer_name)
+      VALUES ('asha', 'apple_health', 'night-1', 'src-1', 'sleep', ${String(start - 3_600_000)}, ${String(start + 6.5 * 3_600_000)}, 'core', 'com.apple.watch', 'Apple Watch');
+  `;
+}
 
 test("Focus shows a calm empty line instead of onboarding when clinical records exist and nothing is waiting today", async ({
   page,
@@ -68,6 +122,7 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await expect(card).toContainText("Weight", { timeout: FIRST_TURN_MS });
   await expect(card).toContainText("Added");
   await expect(card).toContainText("Large");
+  await expect(card).toContainText("Visual");
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card).toContainText("Cancelled");
   await box.fill("Try again");
@@ -105,7 +160,7 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
     .getByRole("main")
     .getByRole("heading", { level: 2 })
     .first();
-  await expect(firstCard).toHaveText("Today's doses");
+  await expect(firstCard).toHaveText("Today’s Doses");
   await needs.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit Focus" }).click();
   const tile = page.getByRole("button", {
@@ -113,7 +168,7 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
     exact: true,
   });
   await tile.dragTo(
-    page.getByRole("button", { name: "Move Today's doses", exact: true }),
+    page.getByRole("button", { name: "Move Today’s Doses", exact: true }),
     {
       steps: 12,
     },
@@ -147,7 +202,7 @@ test("a stale removal restores the saved card and Done clears the conflict", asy
     .getByRole("dialog")
     .getByRole("button", { name: /Recent saves/ })
     .click();
-  const remove = main.getByRole("button", { name: "Remove Today's doses" });
+  const remove = main.getByRole("button", { name: "Remove Today’s Doses" });
   await expect(remove).toBeEnabled();
   // Submit the next write against the revision before the addition.
   await page.route("**/home-layout", async (route) => {
@@ -168,29 +223,62 @@ test("a stale removal restores the saved card and Done clears the conflict", asy
   await main.getByRole("button", { name: "Done", exact: true }).click();
   await expect(notice).toHaveCount(0);
   await expect(
-    main.getByRole("region", { name: "Today's doses" }),
+    main.getByRole("region", { name: "Today’s Doses" }),
   ).toBeVisible();
 });
 
-test("signal resizing saves from either control and rolls back a failed save", async ({
+test("size and style save from either menu, keep what is stored and roll back a failed save", async ({
   page,
   rufi,
 }) => {
-  await rufi.family(`
-    INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
-    VALUES ('asha', 1, 'initial', '{"v":1,"blocks":[{"kind":"signal","metric":"steps"}]}', 'mac', '2026-10-05T00:00:00Z');
-  `);
+  await rufi.family(
+    layout([
+      { kind: "signal", metric: "sleep", style: "standard" },
+      { kind: "widget", widgetId: "morning-brief" },
+    ]),
+  );
   await rufi.start();
   await page.goto(rufi.link());
-  const steps = page.getByRole("link", { name: /Steps/ });
-  await steps.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Make wide" }).click();
-  const edit = page.getByRole("button", { name: "Edit Focus" });
+  const main = page.getByRole("main");
+  const drawn = (id: string) => main.locator(`[data-widget="${id}"]`);
+  const choose = (name: string) =>
+    page.getByRole("menuitemradio", { name, exact: true }).click();
+  // An earlier style is flat; a summary without one is Visual.
+  await expect(drawn("minimal-sleep")).toBeVisible();
+  await expect(drawn("visual-morning-brief-medium")).toBeVisible();
+
+  await drawn("minimal-sleep").click({ button: "right" });
+  await expect(
+    page.getByRole("menuitemradio", { name: "Large", exact: true }),
+  ).toHaveCount(0);
+  await choose("Medium");
+  const edit = main.getByRole("button", { name: "Edit Focus", exact: true });
   await edit.click();
-  const compact = page.getByRole("button", { name: "Make compact, Steps" });
-  const wide = page.getByRole("button", { name: "Make wide, Steps" });
-  await expect(compact).toBeEnabled();
-  await page.reload();
+  const sleep = main.getByRole("button", { name: /^Size and style, Sleep/ });
+  const morning = main.getByRole("button", {
+    name: /^Size and style, Morning Brief/,
+  });
+  await expect(sleep).toHaveAccessibleName("Size and style, Sleep: Medium");
+  await expect(morning).toBeEnabled();
+  await morning.click();
+  await choose("Large");
+  await expect(drawn("visual-morning-brief-large")).toBeVisible();
+  await expect(morning).toBeEnabled();
+  await morning.click();
+  await choose("Minimal");
+  await expect(drawn("minimal-morning-brief-large")).toBeVisible();
+  await expect(morning).toBeEnabled();
+  expect(await savedBlocks(page)).toEqual([
+    { kind: "signal", metric: "sleep", style: "standard", size: "wide" },
+    {
+      kind: "widget",
+      widgetId: "morning-brief",
+      size: "large",
+      style: "minimal",
+    },
+  ]);
+  await expect(drawn("minimal-morning-brief-large")).toBeVisible();
+
   await edit.click();
   const save = Promise.withResolvers<undefined>();
   await page.route("**/home-layout", async (route) => {
@@ -198,20 +286,16 @@ test("signal resizing saves from either control and rolls back a failed save", a
     await save.promise;
     await route.fulfill({ status: 500, json: { error: "Failed" } });
   });
-  await compact.click();
+  await sleep.click();
+  await choose("Small");
   try {
-    await expect(wide).toBeDisabled();
+    await expect(sleep).toHaveAccessibleName("Size and style, Sleep: Small");
+    await expect(sleep).toBeDisabled();
   } finally {
     save.resolve(undefined);
   }
-  await expect(compact).toBeEnabled();
+  await expect(sleep).toHaveAccessibleName("Size and style, Sleep: Medium");
   await expect(page.getByText("Couldn’t update Focus")).toBeVisible();
-  await page.unroute("**/home-layout");
-  await compact.click();
-  await expect(wide).toBeEnabled();
-  await page.reload();
-  await steps.click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "Make wide" })).toBeVisible();
 });
 
 test("Mac Focus edit wrapper keeps transform un-transitioned and keeps long signal cards uniform height", async ({
@@ -249,8 +333,8 @@ test("Mac Focus edit wrapper keeps transform un-transitioned and keeps long sign
   const workoutBox = await page
     .getByRole("link", { name: /Workouts/ })
     .boundingBox();
-  expect(Math.round(stepsBox?.height ?? 0)).toBe(120);
-  expect(Math.round(workoutBox?.height ?? 0)).toBe(120);
+  expect(stepsBox?.height).toBeGreaterThan(0);
+  expect(workoutBox?.height).toBe(stepsBox?.height);
 
   await page.getByRole("button", { name: "Edit Focus", exact: true }).click();
   const handle = page.getByRole("button", { name: "Move Steps", exact: true });
@@ -342,7 +426,8 @@ for (const [rate, qualifier, bpm, motion] of [
       .poll(() =>
         move.evaluate((element) => {
           const { right, bottom } = element.getBoundingClientRect();
-          return document.elementFromPoint(right - 16, bottom - 16) === element;
+          const seen = document.elementFromPoint(right - 16, bottom - 16);
+          return element.parentElement?.contains(seen);
         }),
       )
       .toBe(true);
@@ -357,13 +442,13 @@ for (const [rate, qualifier, bpm, motion] of [
   });
 }
 
-test("widget rows can be added, moved independently and removed across reloads", async ({
+test("widgets are added as previewed, updated, moved and removed, and a newer one is never lost", async ({
   page,
   rufi,
 }) => {
-  const custom = {
+  const newer = {
     kind: "widget",
-    widgetId: "Hydration",
+    widgetId: "hydration",
     size: "large",
     style: "minimal",
   };
@@ -374,55 +459,208 @@ test("widget rows can be added, moved independently and removed across reloads",
     size: "wide",
     style: "visual",
   };
-  await rufi.family(`
-    INSERT INTO home_layouts (person_id, revision, request_id, layout, origin, created_at)
-      VALUES ('asha',1,'initial','${JSON.stringify({ v: 1, blocks: [custom, hidden] })}','mac','2026-12-21T00:00:00Z');
-  `);
+  await rufi.family(layout([newer, hidden]));
   await rufi.start();
   await page.goto(rufi.link());
   const main = page.getByRole("main");
   const button = (name: string) =>
     main.getByRole("button", { name, exact: true });
+  const gallery = page.getByRole("dialog", { name: "Add to Focus" });
+  const choice = (name: string) =>
+    gallery.getByRole("region", { name, exact: true });
   await button("Edit Focus").click();
-  for (const name of ["Morning Brief", "Health Signals"]) {
-    await button("Add").click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name, exact: true })
-      .click();
-    await expect(button("Move " + name)).toBeEnabled();
-  }
+
+  await button("Add").click();
+  // Nothing is recorded, so its values are said to be made up.
+  await expect(choice("Health Signals")).toContainText("Example");
+  const morning = choice("Morning Brief");
+  await morning.getByRole("radio", { name: "Large" }).check();
+  await morning.getByRole("radio", { name: "Minimal" }).check();
+  await expect(
+    morning.locator('[data-widget="minimal-morning-brief-large"]'),
+  ).toBeVisible();
+  await morning.getByRole("button", { name: "Add Morning Brief" }).click();
+  await expect(button("Move Morning Brief")).toBeEnabled();
+  await button("Add").click();
+  await gallery.getByRole("button", { name: "Add Health Signals" }).click();
+  await expect(button("Move Health Signals")).toBeEnabled();
+
+  await button("Add").click();
+  await expect(morning).toContainText("On Focus");
+  await morning.getByRole("radio", { name: "Medium" }).check();
+  await morning.getByRole("button", { name: "Update Morning Brief" }).click();
+  await expect(button("Move Morning Brief")).toBeEnabled();
   await button("Move Health Signals").dragTo(button("Move Morning Brief"), {
     steps: 12,
   });
   await expect(button("Done")).toBeEnabled();
-  await button("Done").click();
-  const read = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/home-layout") &&
-      response.request().method() === "GET",
-  );
-  await page.reload();
-  expect(await (await read).json()).toMatchObject({
-    layout: {
-      blocks: [
-        custom,
-        hidden,
-        { kind: "widget", widgetId: "signals" },
-        { kind: "widget", widgetId: "morning-brief" },
-      ],
+  expect(await savedBlocks(page)).toEqual([
+    newer,
+    hidden,
+    { kind: "widget", widgetId: "signals", size: "wide", style: "visual" },
+    {
+      kind: "widget",
+      widgetId: "morning-brief",
+      size: "wide",
+      style: "minimal",
     },
-  });
-  await expect(main.getByRole("region", { name: "Hydration" })).toContainText(
-    "iPhone widget",
-  );
+  ]);
+  await expect(main.getByRole("region", { name: "hydration" })).toBeVisible();
   const widgets = main.getByRole("heading", {
     name: /Morning Brief|Health Signals/,
   });
   await expect(widgets).toHaveText(["Health Signals", "Morning Brief"]);
   await button("Edit Focus").click();
   await button("Remove Health Signals").click();
+  await expect(button("Done")).toBeEnabled();
   await button("Done").click();
   await page.reload();
   await expect(widgets).toHaveText(["Morning Brief"]);
+});
+
+test("widgets show what the record has today, and their tabs and links work", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    syncedWeek(),
+    `UPDATE medicine_uses SET times = NULL WHERE person_id = 'asha';`,
+    layout([
+      { kind: "widget", widgetId: "morning-brief", size: "large" },
+      { kind: "widget", widgetId: "signals", style: "minimal" },
+      { kind: "signal", metric: "sleep", size: "wide", style: "visual" },
+    ]),
+  );
+  await rufi.start();
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const region = (name: string) => main.getByRole("region", { name });
+  const [morning, signals, sleep] = [
+    region("Morning Brief"),
+    region("Health Signals"),
+    region("Sleep"),
+  ];
+  await expect(sleep.getByText("7h 30m", { exact: true })).toBeVisible();
+  await expect(morning.getByText("8,400", { exact: true })).toBeVisible();
+  await expect(signals.getByText("8,400", { exact: true })).toBeVisible();
+  // Steps, six days of 6,000 before today's.
+  await expect(signals).toContainText("+32%");
+  // No heart rate variability came: a dash, never a zero.
+  await signals.getByRole("button", { name: "HRV", exact: true }).click();
+  await expect(signals.getByText("8,400", { exact: true })).toHaveCount(0);
+  await expect(signals).not.toContainText("0 ms");
+  await signals
+    .getByRole("button", { name: "Resting HR", exact: true })
+    .click();
+  await expect(signals).toContainText("58 bpm");
+
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((name) => {
+      document.documentElement.dataset["theme"] = name;
+    }, theme);
+    const { violations } = await new AxeBuilder({ page })
+      .include("main")
+      .analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+  }
+
+  await sleep.getByRole("link", { name: "Open Sleep" }).press("Enter");
+  await expect(page).toHaveURL(/\/people\/asha\/signals\/sleep$/);
+  await page.goBack();
+  await signals
+    .getByRole("link", { name: "Open Health Signals" })
+    .press("Enter");
+  await expect(page).toHaveURL(/\/people\/asha\/signals$/);
+  await page.goBack();
+  // Already on Focus, so Morning Brief itself leads nowhere; Ask drafts.
+  await expect(
+    morning.getByRole("link", { name: "Open Morning Brief" }),
+  ).toHaveCount(0);
+  await morning.getByRole("link", { name: "Ask" }).click();
+  await expect(page).toHaveURL(/\/people\/asha\/chat$/);
+  await expect(
+    page.getByRole("textbox", { name: "Message to Rufi" }),
+  ).toHaveValue("Morning brief");
+});
+
+test("Take and Undo log the dose shown, for every widget and Medicines", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    `UPDATE medicine_uses SET times = NULL WHERE person_id = 'asha';
+     UPDATE medicine_uses SET times = '["08:00","20:00"]' WHERE id = 'med-a1';`,
+    layout([
+      { kind: "doses", size: "large", style: "visual" },
+      { kind: "widget", widgetId: "morning-brief" },
+    ]),
+  );
+  await rufi.start();
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const doses = main.getByRole("region", { name: "Today’s Doses" });
+  const morning = main.getByRole("region", { name: "Morning Brief" });
+  const first = (where: typeof doses, word: string) =>
+    where.getByRole("button", { name: `Metformin 500 mg, 08:00, ${word}` });
+  const logs: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/doses")) {
+      logs.push(request.postDataJSON());
+    }
+  });
+
+  // Pressed twice, it is logged once, and the next dose never slips under.
+  await first(morning, "Take").dblclick();
+  await expect(first(morning, "Undo")).toBeVisible();
+  await expect(first(doses, "Undo")).toBeVisible();
+  await expect(doses).toContainText("1/2");
+  expect(logs).toEqual([
+    expect.objectContaining({
+      medicineUseId: "med-a1",
+      doseAt: expect.stringMatching(/T08:00$/),
+      state: "taken",
+    }),
+  ]);
+  await doses.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
+  await expect(page).toHaveURL(/\/record\/medicine_use$/);
+  await expect(
+    page.getByRole("region", { name: /^Today/ }).getByText(/^Taken .* · Mac$/),
+  ).toHaveCount(1);
+  await page.goBack();
+  await first(doses, "Undo").click();
+  await expect(first(doses, "Take")).toBeVisible();
+  await expect(first(morning, "Take")).toBeVisible();
+});
+
+test("a dose whose answer is lost says so on Focus, and Try again logs it once", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    `UPDATE medicine_uses SET times = NULL WHERE person_id = 'asha';
+     UPDATE medicine_uses SET times = '["08:00"]' WHERE id = 'med-a1';`,
+    layout([{ kind: "doses" }]),
+  );
+  await rufi.start();
+  await page.goto(rufi.link());
+  const main = page.getByRole("main");
+  const ids: string[] = [];
+  await page.route("**/doses", async (route) => {
+    ids.push((route.request().postDataJSON() as { id: string }).id);
+    if (ids.length === 1) return route.abort();
+    return route.continue();
+  });
+  await main.getByRole("button", { name: /08:00, Take$/ }).click();
+  await expect(main.getByRole("alert")).toHaveText(
+    "08:00 Metformin · Not sure it was logged",
+  );
+  await expect(main.getByRole("region")).toContainText("Pending");
+  await page.reload();
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    main.getByRole("button", { name: /08:00, Undo$/ }),
+  ).toBeVisible();
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
 });

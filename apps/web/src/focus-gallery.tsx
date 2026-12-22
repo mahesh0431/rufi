@@ -1,226 +1,227 @@
+// Add to Focus: the widgets, each shown as it will look, then the daily
+// lists and the person's signals.
 import { Dialog } from "@base-ui/react/dialog";
 import type { DeviceOverviewSchema } from "@rufi/contracts/devices";
-import type { DeviceMetricKey, HomeBlock } from "@rufi/contracts/home";
 import {
-  type LucideIcon,
-  Activity,
+  type DeviceMetricKey,
+  type HomeBlock,
+  homeSize,
+  homeStyle,
+} from "@rufi/contracts/home";
+import {
   CalendarDays,
+  Check,
   Clock,
-  Droplet,
-  Dumbbell,
-  Flame,
-  Footprints,
-  HeartPulse,
   Inbox,
-  Moon,
-  Pill,
+  type LucideIcon,
   Plus,
-  Scale,
   X,
 } from "lucide-react";
-import { availableFocus } from "./focus-order.ts";
-import { blockName } from "./focus.tsx";
+import { useState } from "react";
+import { FocusSignal, IconChip } from "./focus-cards.tsx";
 import {
-  ecgRateQualifier,
-  formatSignalNumber,
-  localDatePart,
-  signalCatalogFor,
-} from "./signal-catalog.ts";
-import {
-  formatActiveMinutes,
-  formatDayShort,
-  formatWorkoutLabel,
-  MiniChart,
-  SignalMetricCard,
-} from "./signals.tsx";
+  blockName,
+  type FocusSize,
+  type FocusStyle,
+  RICH_BLOCKS,
+  type RichWidget,
+  SIZE_NAMES,
+  sizesOf,
+  STYLE_NAMES,
+  STYLES,
+  withLook,
+} from "./focus-look.ts";
+import { availableFocus, blockKey } from "./focus-order.ts";
+import { buttonLook, ICON } from "./ui.tsx";
+import { designFor, WIDGET_SIZES } from "./widgets/designs.ts";
+import { type FocusData, previewProviders } from "./widgets/focus-providers.ts";
+import { WidgetRenderer } from "./widgets/WidgetRenderer.tsx";
 
-type Devices = typeof DeviceOverviewSchema.Type | undefined;
-type Essential = Exclude<HomeBlock["kind"], "signal" | "widget">;
-type Signal = Extract<HomeBlock, { kind: "signal" }>;
+const LIST_ICONS: Readonly<
+  Record<"needs" | "upcoming" | "recent", LucideIcon>
+> = { needs: Inbox, upcoming: CalendarDays, recent: Clock };
+const WIDGETS = Object.keys(RICH_BLOCKS) as RichWidget[];
 
-const examples = {
-  doses: [Pill, "08:00   Vitamin D"],
-  needs: [Inbox, "Lab report"],
-  upcoming: [CalendarDays, "Dental checkup"],
-  recent: [Clock, "Lab results"],
-} as const;
-
-const icons: Partial<Record<DeviceMetricKey, LucideIcon>> = {
-  sleep: Moon,
-  steps: Footprints,
-  workout: Dumbbell,
-  weight: Scale,
-  active_energy: Flame,
-  resting_heart_rate: HeartPulse,
-  heart_rate: HeartPulse,
-  blood_pressure: Droplet,
-  spo2: Droplet,
-};
-
-export function focusReading(
-  data: Devices,
-  key: DeviceMetricKey,
-  preview = false,
-) {
-  if (key === "workout") {
-    const workout = data?.recentWorkouts.find(
-      (w) => preview || localDatePart(w.startedAt) === data.today,
-    );
-    if (!workout) return;
-    return {
-      date: localDatePart(workout.startedAt),
-      value: `${formatActiveMinutes(workout.activeMin)} · ${formatWorkoutLabel(workout.activity)}`,
-      unit: undefined,
-    };
-  }
-  const metric = data?.metrics.find((m) => m.key === key);
-  if (!metric) return;
-  // The latest bucket may cover only 15 minutes. Prefer the daily value
-  // for that date, and never substitute a bucket for today's total.
-  const daily = metric.days?.findLast(
-    (d) => d.value !== null && (preview || d.date === data?.today),
+/** A few choices side by side, small enough to sit under a preview. */
+function Segments<T extends string>({
+  name,
+  label,
+  names,
+  options,
+  value,
+  pick,
+}: {
+  name: string;
+  label: string;
+  names: Readonly<Record<T, string>>;
+  options: readonly T[];
+  value: T;
+  pick: (value: T) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex rounded-lg bg-side p-0.5 text-xs"
+    >
+      {options.map((option) => (
+        <label
+          key={option}
+          className="relative rounded-md px-2.5 py-1 font-medium text-muted has-checked:bg-surface has-checked:text-ink has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-accent"
+        >
+          <input
+            type="radio"
+            name={name}
+            checked={value === option}
+            onChange={() => {
+              pick(option);
+            }}
+            className="absolute inset-0 m-0 cursor-pointer opacity-0"
+          />
+          {names[option]}
+        </label>
+      ))}
+    </div>
   );
-  const latest = metric.latest;
-  if (daily && (!preview || !latest || daily.date >= latest.date)) {
-    return { date: daily.date, ...formatSignalNumber(key, daily.value) };
-  }
-  if (
-    latest &&
-    (preview || (metric.kind === "reading" && latest.date === data?.today))
-  ) {
-    const reading = formatSignalNumber(
-      key,
-      latest.value,
-      latest.value2,
-      latest.label,
-    );
-    const qualifier =
-      key === "ecg" ? ecgRateQualifier(latest.label) : undefined;
-    return {
-      date: latest.date,
-      ...reading,
-      ...(qualifier && { value: qualifier.short, detail: "Inconclusive" }),
-    };
-  }
 }
 
-export function FocusWidget({
-  block,
+/** One widget in the look it would be added in, or changed to. */
+function WidgetChoice({
+  widget,
+  saved,
   data,
-  doses,
-  upcoming,
+  disabled,
+  put,
 }: {
-  block: Extract<HomeBlock, { kind: "widget" }>;
-  data: Devices;
-  doses: string | undefined;
-  upcoming: string | null | undefined;
+  widget: RichWidget;
+  /** Its card, when it is on Focus. */
+  saved: HomeBlock | undefined;
+  data: FocusData;
+  disabled: boolean;
+  put: (block: HomeBlock) => void;
 }) {
-  const morning = block.widgetId === "morning-brief";
-  const parts: string[] = [];
-  if (morning || block.widgetId === "signals") {
-    for (const metric of [
-      "sleep",
-      "steps",
-      "resting_heart_rate",
-      "hrv_sdnn",
-    ] as const) {
-      const reading = focusReading(data, metric);
-      if (reading)
-        parts.push(
-          [blockName({ kind: "signal", metric }), reading.value, reading.unit]
-            .filter(Boolean)
-            .join(" "),
-        );
-    }
-    if (morning && doses) parts.push(doses);
-    if (morning && upcoming) parts.push(upcoming);
-  } else {
-    parts.push("iPhone widget");
-  }
+  const block = saved ?? RICH_BLOCKS[widget];
+  const [size, setSize] = useState<FocusSize>(homeSize(block) ?? "wide");
+  const [style, setStyle] = useState<FocusStyle>(
+    saved ? (homeStyle(saved) ?? "minimal") : "visual",
+  );
+  const { example, providers } = previewProviders(widget, data);
+  const design = designFor(widget, size, style);
+  const name = blockName(block);
+  const same = saved && homeSize(saved) === size && homeStyle(saved) === style;
   return (
     <section
-      aria-label={blockName(block)}
-      className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
+      aria-label={name}
+      className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-line bg-surface"
     >
-      <h2 className="font-bold wrap-anywhere">{blockName(block)}</h2>
-      <p className="mt-1 text-muted tabular-nums">
-        {parts.join(" · ") || "No data today"}
-      </p>
+      <div
+        aria-hidden
+        inert
+        className="grid flex-1 place-items-center overflow-hidden bg-side py-4"
+      >
+        {design && (
+          <div
+            className={`rounded-3xl ${style === "minimal" ? "ring-1 ring-line" : ""}`}
+          >
+            <WidgetRenderer
+              shipped
+              spec={design}
+              size={WIDGET_SIZES[size]}
+              providers={providers}
+            />
+          </div>
+        )}
+      </div>
+      <div className="px-3.5 pt-2 pb-3.5">
+        <div className="flex h-9 items-center justify-between gap-2">
+          <h4 className="flex min-w-0 items-baseline gap-2 font-semibold">
+            <span className="truncate">{name}</span>
+            {example && (
+              <span className="text-xs font-normal text-muted">Example</span>
+            )}
+          </h4>
+          {same ? (
+            <span className="flex items-center gap-1 text-xs font-medium text-accent-ink">
+              <Check size={14} aria-hidden /> On Focus
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`${saved ? "Update" : "Add"} ${name}`}
+              className={buttonLook({ look: "plain" })}
+              onClick={() => {
+                // A new card keeps both choices; a saved one, what changed.
+                put(
+                  saved
+                    ? withLook(saved, { size, style })
+                    : ({ ...block, size, style } as HomeBlock),
+                );
+              }}
+            >
+              {saved ? (
+                <Check size={ICON} aria-hidden />
+              ) : (
+                <Plus size={ICON} aria-hidden />
+              )}
+              {saved ? "Update" : "Add"}
+            </button>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <Segments
+            name={`${widget}-size`}
+            label={`Size, ${name}`}
+            names={SIZE_NAMES}
+            options={sizesOf(block)}
+            value={size}
+            pick={setSize}
+          />
+          <Segments
+            name={`${widget}-style`}
+            label={`Style, ${name}`}
+            names={STYLE_NAMES}
+            options={STYLES}
+            value={style}
+            pick={setStyle}
+          />
+        </div>
+      </div>
     </section>
   );
 }
 
-export function FocusSignal({
-  data,
-  block,
-  empty,
-  preview = false,
-}: {
-  data: Devices;
-  block: Signal;
-  empty?: string;
-  preview?: boolean;
-}) {
-  const key = block.metric;
-  const entry = signalCatalogFor(key);
-  const sample = focusReading(data, key, preview);
-  const days = data?.metrics.find((m) => m.key === key)?.days;
-  const Icon = icons[key] ?? Activity;
-  return (
-    <SignalMetricCard
-      wide={block.size === "wide"}
-      label={blockName(block)}
-      dotClass={entry?.dotClass ?? "bg-chart-3"}
-      icon={
-        preview ? (
-          <Icon size={15} aria-hidden className="shrink-0 text-accent-ink" />
-        ) : undefined
-      }
-      value={sample?.value ?? "—"}
-      unit={sample?.unit}
-      detail={sample && "detail" in sample ? sample.detail : undefined}
-      footer={
-        sample
-          ? preview
-            ? formatDayShort(sample.date)
-            : "Today"
-          : (empty ?? "No data today")
-      }
-      chart={
-        <MiniChart
-          values={days ? days.map((d) => d.value) : []}
-          colorVar={entry?.chartVar ?? "var(--chart-3)"}
-          kind={entry?.chartKind ?? "line"}
-        />
-      }
-    />
-  );
-}
+const HEADING = "mt-7 mb-3 font-semibold";
 
 export function FocusGallery({
   blocks,
   data,
   rows,
-  add,
+  disabled,
+  put,
   close,
 }: {
   blocks: readonly HomeBlock[];
-  data: Devices;
-  rows: Record<Essential, string | undefined>;
-  add: (block: HomeBlock) => void;
+  data: FocusData;
+  /** The first line of each list that has one now. */
+  rows: Record<keyof typeof LIST_ICONS, string | undefined>;
+  disabled: boolean;
+  /** Adds a card, or changes the one with the same key. */
+  put: (block: HomeBlock) => void;
   close: () => void;
 }) {
+  const devices: typeof DeviceOverviewSchema.Type | undefined = data.devices;
   const recorded: DeviceMetricKey[] =
-    data?.metrics.filter((m) => m.latest).map((m) => m.key) ?? [];
-  if (data?.recentWorkouts.length) recorded.push("workout");
-  const { essentials, signals, widgets } = availableFocus(blocks, recorded);
-  const badge = (
-    <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent shadow-sm">
+    devices?.metrics.filter((m) => m.latest).map((m) => m.key) ?? [];
+  if (devices?.recentWorkouts.length) recorded.push("workout");
+  const { lists, signals } = availableFocus(blocks, recorded);
+  const plus = (
+    <span className="absolute top-3.5 right-3.5 flex size-5 items-center justify-center rounded-full bg-accent-soft text-accent-ink">
       <Plus size={14} aria-hidden />
     </span>
   );
   const option =
-    "relative min-w-0 rounded-[14px] text-left hover:ring-2 hover:ring-accent";
+    "relative min-w-0 rounded-3xl text-left hover:ring-2 hover:ring-accent disabled:opacity-60";
   return (
     <Dialog.Root
       open
@@ -235,62 +236,62 @@ export function FocusGallery({
         />
         <Dialog.Popup
           data-over-chat
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[86vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-page shadow-menu outline-none"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[min(94vw,800px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl bg-page shadow-menu outline-none"
         >
-          <div className="flex items-center justify-between px-5 pt-4 pb-2">
+          <div className="flex items-center justify-between px-6 pt-5 pb-3">
             <Dialog.Title className="text-base font-bold">
               Add to Focus
             </Dialog.Title>
             <Dialog.Close
               aria-label="Close"
-              className="rounded-full bg-surface p-1.5"
+              className="rounded-full border border-line bg-surface p-1.5 hover:bg-side"
             >
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>
-          <div className="overflow-y-auto px-5 pt-2 pb-5">
-            {essentials.length > 0 && (
+          <div className="@container overflow-y-auto px-6 pb-6">
+            <h3 className="mb-3 font-semibold">Widgets</h3>
+            <div className="grid grid-cols-1 gap-3.5 @[700px]:grid-cols-2">
+              {WIDGETS.map((widget) => {
+                const key = blockKey(RICH_BLOCKS[widget]);
+                return (
+                  <WidgetChoice
+                    key={widget}
+                    widget={widget}
+                    saved={blocks.find((block) => blockKey(block) === key)}
+                    data={data}
+                    disabled={disabled}
+                    put={put}
+                  />
+                );
+              })}
+            </div>
+            {lists.length > 0 && (
               <>
-                <h3 className="mb-3 font-semibold">Essentials</h3>
-                <div className="mb-5 grid gap-3">
-                  {essentials.map((block) => {
-                    const [Icon, example] = examples[block.kind];
-                    return (
-                      <button
-                        key={block.kind}
-                        className={`${option} border border-line bg-surface px-3.5 py-3`}
-                        onClick={() => {
-                          add(block);
-                        }}
-                      >
-                        <span className="flex items-center gap-2 font-bold">
-                          <Icon size={15} aria-hidden />
-                          {blockName(block)}
-                        </span>
-                        <span className="mt-1 block truncate text-xs text-muted">
-                          {rows[block.kind] ?? `Example · ${example}`}
-                        </span>
-                        {badge}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {widgets.length > 0 && (
-              <>
-                <h3 className="mb-3 font-semibold">Widgets</h3>
-                <div className="mb-5 grid gap-3">
-                  {widgets.map((block) => (
+                <h3 className={HEADING}>Daily lists</h3>
+                <div className="grid gap-3.5 @[38rem]:grid-cols-3">
+                  {lists.map((block) => (
                     <button
-                      key={block.widgetId}
-                      className={`${option} border border-line bg-surface px-3.5 py-3 font-bold`}
+                      key={block.kind}
+                      disabled={disabled}
+                      className={`${option} border border-line bg-surface px-3.5 py-3`}
                       onClick={() => {
-                        add(block);
+                        put(block);
                       }}
                     >
-                      {blockName(block)}
-                      {badge}
+                      <span className="flex items-center gap-2 font-semibold">
+                        <IconChip
+                          icon={LIST_ICONS[block.kind]}
+                          colour="var(--accent)"
+                        />
+                        {blockName(block)}
+                      </span>
+                      {rows[block.kind] !== undefined && (
+                        <span className="mt-1.5 block truncate text-xs text-muted">
+                          {rows[block.kind]}
+                        </span>
+                      )}
+                      {plus}
                     </button>
                   ))}
                 </div>
@@ -298,18 +299,19 @@ export function FocusGallery({
             )}
             {signals.length > 0 && (
               <>
-                <h3 className="mb-3 font-semibold">Your Health Signals</h3>
-                <div className="grid grid-cols-2 gap-3">
+                <h3 className={HEADING}>Health signals</h3>
+                <div className="grid auto-rows-[10.625rem] grid-cols-2 gap-3.5 @[38rem]:grid-cols-4">
                   {signals.map((block) => (
                     <button
                       key={block.metric}
+                      disabled={disabled}
                       className={option}
                       onClick={() => {
-                        add(block);
+                        put(block);
                       }}
                     >
-                      <FocusSignal data={data} block={block} preview />
-                      {badge}
+                      <FocusSignal data={devices} block={block} preview />
+                      {plus}
                     </button>
                   ))}
                 </div>

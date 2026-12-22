@@ -46,7 +46,6 @@ export {
   localIsoDate,
   plural,
   MiniChart,
-  SignalMetricCard,
 };
 
 export function SignalsPage({ person }: { person: Person }) {

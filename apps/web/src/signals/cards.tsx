@@ -1,187 +1,136 @@
-/** Miniature 7-bar or sparkline SVG in Rufi's chart token palette. */
+/**
+ * A signal's last days in its own colour, filling the width and height it is
+ * given: totals as bars from zero, a rate as a line on its own scale. A day
+ * without a reading stays an empty gap.
+ */
 export function MiniChart({
   values,
   colorVar,
   kind,
+  className = "h-6",
 }: {
   values: readonly (number | null)[];
   colorVar: string;
   kind: "bars" | "line";
+  className?: string;
 }) {
-  const w = 100;
-  const h = 24;
-  const present = values.filter((v): v is number => v !== null);
-  if (present.length === 0) {
-    if (kind === "bars") {
-      const count = 7;
-      const gap = 3;
-      const bw = (w - gap * (count - 1)) / count;
-      return (
-        <svg
-          width="100%"
-          height={h}
-          viewBox={`0 0 ${String(w)} ${String(h)}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          {Array.from({ length: count }, (_, idx) => (
-            <rect
-              key={idx}
-              x={(idx * (bw + gap)).toFixed(1)}
-              y={h - 3.5}
-              width={bw.toFixed(1)}
-              height={3.5}
-              rx={1.75}
-              fill={colorVar}
-              opacity={0.16}
-            />
-          ))}
-        </svg>
-      );
-    }
+  const known = values.filter((value) => value !== null);
+  const last = values.findLastIndex((value) => value !== null);
+  if (known.length === 0) {
     return (
-      <svg
-        width="100%"
-        height={h}
-        viewBox={`0 0 ${String(w)} ${String(h)}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <line
-          x1="2"
-          y1={h - 4}
-          x2={w - 2}
-          y2={h - 4}
-          stroke={colorVar}
-          strokeWidth="2"
-          strokeLinecap="round"
-          opacity={0.18}
+      <div aria-hidden className={`flex items-end ${className}`}>
+        <span
+          className="h-0.5 w-full rounded-full opacity-20"
+          style={{ background: colorVar }}
         />
-      </svg>
+      </div>
     );
   }
-
-  if (kind === "line") {
-    const path: string[] = [];
-    const dots: { x: number; y: number }[] = [];
-    const max = Math.max(...present) + 1.5;
-    const min = Math.min(...present) - 1.5;
-    const span = max - min || 1;
-    const denom = Math.max(1, values.length - 1);
-    values.forEach((v, idx) => {
-      if (v === null) return;
-      const x = (idx / denom) * (w - 8) + 4;
-      const y = h - 4 - ((v - min) / span) * (h - 8);
-      const first = values[idx - 1] == null;
-      if (first && values[idx + 1] == null) dots.push({ x, y });
-      else path.push(`${first ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
-    });
+  if (kind === "bars") {
+    const most = Math.max(...known) || 1;
     return (
-      <svg
-        width="100%"
-        height={h}
-        viewBox={`0 0 ${String(w)} ${String(h)}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
+      <div
+        aria-hidden
+        className={`flex items-end ${className}`}
+        style={{ gap: `${String(24 / values.length)}%` }}
       >
-        {dots.map(({ x, y }) => (
-          <circle key={x} cx={x} cy={y} r="3" fill={colorVar} />
-        ))}
-        <path
-          d={path.join(" ")}
-          fill="none"
-          stroke={colorVar}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
-  const max = Math.max(...present) * 1.08 || 1;
-  const min = Math.min(...present) * 0.55;
-  const span = max - min || 1;
-  const count = Math.max(1, values.length);
-  const gap = 3;
-  const bw = (w - gap * (count - 1)) / count;
-  const lastPresentIdx = values.findLastIndex((v) => v !== null);
-
-  return (
-    <svg
-      width="100%"
-      height={h}
-      viewBox={`0 0 ${String(w)} ${String(h)}`}
-      preserveAspectRatio="none"
-      aria-hidden="true"
-    >
-      {values.map((v, idx) => {
-        const x = idx * (bw + gap);
-        if (v === null) {
-          return (
-            <rect
-              key={idx}
-              x={x.toFixed(1)}
-              y={h - 3}
-              width={bw.toFixed(1)}
-              height={3}
-              rx={1.5}
-              fill="var(--line)"
-              opacity={0.7}
-            />
-          );
-        }
-        const bh = Math.max(4, ((v - min) / span) * (h - 2));
-        return (
-          <rect
-            key={idx}
-            x={x.toFixed(1)}
-            y={(h - bh).toFixed(1)}
-            width={bw.toFixed(1)}
-            height={bh.toFixed(1)}
-            rx={2.5}
-            fill={colorVar}
-            opacity={idx === lastPresentIdx ? 0.95 : 0.38}
+        {values.map((value, at) => (
+          <span
+            key={at}
+            className={`flex-1 rounded-[min(4px,25%)] ${at === last ? "" : "opacity-35"}`}
+            style={
+              value === null
+                ? undefined
+                : {
+                    height: `max(2px, ${String((value / most) * 100)}%)`,
+                    background: colorVar,
+                  }
+            }
           />
-        );
-      })}
-    </svg>
+        ))}
+      </div>
+    );
+  }
+  const low = Math.min(...known);
+  const span = Math.max(...known) - low;
+  const points = values.map((value, at) =>
+    value === null
+      ? null
+      : {
+          x: values.length === 1 ? 50 : (at / (values.length - 1)) * 100,
+          y: span === 0 ? 50 : 88 - ((value - low) / span) * 76,
+        },
+  );
+  // Days in a row are joined; a gap starts another line.
+  const line = points
+    .flatMap((point, at) =>
+      point
+        ? [`${points[at - 1] ? "L" : "M"}${String(point.x)},${String(point.y)}`]
+        : [],
+    )
+    .join(" ");
+  const dots = points.flatMap((point, at) =>
+    point && (at === last || (!points[at - 1] && !points[at + 1]))
+      ? [{ ...point, latest: at === last }]
+      : [],
+  );
+  return (
+    <div aria-hidden className={`px-1 ${className}`}>
+      <div className="relative h-full">
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="absolute inset-0 size-full overflow-visible"
+        >
+          <path
+            d={line}
+            fill="none"
+            stroke={colorVar}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        {dots.map(({ x, y, latest }) => (
+          <span
+            key={x}
+            className={`absolute size-2 -translate-1/2 rounded-full border-2 ${latest ? "bg-surface" : ""}`}
+            style={{
+              left: `${String(x)}%`,
+              top: `${String(y)}%`,
+              borderColor: colorVar,
+            }}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
 export function SignalMetricCard({
   label,
   dotClass,
-  icon,
   value,
   unit,
-  detail,
   footer,
   chart,
-  wide = false,
 }: {
-  wide?: boolean;
   label: string;
   dotClass: string;
-  icon?: React.ReactNode;
   value: string;
   unit?: string;
-  detail?: string;
   footer: string;
   chart: React.ReactNode;
 }) {
   const fullReading = unit !== undefined ? `${value} ${unit}` : value;
   return (
-    <div
-      className={`gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200 ${wide ? "grid h-[6rem] grid-cols-[minmax(0,1fr)_min(45%,240px)] grid-rows-[auto_1fr_auto] items-center gap-x-5" : "flex h-[7.5rem] flex-col"}`}
-    >
+    <div className="flex h-[7.5rem] flex-col gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200">
       <div className="flex min-w-0 items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
-        {icon ?? (
-          <span
-            aria-hidden
-            className={`size-2 shrink-0 rounded-[3px] ${dotClass}`}
-          />
-        )}
+        <span
+          aria-hidden
+          className={`size-2 shrink-0 rounded-[3px] ${dotClass}`}
+        />
         <span className="truncate">{label}</span>
       </div>
       <div
@@ -195,17 +144,8 @@ export function SignalMetricCard({
           </span>
         )}
       </div>
-      {wide ? (
-        <div className="col-start-2 row-span-3 row-start-1 [&_svg]:h-10">
-          {chart}
-        </div>
-      ) : (
-        <div className="h-6 shrink-0">{chart}</div>
-      )}
-      <div
-        className={`min-w-0 truncate text-[0.6875rem] text-muted ${wide ? "" : "mt-auto"}`}
-      >
-        {detail && `${detail} · `}
+      <div className="h-6 shrink-0">{chart}</div>
+      <div className="mt-auto min-w-0 truncate text-[0.6875rem] text-muted">
         {footer}
       </div>
     </div>

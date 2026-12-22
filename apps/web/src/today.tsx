@@ -5,13 +5,12 @@
 // missed, and has Taken and Skipped; a logged one says so, with Undo. With
 // no dose today but one to come, it says so; with none to come, it isn't
 // shown. Reminders are a status here: they change in the chat, with Ask Rufi.
-import {
-  type DoseState,
+import type {
+  DoseState,
   LogDose,
-  type MedicineUseRow,
-  type Today,
+  MedicineUseRow,
+  Today,
 } from "@rufi/contracts/record";
-import { Option, Schema } from "effect";
 import {
   Bell,
   BellOff,
@@ -21,10 +20,10 @@ import {
   Undo2,
 } from "lucide-react";
 import { useState } from "react";
-import { ApiError } from "./api.ts";
 import { AskRufi } from "./ask.tsx";
 import { printedDate, today as longDay } from "./dates.ts";
-import { dosesChanged, logDose, useToday } from "./reads.ts";
+import { keptLogs, newLog, sendDose } from "./dose-log.ts";
+import { useToday } from "./reads.ts";
 import { Button, ICON } from "./ui.tsx";
 
 /** "until 6 Nov, 08:00": a course's last dose, without its year this year. */
@@ -68,37 +67,12 @@ export const clockTime = (iso: string) =>
 type Dose = Today["doses"][number];
 
 /**
- * A log on its way is kept in this tab's storage before it goes, by
- * person, medicine and dose, until the core answers for sure: a log whose
- * answer was lost shows again after another page or a reload, and Try
- * again sends it as it was made.
- */
-const pendingKey = (
-  personId: string,
-  log: Pick<LogDose, "medicineUseId" | "doseAt">,
-) => `rufi.dose:${personId}:${log.medicineUseId}:${log.doseAt}`;
-
-const pendingOf = (key: string): LogDose | undefined => {
-  try {
-    const kept = sessionStorage.getItem(key);
-    return kept === null
-      ? undefined
-      : Option.getOrUndefined(
-          Schema.decodeUnknownOption(LogDose)(JSON.parse(kept)),
-        );
-  } catch {
-    // Unreadable: as if nothing was kept.
-    return undefined;
-  }
-};
-
-/**
  * A dose's log on Today: what was logged, with Undo, or Taken and Skipped.
  * A press makes the log's id; when its answer is lost, the same log goes
  * again on Try again, also after another page or a reload, so the core
  * takes it once.
  */
-export function DoseLogged({
+function DoseLogged({
   personId,
   day,
   dose,
@@ -107,56 +81,26 @@ export function DoseLogged({
   day: Today["day"];
   dose: Dose;
 }) {
-  const key = pendingKey(personId, {
-    medicineUseId: dose.medicine.id,
-    doseAt: `${day}T${dose.at}`,
-  });
+  const doseAt = `${day}T${dose.at}`;
   const [sending, setSending] = useState<LogDose>();
   // A log kept from before, whose answer never came.
-  const [unsure, setUnsure] = useState(() => pendingOf(key));
+  const [unsure, setUnsure] = useState(() =>
+    keptLogs(personId).find(
+      (log) => log.medicineUseId === dose.medicine.id && log.doseAt === doseAt,
+    ),
+  );
   const [refused, setRefused] = useState<string>();
   const send = async (log: LogDose) => {
     setUnsure(undefined);
     setRefused(undefined);
-    try {
-      sessionStorage.setItem(key, JSON.stringify(log));
-    } catch (error) {
-      // Not kept, so not sent: a lost answer could never be resolved.
-      setRefused(error instanceof Error ? error.message : String(error));
-      return;
-    }
     setSending(log);
-    try {
-      await logDose(personId, log);
-      sessionStorage.removeItem(key);
-      await dosesChanged(personId);
-    } catch (error) {
-      // No answer, or the core failed: it may have stored it.
-      if (
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status >= 500
-      ) {
-        setUnsure(log);
-      } else {
-        sessionStorage.removeItem(key);
-        setRefused(error.message);
-      }
-    } finally {
-      setSending(undefined);
-    }
+    const sent = await sendDose(personId, log);
+    if (sent === "unsure") setUnsure(log);
+    else if (sent !== "logged") setRefused(sent.refused);
+    setSending(undefined);
   };
   const press = (state: DoseState) => {
-    const now = new Date().toISOString();
-    void send({
-      id: crypto.randomUUID(),
-      medicineUseId: dose.medicine.id,
-      doseAt: `${day}T${dose.at}`,
-      state,
-      loggedAt: now,
-      // Taken on a tap is taken as it is tapped.
-      ...(state === "taken" && { takenAt: now }),
-    });
+    void send(newLog(dose.medicine.id, doseAt, state));
   };
   const busy = (state: DoseState, label: string) =>
     sending?.state === state && label;

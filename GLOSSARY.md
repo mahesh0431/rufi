@@ -327,7 +327,7 @@ _Avoid_: function, plugin
 Rufi's instructions to the AI for one job, such as saving a document or making a visit brief, in a file the AI reads when the job comes up. Rufi's other rules, such as safety, go with every message. On screen, a skill read shows as "Read Rufi's instructions".
 _Avoid_: guide, prompt, plugin
 
-**Focus** is the first page you see. Each person can add cards from **Add to Focus**, remove them, drag them into order, resize signal cards or ask Rufi to change their layout. When a new card has something to show, Focus brings it into view and briefly outlines it. A **compact** signal takes one column and a **wide** signal takes the full row. Selecting a signal card opens its history. A **Focus layout preview** is a proposed change in chat that waits for **Apply**.
+**Focus** is the first page you see. Each person can add cards from **Add to Focus**, remove them, drag them into order, change their size and style or ask Rufi to change their layout. When a new card has something to show, Focus brings it into view and briefly outlines it. A **Small** card takes one column. **Medium** takes two, and **Large** takes two and is twice as tall. Selecting a signal card opens its history. A **Focus layout preview** is a proposed change in chat that waits for **Apply**.
 
 **Overview** is the short view of a person's health record that the AI reads through a tool. It includes who the person is, how much is in their record and their current results as printed.
 _Avoid_: dashboard, summary
@@ -413,7 +413,7 @@ _Avoid_: retention (on screen)
 ## Paired apps
 
 **Widgets**:
-Views of the paired person’s day in Focus or on the iPhone Home Screen or Lock Screen. The searchable catalog in Focus offers individual readings, daily lists and summaries. Two Small cards share a row. Medium and Large use the full row.
+Views of the person’s day in Focus, on the Mac and the iPhone, or on the iPhone Home Screen or Lock Screen. The catalog in Focus offers widgets, daily lists and individual readings.
 
 **Custom**:
 An iPhone widget that lets you choose a design and style for each copy on your Home Screen. On the Lock Screen, you choose only the design.
