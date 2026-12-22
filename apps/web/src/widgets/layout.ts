@@ -115,6 +115,11 @@ export function hasContent(node: WidgetNode, values: ExprContext): boolean {
   }
 }
 
+export const holdsDoses = (node: WidgetNode): boolean =>
+  node.type === "doseAction" ||
+  ("child" in node && holdsDoses(node.child)) ||
+  ("children" in node && node.children.some(holdsDoses));
+
 /** Whether a part has words of its own to be called by. */
 export function hasWords(node: WidgetNode, values: ExprContext): boolean {
   const says = (text: string | undefined) =>
@@ -201,6 +206,8 @@ export function place(
   }
   return {
     ...box,
+    // Sharing the height never makes a part lower than what is in it.
+    minHeight: y ? "auto" : 0,
     maxWidth: "100%",
     flex: y ? "1 1 0" : "0 0 auto",
     alignSelf: stretch(x),

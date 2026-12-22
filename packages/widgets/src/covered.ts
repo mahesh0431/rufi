@@ -1,18 +1,75 @@
 /**
  * What could hide a dose. A person must see the medicine they press Take
- * for, so nothing in a design may be drawn over a dose row.
+ * for, so a design may not draw over a dose row or squeeze its words out.
+ * The Mac also looks at what it drew before a dose can be pressed.
  */
-import { type Expression, ExpressionError, parseValue } from "./expr.ts";
-import { isList, isObject, type Json } from "./spec.ts";
+import {
+  type Expression,
+  ExpressionError,
+  neverBoth,
+  parseValue,
+} from "./expr.ts";
+import { isList, isObject, type Json, type JsonObject, SIZES } from "./spec.ts";
 
-/** Whether a dose row is in here, looking no deeper than a widget goes. */
-export function holdsDose(node: Json, levels: number): boolean {
-  if (!isObject(node) || levels === 0) return false;
-  if (node["type"] === "doseAction") return true;
-  const { child, children } = node;
-  return [child ?? null, ...(isList(children) ? children : [])].some((each) =>
-    holdsDose(each, levels - 1),
-  );
+/** A row's clock, time, name and button, with room to read the name. */
+export const DOSE_WIDTH = 150;
+/** The widest a widget's content gets, inside its margins. */
+const CONTENT = SIZES.large.width - 24;
+
+const numberIn = (node: JsonObject, name: string): number | undefined => {
+  const value = node[name];
+  return typeof value === "number" ? value : undefined;
+};
+
+/** The width a part always takes in a row, or undefined when it varies. */
+function widthOf(node: Json): number | undefined {
+  let part = node;
+  for (let wraps = 0; isObject(part) && wraps < 12; wraps += 1) {
+    const own = numberIn(part, "width");
+    if (own !== undefined) return own;
+    const { type } = part;
+    // An SF Symbol is a little wider than its size.
+    if (type === "icon") return (numberIn(part, "size") ?? 16) * 1.2;
+    if (type === "ringGauge") {
+      return (
+        (numberIn(part, "size") ?? 88) + (numberIn(part, "thickness") ?? 12)
+      );
+    }
+    if (type !== "when" && type !== "link" && type !== "button") break;
+    part = part["child"] ?? null;
+  }
+  return undefined;
+}
+
+/**
+ * How wide a dose row is at least, through the parts around it from the
+ * outside in; 0 beside something that could take all the room.
+ */
+export function doseWidth(around: readonly JsonObject[]): number {
+  let room = CONTENT;
+  for (const [at, node] of around.entries()) {
+    room = Math.min(room, numberIn(node, "width") ?? room);
+    const otherwise = node["type"] === "card" ? 12 : 0;
+    const padding = numberIn(node, "padding") ?? otherwise;
+    room -= 2 * (numberIn(node, "paddingH") ?? padding);
+    const { children } = node;
+    const spacing = numberIn(node, "spacing") ?? 6;
+    if (node["type"] === "grid") {
+      const columns = numberIn(node, "columns") ?? 2;
+      room = (room - spacing * (columns - 1)) / columns;
+    }
+    if (node["type"] !== "hstack" || !isList(children)) continue;
+    // A spacer shares what is left with the doses.
+    let shares = 1;
+    for (const beside of children) {
+      if (beside === around[at + 1]) continue;
+      const spacer = isObject(beside) && beside["type"] === "spacer";
+      if (spacer) shares += 1;
+      room -= spacing + (spacer ? 0 : (widthOf(beside) ?? Infinity));
+    }
+    room /= shares;
+  }
+  return Math.max(0, room);
 }
 
 /** One thing that is so whenever a part is drawn. */
@@ -58,7 +115,7 @@ const equals = ({ of, is }: Fact) =>
   of.op === "==" &&
   of.a.is === "path" &&
   of.b.is === "literal"
-    ? { path: of.a.path, value: String(of.b.value) }
+    ? { path: of.a.path, value: of.b.value }
     : undefined;
 
 function clash(a: Fact, b: Fact): boolean {
@@ -67,15 +124,16 @@ function clash(a: Fact, b: Fact): boolean {
   }
   const known = pathOf(b);
   if (a.of.is === "exists" && !a.is && known !== undefined) {
-    return known === a.of.path || known.startsWith(`${a.of.path}.`);
+    // A tab's or a row's own name may have a dot in it.
+    const within = !/^(local|item)\./.test(a.of.path);
+    return known === a.of.path || (within && known.startsWith(`${a.of.path}.`));
   }
   const [x, y] = [equals(a), equals(b)];
   return (
     x !== undefined &&
     y !== undefined &&
     x.path === y.path &&
-    x.value !== y.value &&
-    Number(x.value) !== Number(y.value)
+    neverBoth(x.value, y.value)
   );
 }
 

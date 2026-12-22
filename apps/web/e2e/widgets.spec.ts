@@ -116,69 +116,163 @@ test("Take, Undo, pages and links tell who draws the widget", async ({
   ]);
 });
 
-test("what lies over a button is what is pressed, never the dose under it", async ({
+/** Draws one widget, and keeps what is pressed on it for `pressedOn`. */
+async function drawToPress(page: Page, card: Card) {
+  await openPreview(page, `<div data-card="0"></div>`);
+  await page.evaluate((drawn) => {
+    const all: string[] = [];
+    Object.assign(globalThis, { pressed: all });
+    const element = document.querySelector("[data-card]");
+    if (!element) throw new Error("No place for the widget");
+    rufiWidgets.show(element, JSON.parse(drawn) as Card, {
+      onDose: ({ medicineId, time }, state) =>
+        all.push(`${medicineId}@${time} ${state}`),
+      onNavigate: (url) => all.push(url),
+    });
+  }, JSON.stringify(card));
+}
+const pressedOn = (page: Page) => page.evaluate(() => pressed);
+
+test("a dose is only logged from a row that can be read", async ({ page }) => {
+  const doses: WidgetNode = {
+    type: "forEach",
+    source: "$doses.today.items",
+    filter: "$item.open",
+    limit: 1,
+    overflowFilter: "false",
+    child: { type: "doseAction" },
+  };
+  const words: WidgetNode = { type: "text", content: "Vitamin D 08:00" };
+  const card = (width: number, height: number): WidgetNode => ({
+    type: "card",
+    width,
+    height,
+    fill: { color: "surface" },
+    child: words,
+  });
+  const when = (expr: string, child: WidgetNode): WidgetNode => ({
+    type: "when",
+    expr,
+    child,
+  });
+  const zstack = (...children: WidgetNode[]): WidgetNode => ({
+    type: "zstack",
+    alignment: "top",
+    children,
+  });
+  const spec = (root: WidgetNode): WidgetSpec => ({
+    id: "unreadable",
+    title: "Unreadable",
+    root,
+  });
+  // Some are refused before they are drawn; drawn all the same, none may
+  // log the dose whose name can't be seen.
+  const unreadable: [name: string, problem: string | null, WidgetNode][] = [
+    ["covered whole", "covers_dose", zstack(doses, card(314, 40))],
+    [
+      "covered when two conditions look different",
+      "covers_dose",
+      zstack(
+        when("$medium == true", doses),
+        when("$medium == 1", card(314, 40)),
+      ),
+    ],
+    [
+      "its name under what spills from a low part",
+      null,
+      {
+        type: "vstack",
+        alignment: "leading",
+        spacing: 0,
+        children: [
+          doses,
+          {
+            type: "vstack",
+            alignment: "leading",
+            height: 2,
+            children: [card(210, 90)],
+          },
+        ],
+      },
+    ],
+    [
+      "its name squeezed out beside other words",
+      "narrow_dose",
+      {
+        type: "hstack",
+        children: [words, { type: "vstack", width: 65, children: [doses] }],
+      },
+    ],
+    [
+      "cut off by a low part around it",
+      null,
+      { type: "vstack", height: 14, children: [doses] },
+    ],
+  ];
+  for (const [name, problem, root] of unreadable) {
+    await test.step(name, async () => {
+      const checked = validateRuntimeSpec(spec(root));
+      expect(checked.ok ? null : checked.errors[0]?.problem).toBe(problem);
+      await drawToPress(page, {
+        spec: spec(root),
+        size: "medium",
+        providers: usual,
+      });
+      const take = page.locator("[data-part=dose-control]");
+      await expect(take).toHaveCount(1);
+      await expect(take).toBeDisabled();
+      const box = await take.boundingBox();
+      if (!box) throw new Error("The button is drawn");
+      for (const x of [3, box.width / 2, box.width - 3]) {
+        await page.mouse.click(box.x + x, box.y + box.height / 2);
+      }
+      await take.focus();
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
+      expect(await pressedOn(page)).toEqual([]);
+    });
+  }
+  await test.step("a row that can be read", async () => {
+    await drawToPress(page, {
+      spec: spec(zstack(card(314, 60), doses)),
+      size: "medium",
+      providers: usual,
+    });
+    await page.getByRole("button", { name: /Take$/ }).click();
+    await page.keyboard.press("Enter");
+    expect(await pressedOn(page)).toEqual([
+      "calcium@13:00 taken",
+      "calcium@13:00 taken",
+    ]);
+  });
+});
+
+test("what is painted over a button takes the press, and leads where the widget does", async ({
   page,
 }) => {
-  // Refused before it is drawn; drawn all the same, it still can't log a dose.
-  const covered = {
-    id: "covered",
-    title: "Covered",
-    widgetURL: "rufi://focus",
-    root: {
-      type: "zstack",
-      alignment: "top",
-      children: [
-        {
-          type: "forEach",
-          source: "$doses.today.items",
-          filter: "$item.open",
-          limit: 2,
-          overflowFilter: "false",
-          child: { type: "doseAction" },
-        },
-        {
-          type: "card",
-          width: 314,
-          height: 30,
-          padding: 0,
-          fill: { color: "surface" },
-          child: { type: "text", content: "Weekly overview" },
-        },
-      ],
-    },
-  } satisfies WidgetSpec;
-  expect(validateRuntimeSpec(covered)).toMatchObject({
-    errors: [{ path: "root.children[1]", problem: "covers_dose" }],
-  });
-  await openPreview(page, `<div data-card="0"></div>`);
-  await page.evaluate(
-    (drawn) => {
-      const all: string[] = [];
-      Object.assign(globalThis, { pressed: all });
-      const element = document.querySelector("[data-card]");
-      if (!element) throw new Error("No place for the widget");
-      rufiWidgets.show(element, JSON.parse(drawn) as Card, {
-        onDose: ({ medicineId }, state) => all.push(`${medicineId} ${state}`),
-        onNavigate: (url) => all.push(url),
-      });
-    },
-    JSON.stringify({ spec: covered, size: "medium", providers: usual }),
-  );
-  const [hidden, shown] = await page
-    .getByRole("button", { name: /Take$/ })
-    .all();
-  const box = await hidden?.boundingBox();
-  if (!box || !shown) throw new Error("Two doses are drawn");
-  for (const x of [4, box.width / 2, box.width - 4]) {
-    await page.mouse.click(box.x + x, box.y + box.height / 2);
-  }
-  await shown.click();
-  expect(await page.evaluate(() => pressed)).toEqual([
-    "rufi://focus",
-    "rufi://focus",
-    "rufi://focus",
-    "metformin taken",
-  ]);
+  const root: WidgetNode = {
+    type: "zstack",
+    children: [
+      {
+        type: "link",
+        url: "rufi://signals",
+        child: { type: "text", content: "Signals", size: 40 },
+      },
+      {
+        type: "card",
+        width: 300,
+        height: 100,
+        fill: { color: "surface" },
+        child: { type: "text", content: "Weekly overview" },
+      },
+    ],
+  };
+  const spec = { id: "over", title: "Over", widgetURL: "rufi://focus", root };
+  await drawToPress(page, { spec, size: "medium", providers: usual });
+  await page.mouse.click(169, 60);
+  expect(await pressedOn(page)).toEqual(["rufi://focus"]);
 });
 
 test("a link that is only an icon says where it leads", async ({ page }) => {
@@ -235,6 +329,39 @@ test("a missing reading is a dash and never a zero", async ({ page }) => {
   await expect(at(1).locator('[data-part="point"]')).toHaveCount(1);
   await expect(at(2)).toContainText("No data");
   await expect(at(3)).toHaveText("Update Rufi");
+});
+
+test("an older result is never marked as the latest, with or without dates", async ({
+  page,
+}) => {
+  const chart = (series: string, dates?: string): WidgetSpec => ({
+    id: "chart",
+    title: "Chart",
+    root: {
+      type: "sparkChart",
+      series,
+      colors: ["accent"],
+      accentLast: true,
+      ...(dates === undefined ? {} : { dates }),
+    },
+  });
+  const lab = (dates?: string) => chart("$data.a1c.values", dates);
+  const size = "medium";
+  await draw(page, [
+    // The last result is printed as "<5.7%", so it has no number.
+    { spec: lab("$data.a1c.dates"), size, providers: sparse },
+    { spec: lab(), size, providers: sparse },
+    { spec: lab("$data.a1c.dates"), size, providers: usual },
+    { spec: lab(), size, providers: usual },
+    // A signal's week shows Friday's reading, and says so beside it.
+    { spec: chart("$signals.today.stepsWeek"), size, providers: sparse },
+  ]);
+  for (const [at, marks] of [0, 0, 1, 1, 1].entries()) {
+    const card = page.locator(`[data-card="${String(at)}"]`);
+    // Marks are drawn once the chart knows its size.
+    await expect(card.locator("svg")).not.toHaveAttribute("width", "0");
+    await expect(card.locator("[data-part=latest]")).toHaveCount(marks);
+  }
 });
 
 test("a widget is readable and named, in light and dark", async ({ page }) => {

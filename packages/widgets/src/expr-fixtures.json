@@ -509,6 +509,39 @@
       "refused": true
     },
     {
+      "kind": "text",
+      "input": " \t$signals.today.steps ",
+      "expected": "8432"
+    },
+    {
+      "kind": "text",
+      "input": "$signals.today.steps\n",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium,\n $signals.today.steps, 'no')",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium, 'yes', 'no')\n",
+      "expected": "—",
+      "refused": true
+    },
+    {
+      "kind": "text",
+      "input": "if($medium\n, 'yes', 'no')",
+      "expected": "yes"
+    },
+    {
+      "kind": "text",
+      "input": "Steps\n${signals.today.steps}\n",
+      "expected": "Steps\n8432\n"
+    },
+    {
       "kind": "number",
       "input": "min(1, 2)",
       "expected": null,

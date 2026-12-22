@@ -11,7 +11,7 @@ import {
   readable,
   ROUTE_HINTS,
 } from "./catalog.ts";
-import { holdsDose, neverTogether } from "./covered.ts";
+import { DOSE_WIDTH, doseWidth, neverTogether } from "./covered.ts";
 import {
   type Expression,
   ExpressionError,
@@ -625,6 +625,9 @@ class Walk {
   readonly #count = { root: 0, art: 0 };
   readonly #tooDeep = new Set<string>();
   #hasDose = false;
+  /** The parts around the one being looked at, from the outside in. */
+  readonly #around: { node: JsonObject; path: string }[] = [];
+  readonly #piles = new Set<string>();
   /** Parts moved from where they stand, which could land on a dose. */
   readonly #moved: string[] = [];
   /** The values each tab's buttons set, and those the design compares it to. */
@@ -671,6 +674,7 @@ class Walk {
     this.#count[scope.part] += scope.copies * this.#cost(given, type);
     this.#placed(given, type, path, scope);
     const { type: _, ...own } = given;
+    this.#around.push({ node: given, path });
     fieldsOf(
       own,
       path,
@@ -679,6 +683,7 @@ class Walk {
       kind.fields,
       kind.needs ?? [],
     );
+    this.#around.pop();
   }
 
   /** A list's arrows and a chart's labels are drawn as nodes too. */
@@ -723,7 +728,11 @@ class Walk {
         "take it out of the button or link around it",
       );
     }
-    if (scope.part === "root") this.#overDoses(given, type, path);
+    if (scope.part === "root") {
+      const { offsetX = 0, offsetY = 0 } = given;
+      if (offsetX !== 0 || offsetY !== 0) this.#moved.push(path);
+      if (type === "doseAction") this.#dose(path);
+    }
     if (type === "doseAction" && scope.rows !== DOSE_ROWS) {
       report(
         this,
@@ -781,26 +790,42 @@ class Walk {
     }
   }
 
-  /** Nothing may be drawn over a dose: later in a pile, or moved onto it. */
-  #overDoses(given: JsonObject, type: string, path: string): void {
-    if (type === "doseAction") this.#hasDose = true;
-    const { offsetX = 0, offsetY = 0, children } = given;
-    if (offsetX !== 0 || offsetY !== 0) this.#moved.push(path);
-    if (type !== "zstack" || !isList(children)) return;
-    const under: Json[] = [];
-    children.slice(0, LIMITS.nodes).forEach((each: Json, at) => {
-      if (under.some((dose) => !neverTogether(dose, each, LIMITS.depth))) {
+  /** A dose has its room, and nothing is later in a pile around it. */
+  #dose(path: string): void {
+    this.#hasDose = true;
+    const around = this.#around.map(({ node }) => node);
+    if (doseWidth(around) < DOSE_WIDTH) {
+      report(
+        this,
+        path,
+        "narrow_dose",
+        "doseAction",
+        `a dose needs ${String(DOSE_WIDTH)} points across for its time, name and button; put it below what is beside it, or give that a width`,
+      );
+    }
+    for (const [at, { node, path: pile }] of this.#around.entries()) {
+      const { type, children } = node;
+      const dose = around[at + 1];
+      if (type !== "zstack" || !isList(children) || dose === undefined)
+        continue;
+      const place = children.indexOf(dose);
+      for (const [later, each] of children.slice(0, LIMITS.nodes).entries()) {
         const own = isObject(each) ? this.written?.get(each) : undefined;
+        const over = own ?? `${pile}.children[${String(later)}]`;
+        // Each pair is looked at once, however many doses are in it.
+        const pair = `${pile} ${String(place)} ${String(later)}`;
+        if (later <= place || this.#piles.has(pair)) continue;
+        this.#piles.add(pair);
+        if (neverTogether(dose, each, LIMITS.depth)) continue;
         report(
           this,
-          own ?? `${path}.children[${String(at)}]`,
+          over,
           "covers_dose",
           isObject(each) ? (each["type"] ?? null) : each,
           "put it before the doses or beside them, or in a when that is never true together with theirs",
         );
       }
-      if (holdsDose(each, LIMITS.depth)) under.push(each);
-    });
+    }
   }
 
   reads(

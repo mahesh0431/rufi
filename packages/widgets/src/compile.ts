@@ -18,6 +18,7 @@
  */
 import { inBrief, JSON_DEPTH } from "./bounds.ts";
 import { METRIC_NAMES, type MetricName } from "./catalog.ts";
+import { renameResults } from "./expr.ts";
 import { symbolFor } from "./icons.ts";
 import { scene, sky } from "./look.ts";
 import {
@@ -499,17 +500,7 @@ class Compiler implements Kitchen {
 
   /** Turns a name, or each name an `if(…)` can come to, into its value. */
   #named(value: Json, find: (name: string) => string | undefined): Json {
-    if (typeof value !== "string") return value;
-    return value.startsWith("if(")
-      ? value.replace(
-          // Only what the if can come to, never what it compares.
-          /(,\s*)'?([\w./-]+)'?(?=\s*[,)])/g,
-          (whole, comma: string, name: string) => {
-            const found = find(name);
-            return found === undefined ? whole : `${comma}'${found}'`;
-          },
-        )
-      : (find(value) ?? value);
+    return typeof value === "string" ? renameResults(value, find) : value;
   }
 }
 

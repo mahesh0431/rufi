@@ -2,8 +2,10 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
 import { compileWidgetSource } from "./compile.ts";
 import { ExprContext } from "./expr.ts";
+import { WORLDS } from "./palette.ts";
 import { sparse } from "./samples.ts";
 import { type Json, type JsonObject, isObject, SIZES } from "./spec.ts";
+import { LIMITS } from "./validate.ts";
 
 const source = async (name: string) =>
   JSON.parse(
@@ -282,5 +284,61 @@ test("a special property name is an unknown property, not a hidden setting", () 
   const part = { type: "text", content: "@constructor" };
   expect(errors(small({ type: "part" }, { defs: { part } }))).toMatchObject([
     { path: "root.constructor", problem: "missing_property" },
+  ]);
+});
+
+test("a part shared by many defs is looked at a bounded number of times", () => {
+  let visits = 0;
+  // Counts each time anything asks what the innermost part is.
+  const leaf: JsonObject = Object.defineProperty({ content: "Hi" }, "type", {
+    enumerable: true,
+    get: () => {
+      visits += 1;
+      return "text";
+    },
+  });
+  const names = ["a", "b", "c", "d", "e"];
+  const uses = names.map((name, at): [string, Json] => [
+    name,
+    {
+      type: names[at + 1] ?? "f",
+      // Without a type, this is no node: a mistake, and never a way in.
+      x: { children: Array.from({ length: 26 }, () => "@x") },
+    },
+  ]);
+  const f = { type: "zstack", children: ["@x"] };
+  const found = errors(
+    small({ type: "a", x: leaf }, { defs: { ...Object.fromEntries(uses), f } }),
+  );
+  expect(found.map(({ problem }) => problem)).toEqual([
+    "missing_property",
+    "too_large",
+  ]);
+  // One by one there would be 26 to the power of 5: about 12 million.
+  expect(visits).toBeLessThan(LIMITS.bytes);
+});
+
+test("a colour or icon is named in what an if comes to, not in what it asks", () => {
+  const asks = "if($medium, 'sleep', 'steps') == 'sleep'";
+  const { spec } = compiled(
+    small([
+      {
+        type: "badge",
+        text: "Hi",
+        fill: `if(${asks}, 'tint', 'ink')`,
+        icon: `if(${asks}, sleep, if($large, 'heart', steps))`,
+      },
+    ]),
+  );
+  const [badge] = all(spec, "badge");
+  const read = (field: string, medium: boolean) =>
+    new ExprContext({ providers: { medium, large: true } }).text(
+      JSON.stringify(badge?.[field]).slice(1, -1),
+    );
+  const { tint, ink } = WORLDS.plain;
+  expect([read("fill", true), read("fill", false)]).toEqual([tint, ink]);
+  expect([read("icon", true), read("icon", false)]).toEqual([
+    "moon.stars.fill",
+    "heart.fill",
   ]);
 });

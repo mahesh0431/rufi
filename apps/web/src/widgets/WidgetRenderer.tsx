@@ -27,12 +27,14 @@ import {
 } from "react";
 import { arcPath } from "./arc.ts";
 import { css, fillCss, SHADOW, wash } from "./colors.ts";
+import { isReadable } from "./dose-row.ts";
 import { iconFor } from "./icons.ts";
 import {
   aligned,
   type Axis,
   hasContent,
   hasWords,
+  holdsDoses,
   place,
   shows,
 } from "./layout.ts";
@@ -114,6 +116,8 @@ interface Draw extends WidgetHandlers {
   minimal: boolean;
   /** Medium and Large have room for a clock beside a dose. */
   home: boolean;
+  /** There are doses to press. */
+  doses: boolean;
   local: Readonly<Record<string, string>>;
   setLocal: (key: string, value: string) => void;
 }
@@ -150,6 +154,7 @@ function Widget({
     box,
     minimal: spec.id.startsWith("minimal-"),
     home: size !== "small",
+    doses: holdsDoses(spec.root),
     local,
     setLocal: (key, value) => {
       setState((old) => ({ ...old, [key]: value }));
@@ -267,6 +272,17 @@ const moved = (node: { offsetX?: number; offsetY?: number }): CSSProperties =>
     : {
         transform: `translate(${String(node.offsetX ?? 0)}px, ${String(node.offsetY ?? 0)}px)`,
       };
+/**
+ * Beside doses, a part with a size of its own never spills out of it.
+ * Elsewhere it may, or a ring's glow would end in a straight line.
+ */
+const held = (
+  node: { width?: number; height?: number },
+  draw: Draw,
+): CSSProperties =>
+  draw.doses && (node.width !== undefined || node.height !== undefined)
+    ? { overflow: "hidden" }
+    : {};
 const blurred = (blur: number | undefined): CSSProperties =>
   blur === undefined || blur === 0 ? {} : { filter: `blur(${String(blur)}px)` };
 const padded = (node: {
@@ -302,6 +318,7 @@ function Node({
         ...padded(node),
         width: node.width,
         height: node.height,
+        ...held(node, draw),
         // A fixed size holds, and isn't squeezed by its neighbours.
         ...(node.width !== undefined && axis === "x" ? { flex: "none" } : {}),
       };
@@ -367,6 +384,7 @@ function Node({
           style={{
             ...at,
             ...moved(node),
+            ...held(node, draw),
             width: node.width,
             height: node.height,
             paddingInline: node.paddingH ?? node.padding ?? 12,
@@ -937,6 +955,21 @@ const STATUS: Readonly<Record<string, string>> = {
 /** One dose: on one line while it fits, else its name over its time. */
 function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
   const { values, home } = draw;
+  const row = useRef<HTMLDivElement>(null);
+  // Not to be pressed until it has been seen to be readable.
+  const [readable, setReadable] = useState(false);
+  useLayoutEffect(() => {
+    const drawn = row.current;
+    if (!drawn) return;
+    // Called at once, and when the name goes over its time, before painting.
+    const watch = new ResizeObserver(() => {
+      setReadable(isReadable(drawn));
+    });
+    watch.observe(drawn);
+    return () => {
+      watch.disconnect();
+    };
+  });
   const word = (name: string) => {
     const found = values.lookup(`$item.${name}`);
     return typeof found === "string" ? found : null;
@@ -966,6 +999,7 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
   };
   return (
     <div
+      ref={row}
       data-dose={`${medicineId}@${time}`}
       style={{
         ...at,
@@ -999,14 +1033,22 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
       {live ? (
         <button
           type="button"
+          data-part="dose-control"
           aria-label={`${label}, ${time}, ${status}`}
-          style={{ ...control, color: css(tint), background: wash(tint, 0.14) }}
-          onClick={() =>
+          disabled={!readable}
+          style={{
+            ...control,
+            color: css(tint),
+            background: wash(tint, 0.14),
+            opacity: readable ? 1 : 0.35,
+          }}
+          onClick={() => {
+            if (!row.current || !isReadable(row.current)) return;
             draw.onDose?.(
               { medicineId, time, name },
               taken ? "cleared" : "taken",
-            )
-          }
+            );
+          }}
         >
           {taken && <Icon symbol="checkmark" size={11} />}
           {status}
@@ -1046,6 +1088,7 @@ function DoseWords({
   return (
     <div
       ref={ref}
+      data-part="dose-words"
       style={{
         flex: "1 1 0",
         minWidth: 0,

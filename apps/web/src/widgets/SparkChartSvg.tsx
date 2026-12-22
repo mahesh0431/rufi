@@ -63,11 +63,12 @@ export function SparkChartSvg({
     spacing: node.spacing ?? 6,
     ...size,
   });
-  // The reading shown beside the chart. In a week it can be an earlier day's;
-  // by date it is the last one, or none when that has no number.
+  // The reading shown beside the chart: the last one, or none when that has no
+  // number. Only a signal's week says an earlier day's in its place.
   const last = values.findLastIndex((value) => value !== null);
-  const shown = dates === undefined || last === values.length - 1;
-  const latest = node.accentLast && shown ? last : -1;
+  const week = node.series.startsWith("$signals.");
+  const latest =
+    node.accentLast && (week || last === values.length - 1) ? last : -1;
   const gradient = `url(#${id})`;
   const stops = colors.length > 1 ? colors : [...colors, ...colors];
   const bar = (at: number): CSSProperties =>

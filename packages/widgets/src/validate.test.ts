@@ -247,3 +247,80 @@ test("a name every JavaScript object has is only an unknown name", () => {
     problems(widget(chart, { defaultLocalState: { tab: "steps" } })),
   ).toEqual(["root.series unknown_data"]);
 });
+
+test("two conditions only rule each other out when no value meets both", () => {
+  const doses = {
+    type: "forEach",
+    source: "$doses.today.items",
+    child: { type: "doseAction" },
+  };
+  const pile = (one: string, other: string) =>
+    widget(
+      {
+        type: "zstack",
+        children: [
+          { type: "when", expr: one, child: doses },
+          { type: "when", expr: other, child: text() },
+        ],
+      },
+      { defaultLocalState: { tab: "a" } },
+    );
+  for (const [one, other] of [
+    ["$medium == true", "$medium == 1"],
+    ["$medium == false", "$medium == 0"],
+    ["$medium == 1", "$medium == 'true'"],
+    ["$local.tab == 1", "$local.tab == '1.0'"],
+    ["$medium == true", "$large == false"],
+  ] as const) {
+    expect(problems(pile(one, other)), `${one}, ${other}`).toEqual([
+      "root.children[1] covers_dose",
+    ]);
+  }
+  for (const [one, other] of [
+    ["$medium == true", "$medium == 0"],
+    ["$local.tab == 'a'", "$local.tab == 'b'"],
+    ["$local.tab == '1'", "$local.tab == 2"],
+  ] as const) {
+    expect(problems(pile(one, other)), `${one}, ${other}`).toEqual([]);
+  }
+});
+
+test("a dose has room for its time, name and button", () => {
+  const doses = (more: JsonObject = {}) => ({
+    type: "vstack",
+    children: [
+      {
+        type: "forEach",
+        source: "$doses.today.items",
+        limit: 3,
+        child: { type: "doseAction" },
+      },
+    ],
+    ...more,
+  });
+  const row = (...children: Json[]) => widget({ type: "hstack", children });
+  const ring = { type: "ringGauge", fraction: "1", colors: ["accent"] };
+  const grid = (columns: number) =>
+    widget({ type: "grid", columns, children: [doses()] });
+  for (const narrow of [
+    widget(doses({ width: 65 })),
+    row(text(), doses({ width: 65 })),
+    // Words may take all the room there is.
+    row(text(), doses()),
+    row(doses({ paddingH: 90 })),
+    row({ type: "vstack", width: 200, children: [text()] }, doses()),
+    grid(3),
+  ]) {
+    const found = problems(narrow);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/narrow_dose$/);
+  }
+  for (const wide of [
+    row(ring, doses()),
+    row({ type: "vstack", width: 120, children: [text()] }, doses()),
+    row({ type: "spacer" }, doses()),
+    grid(2),
+  ]) {
+    expect(problems(wide)).toEqual([]);
+  }
+});

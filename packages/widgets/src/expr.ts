@@ -72,6 +72,10 @@ function pathName(source: string): string {
   return source;
 }
 
+/** Swift trims spaces and tabs around a text, and never a new line. */
+const trimmed = (text: string) =>
+  text.replace(/^[\t\u200b\p{Zs}]+|[\t\u200b\p{Zs}]+$/gu, "");
+
 type Token =
   | { is: "number"; value: number }
   | { is: "quoted" | "path" | "word" | "sign"; value: string };
@@ -85,7 +89,7 @@ function tokens(source: string): Token[] {
     return run;
   };
   while (rest !== "") {
-    if (take(/^\s+/) !== "") continue;
+    if (take(/^\p{White_Space}+/u) !== "") continue;
     if (rest.startsWith("$")) {
       rest = rest.slice(1);
       found.push({ is: "path", value: pathName(take(/^[\w.]*/)) });
@@ -259,32 +263,68 @@ export const parseText = (source: string): Expression =>
 
 function textAt(source: string, depth: number): Expression {
   if (depth >= DEPTH) refuse("it is nested too deeply");
-  const trimmed = source.trim();
-  if (trimmed.startsWith("if(")) {
-    const [test, a, b, ...more] = commaParts(trimmed.slice(3));
-    if (test === undefined || a === undefined || b === undefined || more[0]) {
-      return refuse(
-        "write if(test, text, text), with '…' around a text that has a comma",
-      );
-    }
+  const text = trimmed(source);
+  const choice = choiceParts(text);
+  if (choice) {
     return {
       is: "if",
-      test: parseTokens(tokens(test), depth + 1),
-      a: textAt(a, depth + 1),
-      b: textAt(b, depth + 1),
+      test: parseTokens(tokens(choice.test), depth + 1),
+      a: textAt(choice.a, depth + 1),
+      b: textAt(choice.b, depth + 1),
     };
   }
   // A calculation belongs in a value; as text it would show its source.
-  if (/^(exists|ratio|clamp)\(/.test(trimmed)) {
+  if (/^(exists|ratio|clamp)\(/.test(text)) {
     refuse("a calculation can't be shown as text");
   }
-  if (/^'[^']*'$/.test(trimmed)) {
-    return { is: "literal", value: trimmed.slice(1, -1) };
+  if (/^'[^']*'$/.test(text)) {
+    return { is: "literal", value: text.slice(1, -1) };
   }
-  if (/^\$(?!\{)/.test(trimmed)) {
-    return { is: "path", path: pathName(trimmed.slice(1)) };
+  if (/^\$(?!\{)/.test(text)) {
+    return { is: "path", path: pathName(text.slice(1)) };
   }
   return { is: "template", pieces: templatePieces(source) };
+}
+
+/** The parts of a text that is `if(test, a, b)`, as they were written. */
+function choiceParts(
+  text: string,
+): { test: string; a: string; b: string } | null {
+  if (!text.startsWith("if(")) return null;
+  const [test, a, b, ...more] = commaParts(text.slice(3));
+  if (test === undefined || a === undefined || b === undefined || more[0]) {
+    return refuse(
+      "write if(test, text, text), with '…' around a text that has a comma",
+    );
+  }
+  return { test, a, b };
+}
+
+/**
+ * Turns each name a text can come to into another, and leaves what its
+ * conditions compare as it was. A text that can't be read stays as it is.
+ */
+export function renameResults(
+  source: string,
+  rename: (name: string) => string | undefined,
+): string {
+  const renamed = (text: string): string => {
+    const choice = choiceParts(text);
+    if (choice) {
+      return `if(${choice.test}, ${renamed(choice.a)}, ${renamed(choice.b)})`;
+    }
+    const found = rename(/^'([^']*)'$/.exec(text)?.[1] ?? text);
+    return found === undefined ? text : `'${found}'`;
+  };
+  if (bytes(source) > BYTES) return source;
+  try {
+    return choiceParts(trimmed(source))
+      ? renamed(trimmed(source))
+      : (rename(source) ?? source);
+  } catch (error) {
+    if (error instanceof ExpressionError) return source;
+    throw error;
+  }
 }
 
 function templatePieces(source: string) {
@@ -346,9 +386,9 @@ function commaParts(source: string): string[] {
   }
   if (quoted) refuse("a ' has no closing ' (an apostrophe is ’)");
   if (!closed) refuse("a ( has no closing )");
-  const trimmed = parts.map((part) => part.trim());
-  if (trimmed.includes("")) refuse("a part of the if(…) is empty");
-  return trimmed;
+  const all = parts.map(trimmed);
+  if (all.includes("")) refuse("a part of the if(…) is empty");
+  return all;
 }
 
 /** Every path an expression reads, to check that it exists. */
@@ -733,6 +773,19 @@ function compare(op: Compare, a: Value, b: Value): boolean | undefined {
     case "<":
       return x < y;
   }
+}
+
+/**
+ * Whether no value can equal both. Being unequal isn't enough: `true` equals
+ * 1 as a number and 'true' as a word, so only two numbers or two words tell.
+ */
+export function neverBoth(
+  a: string | number | boolean,
+  b: string | number | boolean,
+): boolean {
+  const [x, y] = [asNumber(a), asNumber(b)];
+  if (x === undefined && y === undefined) return a !== b;
+  return x !== undefined && y !== undefined && x !== y;
 }
 
 /** Booleans, then numbers, then words; a missing value is last either way. */
