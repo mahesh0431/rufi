@@ -56,10 +56,7 @@
           "offsetY": 16,
           "blur": 28,
           "fill": {
-            "colors": [
-              "#FFFFFF80|#7FE3F04A",
-              "#FFFFFF00|#7FE3F000"
-            ],
+            "colors": ["#FFFFFF80|#7FE3F04A", "#FFFFFF00|#7FE3F000"],
             "radial": true
           }
         }
@@ -97,10 +94,7 @@
           "offsetY": -42,
           "blur": 28,
           "fill": {
-            "colors": [
-              "#FFFFFF80|#7FE3F04A",
-              "#FFFFFF00|#7FE3F000"
-            ],
+            "colors": ["#FFFFFF80|#7FE3F04A", "#FFFFFF00|#7FE3F000"],
             "radial": true
           }
         }
@@ -114,10 +108,7 @@
         "offsetY": 32,
         "blur": 18,
         "fill": {
-          "colors": [
-            "#FFFFFF8E|#5AC8D832",
-            "#FFFFFF00|#5AC8D800"
-          ],
+          "colors": ["#FFFFFF8E|#5AC8D832", "#FFFFFF00|#5AC8D800"],
           "radial": true
         }
       },
@@ -155,10 +146,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 74 Q 14 66 26 70 Q 38 74 52 63 Q 66 56 80 68 Q 91 74 100 66 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#8CC7D248|#1D5E6CA6",
-            "#7CBBC742|#123F4B90"
-          ],
+          "colors": ["#8CC7D248|#1D5E6CA6", "#7CBBC742|#123F4B90"],
           "angle": 90
         }
       },
@@ -166,10 +154,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 80 Q 18 70 36 79 Q 54 88 72 72 Q 86 64 100 77 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#6FB3C04C|#11424FD6",
-            "#5FA5B352|#0B2C37E0"
-          ],
+          "colors": ["#6FB3C04C|#11424FD6", "#5FA5B352|#0B2C37E0"],
           "angle": 90
         }
       },
@@ -177,10 +162,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 87 Q 22 79 44 88 Q 68 96 86 83 Q 94 79 100 84 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#569BA952|#0A2C37EE",
-            "#4A8E9D5A|#061A22F6"
-          ],
+          "colors": ["#569BA952|#0A2C37EE", "#4A8E9D5A|#061A22F6"],
           "angle": 90
         }
       }
@@ -435,9 +417,7 @@
                     {
                       "type": "sparkChart",
                       "series": "$signals.today.sleepWeek",
-                      "colors": [
-                        "sleep"
-                      ],
+                      "colors": ["sleep"],
                       "quietColor": "sleepQuiet",
                       "mode": "bars",
                       "baseline": "zero",

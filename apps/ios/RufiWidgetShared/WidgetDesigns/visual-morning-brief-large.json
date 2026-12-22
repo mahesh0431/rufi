@@ -49,10 +49,7 @@
         "offsetY": -96,
         "blur": 32,
         "fill": {
-          "colors": [
-            "#FBCFE882|#22D3EE42",
-            "#FBCFE800|#22D3EE00"
-          ],
+          "colors": ["#FBCFE882|#22D3EE42", "#FBCFE800|#22D3EE00"],
           "radial": true
         }
       },
@@ -65,10 +62,7 @@
         "offsetY": 112,
         "blur": 34,
         "fill": {
-          "colors": [
-            "#FDBA746A|#6366F146",
-            "#FDBA7400|#6366F100"
-          ],
+          "colors": ["#FDBA746A|#6366F146", "#FDBA7400|#6366F100"],
           "radial": true
         }
       },
@@ -87,10 +81,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 83 Q 18 76 38 82 Q 58 88 78 75 Q 90 70 100 77 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#D4B8D858|#51439EAC",
-            "#C4A8D250|#272450A0"
-          ],
+          "colors": ["#D4B8D858|#51439EAC", "#C4A8D250|#272450A0"],
           "angle": 90
         }
       },
@@ -98,10 +89,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 91 Q 28 84 56 91 Q 80 96 100 86 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#C2B2DC5A|#1B1946A0",
-            "#B4A3D462|#0F102EBA"
-          ],
+          "colors": ["#C2B2DC5A|#1B1946A0", "#B4A3D462|#0F102EBA"],
           "angle": 90
         }
       }

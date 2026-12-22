@@ -23,11 +23,7 @@
             "sweep": 270,
             "showMarker": true,
             "markerColor": "#0F4A58|#E9FCFF",
-            "colors": [
-              "#1B6C7E|#3FB4C6",
-              "#2F93A6|#5AC8D8",
-              "#63BDCC|#A6EAF3"
-            ],
+            "colors": ["#1B6C7E|#3FB4C6", "#2F93A6|#5AC8D8", "#63BDCC|#A6EAF3"],
             "trackColor": "#1B6C7E24|#FFFFFF2E",
             "glow": false
           },

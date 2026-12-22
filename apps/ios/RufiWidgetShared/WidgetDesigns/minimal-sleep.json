@@ -59,9 +59,7 @@
                 "child": {
                   "type": "sparkChart",
                   "series": "$signals.today.sleepWeek",
-                  "colors": [
-                    "sleep"
-                  ],
+                  "colors": ["sleep"],
                   "quietColor": "sleepQuiet",
                   "mode": "bars",
                   "baseline": "zero",
@@ -164,9 +162,7 @@
                     "child": {
                       "type": "sparkChart",
                       "series": "$signals.today.sleepWeek",
-                      "colors": [
-                        "sleep"
-                      ],
+                      "colors": ["sleep"],
                       "quietColor": "sleepQuiet",
                       "mode": "bars",
                       "baseline": "zero",

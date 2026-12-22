@@ -3,11 +3,7 @@
   "title": "Today’s Doses",
   "widgetURL": "rufi://medicines",
   "background": {
-    "colors": [
-      "#ECFAF6|#061418",
-      "#DCF5F0|#0A2128",
-      "#CEEEE8|#0E2D34"
-    ],
+    "colors": ["#ECFAF6|#061418", "#DCF5F0|#0A2128", "#CEEEE8|#0E2D34"],
     "angle": 145
   },
   "backgroundArt": {
@@ -65,10 +61,7 @@
         "offsetY": 134,
         "blur": 34,
         "fill": {
-          "colors": [
-            "#99F6E47A|#10B98148",
-            "#99F6E400|#10B98100"
-          ],
+          "colors": ["#99F6E47A|#10B98148", "#99F6E400|#10B98100"],
           "radial": true
         }
       },
@@ -76,10 +69,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 82 Q 26 73 54 81 Q 80 88 100 76 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#14B8A630|#2DD4BF28",
-            "#0D948814|#0D94880E"
-          ],
+          "colors": ["#14B8A630|#2DD4BF28", "#0D948814|#0D94880E"],
           "angle": 90
         }
       },
@@ -87,10 +77,7 @@
         "type": "vectorPath",
         "path": "M 0 100 L 0 90 Q 30 83 62 90 Q 84 95 100 86 L 100 100 Z",
         "fill": {
-          "colors": [
-            "#0D948838|#10B9812E",
-            "#0F766E1C|#064E3B16"
-          ],
+          "colors": ["#0D948838|#10B9812E", "#0F766E1C|#064E3B16"],
           "angle": 90
         }
       },
@@ -113,10 +100,7 @@
         "offsetX": 102,
         "offsetY": -155,
         "fill": {
-          "colors": [
-            "#FFFFFFDD|#A7F3D0B0",
-            "#FFFFFF44|#5EEAD430"
-          ],
+          "colors": ["#FFFFFFDD|#A7F3D0B0", "#FFFFFF44|#5EEAD430"],
           "angle": 90
         }
       },
@@ -128,10 +112,7 @@
         "offsetX": 112,
         "offsetY": -112,
         "fill": {
-          "colors": [
-            "#FFFFFFDD|#A7F3D088",
-            "#FFFFFF55|#5EEAD430"
-          ],
+          "colors": ["#FFFFFFDD|#A7F3D088", "#FFFFFF55|#5EEAD430"],
           "angle": 90
         }
       }

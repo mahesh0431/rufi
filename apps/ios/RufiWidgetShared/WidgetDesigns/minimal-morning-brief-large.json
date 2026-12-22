@@ -151,9 +151,7 @@
                       "child": {
                         "type": "sparkChart",
                         "series": "$signals.today.stepsWeek",
-                        "colors": [
-                          "steps"
-                        ],
+                        "colors": ["steps"],
                         "quietColor": "stepsQuiet",
                         "mode": "bars",
                         "baseline": "zero",

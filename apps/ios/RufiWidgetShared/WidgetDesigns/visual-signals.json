@@ -6,10 +6,7 @@
     "tab": "steps"
   },
   "background": {
-    "colors": [
-      "#F8FAFC|#090D1C",
-      "#F1F5F9|#10162D"
-    ],
+    "colors": ["#F8FAFC|#090D1C", "#F1F5F9|#10162D"],
     "angle": 145
   },
   "backgroundArt": {
@@ -26,10 +23,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": [
-                  "#EFF0FF|#0B0B24",
-                  "#D9DAFB|#23235A"
-                ],
+                "colors": ["#EFF0FF|#0B0B24", "#D9DAFB|#23235A"],
                 "angle": 145
               }
             },
@@ -42,10 +36,7 @@
               "offsetY": -62,
               "blur": 28,
               "fill": {
-                "colors": [
-                  "#818CF892|#6366F16C",
-                  "#818CF800|#4F46E500"
-                ],
+                "colors": ["#818CF892|#6366F16C", "#818CF800|#4F46E500"],
                 "radial": true
               }
             },
@@ -58,10 +49,7 @@
               "offsetY": 72,
               "blur": 32,
               "fill": {
-                "colors": [
-                  "#A5B4FC74|#818CF858",
-                  "#A5B4FC00|#818CF800"
-                ],
+                "colors": ["#A5B4FC74|#818CF858", "#A5B4FC00|#818CF800"],
                 "radial": true
               }
             },
@@ -69,10 +57,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 82 Q 22 75 44 79 Q 66 83 84 68 Q 93 62 100 66 L 100 100 Z",
               "fill": {
-                "colors": [
-                  "#6366F138|#6366F130",
-                  "#4F46E518|#3730A312"
-                ],
+                "colors": ["#6366F138|#6366F130", "#4F46E518|#3730A312"],
                 "angle": 90
               }
             },
@@ -80,10 +65,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 90 Q 28 84 54 88 Q 78 90 100 76 L 100 100 Z",
               "fill": {
-                "colors": [
-                  "#4F46E53D|#818CF834",
-                  "#4338CA22|#312E8116"
-                ],
+                "colors": ["#4F46E53D|#818CF834", "#4338CA22|#312E8116"],
                 "angle": 90
               }
             }
@@ -101,10 +83,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": [
-                  "#E9F6F8|#05161C",
-                  "#C9E7ED|#124452"
-                ],
+                "colors": ["#E9F6F8|#05161C", "#C9E7ED|#124452"],
                 "angle": 145
               }
             },
@@ -117,10 +96,7 @@
               "offsetY": -60,
               "blur": 28,
               "fill": {
-                "colors": [
-                  "#5AC8D87E|#2BA6BD6E",
-                  "#5AC8D800|#17748A00"
-                ],
+                "colors": ["#5AC8D87E|#2BA6BD6E", "#5AC8D800|#17748A00"],
                 "radial": true
               }
             },
@@ -133,10 +109,7 @@
               "offsetY": 72,
               "blur": 32,
               "fill": {
-                "colors": [
-                  "#A6EAF370|#7FE3F048",
-                  "#A6EAF300|#7FE3F000"
-                ],
+                "colors": ["#A6EAF370|#7FE3F048", "#A6EAF300|#7FE3F000"],
                 "radial": true
               }
             },
@@ -155,10 +128,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 84 Q 20 74 44 82 Q 68 90 88 76 Q 95 72 100 75 L 100 100 Z",
               "fill": {
-                "colors": [
-                  "#247B8C38|#5AC8D830",
-                  "#17606E1A|#12445218"
-                ],
+                "colors": ["#247B8C38|#5AC8D830", "#17606E1A|#12445218"],
                 "angle": 90
               }
             }
@@ -176,10 +146,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": [
-                  "#FFF3EF|#1D0B07",
-                  "#FADAD1|#46190F"
-                ],
+                "colors": ["#FFF3EF|#1D0B07", "#FADAD1|#46190F"],
                 "angle": 145
               }
             },
@@ -192,10 +159,7 @@
               "offsetY": -56,
               "blur": 28,
               "fill": {
-                "colors": [
-                  "#F08A737C|#D8553A6A",
-                  "#F08A7300|#C24A3200"
-                ],
+                "colors": ["#F08A737C|#D8553A6A", "#F08A7300|#C24A3200"],
                 "radial": true
               }
             },
@@ -208,10 +172,7 @@
               "offsetY": 74,
               "blur": 32,
               "fill": {
-                "colors": [
-                  "#F7B5A570|#F08A734C",
-                  "#F7B5A500|#F08A7300"
-                ],
+                "colors": ["#F7B5A570|#F08A734C", "#F7B5A500|#F08A7300"],
                 "radial": true
               }
             },
@@ -219,10 +180,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 86 Q 28 78 55 86 Q 80 93 100 81 L 100 100 Z",
               "fill": {
-                "colors": [
-                  "#C24A322A|#F08A732E",
-                  "#A63C2614|#7A2A1916"
-                ],
+                "colors": ["#C24A322A|#F08A732E", "#A63C2614|#7A2A1916"],
                 "angle": 90
               }
             }
@@ -240,10 +198,7 @@
               "kind": "rect",
               "cornerRadius": 0,
               "fill": {
-                "colors": [
-                  "#EDF8F1|#07190F",
-                  "#CDEBD9|#153B27"
-                ],
+                "colors": ["#EDF8F1|#07190F", "#CDEBD9|#153B27"],
                 "angle": 145
               }
             },
@@ -256,10 +211,7 @@
               "offsetY": -56,
               "blur": 28,
               "fill": {
-                "colors": [
-                  "#5AC18E7C|#34A56E6A",
-                  "#5AC18E00|#2B7A5400"
-                ],
+                "colors": ["#5AC18E7C|#34A56E6A", "#5AC18E00|#2B7A5400"],
                 "radial": true
               }
             },
@@ -272,10 +224,7 @@
               "offsetY": 74,
               "blur": 32,
               "fill": {
-                "colors": [
-                  "#9ADFBB6E|#5AC18E4A",
-                  "#9ADFBB00|#5AC18E00"
-                ],
+                "colors": ["#9ADFBB6E|#5AC18E4A", "#9ADFBB00|#5AC18E00"],
                 "radial": true
               }
             },
@@ -283,10 +232,7 @@
               "type": "vectorPath",
               "path": "M 0 100 L 0 82 Q 25 71 50 80 Q 75 90 100 74 L 100 100 Z",
               "fill": {
-                "colors": [
-                  "#2B7A5430|#5AC18E32",
-                  "#1F5F4016|#1A4A3114"
-                ],
+                "colors": ["#2B7A5430|#5AC18E32", "#1F5F4016|#1A4A3114"],
                 "angle": 90
               }
             }
@@ -513,9 +459,7 @@
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.stepsWeek",
-                  "colors": [
-                    "steps"
-                  ],
+                  "colors": ["steps"],
                   "quietColor": "stepsQuiet",
                   "mode": "bars",
                   "baseline": "zero",
@@ -606,9 +550,7 @@
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.sleepWeek",
-                  "colors": [
-                    "sleep"
-                  ],
+                  "colors": ["sleep"],
                   "quietColor": "sleepQuiet",
                   "mode": "bars",
                   "baseline": "zero",
@@ -699,10 +641,7 @@
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.restingHrWeek",
-                  "colors": [
-                    "#C24A32|#F5A995",
-                    "#E07A62|#F08A73"
-                  ],
+                  "colors": ["#C24A32|#F5A995", "#E07A62|#F08A73"],
                   "mode": "area",
                   "baseline": "auto",
                   "referenceValue": "$signals.today.restingHrAvg",
@@ -792,10 +731,7 @@
                 {
                   "type": "sparkChart",
                   "series": "$signals.today.hrvWeek",
-                  "colors": [
-                    "#2B7A54|#8ADBB0",
-                    "#5AA880|#5AC18E"
-                  ],
+                  "colors": ["#2B7A54|#8ADBB0", "#5AA880|#5AC18E"],
                   "mode": "area",
                   "baseline": "auto",
                   "referenceValue": "$signals.today.hrvAvg",

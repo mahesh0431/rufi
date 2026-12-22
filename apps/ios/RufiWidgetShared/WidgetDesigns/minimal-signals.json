@@ -176,9 +176,7 @@
                     {
                       "type": "sparkChart",
                       "series": "$signals.today.stepsWeek",
-                      "colors": [
-                        "steps"
-                      ],
+                      "colors": ["steps"],
                       "quietColor": "stepsQuiet",
                       "mode": "bars",
                       "baseline": "zero",
@@ -249,9 +247,7 @@
                     {
                       "type": "sparkChart",
                       "series": "$signals.today.sleepWeek",
-                      "colors": [
-                        "sleep"
-                      ],
+                      "colors": ["sleep"],
                       "quietColor": "sleepQuiet",
                       "mode": "bars",
                       "baseline": "zero",
@@ -322,9 +318,7 @@
                     {
                       "type": "sparkChart",
                       "series": "$signals.today.restingHrWeek",
-                      "colors": [
-                        "restingHr"
-                      ],
+                      "colors": ["restingHr"],
                       "mode": "line",
                       "baseline": "auto",
                       "referenceValue": "$signals.today.restingHrAvg",
@@ -394,9 +388,7 @@
                     {
                       "type": "sparkChart",
                       "series": "$signals.today.hrvWeek",
-                      "colors": [
-                        "hrv"
-                      ],
+                      "colors": ["hrv"],
                       "mode": "line",
                       "baseline": "auto",
                       "referenceValue": "$signals.today.hrvAvg",
