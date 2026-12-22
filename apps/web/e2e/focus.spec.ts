@@ -35,7 +35,10 @@ test("a native proposal can be cancelled, applied and undone while another Focus
     tool: "propose_home",
     arguments: {
       base_revision: 0,
-      blocks: [{ kind: "signal", metric: "weight", size: "wide" }],
+      blocks: [
+        { kind: "signal", metric: "weight", size: "wide" },
+        { kind: "doses", size: "large", style: "visual" },
+      ],
     },
   });
   await rufi.start({
@@ -55,14 +58,8 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await expect(
     page.getByRole("button", { name: "Ask Rufi", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Edit Focus", exact: true }).click();
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Ask Rufi to pin a lab or medicine" })
-    .click();
+  await page.getByRole("link", { name: "Rufi", exact: true }).click();
   const box = page.getByRole("textbox", { name: "Message to Rufi" });
-  await expect(box).toHaveValue("Pin a lab or medicine to my Focus");
-  await expect(box).toBeFocused();
   const card = page
     .getByRole("region", { name: "Focus layout preview" })
     .last();
@@ -70,6 +67,7 @@ test("a native proposal can be cancelled, applied and undone while another Focus
   await box.press("Enter");
   await expect(card).toContainText("Weight", { timeout: FIRST_TURN_MS });
   await expect(card).toContainText("Added");
+  await expect(card).toContainText("Large");
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card).toContainText("Cancelled");
   await box.fill("Try again");
@@ -363,7 +361,12 @@ test("widget rows can be added, moved independently and removed across reloads",
   page,
   rufi,
 }) => {
-  const custom = { kind: "widget", widgetId: "Hydration", style: "minimal" };
+  const custom = {
+    kind: "widget",
+    widgetId: "Hydration",
+    size: "large",
+    style: "minimal",
+  };
   const hidden = {
     kind: "signal",
     metric: "sleep",

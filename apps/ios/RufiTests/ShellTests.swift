@@ -9,7 +9,7 @@ struct ShellTests {
     }
 
     /// Launching against an older `api=2` Mac blocks live chat and pending
-    /// delivery on the update screen; once the Mac updates to `api=3`, `check()`
+    /// delivery on the update screen; once the Mac updates to `api=4`, `check()`
     /// clears the problem, syncs theme/settings, and drains pending messages.
     @Test func mismatchBlocksLiveChatAndRecoversOnUpgrade() async throws {
         let host = "shell-upgrade-\(UUID().uuidString.lowercased()).test"
@@ -92,7 +92,7 @@ struct ShellTests {
         #expect(!shell.compatible)
         #expect(lock.withLock { deliveredCount } == 0)
 
-        // 2. Mac updates to api=3 and the user taps Retry (`shell.check()`).
+        // 2. Mac updates to api=4 and the user taps Retry (`shell.check()`).
         lock.withLock { apiVersion = Door.api }
         await shell.check()
         #expect(shell.problem == nil)

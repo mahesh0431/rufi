@@ -302,20 +302,30 @@ it("keeps custom widgets and hidden signal settings through proposals and undo",
         size: "wide",
         style: "minimal",
       },
-      { kind: "widget", widgetId: "person-specific:42", style: "minimal" },
-      { kind: "doses", style: "visual" },
+      {
+        kind: "widget",
+        widgetId: "person-specific:42",
+        size: "large",
+        style: "minimal",
+      },
+      { kind: "doses", size: "large", style: "visual" },
     ],
   } as const;
   await commitHomeLayout(store, person, { ...save, layout });
   const changed = {
     ...layout,
-    blocks: layout.blocks.map((b) => ({ ...b, style: "minimal" as const })),
+    blocks: layout.blocks.map((b) => ({
+      ...b,
+      style: "minimal" as const,
+      ...(b.kind === "doses" && { size: "wide" as const }),
+    })),
   };
   const preview = await stageHomeProposal(store, person, {
     ...stage,
     baseRevision: 1,
     layout: changed,
   });
+  expect(preview.diffSummary.resized).toEqual([changed.blocks[3]]);
   expect(preview.diffSummary.styleChanged).toEqual([
     changed.blocks[0],
     changed.blocks[3],
@@ -342,4 +352,20 @@ it("keeps custom widgets and hidden signal settings through proposals and undo",
       },
     }),
   ).rejects.toThrow(InvalidLayout);
+});
+
+it("rejects unsupported Focus sizes before saving", async () => {
+  for (const block of [
+    { kind: "signal", metric: "sleep", size: "large" },
+    { kind: "widget", widgetId: "signals", size: "compact" },
+    { kind: "doses", size: "compact" },
+    { kind: "needs", size: "wide" },
+  ] as const) {
+    await expect(
+      commitHomeLayout(store, person, {
+        ...save,
+        layout: { v: 1, blocks: [block] },
+      }),
+    ).rejects.toThrow(InvalidLayout);
+  }
 });

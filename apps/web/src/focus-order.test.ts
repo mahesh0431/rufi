@@ -35,6 +35,7 @@ it("moves distinct widgets around a hidden signal without changing any look", ()
   const a = {
     kind: "widget",
     widgetId: "morning-brief",
+    size: "large",
     style: "minimal",
   } as const;
   const b = { kind: "widget", widgetId: "custom:1", style: "visual" } as const;

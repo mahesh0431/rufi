@@ -12,7 +12,6 @@ import {
   Footprints,
   HeartPulse,
   Inbox,
-  MessageCircle,
   Moon,
   Pill,
   Plus,
@@ -204,14 +203,12 @@ export function FocusGallery({
   rows,
   add,
   close,
-  ask,
 }: {
   blocks: readonly HomeBlock[];
   data: Devices;
   rows: Record<Essential, string | undefined>;
   add: (block: HomeBlock) => void;
   close: () => void;
-  ask: () => void;
 }) {
   const recorded: DeviceMetricKey[] =
     data?.metrics.filter((m) => m.latest).map((m) => m.key) ?? [];
@@ -318,13 +315,6 @@ export function FocusGallery({
                 </div>
               </>
             )}
-            <button
-              className="mx-auto mt-4 flex items-center gap-2 rounded-full px-3 py-2 text-accent-ink hover:bg-side"
-              onClick={ask}
-            >
-              <MessageCircle size={15} aria-hidden />
-              Ask Rufi to pin a lab or medicine
-            </button>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>
