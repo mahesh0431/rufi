@@ -691,7 +691,7 @@ struct OfflineTests {
         #expect(ids(await store.load([.conditions])) == ["head-4", "tail"])
     }
 
-    @Test func olderUndoCannotReopenNewerTakenAndTomorrowIsNotCovered() async throws {
+    @Test func olderUndoCannotReopenNewerTakenAndTodayTurnsOverOnce() async throws {
         defer { clean() }
         let shell = shell()
         let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
@@ -708,6 +708,15 @@ struct OfflineTests {
         shell.clock = try Date("2026-10-06T21:59:59Z", strategy: .iso8601)
         #expect(shell.currentToday == today)
         shell.clock = shell.clock.addingTimeInterval(1)
+        #expect(shell.currentToday?.day == "2026-10-07")
+        #expect(shell.currentToday?.doses == today.tomorrow?.doses)
+        shell.clock = try Date("2026-10-07T22:00:00Z", strategy: .iso8601)
+        #expect(shell.currentToday == nil)
+        // An older Mac sends no tomorrow.
+        var alone = today
+        alone.tomorrow = nil
+        await shell.loadToday { alone }
+        shell.clock = try Date("2026-10-06T22:00:00Z", strategy: .iso8601)
         #expect(shell.currentToday == nil)
     }
 
