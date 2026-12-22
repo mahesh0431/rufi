@@ -128,6 +128,7 @@ struct WidgetEngineTests {
         var ui = WidgetUIStateSnapshot()
         ui.defaultStyle = .minimal
         let intent = RufiWidgetStyleIntent()
+        #expect(intent.resolved(in: ui) == .visual)
         intent.style = WidgetStyleChoice(rawValue: "visual")
         #expect(intent.resolved(in: ui) == .visual)
         intent.style = .automatic

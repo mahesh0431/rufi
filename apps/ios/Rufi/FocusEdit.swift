@@ -752,8 +752,7 @@ struct FocusEditableTile<Content: View>: View {
     var body: some View {
         let jiggle = editing && !isDragged && !settling && !reduceMotion
             ? FocusJiggle(id: block.id, compact: block.compact) : nil
-        tileCore
-            .modifier(Jiggle(motion: jiggle))
+        tileCore(jiggle)
             .scaleEffect(isDragged ? 1.04 : 1.0)
             .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: shadowY)
             .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: isDragged)
@@ -794,58 +793,58 @@ struct FocusEditableTile<Content: View>: View {
         isDragged ? 10 : (editing ? 3 : 0)
     }
 
-    private var tileCore: some View {
-        ZStack {
-            content()
-                .compositingGroup()
-                .allowsHitTesting(!editing)
-                .accessibilityHidden(editing)
-            if editing {
-                Color.clear
-                    .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
-                    .gesture(dragGesture)
-                    .onTapGesture(perform: customize)
-                    .accessibilityElement()
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { customize() }
-                    .accessibilityLabel("Customize \(block.title)")
-                    .accessibilityAdjustableAction { direction in
-                        let delta = direction == .increment ? 1 : -1
-                        let destination = index + delta
-                        if !busy, (0..<totalCount).contains(destination) {
-                            accessibleMove(destination)
+    private func tileCore(_ jiggle: FocusJiggle?) -> some View {
+        content()
+            .compositingGroup()
+            .modifier(Jiggle(motion: jiggle))
+            .allowsHitTesting(!editing)
+            .accessibilityHidden(editing)
+            .overlay {
+                if editing {
+                    Color.clear
+                        .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
+                        .onTapGesture(perform: customize)
+                        .simultaneousGesture(dragGesture)
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { customize() }
+                        .accessibilityLabel("Customize \(block.title)")
+                        .accessibilityAdjustableAction { direction in
+                            let delta = direction == .increment ? 1 : -1
+                            let destination = index + delta
+                            if !busy, (0..<totalCount).contains(destination) {
+                                accessibleMove(destination)
+                            }
                         }
-                    }
-                    .zIndex(1)
+                }
             }
-        }
-        .overlay {
-            if highlighted {
-                RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius)
-                    .strokeBorder(theme.accent.opacity(0.65), lineWidth: 2)
-                    .allowsHitTesting(false)
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: FocusTileMetrics.cornerRadius)
+                        .strokeBorder(theme.accent.opacity(0.65), lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
             }
-        }
-        .overlay(alignment: .topLeading) {
-            if editing {
-                FocusEditBadge(
-                    symbol: "minus",
-                    label: "Remove \(block.title)",
-                    alignment: .topLeading,
-                    theme: theme,
-                    action: remove
-                )
-                .offset(x: -FocusBadgeGeometry.horizontalOutset, y: -FocusBadgeGeometry.verticalOutset)
-                .opacity(isDragged ? 0 : 1)
-                .disabled(busy)
-                .transition(.scale(scale: 0.5).combined(with: .opacity))
-                .zIndex(10)
+            .overlay(alignment: .topLeading) {
+                if editing {
+                    FocusEditBadge(
+                        symbol: "minus",
+                        label: "Remove \(block.title)",
+                        alignment: .topLeading,
+                        theme: theme,
+                        action: remove
+                    )
+                    .offset(x: -FocusBadgeGeometry.horizontalOutset, y: -FocusBadgeGeometry.verticalOutset)
+                    .opacity(isDragged ? 0 : 1)
+                    .disabled(busy)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+                    .zIndex(10)
+                }
             }
-        }
     }
 
     private var dragGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.14)
+        LongPressGesture(minimumDuration: 0.25)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("focus-viewport")))
             .updating($gestureActive) { value, state, _ in
                 if case .second(true, _) = value {

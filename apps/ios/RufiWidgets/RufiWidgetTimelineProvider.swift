@@ -33,7 +33,11 @@ nonisolated struct FavoriteProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: FavoriteWidgetIntent, in context: Context) async -> RufiWidgetEntry {
-        current(configuration, family: context.family).gallery(isPreview: context.isPreview, family: context.family)
+        let entry = current(configuration, family: context.family)
+        if context.isPreview, entry.subject == nil {
+            return RufiWidgetEntry(date: entry.date).gallery(isPreview: true, family: context.family)
+        }
+        return entry.gallery(isPreview: context.isPreview, family: context.family)
     }
 
     func timeline(for configuration: FavoriteWidgetIntent, in context: Context) async -> Timeline<RufiWidgetEntry> {

@@ -98,17 +98,24 @@ struct FocusGallery: View {
         let preview = WidgetCatalogPreview(kind, snapshot: snapshot, now: shell.clock)
         return Button { selected = block } label: {
             HStack(spacing: 14) {
-                designPreview(kind, style: block.look, family: .systemMedium, preview: preview)
-                    .frame(width: 338, height: 158)
-                    .scaleEffect(0.32)
-                    .frame(width: 109, height: 51)
-                    .shadow(color: theme.ink.opacity(0.09), radius: 3, y: 1)
-                    .accessibilityHidden(true)
+                VStack(spacing: 4) {
+                    designPreview(kind, style: block.look, family: .systemMedium, preview: preview)
+                        .frame(width: 338, height: 158)
+                        .scaleEffect(0.32)
+                        .frame(width: 109, height: 51)
+                        .shadow(color: theme.ink.opacity(0.09), radius: 3, y: 1)
+                        .accessibilityHidden(true)
+                    if preview.example { Text("Example").font(.caption2).foregroundStyle(.secondary) }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(block.title).font(.headline)
                     Text(block.sizes.map(\.title).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                     if pinned != nil {
-                        Label("On Focus", systemImage: "checkmark").font(.caption.weight(.medium)).foregroundStyle(theme.accentInk)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                            Text("On Focus")
+                        }
+                        .font(.caption.weight(.medium)).foregroundStyle(theme.accentInk)
                     }
                 }
                 Spacer(minLength: 0)
@@ -285,16 +292,24 @@ struct FocusWidgetSheet: View {
     private var actions: some View {
         VStack(spacing: 8) {
             if !block.sizes.isEmpty {
-                Button { save(remove: false) } label: {
-                    Text(current == nil ? "Add \(size.title)" : matched ? "On Focus" : "Save changes")
-                        .frame(maxWidth: .infinity)
+                if matched {
+                    Label("On Focus", systemImage: "checkmark")
+                        .foregroundStyle(theme.accentInk)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(theme.accentSoft, in: .capsule)
+                } else {
+                    Button { save(remove: false) } label: {
+                        Text(current == nil ? "Add \(size.title)" : "Save changes")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(canSave ? theme.onAccent : theme.ink)
+                    .disabled(!canSave)
                 }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(theme.onAccent)
-                .disabled(matched || !canSave)
             }
             if current != nil {
                 Button("Remove from Focus", role: .destructive) { save(remove: true) }
+                    .frame(minHeight: 44)
                     .disabled(!canSave)
             }
         }

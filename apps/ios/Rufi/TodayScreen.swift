@@ -518,7 +518,8 @@ struct TodayScreen: View {
                     ) {
                         card(block, shown: shown)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .contextMenu { focusActions(block) }
+                            .contentShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius))
+                            .contextMenu { if !editing { focusActions(block) } }
                     }
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height

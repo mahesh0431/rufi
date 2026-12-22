@@ -20,7 +20,6 @@ nonisolated struct FavoriteWidgetEntity: AppEntity {
 
 nonisolated struct FavoriteWidgetQuery: EntityQuery {
     var storage: WidgetStorage? = .shared()
-
     var family: WidgetFamily = .systemMedium
 
     private var designs: [FavoriteWidgetEntity] {
