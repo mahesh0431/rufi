@@ -18,17 +18,16 @@ it("moves visible cards in both directions while retaining conditional slots and
   ).toEqual(blocks);
 });
 
-it("offers recorded signals and essentials once, excluding pinned conditional tiles", () => {
+it("offers recorded signals and lists that aren't on Focus, and Sleep only as a widget", () => {
   const gallery = availableFocus(
-    [{ kind: "signal", metric: "sleep", when: "available" }, { kind: "doses" }],
-    ["sleep", "blood_pressure", "workout"],
+    [{ kind: "signal", metric: "steps", when: "available" }, { kind: "needs" }],
+    ["sleep", "steps", "blood_pressure", "workout"],
   );
   expect(gallery.signals).toEqual([
     { kind: "signal", metric: "blood_pressure" },
     { kind: "signal", metric: "workout" },
   ]);
-  expect(gallery.essentials).not.toContainEqual({ kind: "doses" });
-  expect(gallery.essentials).toContainEqual({ kind: "recent" });
+  expect(gallery.lists).toEqual([{ kind: "upcoming" }, { kind: "recent" }]);
 });
 
 it("moves distinct widgets around a hidden signal without changing any look", () => {

@@ -1,4 +1,5 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
+import { Menu } from "@base-ui/react/menu";
 import {
   closestCenter,
   DndContext,
@@ -13,8 +14,19 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Maximize2, Minimize2, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
+import {
+  blockName,
+  type FocusSize,
+  type FocusStyle,
+  type Look,
+  richWidget,
+  SIZE_NAMES,
+  sizesOf,
+  STYLE_NAMES,
+  STYLES,
+} from "./focus-look.ts";
 import { blockKey } from "./focus-order.ts";
 import {
   homeSize,
@@ -25,56 +37,12 @@ import {
 import { useHome } from "./reads.ts";
 import { buttonLook } from "./ui.tsx";
 
-const names: Record<
-  Exclude<ReturnType<typeof blockKey>, `widget:${string}`>,
-  string
-> = {
-  doses: "Today's doses",
-  needs: "Needs you",
-  upcoming: "Coming up",
-  recent: "Recent saves",
-  sleep: "Main sleep",
-  steps: "Steps",
-  workout: "Workouts",
-  resting_heart_rate: "Resting HR",
-  active_energy: "Active energy",
-  heart_rate: "Heart rate",
-  walking_heart_rate_average: "Walking heart rate",
-  hrv_sdnn: "Heart rate variability",
-  spo2: "Blood oxygen",
-  respiratory_rate: "Respiratory rate",
-  vo2_max: "VO₂ max",
-  wrist_temperature: "Wrist temperature",
-  distance_walking_running: "Walking + running distance",
-  exercise_minutes: "Exercise minutes",
-  flights_climbed: "Flights climbed",
-  blood_pressure: "Blood pressure",
-  weight: "Weight",
-  body_fat: "Body fat",
-  blood_glucose: "Blood glucose",
-  afib_burden: "AFib burden",
-  high_heart_rate_alert: "High heart rate alert",
-  low_heart_rate_alert: "Low heart rate alert",
-  irregular_rhythm_alert: "Irregular rhythm alert",
-  hypertension_alert: "Hypertension alert",
-  ecg: "ECG",
-};
-export const blockName = (block: HomeBlock) =>
-  block.kind === "widget"
-    ? block.widgetId === "morning-brief"
-      ? "Morning Brief"
-      : block.widgetId === "signals"
-        ? "Health Signals"
-        : block.widgetId
-    : names[block.kind === "signal" ? block.metric : block.kind];
-const compact = (block: HomeBlock) => homeSize(block) === "compact";
-
 type CardActions = {
   editing: boolean;
   disabled: boolean;
   reorder: () => void;
   remove: (block: HomeBlock) => void;
-  resize: (block: Extract<HomeBlock, { kind: "signal" }>) => void;
+  change: (block: HomeBlock, look: Look) => void;
   ask: (block: HomeBlock) => void;
 };
 
@@ -105,7 +73,8 @@ export function FocusGrid({
       }}
     >
       <SortableContext items={visible.map(blockKey)}>
-        <div className="grid grid-cols-1 gap-3.5 @[440px]:grid-cols-2">
+        {/* One row is a Small or Medium card; two and their gap, a Large. */}
+        <div className="grid auto-rows-[10.625rem] grid-cols-2 gap-3.5 @[44rem]:grid-cols-4">
           {visible.map((block) => (
             <FocusCard
               key={blockKey(block)}
@@ -122,11 +91,96 @@ export function FocusGrid({
   );
 }
 
+/** A card's place in the grid. A long list or an open save takes two rows. */
+const SPANS: Readonly<Record<FocusSize, string>> = {
+  compact: "",
+  wide: "col-span-2",
+  large: "col-span-2 row-span-2",
+};
+const LIST_SPAN =
+  "col-span-2 has-[[data-tall]]:row-span-2 has-[details[open]]:row-span-2";
+
 const menuItem =
   "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
 
 const editBadge =
-  "absolute -top-1.5 flex size-6 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm transition-colors hover:bg-side";
+  "absolute flex size-6 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm transition-colors hover:bg-side disabled:opacity-60";
+const popup = "rounded-xl bg-surface p-1.5 shadow-menu outline-none";
+
+function Choices<T extends string>({
+  label,
+  names,
+  options,
+  value,
+  disabled,
+  pick,
+}: {
+  label: string;
+  names: Readonly<Record<T, string>>;
+  options: readonly T[];
+  value: T | undefined;
+  disabled: boolean;
+  pick: (value: T) => void;
+}) {
+  return (
+    <Menu.Group>
+      <Menu.GroupLabel className="px-2 pt-1 pb-0.5 text-xs text-muted">
+        {label}
+      </Menu.GroupLabel>
+      <Menu.RadioGroup value={value} onValueChange={pick} disabled={disabled}>
+        {options.map((option) => (
+          <Menu.RadioItem
+            key={option}
+            value={option}
+            closeOnClick
+            className={`${menuItem} flex items-center gap-2 pr-4 data-[disabled]:opacity-50`}
+          >
+            <span className="grid size-4 place-items-center text-accent">
+              <Menu.RadioItemIndicator>
+                <Check size={14} aria-hidden />
+              </Menu.RadioItemIndicator>
+            </span>
+            {names[option]}
+          </Menu.RadioItem>
+        ))}
+      </Menu.RadioGroup>
+    </Menu.Group>
+  );
+}
+
+/** A card's sizes and styles, in its own menu and its right-click menu. */
+function LookChoices({
+  block,
+  disabled,
+  change,
+}: Pick<CardActions, "disabled" | "change"> & { block: HomeBlock }) {
+  return (
+    <>
+      <Choices<FocusSize>
+        label="Size"
+        names={SIZE_NAMES}
+        options={sizesOf(block)}
+        value={homeSize(block)}
+        disabled={disabled}
+        pick={(size) => {
+          change(block, { size });
+        }}
+      />
+      {richWidget(block) && (
+        <Choices<FocusStyle>
+          label="Style"
+          names={STYLE_NAMES}
+          options={STYLES}
+          value={homeStyle(block)}
+          disabled={disabled}
+          pick={(style) => {
+            change(block, { style });
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 function revealCard(card: HTMLDivElement | null) {
   if (!card) return;
@@ -144,7 +198,7 @@ function FocusCard({
   disabled,
   reorder,
   remove,
-  resize,
+  change,
   ask,
   children,
 }: CardActions & {
@@ -165,20 +219,21 @@ function FocusCard({
     disabled: !editing || disabled,
     transition: { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" },
   });
-  const resizeLabel = compact(block) ? "Make wide" : "Make compact";
-  const ResizeIcon = compact(block) ? Maximize2 : Minimize2;
-  const span = compact(block) ? "" : "col-span-full";
+  const size = homeSize(block);
+  const span = size ? SPANS[size] : LIST_SPAN;
+  const hasLooks = sizesOf(block).length > 0;
   if (editing) {
     return (
       <div
         ref={setNodeRef}
         style={{ transform: CSS.Translate.toString(transform), transition }}
         data-dragging={isDragging}
-        className={`focus-edit-card relative min-w-0 rounded-[14px] transition-shadow duration-200 motion-reduce:transition-none! ${span} ${isDragging ? "z-10" : ""}`}
+        className={`focus-edit-card relative min-w-0 rounded-3xl transition-shadow duration-200 motion-reduce:transition-none! ${span} ${isDragging ? "z-10" : ""}`}
       >
         <div
           ref={highlighted ? revealCard : undefined}
-          className={`relative h-full scroll-mt-16 scroll-mb-20 rounded-[14px] transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
+          data-card={blockKey(block)}
+          className={`relative h-full scroll-mt-16 scroll-mb-20 rounded-3xl transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
         >
           <div inert className="h-full">
             {children}
@@ -189,7 +244,7 @@ function FocusCard({
             {...attributes}
             {...listeners}
             disabled={disabled}
-            className="absolute inset-0 cursor-grab touch-none rounded-[14px] active:cursor-grabbing"
+            className="absolute inset-0 cursor-grab touch-none rounded-3xl active:cursor-grabbing"
           />
           <button
             aria-label={`Remove ${blockName(block)}`}
@@ -197,21 +252,32 @@ function FocusCard({
             onClick={() => {
               remove(block);
             }}
-            className={`${editBadge} -left-1.5`}
+            className={`${editBadge} -top-1.5 -left-1.5`}
           >
             <X size={14} aria-hidden />
           </button>
-          {block.kind === "signal" && (
-            <button
-              aria-label={`${resizeLabel}, ${blockName(block)}`}
-              disabled={disabled}
-              onClick={() => {
-                resize(block);
-              }}
-              className={`${editBadge} -right-1.5`}
-            >
-              <ResizeIcon size={14} aria-hidden />
-            </button>
+          {size && hasLooks && (
+            <Menu.Root>
+              <Menu.Trigger
+                aria-label={`Size and style, ${blockName(block)}: ${SIZE_NAMES[size]}`}
+                disabled={disabled}
+                className={`${editBadge} right-2 bottom-2 text-[0.6875rem] font-bold`}
+              >
+                {SIZE_NAMES[size].charAt(0)}
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner
+                  side="bottom"
+                  align="end"
+                  sideOffset={6}
+                  className="z-30"
+                >
+                  <Menu.Popup className={popup}>
+                    <LookChoices {...{ block, disabled, change }} />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
           )}
         </div>
       </div>
@@ -224,7 +290,7 @@ function FocusCard({
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-30">
-          <ContextMenu.Popup className="rounded-xl bg-surface p-1.5 shadow-menu outline-none">
+          <ContextMenu.Popup className={popup}>
             <ContextMenu.Item
               className={menuItem}
               onClick={() => {
@@ -236,16 +302,11 @@ function FocusCard({
             <ContextMenu.Item className={menuItem} onClick={reorder}>
               Edit Focus
             </ContextMenu.Item>
-            {block.kind === "signal" && (
-              <ContextMenu.Item
-                className={menuItem}
-                disabled={disabled}
-                onClick={() => {
-                  resize(block);
-                }}
-              >
-                {resizeLabel}
-              </ContextMenu.Item>
+            {hasLooks && (
+              <>
+                <ContextMenu.Separator className="my-1 h-px bg-line" />
+                <LookChoices {...{ block, disabled, change }} />
+              </>
             )}
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
@@ -286,44 +347,35 @@ export function FocusPreview({
     >
       <h3 className="font-semibold">Focus layout preview</h3>
       <ol className="my-2 divide-y divide-line">
-        {[...layout.blocks, ...diff.removed].map((block) => (
-          <li
-            key={blockKey(block)}
-            className="flex flex-wrap items-center gap-1.5 py-2"
-          >
-            <span className="mr-auto">{blockName(block)}</span>
-            {(block.kind === "widget" ||
-              block.kind === "doses" ||
-              (block.kind === "signal" && block.metric === "sleep")) && (
-              <span className={badge}>
-                {homeStyle(block) === "visual" ? "Visual" : "Minimal"}
-              </span>
-            )}
-            {block.kind === "signal" && block.when === "available" && (
-              <span className={badge}>If available</span>
-            )}
-            {homeSize(block) && (
-              <span className={badge}>
-                {compact(block)
-                  ? "Small"
-                  : homeSize(block) === "large"
-                    ? "Large"
-                    : "Medium"}
-              </span>
-            )}
-            {changes.map(
-              ([title, items]) =>
-                items.some((item) => blockKey(item) === blockKey(block)) && (
-                  <span
-                    key={title}
-                    className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent-ink"
-                  >
-                    {title}
-                  </span>
-                ),
-            )}
-          </li>
-        ))}
+        {[...layout.blocks, ...diff.removed].map((block) => {
+          const [size, style] = [homeSize(block), homeStyle(block)];
+          return (
+            <li
+              key={blockKey(block)}
+              className="flex flex-wrap items-center gap-1.5 py-2"
+            >
+              <span className="mr-auto">{blockName(block)}</span>
+              {richWidget(block) && style && (
+                <span className={badge}>{STYLE_NAMES[style]}</span>
+              )}
+              {block.kind === "signal" && block.when === "available" && (
+                <span className={badge}>If available</span>
+              )}
+              {size && <span className={badge}>{SIZE_NAMES[size]}</span>}
+              {changes.map(
+                ([title, items]) =>
+                  items.some((item) => blockKey(item) === blockKey(block)) && (
+                    <span
+                      key={title}
+                      className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent-ink"
+                    >
+                      {title}
+                    </span>
+                  ),
+              )}
+            </li>
+          );
+        })}
       </ol>
       <div className="flex items-center gap-2" role="status">
         {stale ? (

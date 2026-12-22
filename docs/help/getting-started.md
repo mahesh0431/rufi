@@ -84,15 +84,17 @@ A page with nothing on it yet, such as Documents or Follow-ups in a new record, 
 
 ### Customize Focus
 
-Choose the pencil at the top right or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see previews of the other cards and your recorded signals. Click a preview to add it. Focus scrolls the new card into view and briefly outlines it. Each change saves immediately. Choose **Done** to finish.
+Choose the pencil at the top right or right-click a card and choose **Edit Focus**. Drag a card to move it, or choose **×** to remove it from Focus. Choose **Add** to see the widgets, the daily lists and your recorded signals. Focus scrolls the new card into view and briefly outlines it. Each change saves immediately. Choose **Done** to finish.
 
-Use the arrows at the top right of a signal card to switch between one column and the full row. You can also right-click the card and choose **Make wide** or **Make compact**.
+**Morning Brief**, **Today’s Doses**, **Sleep** and **Health Signals** look the same as on your iPhone. In **Add to Focus**, pick a size and **Visual** or **Minimal**, then choose **Add**. If the widget is already on Focus, choose **Update**. **Example** marks fictional data. For a daily list or a signal, click it to add it.
 
-**Morning Brief** and **Health Signals** show summaries on the Mac. A custom iPhone widget keeps its name and place here. Move or remove it like any other card. Sleep and doses keep their iPhone look when you reorder them on the Mac.
+To change a card on Focus, right-click it and pick a size or style. While you edit Focus, you can also click **S**, **M** or **L** on the card. Sleep and signals can be Small or Medium. The other widgets can be Medium or Large.
+
+In a widget, choose **Take** or **Undo** to log a dose, as in **Medicines**. To skip a dose, open **Medicines**. Click a tab to switch signals, or anywhere else on the widget to open its page. If a card says **Update Rufi**, this version can’t show it yet. It keeps its place, and you can move or remove it.
 
 A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
 
-Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. You can ask Rufi to make a signal Small, half a row, or Medium, the full row.
+Right-click a card and choose **Ask Rufi to change this** to start a draft about that card. For example, ask Rufi to make a signal Small or Medium.
 
 [Check the preview in chat](chat.md#change-focus-in-chat) and choose **Apply** or **Cancel**. Your paired iPhone shows the same layout. Hiding a block leaves your record and synced data intact.
 

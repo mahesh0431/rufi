@@ -1,33 +1,28 @@
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
-import {
-  FocusGallery,
-  FocusSignal,
-  FocusWidget,
-  focusReading,
-} from "./focus-gallery.tsx";
-import { blockKey, moveFocus } from "./focus-order.ts";
-import { blockName, FocusGrid } from "./focus.tsx";
 import type { Person } from "@rufi/contracts";
 import type { HomeBlock } from "@rufi/contracts/home";
-import type { RecentChange } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { FileUp, MessageCircle, Pencil, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useDoseLogs } from "./dose-log.ts";
 import {
-  ArrowUpRight,
-  FileUp,
-  MessageCircle,
-  Pencil,
-  Plus,
-} from "lucide-react";
-import { useEffect, useState } from "react";
-import { AskRufi } from "./ask.tsx";
-import { dayLine, printedTime } from "./dates.ts";
-import { whenDue } from "./follow-ups.tsx";
+  focusReading,
+  FocusSignal,
+  FocusWidget,
+  NewerWidget,
+} from "./focus-cards.tsx";
+import { FocusGallery } from "./focus-gallery.tsx";
+import { ComingUp, NeedsYou, RecentSaves, summaryOf } from "./focus-lists.tsx";
+import { blockName, richWidget, withLook } from "./focus-look.ts";
+import { blockKey, moveFocus } from "./focus-order.ts";
+import { FocusGrid } from "./focus.tsx";
 import { askRufi, chatPage, openPanel } from "./panel.ts";
-import { useHome, useDeviceOverview, useOverview, useToday } from "./reads.ts";
+import { useDeviceOverview, useHome, useOverview, useToday } from "./reads.ts";
 import { formatDayShort, localIsoDate } from "./signals.tsx";
-import { DoseLogged } from "./today.tsx";
-import { Receipt } from "./transcript.tsx";
+import { DoseTroubles } from "./today.tsx";
 import { buttonLook, ICON, Problem } from "./ui.tsx";
+import { focusProviders } from "./widgets/focus-providers.ts";
+import type { WidgetPlace } from "./widgets/routes.ts";
 
 export function OverviewPage({ person }: { person: Person }) {
   const [now, setNow] = useState(() => new Date());
@@ -60,6 +55,23 @@ export function OverviewPage({ person }: { person: Person }) {
       clearTimeout(timeout);
     };
   }, [added]);
+  // Add to Focus closes on a choice, and every button waits for the save:
+  // then the keyboard goes to the card, or to Add when it isn't there.
+  const page = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const chosen = useRef<string>(undefined);
+  useEffect(() => {
+    if (edit.isPending || chosen.current === undefined) return;
+    const card = edit.isError
+      ? null
+      : page.current?.querySelector<HTMLElement>(
+          `[data-card=${JSON.stringify(chosen.current)}] > button`,
+        );
+    chosen.current = undefined;
+    // Someone who moved on meanwhile stays where they are.
+    if (document.activeElement !== document.body) return;
+    (card ?? addButton.current)?.focus({ preventScroll: true });
+  }, [edit.isPending, edit.isError]);
   const askToChange = (draft: string) => {
     setAdding(false);
     setEditing(false);
@@ -78,10 +90,46 @@ export function OverviewPage({ person }: { person: Person }) {
       })
     : null;
 
-  const dosesDay = todayDoses.data;
-  const doses = dosesDay?.doses ?? [];
-  const showDoses = dosesDay !== undefined && doses.length > 0;
-  const takenCount = doses.filter((d) => d.logged?.state === "taken").length;
+  // A read that failed leaves the one before, whose doses may be logged by
+  // now: none show until it is read again.
+  const dosesDay = todayDoses.isError ? undefined : todayDoses.data;
+  const logs = useDoseLogs(person.id, dosesDay);
+  const focusData = {
+    now,
+    today: dosesDay,
+    overview: data,
+    devices: devices.data,
+    pending: logs.pending,
+    held: logs.held,
+  };
+  const read =
+    !todayDoses.isPending && !overview.isPending && !devices.isPending;
+  const providers = read ? focusProviders(focusData) : undefined;
+  const openPlace = (place: WidgetPlace) => {
+    const params = { personId: person.id };
+    switch (place.page) {
+      case "focus":
+        return;
+      case "medicines":
+        return void navigate({
+          to: "/people/$personId/record/$kind",
+          params: { ...params, kind: "medicine_use" },
+        });
+      case "follow-ups":
+        return void navigate({ to: "/people/$personId/follow-ups", params });
+      case "signals":
+        return void navigate({ to: "/people/$personId/signals", params });
+      case "signal":
+        return void navigate({
+          to: "/people/$personId/signals/$metric",
+          params: { ...params, metric: place.metric },
+        });
+      case "chat":
+        if (place.prompt === "" || askRufi(person.id, [], place.prompt)) {
+          void navigate(chatPage(person.id));
+        }
+    }
+  };
 
   const pendingDocuments = data?.needsYou.documents ?? [];
   const allFollowUps = data?.needsYou.followUps ?? [];
@@ -118,253 +166,95 @@ export function OverviewPage({ person }: { person: Person }) {
       },
     );
   };
-  const cards = {
-    doses: showDoses && (
-      <section
-        aria-labelledby="todays-doses"
-        className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
-      >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h2 id="todays-doses" className="text-[0.8125rem] font-bold">
-            Today's doses
-          </h2>
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.6875rem] font-semibold text-accent-ink tabular-nums">
-              {takenCount} / {doses.length}
-            </span>
-            <Link
-              to="/people/$personId/record/$kind"
-              params={{ personId: person.id, kind: "medicine_use" }}
-              className="text-xs font-medium text-muted transition-colors hover:text-ink"
-            >
-              Medicines
-            </Link>
-          </div>
-        </div>
-        <ul>
-          {doses.map((dose) => (
-            <li
-              key={`${dosesDay.day}T${dose.at}:${dose.medicine.id}`}
-              className={`flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 first:border-t-0 first:pt-0 last:pb-0 ${
-                dose.past ? "text-muted" : ""
-              }`}
-            >
-              <span className="min-w-0">
-                <strong className="mr-1.5 font-semibold tabular-nums">
-                  {dose.at}
-                </strong>
-                <span className="font-medium text-ink">
-                  {[dose.medicine.name, dose.medicine.strength]
-                    .filter(Boolean)
-                    .join(" ")}
-                </span>
-              </span>
-              <DoseLogged personId={person.id} day={dosesDay.day} dose={dose} />
-            </li>
-          ))}
-        </ul>
-      </section>
-    ),
+  const listed = { personId: person.id, now: new Date(overview.dataUpdatedAt) };
+  const lists = {
     needs: hasNeedsYou && (
-      <section
-        aria-labelledby="needs-you"
-        className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
-      >
-        <h2 id="needs-you" className="mb-2 text-[0.8125rem] font-bold">
-          Needs you
-        </h2>
-        <ul>
-          {pendingDocuments.map((document) => (
-            <li
-              key={document.id}
-              className="flex items-center gap-2 border-t border-line py-2 first:border-t-0 first:pt-0 last:pb-0"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="font-semibold">{document.name}</span>{" "}
-                <span className="text-xs text-muted">
-                  ·{" "}
-                  {document.state === "unread_pages"
-                    ? "couldn't be read · try a clearer scan"
-                    : [
-                        `${String(document.results)} ${document.results === 1 ? "result" : "results"} read, not saved`,
-                        document.toCheck > 0 &&
-                          `${String(document.toCheck)} to check`,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                </span>
-              </span>
-              <AskRufi
-                aria-label={`Ask Rufi about this document: ${document.name}`}
-                onClick={() => {
-                  askRufi(person.id, [
-                    {
-                      pointer: { type: "document", id: document.id },
-                      label: document.name,
-                      detail: "",
-                    },
-                  ]);
-                }}
-              />
-              <Link
-                to="/people/$personId/documents/$documentId"
-                params={{
-                  personId: person.id,
-                  documentId: document.id,
-                }}
-                aria-label={`Open ${document.name}`}
-                className={buttonLook({ look: "quiet" })}
-              >
-                <ArrowUpRight size={ICON} aria-hidden />
-                Open
-              </Link>
-            </li>
-          ))}
-          {dueFollowUps.map(({ state, followUp }) => (
-            <li
-              key={followUp.id}
-              className="flex items-center gap-2 border-t border-line py-2 first:border-t-0 first:pt-0 last:pb-0"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="font-semibold">{followUp.title}</span>{" "}
-                <span className="text-xs text-muted">
-                  ·{" "}
-                  {lower(
-                    whenDue(
-                      state,
-                      followUp.due,
-                      new Date(overview.dataUpdatedAt),
-                    ).replace(" · ", ", "),
-                  )}
-                </span>
-              </span>
-              <AskRufi
-                aria-label={`Ask Rufi about this follow-up: ${followUp.title}`}
-                onClick={() => {
-                  askRufi(person.id, [
-                    {
-                      pointer: {
-                        type: "record",
-                        kind: "follow_up",
-                        id: followUp.id,
-                      },
-                      label: followUp.title,
-                      detail: "",
-                    },
-                  ]);
-                }}
-              />
-              <Link
-                to="/people/$personId/follow-ups"
-                params={{ personId: person.id }}
-                search={{ open: followUp.id }}
-                aria-label={`Open ${followUp.title}`}
-                className={buttonLook({ look: "quiet" })}
-              >
-                <ArrowUpRight size={ICON} aria-hidden />
-                Open
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <NeedsYou
+        {...listed}
+        documents={pendingDocuments}
+        followUps={dueFollowUps}
+      />
     ),
     upcoming: hasComingUp && (
-      <section
-        aria-labelledby="coming-up"
-        className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
-      >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h2 id="coming-up" className="text-[0.8125rem] font-bold">
-            Coming up
-          </h2>
-          <Link
-            to="/people/$personId/follow-ups"
-            params={{ personId: person.id }}
-            className="text-xs font-medium text-muted transition-colors hover:text-ink"
-          >
-            All follow-ups
-          </Link>
-        </div>
-        <ul>
-          {upcomingFollowUps.map(({ state, followUp }) => (
-            <li
-              key={followUp.id}
-              className="flex items-center gap-2 border-t border-line py-2 first:border-t-0 first:pt-0 last:pb-0"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="font-semibold">{followUp.title}</span>{" "}
-                <span className="text-xs text-muted">
-                  ·{" "}
-                  {lower(
-                    whenDue(
-                      state,
-                      followUp.due,
-                      new Date(overview.dataUpdatedAt),
-                    ).replace(" · ", ", "),
-                  )}
-                </span>
-              </span>
-              <AskRufi
-                aria-label={`Ask Rufi about this follow-up: ${followUp.title}`}
-                onClick={() => {
-                  askRufi(person.id, [
-                    {
-                      pointer: {
-                        type: "record",
-                        kind: "follow_up",
-                        id: followUp.id,
-                      },
-                      label: followUp.title,
-                      detail: "",
-                    },
-                  ]);
-                }}
-              />
-              <Link
-                to="/people/$personId/follow-ups"
-                params={{ personId: person.id }}
-                search={{ open: followUp.id }}
-                aria-label={`Open ${followUp.title}`}
-                className={buttonLook({ look: "quiet" })}
-              >
-                <ArrowUpRight size={ICON} aria-hidden />
-                Open
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <ComingUp {...listed} followUps={upcomingFollowUps} />
     ),
     recent: hasRecent && data && (
-      <section
-        aria-labelledby="recent-saves"
-        className="rounded-[14px] border border-line bg-surface px-3.5 py-3"
-      >
-        <h2 id="recent-saves" className="mb-2 text-[0.8125rem] font-bold">
-          Recent saves
-        </h2>
-        <ul>
-          {data.recent.map((change) => (
-            <RecentView key={change.id} change={change} now={now} />
-          ))}
-        </ul>
-      </section>
+      <RecentSaves changes={data.recent} now={now} />
     ),
   };
-  const visible = blocks.filter((block) =>
-    block.kind === "signal"
-      ? block.when !== "available" || focusReading(devices.data, block.metric)
-      : block.kind === "widget" || cards[block.kind],
-  );
+  const shown = (block: HomeBlock) => {
+    switch (block.kind) {
+      case "widget":
+        return true;
+      case "doses":
+        return (dosesDay?.doses.length ?? 0) > 0;
+      case "signal":
+        return (
+          block.when !== "available" ||
+          focusReading(devices.data, block.metric) !== undefined
+        );
+      case "needs":
+      case "upcoming":
+      case "recent":
+        return Boolean(lists[block.kind]);
+    }
+  };
+  const visible = blocks.filter(shown);
+  const card = (block: HomeBlock) => {
+    const widget = richWidget(block);
+    if (widget) {
+      return (
+        <FocusWidget
+          block={block}
+          widget={widget}
+          providers={providers}
+          onDose={logs.onDose}
+          open={openPlace}
+        />
+      );
+    }
+    switch (block.kind) {
+      case "needs":
+      case "upcoming":
+      case "recent":
+        return lists[block.kind];
+      case "signal":
+        return (
+          <Link
+            to="/people/$personId/signals/$metric"
+            params={{ personId: person.id, metric: block.metric }}
+            className="block h-full rounded-3xl transition-opacity hover:opacity-90"
+          >
+            <FocusSignal
+              data={devices.data}
+              block={block}
+              empty={
+                devices.error
+                  ? "Unavailable"
+                  : devices.isPending
+                    ? "Loading…"
+                    : "No data today"
+              }
+            />
+          </Link>
+        );
+      case "doses":
+      case "widget":
+        return <NewerWidget block={block} />;
+    }
+  };
   return (
-    <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
+    <div
+      ref={page}
+      className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10"
+    >
       <div
         className={`mb-4 flex min-h-[48px] items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page/90 py-1 backdrop-blur-md" : ""}`}
       >
         {editing ? (
           <>
             <button
+              ref={addButton}
               className="flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 font-semibold text-accent-ink shadow-sm transition-colors hover:bg-side"
               disabled={edit.isPending}
               onClick={() => {
@@ -413,26 +303,30 @@ export function OverviewPage({ person }: { person: Person }) {
       {adding && (
         <FocusGallery
           blocks={blocks}
-          data={devices.data}
+          data={focusData}
           rows={{
-            doses: doses[0] && `${doses[0].at}   ${doses[0].medicine.name}`,
-            needs:
-              pendingDocuments[0]?.name ??
-              dueFollowUps[0]?.followUp.title ??
-              undefined,
-            upcoming: upcomingFollowUps[0]?.followUp.title ?? undefined,
+            needs: pendingDocuments[0]?.name ?? dueFollowUps[0]?.followUp.title,
+            upcoming: upcomingFollowUps[0]?.followUp.title,
             recent: data?.recent[0] && summaryOf(data.recent[0].receipt),
           }}
+          disabled={edit.isPending}
           close={() => {
             setAdding(false);
           }}
-          add={(block) => {
+          put={(block) => {
+            const key = blockKey(block);
             setAdding(false);
-            setAdded(blockKey(block));
-            save([...blocks, block]);
+            setAdded(key);
+            chosen.current = key;
+            save(
+              blocks.some((item) => blockKey(item) === key)
+                ? blocks.map((item) => (blockKey(item) === key ? block : item))
+                : [...blocks, block],
+            );
           }}
         />
       )}
+      {!todayDoses.isPending && <DoseTroubles logs={logs.logs} />}
       {edit.error && (
         <p role="status" className="mb-3 text-muted">
           {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
@@ -444,17 +338,25 @@ export function OverviewPage({ person }: { person: Person }) {
       {overview.error && (
         <Problem error={overview.error} retry={() => void overview.refetch()} />
       )}
+      {todayDoses.error && (
+        <div className="mb-3">
+          <Problem
+            error={todayDoses.error}
+            retry={() => void todayDoses.refetch()}
+          />
+        </div>
+      )}
       {state &&
         (visible.length === 0 &&
         (editing || !state.isDefault || synced || hasClinicalRecords) ? (
           data &&
-          !todayDoses.isPending &&
+          dosesDay &&
           !devices.isPending && (
             <p className="text-muted">Nothing waiting today</p>
           )
         ) : visible.length === 0 ? (
           data &&
-          !todayDoses.isPending &&
+          dosesDay &&
           !devices.isPending && (
             <section
               aria-label="Get started"
@@ -511,113 +413,18 @@ export function OverviewPage({ person }: { person: Person }) {
             remove={(block) => {
               save(blocks.filter((item) => blockKey(item) !== blockKey(block)));
             }}
-            resize={(block) => {
-              save(
-                blocks.map((item) =>
-                  item === block
-                    ? {
-                        ...block,
-                        size: block.size === "wide" ? "compact" : "wide",
-                      }
-                    : item,
-                ),
-              );
+            change={(block, look) => {
+              const next = withLook(block, look);
+              save(blocks.map((item) => (item === block ? next : item)));
             }}
             move={(from, to) => {
               const ordered = moveFocus(blocks, visible, from, to);
               if (ordered) save(ordered);
             }}
           >
-            {(block) =>
-              block.kind === "signal" ? (
-                <Link
-                  to="/people/$personId/signals/$metric"
-                  params={{ personId: person.id, metric: block.metric }}
-                  className="block h-full rounded-[14px] hover:opacity-90"
-                >
-                  <FocusSignal
-                    data={devices.data}
-                    block={block}
-                    empty={
-                      devices.error
-                        ? "Unavailable"
-                        : devices.isPending
-                          ? "Loading…"
-                          : "No data today"
-                    }
-                  />
-                </Link>
-              ) : block.kind === "widget" ? (
-                <FocusWidget
-                  block={block}
-                  data={devices.data}
-                  doses={
-                    showDoses
-                      ? `${String(takenCount)} / ${String(doses.length)} doses taken`
-                      : undefined
-                  }
-                  upcoming={upcomingFollowUps[0]?.followUp.title}
-                />
-              ) : (
-                cards[block.kind]
-              )
-            }
+            {card}
           </FocusGrid>
         ))}
     </div>
-  );
-}
-
-/** Words that follow a dot: "Due this month" → "due this month". */
-const lower = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
-
-/**
- * A receipt's first line as plain words: where a save from a document
- * came from ("Saved from …"), or its first change and how many more.
- */
-function summaryOf(receipt: string): string {
-  const plain = (line: string) =>
-    line
-      .replace(/^- /, "")
-      .replace(/\\(.)|\*/g, (_, kept?: string) => kept ?? "");
-  const lines = receipt
-    .split("\n")
-    .filter((line) => line.trim() !== "" && plain(line) !== "Saved");
-  const [first, ...rest] = lines;
-  if (first === undefined) return "Saved";
-  if (!first.startsWith("- ") || rest.length === 0) return plain(first);
-  return `${plain(first)} · and ${String(rest.length)} more`;
-}
-
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
-/** When a save was: "Today 01:45", "Yesterday 18:02", else "18:31 on 3 Sep 2026". */
-function savedAt(iso: string, now: Date): string {
-  const day = dayLine(iso, now);
-  if (day !== "Today" && day !== "Yesterday") {
-    return printedTime(iso).replace(/^at /, "");
-  }
-  const at = new Date(iso);
-  return `${day} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
-}
-
-/** One recent save: its summary and when, opening the receipt in full. */
-function RecentView({ change, now }: { change: RecentChange; now: Date }) {
-  return (
-    <li className="border-t border-line py-2 first:border-t-0 first:pt-0 last:pb-0">
-      <details>
-        <summary className="flex cursor-pointer gap-2 text-xs">
-          <span className="w-28 shrink-0 text-muted">
-            {savedAt(change.at, now)}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-ink">
-            {summaryOf(change.receipt)}
-          </span>
-        </summary>
-        <div className="mt-2 rounded-lg border border-line bg-side px-3 py-2">
-          <Receipt text={change.receipt} />
-        </div>
-      </details>
-    </li>
   );
 }

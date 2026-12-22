@@ -363,6 +363,9 @@ export const useFollowUps = (personId: string) =>
     queryFn: () => read(FollowUps, "GET", `${personPath(personId)}/follow-ups`),
   });
 
+export const todayKey = (personId: string) =>
+  ["record", personId, "today"] as const;
+
 /**
  * The person's medicine doses today, read again as Follow-ups is, so a past
  * time mutes and a new day starts within a minute; a save reads it again
@@ -370,7 +373,7 @@ export const useFollowUps = (personId: string) =>
  */
 export const useToday = (personId: string) =>
   useQuery({
-    queryKey: ["record", personId, "today"],
+    queryKey: todayKey(personId),
     refetchOnWindowFocus: true,
     refetchInterval: CLOCK_MS,
     queryFn: () => read(Today, "GET", `${personPath(personId)}/today`),
@@ -409,7 +412,7 @@ export const logDose = (personId: string, log: LogDose) =>
  */
 export const dosesChanged = (personId: string) =>
   Promise.all([
-    queries.invalidateQueries({ queryKey: ["record", personId, "today"] }),
+    queries.invalidateQueries({ queryKey: todayKey(personId) }),
     queries.invalidateQueries({ queryKey: ["doses", personId] }),
     queries.invalidateQueries({ queryKey: ["reminders", personId] }),
   ]);

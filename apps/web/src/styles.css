@@ -6,6 +6,8 @@
 /* The UI font role, from the brand tokens (packages/brand/tokens.css). */
 @theme {
   --font-sans: var(--font-ui);
+  /* The main reading of a card on Focus, as in its widgets. */
+  --font-rounded: ui-rounded, "SF Pro Rounded", var(--font-ui);
 }
 
 /* One focus ring for everything the keyboard reaches. In the base layer, so
@@ -26,9 +28,15 @@ html {
 }
 :root[data-text-size="large"] {
   font-size: calc(16px * 15 / 13);
+  --text-zoom: calc(15 / 13);
 }
 :root[data-text-size="larger"] {
   font-size: calc(16px * 17 / 13);
+  --text-zoom: calc(17 / 13);
+}
+/* A widget is drawn in px, as on the iPhone; it grows with the text too. */
+.widget-zoom {
+  zoom: var(--text-zoom, 1);
 }
 
 /* The chat page's sides: 2.5rem in a page 640 px wide or more (the Mac's

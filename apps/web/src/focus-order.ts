@@ -1,10 +1,11 @@
 import { arrayMove } from "@dnd-kit/sortable";
-import {
-  HOME_KINDS,
-  HOME_WIDGETS,
-  type HomeBlock,
-  type DeviceMetricKey,
-} from "@rufi/contracts/home";
+import type { DeviceMetricKey, HomeBlock } from "@rufi/contracts/home";
+
+const LISTS = [
+  { kind: "needs" },
+  { kind: "upcoming" },
+  { kind: "recent" },
+] as const;
 
 export const blockKey = (block: HomeBlock) =>
   block.kind === "signal"
@@ -31,23 +32,17 @@ export function moveFocus(
   );
 }
 
-/** Hidden conditional blocks are still pinned. */
+/** What Add to Focus offers besides the widgets. Hidden cards are on Focus. */
 export function availableFocus(
   blocks: readonly HomeBlock[],
   recorded: readonly DeviceMetricKey[],
 ) {
-  const pinned = new Set(blocks.map(blockKey));
+  const pinned = new Set<string>(blocks.map(blockKey));
   return {
-    essentials: HOME_KINDS.filter(
-      (kind) => kind !== "signal" && kind !== "widget",
-    )
-      .filter((kind) => !pinned.has(kind))
-      .map((kind) => ({ kind })),
-    widgets: HOME_WIDGETS.map(
-      (widgetId) => ({ kind: "widget", widgetId }) as const,
-    ).filter((block) => !pinned.has(blockKey(block))),
+    lists: LISTS.filter(({ kind }) => !pinned.has(kind)),
     signals: recorded
-      .filter((key) => !pinned.has(key))
+      // Sleep is one of the widgets.
+      .filter((key) => key !== "sleep" && !pinned.has(key))
       .map((metric) => ({ kind: "signal", metric }) as const),
   };
 }

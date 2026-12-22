@@ -84,7 +84,7 @@ test("Focus opens signal details and Signals shows Day/Week/Month, Month Calenda
   await add.click();
   const gallery = page.getByRole("dialog", { name: "Add to Focus" });
   await expect(
-    gallery.getByRole("button", { name: /Steps|Main sleep|Weight/ }),
+    gallery.getByRole("button", { name: /Steps|Add Sleep|Weight/ }),
   ).toHaveCount(0);
   await expect(
     gallery.getByRole("button", { name: /Active energy/ }),
@@ -104,7 +104,7 @@ test("Focus opens signal details and Signals shows Day/Week/Month, Month Calenda
   await done.click();
   await expect(pulse.getByRole("link", { name: /Workouts/ })).toHaveCount(0);
 
-  await pulse.getByRole("link", { name: /Main sleep/ }).click();
+  await pulse.getByRole("link", { name: "Open Sleep" }).click();
   await expect(page).toHaveURL(/\/people\/asha\/signals\/sleep$/);
   await expect(
     page.getByRole("heading", { name: "Sleep", level: 1 }),
@@ -179,7 +179,7 @@ test("Focus stays calm without devices, and Signals shows Connect Apple Health w
     page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: /Main sleep|Steps/ }),
+    page.getByRole("link", { name: /Open Sleep|Steps/ }),
   ).toHaveCount(0);
 
   await page

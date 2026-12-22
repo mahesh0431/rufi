@@ -9,8 +9,8 @@ import {
 import { css, wash } from "./colors.ts";
 import { dateLabels, sparkPaths } from "./spark-paths.ts";
 
-/** The size a chart is given; its marks are drawn for exactly that. */
-function useSize() {
+/** The size a part is given; a chart's marks are drawn for exactly that. */
+export function useSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
