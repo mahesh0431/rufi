@@ -3,8 +3,6 @@
  * then: nobody logs a dose whose medicine or time they can't see.
  */
 
-/** Room for a long name to be known by its start; a short one needs less. */
-const NAME = 72;
 /** What two boxes may share by rounding alone. */
 const HAIR = 1;
 
@@ -13,9 +11,13 @@ export function isReadable(row: HTMLElement): boolean {
   const words = row.querySelector<HTMLElement>("[data-part=dose-words]");
   const control = row.querySelector<HTMLElement>("[data-part=dose-control]");
   if (!widget || !words || !control) return false;
-  const lines = [words, ...words.querySelectorAll<HTMLElement>("*")];
-  const cut = lines.some((line) => line.scrollWidth > line.clientWidth + HAIR);
-  if (cut && words.clientWidth < NAME) return false;
+  // Two medicines can differ only in their last word, so every word shows.
+  const cut = [words, ...words.querySelectorAll("div")].some(
+    (part) =>
+      part.scrollWidth > part.clientWidth + HAIR ||
+      part.scrollHeight > part.clientHeight + HAIR,
+  );
+  if (cut) return false;
   const seen = [words, control].map((part) => part.getBoundingClientRect());
   // Whole inside everything that cuts it off, the widget's edge last.
   for (

@@ -342,3 +342,35 @@ test("a colour or icon is named in what an if comes to, not in what it asks", ()
     "heart.fill",
   ]);
 });
+
+test("a def used twice is checked with each use's own condition", () => {
+  const when = (expr: string, child: Json) => ({ type: "when", expr, child });
+  const section = {
+    type: "zstack",
+    children: [
+      when("$medium", {
+        type: "forEach",
+        source: "$doses.today.items",
+        child: { type: "doseAction" },
+      }),
+      when("@condition", {
+        type: "card",
+        fill: { color: "surface" },
+        child: { type: "text", content: "Hi" },
+      }),
+    ],
+  };
+  const used = (...conditions: string[]) =>
+    errors(
+      small(
+        conditions.map((condition) => ({ type: "section", condition })),
+        { defs: { section } },
+      ),
+    );
+  const covered = [
+    { path: "defs.section.children[1]", problem: "covers_dose" },
+  ];
+  expect(used("!$medium", "$medium")).toMatchObject(covered);
+  expect(used("$medium", "!$medium")).toMatchObject(covered);
+  expect(used("!$medium", "!$medium")).toEqual([]);
+});

@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   compileWidgetSource,
   SIZES,
@@ -247,6 +247,166 @@ test("a dose is only logged from a row that can be read", async ({ page }) => {
       "calcium@13:00 taken",
     ]);
   });
+});
+
+/** How far the darkest and lightest pixels of a picture are apart, by WCAG. */
+const contrastIn = (page: Page, png: Buffer) =>
+  page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const { width, height } = image;
+    const canvas = new OffscreenCanvas(width, height).getContext("2d");
+    if (!canvas) throw new Error("No canvas");
+    canvas.drawImage(image, 0, 0);
+    const pixels = canvas.getImageData(0, 0, width, height).data;
+    const light: number[] = [];
+    for (let at = 0; at < pixels.length; at += 4) {
+      const [r = 0, g = 0, b = 0] = Array.from(
+        pixels.slice(at, at + 3),
+        (part) =>
+          part <= 10 ? part / 3294.6 : ((part / 255 + 0.055) / 1.055) ** 2.4,
+      );
+      light.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    }
+    light.sort((a, b) => a - b);
+    return ((light.at(-1) ?? 0) + 0.05) / ((light[0] ?? 0) + 0.05);
+  }, png.toString("base64"));
+
+test("a design can't hide a dose's words, or show others in their place", async ({
+  page,
+}) => {
+  const doses: WidgetNode = {
+    type: "forEach",
+    source: "$doses.today.items",
+    filter: "$item.open",
+    limit: 1,
+    overflowFilter: "false",
+    child: { type: "doseAction" },
+  };
+  const other: WidgetNode = {
+    type: "hstack",
+    spacing: 0,
+    children: [
+      { type: "spacer", minLength: 134 },
+      { type: "text", content: "Vitamin D 08:00", size: 12, color: "surface" },
+      { type: "spacer", minLength: 56 },
+    ],
+  };
+  const on = (color: string, ...behind: WidgetNode[]): Card => ({
+    spec: {
+      id: "ground",
+      title: "Ground",
+      root: {
+        type: "card",
+        fill: { color },
+        child: {
+          type: "zstack",
+          alignment: "leading",
+          children: [...behind, doses],
+        },
+      },
+    },
+    size: "medium",
+    providers: usual,
+  });
+  const cards = [on("surface"), on("primary"), on("primary", other)];
+  for (const { spec } of cards) {
+    expect(validateRuntimeSpec(spec)).toMatchObject({ ok: true });
+  }
+  for (const appearance of ["light", "dark"]) {
+    await draw(page, cards, appearance);
+    const rows = page.locator("[data-dose]");
+    await expect(rows).toHaveCount(3);
+    const pictures: Buffer[] = [];
+    for (const row of await rows.all()) {
+      await expect(row.getByRole("button")).toBeEnabled();
+      const words = row.locator("[data-part=dose-words]");
+      await expect(words).toHaveText("13:00Calcium 500 mg");
+      pictures.push(await words.screenshot());
+    }
+    const [plain, ...others] = pictures;
+    if (!plain) throw new Error("A row is drawn");
+    expect(await contrastIn(page, plain)).toBeGreaterThan(7);
+    // Whatever the design puts behind it, the row looks the same.
+    for (const picture of others) expect(picture.equals(plain)).toBe(true);
+  }
+});
+
+test("two medicines whose names begin alike are told apart, or can't be pressed", async ({
+  page,
+}) => {
+  const alike = (...names: string[]) => ({
+    ...usual,
+    "doses.today": dosesData(
+      names.map((name) => ({
+        name,
+        strength: "25 mg",
+        time: "13:00",
+        state: "open" as const,
+        past: true,
+      })),
+    ),
+  });
+  const root = (width?: number): WidgetNode => ({
+    type: "vstack",
+    ...(width === undefined ? {} : { width }),
+    children: [
+      {
+        type: "forEach",
+        source: "$doses.today.items",
+        limit: 2,
+        child: { type: "doseAction" },
+      },
+    ],
+  });
+  const short = alike("Metoprolol succinate", "Metoprolol tartrate");
+  const long = alike(
+    "Metoprolol succinate extended release capsules",
+    "Metoprolol succinate extended release tablets",
+  );
+  const card = (providers: Card["providers"], width?: number): Card => ({
+    spec: { id: "alike", title: "Alike", root: root(width) },
+    size: "medium",
+    providers,
+  });
+  const cut = (row: Locator) =>
+    row
+      .locator("[data-part=dose-words] div")
+      .evaluateAll((lines) =>
+        lines.some(
+          ({ scrollWidth, clientWidth, scrollHeight, clientHeight }) =>
+            scrollWidth > clientWidth + 1 || scrollHeight > clientHeight + 1,
+        ),
+      );
+  // Wide enough for one line; for two; and for neither.
+  for (const [providers, width, whole] of [
+    [short, undefined, true],
+    [long, undefined, true],
+    [short, 150, true],
+    [long, 150, false],
+  ] as const) {
+    const shown = card(providers, width);
+    expect(validateRuntimeSpec(shown.spec)).toMatchObject({ ok: true });
+    await drawToPress(page, shown);
+    const rows = page.locator("[data-dose]");
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      const take = row.locator("[data-part=dose-control]");
+      if (whole) await expect(take).toBeEnabled();
+      else await expect(take).toBeDisabled();
+      expect(await cut(row)).toBe(!whole);
+      await take.click({ force: true });
+      await take.focus();
+      await page.keyboard.press("Enter");
+    }
+    const ids = await rows.evaluateAll((all) =>
+      all.map((row) => row.getAttribute("data-dose") ?? ""),
+    );
+    expect(await pressedOn(page)).toEqual(
+      whole ? ids.flatMap((id) => [`${id} taken`, `${id} taken`]) : [],
+    );
+  }
 });
 
 test("what is painted over a button takes the press, and leads where the widget does", async ({

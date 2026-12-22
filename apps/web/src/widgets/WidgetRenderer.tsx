@@ -952,7 +952,7 @@ const STATUS: Readonly<Record<string, string>> = {
   skipped: "Skipped",
 };
 
-/** One dose: on one line while it fits, else its name over its time. */
+/** One dose: on one line while it fits, else its name above its time. */
 function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
   const { values, home } = draw;
   const row = useRef<HTMLDivElement>(null);
@@ -1008,8 +1008,22 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
         gap: 5,
         minHeight: 29,
         fontSize: 12,
+        position: "relative",
+        color: css("primary"),
       }}
     >
+      {/* Its own ground, so no design can hide its words or show others. */}
+      <span
+        aria-hidden
+        data-part="dose-ground"
+        style={{
+          position: "absolute",
+          zIndex: -1,
+          inset: "0 -6px",
+          borderRadius: 10,
+          background: css("surface"),
+        }}
+      />
       {home && (
         <span
           aria-hidden
@@ -1062,6 +1076,14 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
   );
 }
 
+/** As much as a row gives to a name, or to a time and strength. */
+const TWO_LINES = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: 2,
+  overflow: "hidden",
+} as const;
+
 function DoseWords({
   time,
   name,
@@ -1093,7 +1115,8 @@ function DoseWords({
         flex: "1 1 0",
         minWidth: 0,
         overflow: "hidden",
-        whiteSpace: "nowrap",
+        whiteSpace: fits ? "nowrap" : undefined,
+        overflowWrap: "anywhere",
       }}
     >
       {fits ? (
@@ -1107,8 +1130,7 @@ function DoseWords({
         <>
           <div
             style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
+              ...TWO_LINES,
               fontWeight: 500,
               fontSize: home ? 12 : 11,
             }}
@@ -1118,9 +1140,8 @@ function DoseWords({
           <div
             style={{
               ...number,
+              ...TWO_LINES,
               fontSize: 11,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
             }}
           >
             {[time, strength].filter((part) => part !== null).join(" · ")}

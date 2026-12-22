@@ -627,7 +627,8 @@ class Walk {
   #hasDose = false;
   /** The parts around the one being looked at, from the outside in. */
   readonly #around: { node: JsonObject; path: string }[] = [];
-  readonly #piles = new Set<string>();
+  /** The places in each pile whose doses were looked at. */
+  readonly #piles = new Map<JsonObject, Set<number>>();
   /** Parts moved from where they stand, which could land on a dose. */
   readonly #moved: string[] = [];
   /** The values each tab's buttons set, and those the design compares it to. */
@@ -809,14 +810,15 @@ class Walk {
       if (type !== "zstack" || !isList(children) || dose === undefined)
         continue;
       const place = children.indexOf(dose);
+      // Once is enough, however many doses are there. By the part itself: a
+      // def used twice has one path, and its conditions may differ.
+      const seen = this.#piles.get(node) ?? new Set();
+      if (seen.has(place)) continue;
+      this.#piles.set(node, seen.add(place));
       for (const [later, each] of children.slice(0, LIMITS.nodes).entries()) {
         const own = isObject(each) ? this.written?.get(each) : undefined;
         const over = own ?? `${pile}.children[${String(later)}]`;
-        // Each pair is looked at once, however many doses are in it.
-        const pair = `${pile} ${String(place)} ${String(later)}`;
-        if (later <= place || this.#piles.has(pair)) continue;
-        this.#piles.add(pair);
-        if (neverTogether(dose, each, LIMITS.depth)) continue;
+        if (later <= place || neverTogether(dose, each, LIMITS.depth)) continue;
         report(
           this,
           over,
