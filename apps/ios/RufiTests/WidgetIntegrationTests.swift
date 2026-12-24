@@ -74,12 +74,137 @@ struct WidgetIntegrationTests {
         #expect(!empty.gallery(isPreview: false, family: .systemSmall).example)
         let preview = empty.gallery(isPreview: true, family: .systemLarge)
         #expect(preview.example && preview.snapshot == nil && preview.subject == .morning)
-        let live = RufiWidgetEntry(date: now, snapshot: snapshot)
+        let live = RufiWidgetEntry(date: now, snapshot: snapshot, subject: .doses)
         #expect(!live.gallery(isPreview: true, family: .systemMedium).example)
         #expect(live.timeline.entries.allSatisfy { !$0.example })
         let tomorrow = try #require(snapshot.tomorrow)
         #expect(live.timeline.entries.map(\.date).suffix(4) == [snapshot.midnight] + tomorrow.doses!.compactMap(\.scheduled) + [tomorrow.midnight])
         #expect(snapshot.providers(at: tomorrow.midnight)["doses.today"] == nil)
+    }
+
+    /// Paired, with doses but no readings yet: iOS's gallery shows an example of
+    /// what is missing, and a placed widget never does.
+    @Test func theGalleryFillsAMissingSectionAndAPlacedWidgetDoesNot() throws {
+        defer { clean() }
+        let (_, _, snapshot) = try fixture()
+        #expect(snapshot.doses?.isEmpty == false && snapshot.signals == nil)
+        for kind in RufiWidgetKind.allCases {
+            let entry = RufiWidgetEntry(date: now, snapshot: snapshot, subject: kind)
+            let shown = entry.gallery(isPreview: true, family: .systemMedium)
+            #expect(shown.example == (kind != .doses))
+            #expect((shown.snapshot == nil) == shown.example && shown.subject == kind)
+            #expect(!entry.gallery(isPreview: false, family: .systemMedium).example)
+            #expect(entry.timeline.entries.allSatisfy { !$0.example && $0.snapshot == snapshot })
+        }
+        let none = RufiWidgetSnapshot(ownerScope: snapshot.ownerScope, generatedAt: now, day: snapshot.day, zone: snapshot.zone,
+                                      midnight: snapshot.midnight, doses: [], signals: .object(["steps": .null]), comingUp: nil)
+        var full = snapshot
+        full.signals = .object(["steps": .number(0), "sleepMinutes": .number(400), "restingHr": .number(60)])
+        for kind in RufiWidgetKind.allCases {
+            #expect(RufiWidgetEntry(date: now, snapshot: none, subject: kind).gallery(isPreview: true, family: .systemMedium).example)
+            #expect(!RufiWidgetEntry(date: now, snapshot: full, subject: kind).gallery(isPreview: true, family: .systemMedium).example)
+        }
+    }
+
+    private func design(_ id: String, title: String = "HbA1c", more: String = "",
+                        root: String = #"{"type":"text","content":"$data.a1c.text"}"#) -> Data {
+        Data(#"{"id":"\#(id)","title":"\#(title)",\#(more)"root":\#(root)}"#.utf8)
+    }
+
+    @Test func aSavedDesignJoinsCustomForItsPairingUntilUnpaired() async throws {
+        defer { clean() }
+        let (_, publisher, snapshot) = try fixture()
+        let owner = snapshot.ownerScope, storage = storage
+        let tabs = #"{"type":"button","action":{"kind":"local","op":"setTab","key":"tab","value":"b"},"child":{"type":"text","content":"B"}}"#
+        try storage.saveDesign(design("a1c", more: #""v":1,"sizes":["medium"],"widgetURL":"rufi://signals","#, root: tabs), for: owner)
+        try storage.saveDesign(design("a1c-2", title: "Zinc"), for: owner)
+        try storage.saveDesign(design("theirs"), for: "someone else")
+        // One can't take a shipped design's name, go past the limits or be anything but UTF-8.
+        for id in ["visual-sleep", "unavailable", ""] {
+            #expect(throws: (any Error).self) { try storage.saveDesign(design(id), for: owner) }
+        }
+        #expect(throws: (any Error).self) {
+            try storage.saveDesign(design("long", title: String(repeating: "x", count: WidgetLimits.bytes)), for: owner)
+        }
+        let latin = try #require(String(decoding: design("latin", title: "Caf\u{e9}"), as: UTF8.self).data(using: .isoLatin1))
+        for json in [latin, design("padded") + Data(repeating: 32, count: WidgetLimits.bytes)] {
+            #expect(throws: SpecError.self) { try storage.saveDesign(json, for: owner) }
+        }
+        #expect(storage.designs(for: owner).map(\.id) == ["a1c", "a1c-2"])
+        #expect(WidgetSpecLibrary.design("theirs", owner: owner, in: storage) == nil)
+        #expect(WidgetSpecLibrary.design("visual-sleep", owner: owner, in: storage) == WidgetSpecLibrary.specs["visual-sleep"])
+
+        func offered(_ family: WidgetFamily) async throws -> [String] {
+            try await FavoriteWidgetQuery(storage: storage, family: family).suggestedEntities().map(\.id)
+                .filter { $0.contains("|saved|") }
+        }
+        #expect(try await offered(.systemMedium) == [owner + "|saved|a1c", owner + "|saved|a1c-2"])
+        #expect(try await offered(.systemSmall) == [owner + "|saved|a1c-2"])
+
+        // Its tabs work as a shipped design's do.
+        let spec = try #require(WidgetSpecLibrary.design("a1c", owner: owner, in: storage))
+        let live = RufiWidgetSnapshot(ownerScope: owner, generatedAt: .now, day: actualDay, zone: "GMT", midnight: .distantFuture, doses: [])
+        try storage.publish(live)
+        try await storage.update(.init(kind: "local", op: "setTab", key: "tab", value: "b"), spec: spec, owner: owner, accessibility: false)
+        #expect(storage.state(for: owner).state(for: spec, on: actualDay)["tab"] == "b")
+
+        let entry = RufiWidgetEntry(date: .now, snapshot: live, custom: spec)
+        #expect(entry.design(for: .systemMedium) == spec && entry.design(for: .systemLarge) == nil)
+        #expect(entry.timeline.entries.allSatisfy { $0.custom == spec && !$0.example })
+        #expect(entry.gallery(isPreview: true, family: .systemMedium).example)
+
+        let png = try #require(await WidgetThumbnails.png(spec, .systemMedium, owner: owner, in: storage))
+        let folders = ["Designs", "Thumbnails"].map { storage.directory.appending(path: $0) }
+        for folder in folders {
+            let inside = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            #expect(!inside.isEmpty)
+            for each in inside {
+                #expect(try each.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+                #expect(!each.lastPathComponent.contains("asha"))
+            }
+        }
+        // Drawn once, then kept; a changed design replaces its own.
+        #expect(await WidgetThumbnails.png(spec, .systemMedium, owner: owner, in: storage) == png)
+        let kept = storage.directory.appending(path: "Thumbnails/" + WidgetStorage.fileName(owner))
+        let count = try FileManager.default.contentsOfDirectory(atPath: kept.path).count
+        var changed = spec
+        changed.background = .init(color: "accent")
+        #expect(await WidgetThumbnails.png(changed, .systemMedium, owner: owner, in: storage) != png)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.path).count == count)
+        // Nothing is kept for a pairing that isn't this one.
+        #expect(await WidgetThumbnails.png(spec, .systemMedium, owner: "someone else", in: storage) != nil)
+        #expect(!FileManager.default.fileExists(atPath: storage.directory.appending(path: "Thumbnails/" + WidgetStorage.fileName("someone else")).path))
+
+        storage.clearSnapshot()
+        #expect(storage.designs(for: owner).count == 2)
+        publisher.clearAll()
+        #expect(folders.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        #expect(storage.designs(for: owner).isEmpty)
+        // A drawing that ends after unpairing leaves nothing behind.
+        #expect(await WidgetThumbnails.png(spec, .systemMedium, owner: owner, in: storage) != nil)
+        #expect(!FileManager.default.fileExists(atPath: folders[1].path))
+    }
+
+    /// iOS keeps these pictures outside Rufi, so the person's readings must not change them.
+    @Test func thumbnailsAreTheSameWhateverTheRecordHolds() async throws {
+        defer { clean() }
+        let (_, _, snapshot) = try fixture()
+        let other = WidgetStorage(directory: root.appending(path: "Other"))
+        try other.publish(.init(ownerScope: snapshot.ownerScope, generatedAt: now, day: snapshot.day, zone: snapshot.zone, midnight: snapshot.midnight,
+                                doses: [.init(medicineId: "x", time: "07:00", name: "Private", strength: nil, state: .open, scheduled: nil)],
+                                signals: .object(["sleepMinutes": .number(61), "sleepText": .string("1h 1m"), "steps": .number(3)])))
+        var seen: [Data] = []
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
+            for entity in try await FavoriteWidgetQuery(storage: storage, family: family).suggestedEntities() {
+                let spec = try #require(entity.choice.spec(family))
+                let png = try #require(await WidgetThumbnails.png(spec, family, owner: snapshot.ownerScope, in: storage))
+                #expect(await WidgetThumbnails.png(spec, family, owner: snapshot.ownerScope, in: other) == png)
+                #expect(png.count < 24_000)
+                Attachment.record(png, named: "thumbnail-\(spec.id)-\(family.rawValue).png")
+                seen.append(png)
+            }
+        }
+        #expect(Set(seen).count == 16)
     }
 
     @Test func explicitTakeThenUndoAreDistinctDurableLogsAndCannotReplay() async throws {
@@ -154,7 +279,7 @@ struct WidgetIntegrationTests {
         publisher.publish(shell, now: now)
         let drawn = try #require(publisher.current())
         let first = try #require(drawn.doses?.first)
-        #expect(try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: first), shell: shell, now: now))
+        #expect(try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: first), shell: shell, now: now))
         let held = try #require(publisher.current())
         let later = now.addingTimeInterval(HeldDose.duration)
         #expect(held.boundaries(from: now).contains(later))
@@ -187,7 +312,7 @@ struct WidgetIntegrationTests {
         let drawn = try #require(publisher.current())
         let doses = try #require(drawn.doses)
         reloads.withLock { $0 = [] }
-        #expect(try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: shell))
+        #expect(try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: shell))
         #expect(publisher.current()?.held?.id == doses[0].id)
         #expect(reloads.withLock { $0.count { $0 == RufiWidgetKind.doses.kind } } == 1)
 
@@ -204,7 +329,7 @@ struct WidgetIntegrationTests {
                             seen: { false }, refresh: {}, unpaired: {})
         failing.pages[.today] = .init(value: try actualToday(), at: .now)
         #expect(throws: (any Error).self) {
-            try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: failing)
+            try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: failing)
         }
         #expect(failing.heldDose == nil)
     }
@@ -414,17 +539,15 @@ struct WidgetIntegrationTests {
         #expect(previous.map(\.id) == ids)
         let intent = FavoriteWidgetIntent()
         intent.favorite = previous.first
-        #expect(intent.selection(for: .accessoryInline)?.id == ids[0])
         #expect(intent.selection(for: .systemSmall)?.id == ids[0])
         intent.large = previous.last
         #expect(intent.selection(for: .systemLarge)?.id == ids[1])
         #expect(intent.selection(for: .systemMedium)?.id == ids[0])
-        for (family, count) in [(WidgetFamily.systemSmall, 2), (.systemMedium, 8), (.systemLarge, 6),
-                                (.accessoryRectangular, 2), (.accessoryCircular, 1), (.accessoryInline, 1)] {
+        for (family, count) in [(WidgetFamily.systemSmall, 2), (.systemMedium, 8), (.systemLarge, 6)] {
             query.family = family
             let choices = try await query.suggestedEntities()
             #expect(Set(choices.map(\.id)).count == count)
-            #expect(choices.allSatisfy { $0.design.subject.families.contains(family) })
+            #expect(choices.allSatisfy { $0.choice.families.contains(family) })
             #expect(try await query.entities(for: ids).map(\.id) == ids)
         }
         publisher.clearAll()

@@ -49,7 +49,7 @@ private extension RufiWidget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind.kind, intent: RufiWidgetStyleIntent.self,
                                provider: RufiWidgetTimelineProvider(kind: kind)) { entry in
-            WidgetCard(kind: kind, entry: entry)
+            WidgetCard(entry: entry)
         }
         .configurationDisplayName(Text(verbatim: kind.title))
         .supportedFamilies(kind.families)
@@ -59,28 +59,24 @@ private extension RufiWidget {
 
 private struct WidgetCard: View {
     @Environment(\.widgetFamily) private var family
-    let kind: RufiWidgetKind
     let entry: RufiWidgetEntry
 
     var body: some View {
-        let spec = kind.design(family, style: entry.style).flatMap { WidgetSpecLibrary.specs[$0] } ?? .unavailable
-        let data = entry.example ? RufiWidgetSnapshot.exampleProviders : entry.snapshot?.providers(at: entry.date) ?? [:]
+        let spec = entry.design(for: family) ?? .unavailable
+        let data = entry.example ? spec.exampleProviders : entry.snapshot?.providers(at: entry.date) ?? [:]
         let day = data["meta"]?["day"]?.stringValue
-        let unavailable = day == nil || (kind == .doses && data["doses.today"] == nil)
+        let listsDoses = entry.subject == .doses || entry.custom?.offersDoseActions == true
+        let unavailable = !spec.isNewer && (day == nil || (listsDoses && data["doses.today"] == nil))
         let widget = RufiWidgetView(spec: unavailable ? .unavailable : spec,
                                     providers: data.merging(family.rufiFlags) { _, new in new },
                                     localState: entry.ui.state(for: spec, on: day),
                                     mode: entry.example ? .inApp(focus: false) { _ in } : .widgetKit(widgetId: spec.id),
-                                    contentMargin: family.rufiMargin)
-        // iOS marks a loading widget private too, but an example has nothing of anyone's in it.
-        let redaction = entry.example ? (entry.placeholder ? RedactionReasons.placeholder : []) : nil
+                                    contentMargin: WidgetFamily.rufiMargin)
         widget
-            .transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
+            .redacted(reason: entry.placeholder ? .placeholder : [])
             .allowsHitTesting(!entry.example)
             .environment(\.widgetSnapshot, entry.snapshot)
-            .containerBackground(for: .widget) {
-                widget.backgroundLayer.transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
-            }
+            .containerBackground(for: .widget) { widget.backgroundLayer }
     }
 }
 
@@ -91,8 +87,7 @@ private struct FavoriteWidget: Widget {
         }
         .configurationDisplayName("Custom")
         .description("Choose a design and style for this widget.")
-        .disfavoredLocations([.lockScreen], for: [.accessoryRectangular, .accessoryCircular, .accessoryInline])
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .promptsForUserConfiguration()
         .contentMarginsDisabled()
     }
@@ -103,10 +98,8 @@ private struct FavoriteCard: View {
     let entry: RufiWidgetEntry
 
     var body: some View {
-        if entry.snapshot == nil && !entry.example {
-            WidgetCard(kind: .sleep, entry: entry)
-        } else if let subject = entry.subject, subject.families.contains(family) {
-            WidgetCard(kind: subject, entry: entry)
+        if (entry.snapshot == nil && !entry.example) || entry.design(for: family) != nil {
+            WidgetCard(entry: entry)
         } else {
             let message = "Edit Widget → Design"
             ViewThatFits {

@@ -413,10 +413,10 @@ _Avoid_: retention (on screen)
 ## Paired apps
 
 **Widgets**:
-Views of the person’s day in Focus, on the Mac and the iPhone, or on the iPhone Home Screen or Lock Screen. The catalog in Focus offers widgets, daily lists and individual readings.
+Views of the person’s day in Focus, on the Mac and the iPhone, or on the iPhone Home Screen. The catalog in Focus offers widgets, daily lists and individual readings.
 
 **Custom**:
-An iPhone widget that lets you choose a design and style for each copy on your Home Screen. On the Lock Screen, you choose only the design.
+An iPhone widget that lets you choose a design and style for each copy on your Home Screen.
 
 **Paired app**:
 An app given its own key by Rufi on the Mac, for one person's record, for good, such as Rufi on an iPhone. The iPhone’s **saved pages** are the last copies it received for that pairing. They include searchable record lists, lab charts, readable visit briefs and dated signal history. Unpairing it, on either side, or restoring a backup ends its access.

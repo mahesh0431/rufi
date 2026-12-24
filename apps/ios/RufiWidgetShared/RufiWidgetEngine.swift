@@ -108,36 +108,29 @@ struct RufiWidgetView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
-        if let route = spec.widgetURL, !redaction.contains(.privacy) {
+        if let route = spec.widgetURL {
             content.widgetURL(mode.isWidgetKit ? route.runtimeURL : nil)
         } else {
             content
         }
     }
 
-    // A Home Screen design hangs from the top, where its art expects it.
-    // The Lock Screen's small shapes, and a lone line, sit in the middle.
-    private var startsAtTop: Bool { contentMargin > 0 && spec != .unavailable }
+    // A design hangs from the top, where its art expects it. A lone line sits in the middle.
+    private var startsAtTop: Bool { contentMargin > 0 && !spec.isNotice }
 
     private var content: some View {
         Group {
-            if redaction.contains(.privacy) {
-                Label("Rufi", systemImage: "lock.fill").font(.caption)
+            let context = ExprContext(providers: providers, local: localState, isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
+            if spec.root.hasContent(in: context) {
+                RenderNodeView(node: spec.root, ctx: context, mode: mode)
+                    .environment(\.minimalWidget, spec.id.hasPrefix("minimal-"))
+                    .frame(maxHeight: .infinity, alignment: startsAtTop ? .top : .center)
             } else {
-                let context = ExprContext(providers: providers, local: localState, isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
-                if spec.root.hasContent(in: context) {
-                    RenderNodeView(node: spec.root, ctx: context, mode: mode)
-                        .environment(\.minimalWidget, spec.id.hasPrefix("minimal-"))
-                        .privacySensitive()
-                        .frame(maxHeight: .infinity, alignment: startsAtTop ? .top : .center)
-                } else {
-                    VStack(spacing: 3) {
-                        Text(spec.title).font(.caption.bold())
-                        Text("No data").font(.caption2)
-                    }.privacySensitive()
+                VStack(spacing: 3) {
+                    Text(spec.title).font(.caption.bold())
+                    Text("No data").font(.caption2)
                 }
             }
         }
@@ -167,7 +160,6 @@ private struct WidgetBackground: View {
     let localState: [String: String]
     let mode: WidgetRenderMode
     @Environment(\.widgetRenderingMode) private var renderingMode
-    @Environment(\.redactionReasons) private var redaction
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -176,11 +168,10 @@ private struct WidgetBackground: View {
             let fallback = mode.isWidgetKit ? FillSpec(color: "surface") : nil
             Rectangle().fill(WidgetStyle.fill(spec.background ?? fallback, scheme: scheme))
                 .overlay {
-                    if !redaction.contains(.privacy), let art = spec.backgroundArt {
+                    if let art = spec.backgroundArt {
                         let context = ExprContext(providers: providers, local: localState,
                                                   isFocus: mode.isFocus, accessibility: typeSize.isAccessibilitySize)
                         RenderNodeView(node: art, ctx: context, mode: mode)
-                            .privacySensitive()
                     }
                 }
                 .clipped()
@@ -344,7 +335,10 @@ private struct RenderNodeView: View {
             .accessibilityHidden(true)
         case .sparkChart(let p):
             SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme,
-                          summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) },
+                          summary: ctx.evalString(p.summary ?? "Chart"), lows: p.lowSeries.map { ctx.evalSeries($0) },
+                          dates: p.dates.map { ctx.evalWords($0) },
+                          band: p.band.map { ($0.low.flatMap(ctx.evalDoubleOptional), $0.high.flatMap(ctx.evalDoubleOptional)) },
+                          labels: p.labels?.map { ctx.evalString($0) },
                           referenceValue: p.referenceValue.flatMap { ctx.evalDoubleOptional($0) })
         case .dotMatrix(let p):
             let vals = ctx.evalBoolSeries(p.values), sz = p.dotSize ?? 10, sp = p.spacing ?? 5
@@ -473,7 +467,7 @@ private struct DoseControl: View {
         .font(.caption).lineLimit(1)
     }
 
-    /// The Lock Screen has room for one dose, so its name is as large as it can be.
+    /// Small has room for one dose, so its name is as large as it can be.
     private var stacked: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(dose.name).font(home ? .caption : .subheadline).fontWeight(home ? .medium : .semibold)

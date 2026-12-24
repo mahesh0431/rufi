@@ -55,7 +55,7 @@ jobs:
                   ;;
               esac
               case "$file" in
-                apps/ios/*|apps/server/src/server/ios-fixtures.test.ts|apps/server/src/server/visual-frame.ts|.github/workflows/check.yml)
+                apps/ios/*|packages/widgets/src/expr-fixtures.json|apps/server/src/server/ios-fixtures.test.ts|apps/server/src/server/visual-frame.ts|.github/workflows/check.yml)
                   ios=true
                   ;;
               esac

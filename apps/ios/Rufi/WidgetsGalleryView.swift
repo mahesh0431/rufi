@@ -325,7 +325,7 @@ struct WidgetPreview: View {
             let scale = min(1, geometry.size.width / width)
             RufiWidgetView(spec: spec, providers: data.merging(family.rufiFlags) { _, flag in flag },
                            localState: localState ?? spec.defaultLocalState ?? [:], mode: .inApp(focus: false) { _ in },
-                           contentMargin: family.rufiMargin)
+                           contentMargin: WidgetFamily.rufiMargin)
                 .frame(width: width, height: height)
                 .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous))
                 .overlay { if let edge { FocusHairline(theme: edge) } }

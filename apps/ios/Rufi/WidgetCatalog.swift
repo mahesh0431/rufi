@@ -7,19 +7,7 @@ struct WidgetCatalogPreview {
     let providers: [String: WidgetValue]
 
     init(_ kind: RufiWidgetKind, snapshot: RufiWidgetSnapshot?, now: Date) {
-        func hasData(_ snapshot: RufiWidgetSnapshot, _ day: WidgetDay) -> Bool {
-            let doses = day.doses?.isEmpty == false
-            let readings = ["steps", "sleepMinutes", "restingHr", "hrv"].contains {
-                snapshot.signals?[$0]?.doubleValue != nil
-            }
-            switch kind {
-            case .doses: return doses
-            case .sleep: return snapshot.signals?["sleepMinutes"]?.doubleValue != nil
-            case .morning: return readings || doses || day.comingUp?["hasNext"] == .bool(true)
-            case .signals: return readings
-            }
-        }
-        if let snapshot, let day = snapshot.current(at: now), hasData(snapshot, day) {
+        if let snapshot, snapshot.has(kind, at: now) {
             example = false
             providers = snapshot.providers(at: now)
         } else {

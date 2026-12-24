@@ -17,6 +17,7 @@ nonisolated enum WidgetLimits {
 nonisolated extension WidgetSpec {
     func validate() throws {
         guard id != "unavailable", !id.isEmpty, id.utf8.count <= 64, !title.isEmpty, title.utf8.count <= 100,
+              (v ?? 1) >= 1, sizes?.isEmpty != true, (sizes?.count ?? 0) <= WidgetSize.allCases.count,
               (defaultLocalState?.count ?? 0) <= 8,
               defaultLocalState?.allSatisfy({ (1...64).contains($0.key.utf8.count) && $0.value.utf8.count <= 64 }) != false else { throw SpecError.invalid }
         try background?.validate()
@@ -187,8 +188,11 @@ private nonisolated extension RenderNode {
             try dimensions(p.height, p.spacing)
             try palette(p.colors)
             guard (p.labels?.count ?? 0) <= WidgetLimits.samples else { throw SpecError.limit }
-            try list(p.series)
-            try value(p.referenceValue)
+            guard ["bars", "line", "area", "range"].contains(p.mode ?? "line"),
+                  ["zero", "auto"].contains(p.baseline ?? "zero"),
+                  (p.mode == "range") == (p.lowSeries != nil) else { throw SpecError.invalid }
+            for source in [p.series, p.lowSeries, p.dates].compactMap(\.self) { try list(source) }
+            try value(p.referenceValue, p.band?.low, p.band?.high)
             try text(p.summary)
             for label in p.labels ?? [] { try text(label) }
             remaining -= copies * (p.labels?.count ?? 0)

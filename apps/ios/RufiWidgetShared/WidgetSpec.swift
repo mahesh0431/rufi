@@ -1,6 +1,15 @@
 import Foundation
 
+nonisolated enum WidgetSize: String, Codable, Sendable, CaseIterable { case small, medium, large }
+
+/// The JSON the Mac sends and draws too (`packages/widgets/src/spec.ts`).
 nonisolated struct WidgetSpec: Codable, Sendable, Equatable, Identifiable {
+    /// The format this Rufi can draw; a design without one is version 1.
+    static let version = 1
+
+    var v: Int?
+    /// The sizes it is drawn for; without a list, every Home Screen size.
+    var sizes: [WidgetSize]?
     let id: String
     var title: String
     var defaultLocalState: [String: String]?
@@ -9,15 +18,34 @@ nonisolated struct WidgetSpec: Codable, Sendable, Equatable, Identifiable {
     var widgetURL: WidgetRoute?
     let root: RenderNode
 
-    static let unavailable = WidgetSpec(id: "unavailable", title: "Rufi",
-        root: .text(TextProps(content: "Open Rufi", role: "caption", lineLimit: 3)))
+    static let unavailable = WidgetSpec(id: "unavailable", title: "Rufi", root: words("Open Rufi"))
+
+    /// Made for a later Rufi than this one.
+    var isNewer: Bool { (v ?? 1) > Self.version }
+
+    /// Only a line of words, which sits in the middle with no art around it.
+    var isNotice: Bool { isNewer || self == .unavailable }
+
+    private static func words(_ text: String) -> RenderNode {
+        .text(TextProps(content: text, role: "caption", lineLimit: 3))
+    }
 }
 
 nonisolated extension WidgetSpec {
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        v = try fields.decodeIfPresent(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         title = try fields.decode(String.self, forKey: .title)
+        if (v ?? 1) > Self.version {
+            // Its parts may be ones this Rufi doesn't know, so none are read.
+            let known = (try? fields.decodeIfPresent([String].self, forKey: .sizes))?.compactMap(WidgetSize.init)
+            sizes = known?.isEmpty == false ? known : nil
+            root = Self.words("Update Rufi")
+            try validate()
+            return
+        }
+        sizes = try fields.decodeIfPresent([WidgetSize].self, forKey: .sizes)
         defaultLocalState = try fields.decodeIfPresent([String: String].self, forKey: .defaultLocalState)
         background = try fields.decodeIfPresent(FillSpec.self, forKey: .background)
         backgroundArt = try fields.decodeIfPresent(RenderNode.self, forKey: .backgroundArt)
@@ -255,5 +283,21 @@ nonisolated struct RingProps: Codable, Sendable, Equatable {
     var referenceFraction, referenceColor: String?
 }
 nonisolated struct ProgressProps: Codable, Sendable, Equatable { var fraction: String; var colors: [String]; var trackColor: String?; var height, cornerRadius: Double? }
-nonisolated struct SparkProps: Codable, Sendable, Equatable { var series: String; var colors: [String]; var mode, baseline, referenceValue, labelColor, quietColor, summary: String?; var smooth, accentLast: Bool?; var height, spacing: Double?; var labels: [String]? }
+nonisolated struct SparkProps: Codable, Sendable, Equatable {
+    /// The range as the report prints it, always neutral; one end may be missing.
+    struct Band: Codable, Sendable, Equatable { var low, high: String? }
+
+    /// The values, or the high ends when `mode` is `range`.
+    var series: String
+    /// The low ends of a `range` chart.
+    var lowSeries: String?
+    /// One `2026-01-14` per value: points then sit by date, not evenly.
+    var dates: String?
+    var band: Band?
+    var colors: [String]
+    var mode, baseline, referenceValue, labelColor, quietColor, summary: String?
+    var smooth, accentLast: Bool?
+    var height, spacing: Double?
+    var labels: [String]?
+}
 nonisolated struct DotProps: Codable, Sendable, Equatable { var values: String; var columns: Int?; var activeColor, inactiveColor: String?; var dotSize, spacing: Double? }
