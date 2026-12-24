@@ -71,16 +71,12 @@ private struct WidgetCard: View {
                                     providers: data.merging(family.rufiFlags) { _, new in new },
                                     localState: entry.ui.state(for: spec, on: day),
                                     mode: entry.example ? .inApp(focus: false) { _ in } : .widgetKit(widgetId: spec.id),
-                                    contentMargin: family.rufiMargin)
-        // iOS marks a loading widget private too, but an example has nothing of anyone's in it.
-        let redaction = entry.example ? (entry.placeholder ? RedactionReasons.placeholder : []) : nil
+                                    contentMargin: WidgetFamily.rufiMargin)
         widget
-            .transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
+            .redacted(reason: entry.placeholder ? .placeholder : [])
             .allowsHitTesting(!entry.example)
             .environment(\.widgetSnapshot, entry.snapshot)
-            .containerBackground(for: .widget) {
-                widget.backgroundLayer.transformEnvironment(\.redactionReasons) { if let redaction { $0 = redaction } }
-            }
+            .containerBackground(for: .widget) { widget.backgroundLayer }
     }
 }
 
@@ -91,8 +87,7 @@ private struct FavoriteWidget: Widget {
         }
         .configurationDisplayName("Custom")
         .description("Choose a design and style for this widget.")
-        .disfavoredLocations([.lockScreen], for: [.accessoryRectangular, .accessoryCircular, .accessoryInline])
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .promptsForUserConfiguration()
         .contentMarginsDisabled()
     }

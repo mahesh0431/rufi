@@ -51,7 +51,7 @@ nonisolated struct WidgetStorage: Sendable {
         return files.compactMap { file in
             guard file.pathExtension == "json", let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= WidgetLimits.bytes, let json = try? String(contentsOf: file, encoding: .utf8),
-                  let spec = try? WidgetSpecLibrary.decode(json), WidgetSpecLibrary.design(spec.id) == nil else { return nil }
+                  let spec = try? WidgetSpecLibrary.decode(json), WidgetSpecLibrary.specs[spec.id] == nil else { return nil }
             return spec
         }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
@@ -122,8 +122,10 @@ nonisolated struct WidgetStorage: Sendable {
 
     /// Keeps a design as it came, once it is known to be one Rufi can read.
     func saveDesign(_ json: Data, for owner: String) throws {
-        let spec = try WidgetSpecLibrary.decode(String(decoding: json, as: UTF8.self))
-        guard WidgetSpecLibrary.design(spec.id) == nil else { throw SpecError.invalid }
+        guard json.count <= WidgetLimits.bytes else { throw SpecError.limit }
+        guard let text = String(data: json, encoding: .utf8) else { throw SpecError.invalid }
+        let spec = try WidgetSpecLibrary.decode(text)
+        guard WidgetSpecLibrary.specs[spec.id] == nil else { throw SpecError.invalid }
         try write(json, to: folder(designsURL, owner).appending(path: Self.fileName(spec.id) + ".json"))
     }
 

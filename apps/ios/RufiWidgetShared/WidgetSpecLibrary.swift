@@ -8,9 +8,8 @@ nonisolated enum RufiWidgetKind: String, Codable, CaseIterable, Sendable {
 
     var families: [WidgetFamily] {
         switch self {
-        case .morning, .signals: [.systemMedium, .systemLarge]
-        case .doses: [.systemMedium, .systemLarge, .accessoryRectangular]
-        case .sleep: [.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline]
+        case .morning, .doses, .signals: [.systemMedium, .systemLarge]
+        case .sleep: [.systemSmall, .systemMedium]
         }
     }
 
@@ -23,10 +22,8 @@ nonisolated enum RufiWidgetKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// iOS draws the Lock Screen in one tint, so those designs have no style.
     func design(_ family: WidgetFamily, style: WidgetVisualStyle) -> String? {
-        guard let base = layout(family) else { return nil }
-        return family.isLockScreen ? base : style.rawValue + "-" + base
+        layout(family).map { style.rawValue + "-" + $0 }
     }
 
     private func layout(_ family: WidgetFamily) -> String? {
@@ -35,9 +32,6 @@ nonisolated enum RufiWidgetKind: String, Codable, CaseIterable, Sendable {
         case .systemSmall: return "sleep"
         case .systemMedium: return self == .sleep || self == .signals ? rawValue : rawValue + "-medium"
         case .systemLarge: return self == .signals ? rawValue : rawValue + "-large"
-        case .accessoryRectangular: return rawValue + "-rectangular"
-        case .accessoryCircular: return "sleep-circular"
-        case .accessoryInline: return "sleep-inline"
         default: return nil
         }
     }
@@ -68,14 +62,7 @@ nonisolated enum WidgetSpecLibrary {
 
     /// Any design by its id: one Rufi ships, else one saved for this pairing.
     static func design(_ id: String, owner: String, in storage: WidgetStorage?) -> WidgetSpec? {
-        design(id) ?? storage?.designs(for: owner).first { $0.id == id }
-    }
-
-    /// A widget drawn before the Lock Screen had one design still names its old one.
-    static func design(_ id: String) -> WidgetSpec? {
-        specs[id] ?? WidgetVisualStyle.allCases.lazy.compactMap { style in
-            id.hasPrefix(style.rawValue + "-") ? specs[String(id.dropFirst(style.rawValue.count + 1))] : nil
-        }.first
+        specs[id] ?? storage?.designs(for: owner).first { $0.id == id }
     }
 
     static let specs: [String: WidgetSpec] = {
@@ -83,7 +70,7 @@ nonisolated enum WidgetSpecLibrary {
         for kind in RufiWidgetKind.allCases {
             for family in kind.families {
                 for style in WidgetVisualStyle.allCases {
-                    if let id = kind.design(family, style: style), specs[id] == nil { specs[id] = try? load(id) }
+                    if let id = kind.design(family, style: style) { specs[id] = try? load(id) }
                 }
             }
         }
@@ -92,7 +79,7 @@ nonisolated enum WidgetSpecLibrary {
 }
 
 nonisolated extension WidgetSpec {
-    /// Where a saved design can go. The Lock Screen has only Rufi's own.
+    /// The sizes a saved design can go in.
     var families: [WidgetFamily] {
         (sizes ?? WidgetSize.allCases).map { size in
             switch size {
@@ -105,19 +92,7 @@ nonisolated extension WidgetSpec {
 }
 
 nonisolated extension WidgetFamily {
-    var isLockScreen: Bool {
-        switch self {
-        case .accessoryRectangular, .accessoryCircular, .accessoryInline: true
-        default: false
-        }
-    }
-
-    var rufiMargin: CGFloat {
-        switch self {
-        case .systemSmall, .systemMedium, .systemLarge: 12
-        default: 0
-        }
-    }
+    static let rufiMargin: CGFloat = 12
 
     var rufiFlags: [String: WidgetValue] {
         ["small": .bool(self == .systemSmall), "medium": .bool(self == .systemMedium), "large": .bool(self == .systemLarge)]

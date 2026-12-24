@@ -119,12 +119,16 @@ struct WidgetIntegrationTests {
         try storage.saveDesign(design("a1c", more: #""v":1,"sizes":["medium"],"widgetURL":"rufi://signals","#, root: tabs), for: owner)
         try storage.saveDesign(design("a1c-2", title: "Zinc"), for: owner)
         try storage.saveDesign(design("theirs"), for: "someone else")
-        // One can't take a shipped design's name, its old one either, or go past the limits.
-        for id in ["visual-sleep", "minimal-sleep-circular", "unavailable", ""] {
+        // One can't take a shipped design's name, go past the limits or be anything but UTF-8.
+        for id in ["visual-sleep", "unavailable", ""] {
             #expect(throws: (any Error).self) { try storage.saveDesign(design(id), for: owner) }
         }
         #expect(throws: (any Error).self) {
             try storage.saveDesign(design("long", title: String(repeating: "x", count: WidgetLimits.bytes)), for: owner)
+        }
+        let latin = try #require(String(decoding: design("latin", title: "Caf\u{e9}"), as: UTF8.self).data(using: .isoLatin1))
+        for json in [latin, design("padded") + Data(repeating: 32, count: WidgetLimits.bytes)] {
+            #expect(throws: SpecError.self) { try storage.saveDesign(json, for: owner) }
         }
         #expect(storage.designs(for: owner).map(\.id) == ["a1c", "a1c-2"])
         #expect(WidgetSpecLibrary.design("theirs", owner: owner, in: storage) == nil)
@@ -136,7 +140,6 @@ struct WidgetIntegrationTests {
         }
         #expect(try await offered(.systemMedium) == [owner + "|saved|a1c", owner + "|saved|a1c-2"])
         #expect(try await offered(.systemSmall) == [owner + "|saved|a1c-2"])
-        #expect(try await offered(.accessoryRectangular).isEmpty)
 
         // Its tabs work as a shipped design's do.
         let spec = try #require(WidgetSpecLibrary.design("a1c", owner: owner, in: storage))
@@ -191,7 +194,7 @@ struct WidgetIntegrationTests {
                                 doses: [.init(medicineId: "x", time: "07:00", name: "Private", strength: nil, state: .open, scheduled: nil)],
                                 signals: .object(["sleepMinutes": .number(61), "sleepText": .string("1h 1m"), "steps": .number(3)])))
         var seen: [Data] = []
-        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular] {
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
             for entity in try await FavoriteWidgetQuery(storage: storage, family: family).suggestedEntities() {
                 let spec = try #require(entity.choice.spec(family))
                 let png = try #require(await WidgetThumbnails.png(spec, family, owner: snapshot.ownerScope, in: storage))
@@ -201,7 +204,7 @@ struct WidgetIntegrationTests {
                 seen.append(png)
             }
         }
-        #expect(Set(seen).count == 19)
+        #expect(Set(seen).count == 16)
     }
 
     @Test func explicitTakeThenUndoAreDistinctDurableLogsAndCannotReplay() async throws {
@@ -276,7 +279,7 @@ struct WidgetIntegrationTests {
         publisher.publish(shell, now: now)
         let drawn = try #require(publisher.current())
         let first = try #require(drawn.doses?.first)
-        #expect(try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: first), shell: shell, now: now))
+        #expect(try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: first), shell: shell, now: now))
         let held = try #require(publisher.current())
         let later = now.addingTimeInterval(HeldDose.duration)
         #expect(held.boundaries(from: now).contains(later))
@@ -309,7 +312,7 @@ struct WidgetIntegrationTests {
         let drawn = try #require(publisher.current())
         let doses = try #require(drawn.doses)
         reloads.withLock { $0 = [] }
-        #expect(try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: shell))
+        #expect(try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: shell))
         #expect(publisher.current()?.held?.id == doses[0].id)
         #expect(reloads.withLock { $0.count { $0 == RufiWidgetKind.doses.kind } } == 1)
 
@@ -326,7 +329,7 @@ struct WidgetIntegrationTests {
                             seen: { false }, refresh: {}, unpaired: {})
         failing.pages[.today] = .init(value: try actualToday(), at: .now)
         #expect(throws: (any Error).self) {
-            try publisher.apply(.init(id: "doses-rectangular", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: failing)
+            try publisher.apply(.init(id: "visual-doses-medium", snapshot: drawn, day: drawn.day, dose: doses[0]), shell: failing)
         }
         #expect(failing.heldDose == nil)
     }
@@ -536,13 +539,11 @@ struct WidgetIntegrationTests {
         #expect(previous.map(\.id) == ids)
         let intent = FavoriteWidgetIntent()
         intent.favorite = previous.first
-        #expect(intent.selection(for: .accessoryInline)?.id == ids[0])
         #expect(intent.selection(for: .systemSmall)?.id == ids[0])
         intent.large = previous.last
         #expect(intent.selection(for: .systemLarge)?.id == ids[1])
         #expect(intent.selection(for: .systemMedium)?.id == ids[0])
-        for (family, count) in [(WidgetFamily.systemSmall, 2), (.systemMedium, 8), (.systemLarge, 6),
-                                (.accessoryRectangular, 2), (.accessoryCircular, 1), (.accessoryInline, 1)] {
+        for (family, count) in [(WidgetFamily.systemSmall, 2), (.systemMedium, 8), (.systemLarge, 6)] {
             query.family = family
             let choices = try await query.suggestedEntities()
             #expect(Set(choices.map(\.id)).count == count)

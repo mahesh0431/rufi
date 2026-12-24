@@ -33,24 +33,19 @@ nonisolated enum WidgetThumbnails {
         let size: CGSize = switch family {
         case .systemSmall: .init(width: 158, height: 158)
         case .systemMedium: .init(width: 338, height: 158)
-        case .systemLarge: .init(width: 338, height: 354)
-        case .accessoryCircular: .init(width: 64, height: 64)
-        case .accessoryInline: .init(width: 158, height: 20)
-        default: .init(width: 158, height: 72)
+        default: .init(width: 338, height: 354)
         }
-        let side = min(size.width, size.height, 158)
-        let locked = family.isLockScreen
+        let side: CGFloat = 158
         let edge = RoundedRectangle(cornerRadius: side * 0.2, style: .continuous)
         let picture = RufiWidgetView(spec: spec, providers: spec.exampleProviders.merging(family.rufiFlags) { $1 },
                                      localState: spec.defaultLocalState ?? [:], mode: .inApp(focus: false) { _ in },
-                                     contentMargin: family.rufiMargin)
-            .padding(family == .accessoryRectangular ? 8 : 0)
+                                     contentMargin: WidgetFamily.rufiMargin)
             .frame(width: size.width, height: size.height)
             .frame(width: side, height: side, alignment: .topLeading)
-            .background(locked ? AnyShapeStyle(Color(white: 0.16)) : AnyShapeStyle(WidgetStyle.color("surface", scheme: .light)))
+            .background(WidgetStyle.color("surface", scheme: .light))
             .clipShape(edge)
             .overlay(edge.strokeBorder(.gray.opacity(0.5), lineWidth: side * 0.02))
-            .environment(\.colorScheme, locked ? .dark : .light)
+            .environment(\.colorScheme, .light)
             .environment(\.dynamicTypeSize, .large)
             .environment(\.widgetRenderingMode, .fullColor)
             .environment(\.redactionReasons, [])

@@ -5,8 +5,9 @@ import WidgetKit
 
 @MainActor
 struct WidgetEngineTests {
-    /// While iOS loads a widget, its example readings are only shapes.
-    @Test func aLoadingWidgetShowsNoWords() throws {
+    /// While iOS loads a widget, its example readings are only shapes. Nothing
+    /// covers a placed one, such as when iOS switches apps.
+    @Test func onlyALoadingWidgetHidesItsWords() throws {
         func picture(_ reading: String, _ reasons: RedactionReasons) throws -> Data {
             // The same width, so only the words differ.
             let spec = WidgetSpec(id: "loading", title: "Loading", root: .text(.init(content: reading, design: "monospaced")))
@@ -17,10 +18,11 @@ struct WidgetEngineTests {
         }
         #expect(try picture("7h 32m", []) != picture("6h 10m", []))
         #expect(try picture("7h 32m", .placeholder) == picture("6h 10m", .placeholder))
+        #expect(try picture("7h 32m", .privacy) == picture("7h 32m", []))
     }
 
     @Test func allFamiliesDecodeBoundedBundledDesigns() throws {
-        #expect(WidgetSpecLibrary.specs.count == 16)
+        #expect(WidgetSpecLibrary.specs.count == 12)
         for style in WidgetVisualStyle.allCases {
             for kind in RufiWidgetKind.allCases {
                 for family in kind.families {
@@ -33,9 +35,6 @@ struct WidgetEngineTests {
             }
             #expect(RufiWidgetKind.sleep.design(.systemLarge, style: style) == nil)
         }
-        // A placed Lock Screen widget keeps working under its old name.
-        #expect(WidgetSpecLibrary.design("minimal-sleep-circular")?.id == "sleep-circular")
-        #expect(WidgetSpecLibrary.design("visual-nothing") == nil)
         let long = String(repeating: "é", count: 33)
         let leaf = #"{"type":"text","content":"x"}"#
         let deep = (0..<15).reduce(leaf) { child, _ in #"{"type":"when","expr":"true","child":\#(child)}"# }
@@ -81,22 +80,20 @@ struct WidgetEngineTests {
         }
     }
 
-    @Test func fullBleedArtUsesTheSelectedTabAndDisappearsWhenTintedOrLocked() throws {
+    @Test func fullBleedArtUsesTheSelectedTabAndDisappearsWhenTinted() throws {
         let art = RenderNode.shape(.init(kind: "rectangle", fill: .init(color: "accent"), cornerRadius: 0))
         let spec = WidgetSpec(id: "test", title: "Test", backgroundArt: .when("$local.tab == 'sleep'", art),
                               root: .text(.init(content: "Test")))
-        func pixels(_ tab: String, mode: WidgetRenderingMode = .fullColor, locked: Bool = false) throws -> Data {
+        func pixels(_ tab: String, mode: WidgetRenderingMode = .fullColor) throws -> Data {
             let widget = RufiWidgetView(spec: spec, providers: [:], localState: ["tab": tab],
                                         mode: .inApp(focus: false) { _ in }, contentMargin: 12)
             let view = widget.frame(width: 120, height: 72)
                 .environment(\.widgetRenderingMode, mode)
-                .redacted(reason: locked ? .privacy : [])
             return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
         }
         // The first pixel lies outside the padded content.
         #expect(try pixels("sleep").prefix(4) != pixels("steps").prefix(4))
         #expect(try pixels("sleep", mode: .accented) == pixels("steps", mode: .accented))
-        #expect(try pixels("sleep", locked: true) == pixels("steps", locked: true))
     }
 
     @Test func decorativeEffectsAndRingAnglesAreBounded() throws {
@@ -181,9 +178,7 @@ struct WidgetEngineTests {
             // A hidden count cannot affect the empty day, even if the value changes.
             #expect(try pixels(nil) == pixels(nil, taken: 9))
             #expect(try pixels(.pending) == pixels(.pending, past: true))
-            if family.rufiMargin > 0 {
-                #expect(try pixels(.open) != pixels(.open, past: true))
-            }
+            #expect(try pixels(.open) != pixels(.open, past: true))
         }
     }
 
@@ -227,7 +222,7 @@ struct WidgetEngineTests {
         }
         // One row: the dose just tapped stays, then the next one takes its place.
         let tapped: [WidgetDose.State] = [.pending, .open, .open]
-        for id in ["visual-morning-brief-medium", "minimal-morning-brief-medium", "doses-rectangular"] {
+        for id in ["visual-morning-brief-medium", "minimal-morning-brief-medium"] {
             #expect(try rows(id, providers(tapped, held: 0)).0 == ["M0"])
             let (next, page) = try rows(id, providers(tapped))
             #expect(next == ["M1"] && page.overflowCount == 1)
@@ -255,7 +250,7 @@ struct WidgetEngineTests {
     }
 
     @Test func sleepReadsOnATenHourScaleFromZero() throws {
-        for id in ["visual-sleep", "sleep-circular", "sleep-rectangular", "visual-morning-brief-large"] {
+        for id in ["visual-sleep", "visual-morning-brief-large"] {
             func rings(_ node: RenderNode) -> [RingProps] {
                 switch node {
                 case .ringGauge(let props): [props]
@@ -333,23 +328,21 @@ struct WidgetEngineTests {
         #expect(try captions(steps.merging(hrv) { $1 }) == [[], []])
     }
 
-    @Test func minimalSelectionAndLockSleepRemainVisibleWithTint() throws {
+    @Test func minimalSelectionAndSleepRemainVisibleWithTint() throws {
         let tab = RenderNode.button(.init(kind: "local", op: "setTab", key: "tab", value: "steps"),
                                      .text(.init(content: "          ")))
         let spec = WidgetSpec(id: "minimal-test", title: "Test", root: tab)
         func pixels(_ spec: WidgetSpec, _ mode: WidgetRenderingMode, selected: Bool = true, minutes: Double = 452) throws -> Data {
             let signals: WidgetValue = .object(["sleepMinutes": .number(minutes), "sleepText": .string("7h 32m")])
-            let view = RufiWidgetView(spec: spec, providers: ["signals.today": signals],
+            let view = RufiWidgetView(spec: spec, providers: WidgetFamily.systemSmall.rufiFlags.merging(["signals.today": signals]) { $1 },
                                       localState: ["tab": selected ? "steps" : "sleep"], mode: .inApp(focus: false) { _ in })
-                .frame(width: 158, height: 72).environment(\.widgetRenderingMode, mode)
+                .frame(width: 158, height: 158).environment(\.widgetRenderingMode, mode)
             return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
         }
         for mode in [WidgetRenderingMode.accented, .vibrant] {
             #expect(try pixels(spec, mode) != pixels(spec, mode, selected: false))
-            for id in ["sleep-rectangular", "sleep-circular"] {
-                let sleep = try WidgetSpecLibrary.load(id)
-                #expect(try pixels(sleep, mode) != pixels(sleep, mode, minutes: 200))
-            }
+            let sleep = try WidgetSpecLibrary.load("visual-sleep")
+            #expect(try pixels(sleep, mode) != pixels(sleep, mode, minutes: 200))
         }
     }
 
@@ -427,29 +420,6 @@ struct WidgetEngineTests {
         #expect(cubic)
     }
 
-    @Test func lockedAccessoriesHaveIdenticalPixelsEvenWithDifferentTitlesAndReadings() throws {
-        for (id, width, height) in [("sleep-rectangular", 158.0, 72.0), ("sleep-inline", 158, 20),
-                                    ("sleep-circular", 64, 64), ("doses-rectangular", 158, 72)] {
-            func pixels(_ value: String, locked: Bool) throws -> Data {
-                var spec = try WidgetSpecLibrary.load(id)
-                spec.title = value
-                spec.backgroundArt = .when("$signals.today.sleepMinutes > 300",
-                                           .shape(.init(kind: "circle", fill: .init(color: "accent"))))
-                let row = WidgetDose(medicineId: "m", time: "08:00", name: value, strength: nil,
-                                     state: .open, scheduled: nil)
-                let data: [String: WidgetValue] = [
-                    "signals.today": .object(["sleepText": .string(value), "sleepClock": .string(value), "sleepMinutes": .number(value == "2h" ? 120 : 480)]),
-                    "doses.today": .object(["hasDoses": .bool(true), "totalCount": .number(1), "items": .array([row.fields(day: "2026-10-06", at: .now)])])
-                ]
-                let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
-                    .redacted(reason: locked ? .privacy : []).frame(width: width, height: height)
-                return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
-            }
-            #expect(try pixels("2h", locked: false) != pixels("8h", locked: false))
-            #expect(try pixels("2h", locked: true) == pixels("8h", locked: true))
-        }
-    }
-
     @Test(arguments: WidgetVisualStyle.allCases)
     func bundledFamiliesRenderInLightAndDark(style: WidgetVisualStyle) throws {
         let now = try Date("2026-10-06T10:00:00Z", strategy: .iso8601)
@@ -487,10 +457,7 @@ struct WidgetEngineTests {
                 let size: CGSize = switch family {
                 case .systemSmall: .init(width: 158, height: 158)
                 case .systemMedium: .init(width: 338, height: 158)
-                case .systemLarge: .init(width: 338, height: 354)
-                case .accessoryCircular: .init(width: 64, height: 64)
-                case .accessoryInline: .init(width: 158, height: 20)
-                default: .init(width: 158, height: 72)
+                default: .init(width: 338, height: 354)
                 }
                 let tabs = kind == .signals
                     ? spec.root.actions().filter { $0.op == "setTab" }.compactMap(\.value) : []
@@ -499,16 +466,9 @@ struct WidgetEngineTests {
                         let state = tab.map { ["tab": $0] }
                         let suffix = (tab.map { "-" + $0 } ?? "") + name
                         for scheme in [ColorScheme.light, .dark] {
-                            let view = Group {
-                                if family.rufiMargin > 0 {
-                                    WidgetPreview(spec: spec, family: family, data: providers, localState: state)
-                                } else {
-                                    RufiWidgetView(spec: spec, providers: providers.merging(family.rufiFlags) { _, flag in flag },
-                                                   localState: [:], mode: .inApp(focus: false) { _ in })
-                                }
-                            }
-                            .frame(width: size.width, height: size.height)
-                            .environment(\.colorScheme, scheme)
+                            let view = WidgetPreview(spec: spec, family: family, data: providers, localState: state)
+                                .frame(width: size.width, height: size.height)
+                                .environment(\.colorScheme, scheme)
                             let renderer = ImageRenderer(content: view)
                             renderer.scale = 3
                             let image = try #require(renderer.uiImage)

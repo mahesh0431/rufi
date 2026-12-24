@@ -23,7 +23,7 @@
     "fflate": "0.8.3",
     "file-type": "22.3.0",
     "heic-decode": "2.1.0",
-    "hono": "4.13.23",
+    "hono": "4.13.28",
     "kysely": "0.29.9",
     "pdfjs-dist": "6.5.438",
     "pdfmake": "0.3.16",

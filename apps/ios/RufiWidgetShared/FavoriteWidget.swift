@@ -3,8 +3,7 @@ import WidgetKit
 
 nonisolated struct FavoriteDesign: Codable, Hashable, Sendable {
     let subject: RufiWidgetKind
-    /// None for the Lock Screen, which has one design.
-    let style: WidgetVisualStyle?
+    let style: WidgetVisualStyle
 }
 
 /// What Custom can show: a design Rufi ships, or one saved for this pairing.
@@ -13,21 +12,21 @@ nonisolated enum FavoriteChoice: Sendable {
 
     var id: String {
         switch self {
-        case .shipped(let design): [design.subject.rawValue, design.style?.rawValue].compactMap(\.self).joined(separator: "|")
+        case .shipped(let design): design.subject.rawValue + "|" + design.style.rawValue
         case .saved(let spec): "saved|" + spec.id
         }
     }
 
     var families: [WidgetFamily] {
         switch self {
-        case .shipped(let design): design.subject.families.filter { $0.isLockScreen == (design.style == nil) }
+        case .shipped(let design): design.subject.families
         case .saved(let spec): spec.families
         }
     }
 
     func spec(_ family: WidgetFamily) -> WidgetSpec? {
         switch self {
-        case .shipped(let design): design.subject.design(family, style: design.style ?? .visual).flatMap { WidgetSpecLibrary.specs[$0] }
+        case .shipped(let design): design.subject.design(family, style: design.style).flatMap { WidgetSpecLibrary.specs[$0] }
         case .saved(let spec): spec
         }
     }
@@ -45,10 +44,10 @@ nonisolated struct FavoriteWidgetEntity: AppEntity {
 
     var displayRepresentation: DisplayRepresentation {
         let (title, subtitle) = switch choice {
-        case .shipped(let design): (design.subject.title, design.style?.title)
+        case .shipped(let design): (design.subject.title, design.style.title)
         case .saved(let spec): (spec.title, "Custom")
         }
-        return DisplayRepresentation(title: "\(title)", subtitle: subtitle.map { "\($0)" },
+        return DisplayRepresentation(title: "\(title)", subtitle: "\(subtitle)",
                                      image: thumbnail.map { .init(data: $0, isTemplate: false) })
     }
 }
@@ -60,7 +59,7 @@ nonisolated struct FavoriteWidgetQuery: EntityQuery {
     private var designs: [FavoriteWidgetEntity] {
         guard let storage, let owner = try? storage.load().ownerScope else { return [] }
         let shipped = RufiWidgetKind.allCases.flatMap { subject in
-            ([nil] + WidgetVisualStyle.allCases).map { FavoriteChoice.shipped(.init(subject: subject, style: $0)) }
+            WidgetVisualStyle.allCases.map { FavoriteChoice.shipped(.init(subject: subject, style: $0)) }
         }
         return (shipped + storage.designs(for: owner).map(FavoriteChoice.saved)).map { .init(owner: owner, choice: $0) }
     }
@@ -85,16 +84,12 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Custom"
     static let description = IntentDescription("Choose a design for this widget.")
 
-    // Medium keeps the original parameter. Circular and inline once used Small's.
+    // Medium keeps the original parameter.
     @Parameter(title: "Design") var favorite: FavoriteWidgetEntity?
     @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .systemSmall))
     var small: FavoriteWidgetEntity?
     @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .systemLarge))
     var large: FavoriteWidgetEntity?
-    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .accessoryRectangular))
-    var rectangular: FavoriteWidgetEntity?
-    @Parameter(title: "Design", optionsProvider: FavoriteWidgetQuery(family: .accessoryCircular))
-    var compact: FavoriteWidgetEntity?
 
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .equalTo, .systemMedium) {
@@ -103,29 +98,19 @@ struct FavoriteWidgetIntent: WidgetConfigurationIntent {
             When(widgetFamily: .equalTo, .systemLarge) {
                 Summary { \.$large }
             } otherwise: {
-                When(widgetFamily: .equalTo, .accessoryRectangular) {
-                    Summary { \.$rectangular }
-                } otherwise: {
-                    When(widgetFamily: .equalTo, .systemSmall) {
-                        Summary { \.$small }
-                    } otherwise: {
-                        Summary { \.$compact }
-                    }
-                }
+                Summary { \.$small }
             }
         }
     }
 
     func selection(for family: WidgetFamily) -> FavoriteWidgetEntity? {
         let selected = switch family {
-        case .systemMedium: favorite
         case .systemLarge: large
-        case .accessoryRectangular: rectangular
         case .systemSmall: small
-        default: compact ?? small
+        default: favorite
         }
         // On upgrade or resize, carry the original choice even if unsupported.
         // The card asks for reselection instead of silently changing subjects.
-        return selected ?? favorite ?? large ?? small ?? rectangular ?? compact
+        return selected ?? favorite ?? large ?? small
     }
 }

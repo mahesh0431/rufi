@@ -1104,7 +1104,7 @@ private struct FocusWidgetCard: View {
                 } else if let snapshot {
                     Task { problem = await shell.logFocusDose(action, snapshot: snapshot) { logged += 1 } }
                 }
-            }, contentMargin: family.rufiMargin)
+            }, contentMargin: WidgetFamily.rufiMargin)
             .frame(height: family == .systemLarge ? FocusTileMetrics.largeHeight : FocusTileMetrics.compactHeight)
             .clipShape(.rect(cornerRadius: FocusTileMetrics.cornerRadius, style: .continuous))
             .overlay { if style == .minimal { FocusHairline(theme: shell.theme) } }

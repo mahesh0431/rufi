@@ -22,14 +22,7 @@ struct RufiWidgetStyleIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Widget style"
     @Parameter(title: "Style", default: .visual, supportedValues: [.visual, .minimal]) var style: WidgetStyleChoice?
 
-    // The Lock Screen has one design, so there is nothing to choose.
-    static var parameterSummary: some ParameterSummary {
-        When(widgetFamily: .oneOf, [.accessoryRectangular, .accessoryCircular, .accessoryInline]) {
-            Summary()
-        } otherwise: {
-            Summary { \.$style }
-        }
-    }
+    static var parameterSummary: some ParameterSummary { Summary { \.$style } }
 
     func resolved(in ui: WidgetUIStateSnapshot) -> WidgetVisualStyle {
         switch style {

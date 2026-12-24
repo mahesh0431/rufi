@@ -35,7 +35,7 @@ nonisolated struct FavoriteProvider: AppIntentTimelineProvider {
         guard favorite.owner == snapshot.ownerScope else { return .init(date: .now) }
         return switch favorite.choice {
         case .shipped(let design):
-            .init(date: .now, snapshot: snapshot, ui: ui, style: design.style ?? .visual, subject: design.subject)
+            .init(date: .now, snapshot: snapshot, ui: ui, style: design.style, subject: design.subject)
         case .saved(let spec): .init(date: .now, snapshot: snapshot, ui: ui, custom: spec)
         }
     }
