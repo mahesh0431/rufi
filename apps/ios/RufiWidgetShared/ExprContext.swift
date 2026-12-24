@@ -121,16 +121,24 @@ nonisolated struct ExprContext: Sendable {
     }
 
     func evalSeries(_ e: String) -> [Double?] {
-        guard case .array(let a) = lookup(e) else { return [] }
-        return a.prefix(WidgetLimits.samples).map {
+        samples(e).map {
             guard let n = $0.doubleValue, n.isFinite, abs(n) < 1e12 else { return nil }
             return n
         }
     }
-    func evalBoolSeries(_ e: String) -> [Bool?] {
-        guard case .array(let a) = lookup(e) else { return [] }
-        return a.prefix(WidgetLimits.samples).map { $0.boolValue }
+    func evalBoolSeries(_ e: String) -> [Bool?] { samples(e).map(\.boolValue) }
+
+    /// A list of words, such as dates.
+    func evalWords(_ e: String) -> [String?] {
+        samples(e).map { if case .string(let word) = $0 { word } else { nil } }
     }
+
+    /// Oldest first, so the newest are the ones kept.
+    private func samples(_ e: String) -> ArraySlice<WidgetValue> {
+        guard case .array(let a) = lookup(e) else { return [] }
+        return a.suffix(WidgetLimits.samples)
+    }
+
     func binding(_ fields: [String: WidgetValue]) -> Self {
         var nested = self
         nested.item = fields

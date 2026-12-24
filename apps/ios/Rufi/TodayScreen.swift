@@ -899,7 +899,7 @@ struct MiniBarSparkline: View {
             }
 
             // Drawn from zero, as the same days are in a widget.
-            let paths = SparkPaths(values, in: size, bars: true, spacing: gap, highlight: highlightIndex)
+            let paths = SparkPaths(values, in: size, mode: "bars", spacing: gap, highlight: highlightIndex)
             context.fill(paths.bars, with: .color(color.opacity(0.34)))
             context.fill(paths.accent, with: .color(color.opacity(0.96)))
             context.stroke(paths.ticks, with: .color(color.opacity(0.5)), lineWidth: 1.5)

@@ -33,16 +33,15 @@ nonisolated struct FavoriteProvider: AppIntentTimelineProvider {
             return .init(date: .now, snapshot: snapshot, ui: ui)
         }
         guard favorite.owner == snapshot.ownerScope else { return .init(date: .now) }
-        return .init(date: .now, snapshot: snapshot, ui: ui, style: favorite.design.style ?? .visual,
-                     subject: favorite.design.subject)
+        return switch favorite.choice {
+        case .shipped(let design):
+            .init(date: .now, snapshot: snapshot, ui: ui, style: design.style ?? .visual, subject: design.subject)
+        case .saved(let spec): .init(date: .now, snapshot: snapshot, ui: ui, custom: spec)
+        }
     }
 
     func snapshot(for configuration: FavoriteWidgetIntent, in context: Context) async -> RufiWidgetEntry {
-        let entry = current(configuration, family: context.family)
-        if context.isPreview, entry.subject == nil {
-            return RufiWidgetEntry(date: entry.date).gallery(isPreview: true, family: context.family)
-        }
-        return entry.gallery(isPreview: context.isPreview, family: context.family)
+        current(configuration, family: context.family).gallery(isPreview: context.isPreview, family: context.family)
     }
 
     func timeline(for configuration: FavoriteWidgetIntent, in context: Context) async -> Timeline<RufiWidgetEntry> {

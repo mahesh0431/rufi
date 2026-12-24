@@ -1,0 +1,425 @@
+{
+  "v": 1,
+  "sizes": ["small", "medium", "large"],
+  "id": "hba1c-trend",
+  "title": "HbA1c trend",
+  "widgetURL": "rufi://chat?prompt=Show%20my%20HbA1c%20trend",
+  "background": {
+    "colors": ["#F4F8F9|#091318", "#E1EBEF|#122830", "#CEDDE3|#20414D"],
+    "angle": 125
+  },
+  "backgroundArt": {
+    "type": "zstack",
+    "children": [
+      {
+        "type": "shape",
+        "kind": "circle",
+        "width": 215,
+        "height": 215,
+        "offsetX": -100,
+        "offsetY": -60,
+        "blur": 26,
+        "fill": {
+          "colors": ["#9CC3D090|#5D8FA070", "#9CC3D000|#5D8FA000"],
+          "radial": true
+        }
+      },
+      {
+        "type": "shape",
+        "kind": "circle",
+        "width": 215,
+        "height": 215,
+        "offsetX": 104,
+        "offsetY": 58,
+        "blur": 26,
+        "fill": {
+          "colors": ["#FFFFFFD0|#9CC3D042", "#FFFFFF00|#9CC3D000"],
+          "radial": true
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$large",
+        "child": {
+          "type": "shape",
+          "kind": "circle",
+          "width": 260,
+          "height": 260,
+          "offsetX": 104,
+          "offsetY": 140,
+          "blur": 26,
+          "fill": {
+            "colors": ["#FFFFFFD0|#9CC3D042", "#FFFFFF00|#9CC3D000"],
+            "radial": true
+          }
+        }
+      },
+      {
+        "type": "when",
+        "expr": "$small",
+        "child": {
+          "type": "vectorPath",
+          "path": "M 84 28.4 C 86.54 28.4 88.6 30.46 88.6 33 C 88.6 35.54 86.54 37.6 84 37.6 C 81.46 37.6 79.4 35.54 79.4 33 C 79.4 30.46 81.46 28.4 84 28.4 Z M 93 24 C 94.1 24 95 24.9 95 26 C 95 27.1 94.1 28 93 28 C 91.9 28 91 27.1 91 26 C 91 24.9 91.9 24 93 24 Z M 76 25.5 C 76.83 25.5 77.5 26.17 77.5 27 C 77.5 27.83 76.83 28.5 76 28.5 C 75.17 28.5 74.5 27.83 74.5 27 C 74.5 26.17 75.17 25.5 76 25.5 Z M 92 41.4 C 92.88 41.4 93.6 42.12 93.6 43 C 93.6 43.88 92.88 44.6 92 44.6 C 91.12 44.6 90.4 43.88 90.4 43 C 90.4 42.12 91.12 41.4 92 41.4 Z",
+          "fill": {
+            "colors": ["#FFFFFFC0|#C2DCE548", "#FFFFFF58|#C2DCE518"],
+            "angle": 90
+          }
+        }
+      },
+      {
+        "type": "vectorPath",
+        "path": "M 0 100 L 0 80 Q 24 71 50 79 Q 76 87 100 75 L 100 100 Z",
+        "fill": {
+          "colors": ["#7FA6B544|#3F667560", "#6D93A224|#2A485438"],
+          "angle": 90
+        }
+      },
+      {
+        "type": "vectorPath",
+        "path": "M 0 100 L 0 88 Q 26 95 52 88 Q 78 81 100 89 L 100 100 Z",
+        "fill": {
+          "colors": ["#5D8A9B4C|#5D8A9B48", "#3F667530|#2A485440"],
+          "angle": 90
+        }
+      }
+    ]
+  },
+  "root": {
+    "type": "when",
+    "expr": "exists($data.a1c.text)",
+    "child": {
+      "type": "vstack",
+      "spacing": 0,
+      "children": [
+        {
+          "type": "when",
+          "expr": "$small",
+          "child": {
+            "type": "vstack",
+            "spacing": 3,
+            "alignment": "leading",
+            "children": [
+              {
+                "type": "hstack",
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 5,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "testtube.2",
+                        "size": 12,
+                        "color": "#3F6675|#9CC3D0",
+                        "decorative": true
+                      },
+                      {
+                        "type": "text",
+                        "content": "HbA1c",
+                        "size": 13,
+                        "weight": "semibold",
+                        "color": "#14262E|#FFFFFF"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "spacer"
+                  },
+                  {
+                    "type": "text",
+                    "content": "$data.a1c.day",
+                    "size": 11,
+                    "weight": "medium",
+                    "design": "rounded",
+                    "color": "#35444C|#CFDBE0"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "content": "$data.a1c.text",
+                "size": 27,
+                "weight": "bold",
+                "design": "rounded",
+                "color": "#14262E|#FFFFFF"
+              },
+              {
+                "type": "when",
+                "expr": "exists($data.a1c.range)",
+                "child": {
+                  "type": "text",
+                  "content": "Range ${data.a1c.range}",
+                  "size": 11,
+                  "weight": "medium",
+                  "design": "rounded",
+                  "color": "#35444C|#CFDBE0"
+                }
+              },
+              {
+                "type": "sparkChart",
+                "series": "$data.a1c.values",
+                "dates": "$data.a1c.dates",
+                "band": {
+                  "low": "$data.a1c.low",
+                  "high": "$data.a1c.high"
+                },
+                "colors": ["#3F6675|#C2DCE5", "#6D93A2|#9CC3D0"],
+                "mode": "line",
+                "baseline": "auto",
+                "accentLast": true,
+                "labelColor": "#35444C|#CFDBE0",
+                "summary": "HbA1c over time, latest ${data.a1c.text} on ${data.a1c.day}"
+              }
+            ]
+          }
+        },
+        {
+          "type": "when",
+          "expr": "$medium",
+          "child": {
+            "type": "hstack",
+            "spacing": 12,
+            "children": [
+              {
+                "type": "vstack",
+                "spacing": 2,
+                "alignment": "leading",
+                "width": 100,
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 5,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "testtube.2",
+                        "size": 12,
+                        "color": "#3F6675|#9CC3D0",
+                        "decorative": true
+                      },
+                      {
+                        "type": "text",
+                        "content": "HbA1c",
+                        "size": 13,
+                        "weight": "semibold",
+                        "color": "#14262E|#FFFFFF"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "$data.a1c.text",
+                    "size": 31,
+                    "weight": "bold",
+                    "design": "rounded",
+                    "color": "#14262E|#FFFFFF"
+                  },
+                  {
+                    "type": "text",
+                    "content": "$data.a1c.day",
+                    "size": 11,
+                    "weight": "medium",
+                    "design": "rounded",
+                    "color": "#35444C|#CFDBE0"
+                  },
+                  {
+                    "type": "spacer",
+                    "minLength": 0
+                  },
+                  {
+                    "type": "when",
+                    "expr": "exists($data.a1c.range)",
+                    "child": {
+                      "type": "text",
+                      "content": "Printed range",
+                      "size": 11,
+                      "weight": "medium",
+                      "design": "rounded",
+                      "color": "#35444C|#CFDBE0"
+                    }
+                  },
+                  {
+                    "type": "when",
+                    "expr": "exists($data.a1c.range)",
+                    "child": {
+                      "type": "text",
+                      "content": "$data.a1c.range",
+                      "size": 11,
+                      "weight": "semibold",
+                      "design": "rounded",
+                      "color": "#14262E|#FFFFFF"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "card",
+                "flex": true,
+                "paddingH": 10,
+                "paddingV": 9,
+                "cornerRadius": 12,
+                "fill": {
+                  "color": "#FFFFFFD9|#0C1A21C7"
+                },
+                "stroke": "#FFFFFFE0|#9CC3D03D",
+                "child": {
+                  "type": "sparkChart",
+                  "series": "$data.a1c.values",
+                  "dates": "$data.a1c.dates",
+                  "band": {
+                    "low": "$data.a1c.low",
+                    "high": "$data.a1c.high"
+                  },
+                  "colors": ["#3F6675|#C2DCE5", "#6D93A2|#9CC3D0"],
+                  "mode": "line",
+                  "baseline": "auto",
+                  "accentLast": true,
+                  "labelColor": "#35444C|#CFDBE0",
+                  "summary": "HbA1c over time, latest ${data.a1c.text} on ${data.a1c.day}"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "when",
+          "expr": "$large",
+          "child": {
+            "type": "vstack",
+            "spacing": 9,
+            "alignment": "leading",
+            "children": [
+              {
+                "type": "hstack",
+                "children": [
+                  {
+                    "type": "hstack",
+                    "spacing": 5,
+                    "children": [
+                      {
+                        "type": "icon",
+                        "name": "testtube.2",
+                        "size": 12,
+                        "color": "#3F6675|#9CC3D0",
+                        "decorative": true
+                      },
+                      {
+                        "type": "text",
+                        "content": "HbA1c",
+                        "size": 13,
+                        "weight": "semibold",
+                        "color": "#14262E|#FFFFFF"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "spacer"
+                  },
+                  {
+                    "type": "text",
+                    "content": "$data.a1c.day",
+                    "size": 11,
+                    "weight": "medium",
+                    "design": "rounded",
+                    "color": "#35444C|#CFDBE0"
+                  }
+                ]
+              },
+              {
+                "type": "hstack",
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "$data.a1c.text",
+                    "size": 34,
+                    "weight": "bold",
+                    "design": "rounded",
+                    "color": "#14262E|#FFFFFF"
+                  },
+                  {
+                    "type": "spacer"
+                  },
+                  {
+                    "type": "when",
+                    "expr": "exists($data.a1c.range)",
+                    "child": {
+                      "type": "text",
+                      "content": "Printed range ${data.a1c.range}",
+                      "size": 11,
+                      "weight": "medium",
+                      "design": "rounded",
+                      "color": "#35444C|#CFDBE0"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "card",
+                "flex": true,
+                "paddingH": 10,
+                "paddingV": 9,
+                "cornerRadius": 12,
+                "fill": {
+                  "color": "#FFFFFFD9|#0C1A21C7"
+                },
+                "stroke": "#FFFFFFE0|#9CC3D03D",
+                "child": {
+                  "type": "sparkChart",
+                  "series": "$data.a1c.values",
+                  "dates": "$data.a1c.dates",
+                  "band": {
+                    "low": "$data.a1c.low",
+                    "high": "$data.a1c.high"
+                  },
+                  "colors": ["#3F6675|#C2DCE5", "#6D93A2|#9CC3D0"],
+                  "mode": "line",
+                  "baseline": "auto",
+                  "accentLast": true,
+                  "labelColor": "#35444C|#CFDBE0",
+                  "summary": "HbA1c over time, latest ${data.a1c.text} on ${data.a1c.day}"
+                }
+              },
+              {
+                "type": "forEach",
+                "source": "$data.a1c.items",
+                "filter": "!$item.latest",
+                "limit": 3,
+                "overflowFilter": "false",
+                "spacing": 7,
+                "child": {
+                  "type": "hstack",
+                  "paddingH": 10,
+                  "children": [
+                    {
+                      "type": "text",
+                      "content": "$item.day",
+                      "size": 12,
+                      "weight": "medium",
+                      "design": "rounded",
+                      "color": "#35444C|#CFDBE0"
+                    },
+                    {
+                      "type": "spacer"
+                    },
+                    {
+                      "type": "text",
+                      "content": "$item.text",
+                      "size": 13,
+                      "weight": "semibold",
+                      "design": "rounded",
+                      "color": "#14262E|#FFFFFF"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -120,7 +120,7 @@ struct RufiWidgetView: View {
 
     // A Home Screen design hangs from the top, where its art expects it.
     // The Lock Screen's small shapes, and a lone line, sit in the middle.
-    private var startsAtTop: Bool { contentMargin > 0 && spec != .unavailable }
+    private var startsAtTop: Bool { contentMargin > 0 && !spec.isNotice }
 
     private var content: some View {
         Group {
@@ -131,7 +131,7 @@ struct RufiWidgetView: View {
                 if spec.root.hasContent(in: context) {
                     RenderNodeView(node: spec.root, ctx: context, mode: mode)
                         .environment(\.minimalWidget, spec.id.hasPrefix("minimal-"))
-                        .privacySensitive()
+                        .modifier(PrivateUnlessLoading(loading: redaction.contains(.placeholder)))
                         .frame(maxHeight: .infinity, alignment: startsAtTop ? .top : .center)
                 } else {
                     VStack(spacing: 3) {
@@ -157,6 +157,16 @@ struct RufiWidgetView: View {
 
     var backgroundLayer: some View {
         WidgetBackground(spec: spec, providers: providers, localState: localState, mode: mode)
+    }
+}
+
+/// `privacySensitive` undoes iOS's loading placeholder, whichever value it is
+/// given, and a loading widget has only the example to hide.
+private struct PrivateUnlessLoading: ViewModifier {
+    let loading: Bool
+
+    func body(content: Content) -> some View {
+        if loading { content } else { content.privacySensitive() }
     }
 }
 
@@ -344,7 +354,10 @@ private struct RenderNodeView: View {
             .accessibilityHidden(true)
         case .sparkChart(let p):
             SparkNodeView(p: p, values: ctx.evalSeries(p.series), scheme: scheme,
-                          summary: ctx.evalString(p.summary ?? "Chart"), labels: p.labels?.map { ctx.evalString($0) },
+                          summary: ctx.evalString(p.summary ?? "Chart"), lows: p.lowSeries.map { ctx.evalSeries($0) },
+                          dates: p.dates.map { ctx.evalWords($0) },
+                          band: p.band.map { ($0.low.flatMap(ctx.evalDoubleOptional), $0.high.flatMap(ctx.evalDoubleOptional)) },
+                          labels: p.labels?.map { ctx.evalString($0) },
                           referenceValue: p.referenceValue.flatMap { ctx.evalDoubleOptional($0) })
         case .dotMatrix(let p):
             let vals = ctx.evalBoolSeries(p.values), sz = p.dotSize ?? 10, sp = p.spacing ?? 5

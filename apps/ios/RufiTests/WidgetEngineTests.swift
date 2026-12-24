@@ -5,6 +5,20 @@ import WidgetKit
 
 @MainActor
 struct WidgetEngineTests {
+    /// While iOS loads a widget, its example readings are only shapes.
+    @Test func aLoadingWidgetShowsNoWords() throws {
+        func picture(_ reading: String, _ reasons: RedactionReasons) throws -> Data {
+            // The same width, so only the words differ.
+            let spec = WidgetSpec(id: "loading", title: "Loading", root: .text(.init(content: reading, design: "monospaced")))
+            let view = RufiWidgetView(spec: spec, providers: [:], localState: [:], mode: .inApp(focus: false) { _ in })
+                .environment(\.redactionReasons, reasons)
+                .frame(width: 158, height: 158)
+            return try #require(ImageRenderer(content: view).uiImage?.pngData())
+        }
+        #expect(try picture("7h 32m", []) != picture("6h 10m", []))
+        #expect(try picture("7h 32m", .placeholder) == picture("6h 10m", .placeholder))
+    }
+
     @Test func allFamiliesDecodeBoundedBundledDesigns() throws {
         #expect(WidgetSpecLibrary.specs.count == 16)
         for style in WidgetVisualStyle.allCases {
@@ -262,7 +276,7 @@ struct WidgetEngineTests {
             }
         }
         let size = CGSize(width: 70, height: 106)
-        let bars = SparkPaths([240, 480], in: size, bars: true, spacing: 4, highlight: 1)
+        let bars = SparkPaths([240, 480], in: size, mode: "bars", spacing: 4, highlight: 1)
         #expect(abs(bars.accent.boundingRect.height - 2 * bars.bars.boundingRect.height) < 0.01)
         #expect(bars.accent.boundingRect.maxY == bars.bars.boundingRect.maxY)
     }
@@ -377,9 +391,9 @@ struct WidgetEngineTests {
 
     @Test func chartsDistinguishZeroGapsIsolatedSamplesAndNegativeValues() throws {
         let size = CGSize(width: 150, height: 48)
-        let zero = SparkPaths([0], in: size, bars: true, spacing: 3)
+        let zero = SparkPaths([0], in: size, mode: "bars", spacing: 3)
         #expect(zero.bars.isEmpty && !zero.ticks.isEmpty && zero.ticks.boundingRect.height == 0)
-        let signed = SparkPaths([-4, nil, 3], in: size, bars: true, spacing: 3)
+        let signed = SparkPaths([-4, nil, 3], in: size, mode: "bars", spacing: 3)
         #expect(!signed.gaps.isEmpty && CGRect(origin: .zero, size: size).contains(signed.bars.boundingRect))
         func pixels(_ values: [Double?], _ mode: String) throws -> Data {
             let chart = SparkNodeView(p: .init(series: "$s", colors: ["accent"], mode: mode),
@@ -389,21 +403,21 @@ struct WidgetEngineTests {
         }
         #expect(try pixels([0], "bars") != pixels([nil], "bars"))
         #expect(try pixels([nil, 5, nil], "line") != pixels([nil, nil, nil], "line"))
-        let isolated = SparkPaths([5, nil, 3], in: size, bars: false, spacing: 3)
+        let isolated = SparkPaths([5, nil, 3], in: size, mode: "line", spacing: 3)
         #expect(!isolated.line.isEmpty && isolated.area.isEmpty)
     }
 
     @Test func chartDomainsAndSmoothedRunsStayIndependent() {
         let size = CGSize(width: 140, height: 46)
-        let flat = SparkPaths([0, nil], in: size, bars: true, spacing: 2, auto: true)
+        let flat = SparkPaths([0, nil], in: size, mode: "bars", spacing: 2, auto: true)
         #expect(flat.ticks.boundingRect.midY == 43)
         #expect(flat.gaps.boundingRect.midY == 43)
-        let bars = SparkPaths([60, 61], in: size, bars: true, spacing: 2, auto: true,
+        let bars = SparkPaths([60, 61], in: size, mode: "bars", spacing: 2, auto: true,
                               referenceValue: 62, highlight: 1)
         #expect(bars.reference.boundingRect.midY > 3)
         #expect(bars.reference.boundingRect.midY < bars.accent.boundingRect.minY)
         #expect(bars.accent.boundingRect.height > bars.bars.boundingRect.height + 15)
-        let curve = SparkPaths([60, 62, 61, nil, 59, nil, 63], in: size, bars: false, spacing: 0,
+        let curve = SparkPaths([60, 62, 61, nil, 59, nil, 63], in: size, mode: "line", spacing: 0,
                                auto: true, smooth: true, highlight: 6)
         #expect(curve.area.boundingRect.maxX == 50)
         #expect(curve.line.contains(CGPoint(x: 90, y: 39)))
@@ -502,6 +516,125 @@ struct WidgetEngineTests {
                             Attachment.record(try #require(image.pngData()), named: "\(id)\(suffix)-\(family.rawValue)-\(scheme).png")
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// The cases `packages/widgets` holds the Mac to, so both read a design the same.
+    @Test func expressionsMeanWhatTheyMeanOnTheMac() throws {
+        struct Fixtures: Decodable {
+            struct Context: Decodable { let providers: [String: WidgetValue], local: [String: String], item: [String: WidgetValue] }
+            struct Case: Decodable { let kind, input: String; let expected: WidgetValue?; let refused: Bool? }
+            let context: Context, cases: [Case]
+        }
+        let url = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../packages/widgets/src/expr-fixtures.json").standardized
+        let fixtures = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        #expect(!fixtures.cases.isEmpty)
+        let ctx = ExprContext(providers: fixtures.context.providers, local: fixtures.context.local, item: fixtures.context.item)
+        for each in fixtures.cases {
+            let refused: Bool
+            if each.kind == "text" {
+                #expect(.string(ctx.evalString(each.input)) == each.expected, "\(each.input)")
+                refused = (try? WidgetExpression.text(each.input)) == nil
+            } else {
+                let read = each.kind == "number" ? ctx.evalDoubleOptional(each.input).map(WidgetValue.number) : .bool(ctx.evalBool(each.input))
+                #expect(read == each.expected, "\(each.input)")
+                refused = (try? WidgetExpression.value(each.input)) == nil
+            }
+            #expect(refused == (each.refused == true), "\(each.input)")
+        }
+    }
+
+    @Test func aDesignForALaterRufiAsksForAnUpdate() throws {
+        let later = try WidgetSpecLibrary.decode(#"{"v":2,"sizes":["medium","wall"],"id":"a","title":"A","root":{"type":"hologram"}}"#)
+        #expect(later.isNewer && later.families == [.systemMedium])
+        #expect(later.root == .text(.init(content: "Update Rufi", role: "caption", lineLimit: 3)))
+        let leaf = #"{"type":"text","content":"x"}"#
+        #expect(try WidgetSpecLibrary.decode(#"{"v":1,"id":"a","title":"A","root":\#(leaf)}"#).families == [.systemSmall, .systemMedium, .systemLarge])
+        for wrong in [#""v":0"#, #""sizes":[]"#, #""sizes":["wall"]"#] {
+            #expect(throws: (any Error).self) { try WidgetSpecLibrary.decode(#"{\#(wrong),"id":"a","title":"A","root":\#(leaf)}"#) }
+        }
+    }
+
+    @Test func readingsStandByDateAndEvenlyWhenADateCannotBeRead() {
+        let dates = ["2026-01-01", "2026-04-11", "2026-11-07"]
+        let x = SparkDates.places(dates, count: 3, width: 200)
+        #expect(abs((x[1] - x[0]) / (x[2] - x[0]) - 100.0 / 310) < 0.001)
+        #expect(x[0] == 13 && x[2] == 187)
+        #expect(SparkDates.places(["2026-01-01", nil, "2026-11-07"], count: 3, width: 210) == [35, 105, 175])
+        #expect(SparkDates.places(["2026-01-01"], count: 1, width: 200) == [100])
+        // The curve still never goes past a real value.
+        let size = CGSize(width: 200, height: 100)
+        let steep = SparkPaths([1, 9, 9, 2, 8], dates: ["2026-01-01", "2026-01-03", "2026-05-01", "2026-05-02", "2026-12-01"],
+                               in: size, mode: "line", spacing: 6, auto: true, smooth: true)
+        #expect(steep.points.boundingRect.insetBy(dx: 0, dy: 2.4).contains(steep.line.boundingRect))
+        // A lone reading, or one beside a result with no number, is a dot.
+        let lone = SparkPaths([5.4, nil], dates: ["2026-04-20", "2026-11-12"], in: size, mode: "line", spacing: 6, auto: true)
+        #expect(!lone.points.isEmpty && lone.line.isEmpty && !lone.gaps.isEmpty)
+
+        let crowded = ["2024-11-05", "2025-02-11", "2025-03-02", "2026-11-12"]
+        #expect(SparkDates.labels(crowded, at: [20, 40, 45, 200]).map(\.index) == [0, 3])
+        #expect(SparkDates.labels(crowded, at: [20, 80, 140, 200]).count == 4)
+    }
+
+    @Test func aPrintedRangeIsOnTheScaleAndAnOpenEndRunsOff() throws {
+        let size = CGSize(width: 200, height: 100)
+        func chart(_ low: Double?, _ high: Double?) -> SparkPaths {
+            SparkPaths([6.1], band: (low, high), in: size, mode: "line", spacing: 6, auto: true)
+        }
+        let both = try #require(chart(4, 5.6).band)
+        #expect(both.minY > chart(4, 5.6).line.boundingRect.midY && both.maxY < 100)
+        #expect(chart(nil, 5.7).band?.maxY == 100)
+        #expect(chart(4, nil).band?.minY == 0)
+        #expect(chart(nil, nil).band == nil)
+    }
+
+    @Test func lowHighBarsRunBetweenBothEndsAndNeedBoth() throws {
+        let size = CGSize(width: 200, height: 100)
+        let bars = SparkPaths([128, 122, 131], lows: [82, nil, 85], in: size, mode: "range", spacing: 6, auto: true)
+        #expect(bars.bars.boundingRect.height > 60 && bars.bars.boundingRect.maxY < 97)
+        #expect(!bars.bars.contains(CGPoint(x: 100, y: 50)) && abs(bars.gaps.boundingRect.midX - 100) < 0.01)
+        let equal = SparkPaths([80, 120], lows: [80, 60], in: size, mode: "range", spacing: 6, auto: true, highlight: 1)
+        #expect(abs(equal.bars.boundingRect.height - equal.bars.boundingRect.width) < 0.01)
+        func validate(_ props: SparkProps) throws { try WidgetSpec(id: "test", title: "Test", root: .sparkChart(props)).validate() }
+        try validate(.init(series: "$data.bp.values", lowSeries: "$data.bp.lows", dates: "$data.bp.dates", colors: ["accent"], mode: "range"))
+        for wrong in [SparkProps(series: "$s", colors: ["accent"], mode: "range"), .init(series: "$s", lowSeries: "$l", colors: ["accent"]),
+                      .init(series: "$s", dates: "dates", colors: ["accent"]), .init(series: "$s", band: .init(low: "4 +"), colors: ["accent"]),
+                      .init(series: "$s", colors: ["accent"], mode: "pie")] {
+            #expect(throws: SpecError.self) { try validate(wrong) }
+        }
+    }
+
+    /// `Fixtures/hba1c-trend.json` is what the widget compiler makes of `sources/hba1c-trend.json`.
+    @Test func aLabTrendDrawsItsReadingsDatesAndPrintedRange() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/hba1c-trend.json")
+        let spec = try WidgetSpecLibrary.decode(String(contentsOf: url, encoding: .utf8))
+        #expect(spec.v == 1 && spec.families == [.systemSmall, .systemMedium, .systemLarge])
+        for family in spec.families {
+            for scheme in [ColorScheme.light, .dark] {
+                func image(_ data: [String: WidgetValue], _ mode: WidgetRenderingMode = .fullColor) throws -> UIImage {
+                    let view = WidgetPreview(spec: spec, family: family, data: data)
+                        .frame(width: family == .systemSmall ? 158 : 338, height: family == .systemLarge ? 354 : 158)
+                        .environment(\.colorScheme, scheme).environment(\.widgetRenderingMode, mode)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 3
+                    return try #require(renderer.uiImage)
+                }
+                func changing(_ name: String, _ value: WidgetValue) -> [String: WidgetValue] {
+                    var data = spec.exampleProviders
+                    guard case .object(var fields) = data["data.a1c"] else { return data }
+                    fields[name] = value
+                    data["data.a1c"] = .object(fields)
+                    return data
+                }
+                let usual = try image(spec.exampleProviders)
+                Attachment.record(try #require(usual.pngData()), named: "hba1c-trend-\(family.rawValue)-\(scheme).png")
+                Attachment.record(try #require(image(spec.exampleProviders, .accented).pngData()), named: "hba1c-trend-\(family.rawValue)-\(scheme)-tinted.png")
+                let evenly: WidgetValue = .array(["2026-01-14", "2026-05-29", "2026-10-09"].map(WidgetValue.string))
+                for (name, value) in [("dates", evenly), ("high", .number(5)), ("values", .array([.number(6.1), .null, .number(5.5)]))] {
+                    #expect(try image(changing(name, value)).pngData() != usual.pngData())
                 }
             }
         }

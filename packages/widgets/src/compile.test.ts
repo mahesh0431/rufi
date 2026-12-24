@@ -374,3 +374,12 @@ test("a def used twice is checked with each use's own condition", () => {
   expect(used("$medium", "!$medium")).toMatchObject(covered);
   expect(used("!$medium", "!$medium")).toEqual([]);
 });
+
+test("the iPhone's tests draw the HbA1c trend this compiler makes", async () => {
+  const kept = new URL(
+    "../../../apps/ios/RufiTests/Fixtures/hba1c-trend.json",
+    import.meta.url,
+  );
+  const { spec } = compiled(await source("hba1c-trend"));
+  expect(JSON.parse(await readFile(kept, "utf8"))).toEqual(spec);
+});

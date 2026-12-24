@@ -12,7 +12,9 @@ nonisolated enum WidgetStyleChoice: String, AppEnum {
     static let persistentIdentifier = "WidgetVisualStyle"
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Style"
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .automatic: "Default", .visual: "Visual", .minimal: "Minimal"
+        .automatic: "Default",
+        .visual: .init(title: "Visual", image: .init(systemName: "paintpalette.fill")),
+        .minimal: .init(title: "Minimal", image: .init(systemName: "text.alignleft"))
     ]
 }
 
@@ -61,10 +63,11 @@ struct SetWidgetUIStateIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        if let spec = WidgetSpecLibrary.design(widgetId), let kind = RufiWidgetKind.matching(spec.id) {
+        let storage = WidgetStorage.shared()
+        if let spec = WidgetSpecLibrary.design(widgetId, owner: owner, in: storage) {
             let action = WidgetAction(kind: "local", op: op, key: key, value: value)
-            try? await WidgetStorage.shared()?.update(action, spec: spec, owner: owner, accessibility: accessibility)
-            WidgetCenter.shared.reloadTimelines(ofKind: kind.kind)
+            try? await storage?.update(action, spec: spec, owner: owner, accessibility: accessibility)
+            if let kind = RufiWidgetKind.matching(spec.id) { WidgetCenter.shared.reloadTimelines(ofKind: kind.kind) }
             WidgetCenter.shared.reloadTimelines(ofKind: RufiWidgetGroup.favoriteKind)
         }
         return .result()

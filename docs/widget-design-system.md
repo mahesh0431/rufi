@@ -35,7 +35,7 @@ Subtract the outer padding from the outer corner radius. With a 24 pt preview ra
 
 Each signal keeps one hue in both styles and in the app: Sleep teal, Steps indigo, Resting HR coral and HRV green. Use the `sleep`, `steps`, `restingHr` and `hrv` colour tokens, and `sleepQuiet` or `stepsQuiet` for the days before. Differences from an average stay in the quiet ink, never green or orange.
 
-Draw daily totals (Sleep and Steps) as bars from zero and Resting HR and HRV as lines. The Sleep ring runs from 0 to 10 hours with a tick at the seven-day average.
+Draw daily totals (Sleep and Steps) as bars from zero and Resting HR and HRV as lines. Place lab results by date and mark each one. Draw the printed range behind them as a neutral grey band, never in a colour that could read as good or bad. Draw pairs such as blood pressure as bars from the low end to the high end. The Sleep ring runs from 0 to 10 hours with a tick at the seven-day average.
 
 Show each unit once. For example, a reading labelled “Steps” needs only “8,420” beside it.
 

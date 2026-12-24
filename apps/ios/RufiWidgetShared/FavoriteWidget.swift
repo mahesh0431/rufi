@@ -5,8 +5,32 @@ nonisolated struct FavoriteDesign: Codable, Hashable, Sendable {
     let subject: RufiWidgetKind
     /// None for the Lock Screen, which has one design.
     let style: WidgetVisualStyle?
+}
 
-    var title: String { [subject.title, style?.title].compactMap(\.self).joined(separator: " · ") }
+/// What Custom can show: a design Rufi ships, or one saved for this pairing.
+nonisolated enum FavoriteChoice: Sendable {
+    case shipped(FavoriteDesign), saved(WidgetSpec)
+
+    var id: String {
+        switch self {
+        case .shipped(let design): [design.subject.rawValue, design.style?.rawValue].compactMap(\.self).joined(separator: "|")
+        case .saved(let spec): "saved|" + spec.id
+        }
+    }
+
+    var families: [WidgetFamily] {
+        switch self {
+        case .shipped(let design): design.subject.families.filter { $0.isLockScreen == (design.style == nil) }
+        case .saved(let spec): spec.families
+        }
+    }
+
+    func spec(_ family: WidgetFamily) -> WidgetSpec? {
+        switch self {
+        case .shipped(let design): design.subject.design(family, style: design.style ?? .visual).flatMap { WidgetSpecLibrary.specs[$0] }
+        case .saved(let spec): spec
+        }
+    }
 }
 
 nonisolated struct FavoriteWidgetEntity: AppEntity {
@@ -14,9 +38,19 @@ nonisolated struct FavoriteWidgetEntity: AppEntity {
     static let defaultQuery = FavoriteWidgetQuery()
 
     let owner: String
-    let design: FavoriteDesign
-    var id: String { [owner, design.subject.rawValue, design.style?.rawValue].compactMap(\.self).joined(separator: "|") }
-    var displayRepresentation: DisplayRepresentation { .init(title: "\(design.title)") }
+    let choice: FavoriteChoice
+    /// A picture of it with fictional values, while it is being chosen.
+    var thumbnail: Data?
+    var id: String { owner + "|" + choice.id }
+
+    var displayRepresentation: DisplayRepresentation {
+        let (title, subtitle) = switch choice {
+        case .shipped(let design): (design.subject.title, design.style?.title)
+        case .saved(let spec): (spec.title, "Custom")
+        }
+        return DisplayRepresentation(title: "\(title)", subtitle: subtitle.map { "\($0)" },
+                                     image: thumbnail.map { .init(data: $0, isTemplate: false) })
+    }
 }
 
 nonisolated struct FavoriteWidgetQuery: EntityQuery {
@@ -24,16 +58,21 @@ nonisolated struct FavoriteWidgetQuery: EntityQuery {
     var family: WidgetFamily = .systemMedium
 
     private var designs: [FavoriteWidgetEntity] {
-        guard let owner = try? storage?.load().ownerScope else { return [] }
-        return RufiWidgetKind.allCases.flatMap { subject in
-            ([nil] + WidgetVisualStyle.allCases).map { style in
-                FavoriteWidgetEntity(owner: owner, design: .init(subject: subject, style: style))
-            }
+        guard let storage, let owner = try? storage.load().ownerScope else { return [] }
+        let shipped = RufiWidgetKind.allCases.flatMap { subject in
+            ([nil] + WidgetVisualStyle.allCases).map { FavoriteChoice.shipped(.init(subject: subject, style: $0)) }
         }
+        return (shipped + storage.designs(for: owner).map(FavoriteChoice.saved)).map { .init(owner: owner, choice: $0) }
     }
 
     func suggestedEntities() async throws -> [FavoriteWidgetEntity] {
-        designs.filter { $0.design.subject.families.contains(family) && ($0.design.style == nil) == family.isLockScreen }
+        // iOS 27's Edit Widget never asks for a picture given as a closure, so each one is ready here.
+        var offered = designs.filter { $0.choice.families.contains(family) }
+        for index in offered.indices {
+            guard let spec = offered[index].choice.spec(family) else { continue }
+            offered[index].thumbnail = await WidgetThumbnails.png(spec, family, owner: offered[index].owner, in: storage)
+        }
+        return offered
     }
 
     func entities(for identifiers: [String]) async throws -> [FavoriteWidgetEntity] {

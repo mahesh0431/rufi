@@ -50,7 +50,7 @@ final class WidgetSnapshotPublisher {
                 try storage.publish(next)
             } catch {
                 // Never leave an earlier actionable projection after a failed replacement.
-                storage.clearAll()
+                storage.clearSnapshot()
                 reload(nil)
                 return
             }
@@ -188,7 +188,7 @@ final class WidgetSnapshotPublisher {
     func apply(_ intent: RunHealthHookIntent, shell: Shell, now: Date = .now) throws -> Bool {
         guard !shell.ended, intent.owner == shell.pairing.widgetScope,
               let today = shell.today?.on(now), today.day == intent.day, today.zone == intent.zone,
-              WidgetSpecLibrary.design(intent.widgetId)?.offersDoseActions == true else { return false }
+              WidgetSpecLibrary.design(intent.widgetId, owner: intent.owner, in: storage)?.offersDoseActions == true else { return false }
         let matches = today.doses.filter { $0.medicine.id == intent.medicineId && $0.at == intent.time }
         guard matches.count == 1, let dose = matches.first, let name = dose.medicine.name, !name.isEmpty,
               intent.name == name, intent.strength == dose.medicine.strength else { return false }

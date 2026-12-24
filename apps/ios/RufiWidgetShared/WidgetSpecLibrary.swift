@@ -66,6 +66,11 @@ nonisolated enum WidgetSpecLibrary {
         return spec
     }
 
+    /// Any design by its id: one Rufi ships, else one saved for this pairing.
+    static func design(_ id: String, owner: String, in storage: WidgetStorage?) -> WidgetSpec? {
+        design(id) ?? storage?.designs(for: owner).first { $0.id == id }
+    }
+
     /// A widget drawn before the Lock Screen had one design still names its old one.
     static func design(_ id: String) -> WidgetSpec? {
         specs[id] ?? WidgetVisualStyle.allCases.lazy.compactMap { style in
@@ -84,6 +89,19 @@ nonisolated enum WidgetSpecLibrary {
         }
         return specs
     }()
+}
+
+nonisolated extension WidgetSpec {
+    /// Where a saved design can go. The Lock Screen has only Rufi's own.
+    var families: [WidgetFamily] {
+        (sizes ?? WidgetSize.allCases).map { size in
+            switch size {
+            case .small: .systemSmall
+            case .medium: .systemMedium
+            case .large: .systemLarge
+            }
+        }
+    }
 }
 
 nonisolated extension WidgetFamily {

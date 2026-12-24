@@ -100,6 +100,31 @@ nonisolated struct RufiWidgetSnapshot: Codable, Sendable, Equatable {
         tomorrow?.comingUp = next
     }
 
+    /// Whether a widget has something of the person's to show at `date`.
+    func has(_ kind: RufiWidgetKind, at date: Date) -> Bool {
+        guard let day = current(at: date) else { return false }
+        let doses = day.doses?.isEmpty == false
+        let readings = ["steps", "sleepMinutes", "restingHr", "hrv"].contains(where: hasReading)
+        return switch kind {
+        case .doses: doses
+        case .sleep: hasReading("sleepMinutes")
+        case .morning: doses || day.comingUp?["hasNext"] == .bool(true) || readings
+        case .signals: readings
+        }
+    }
+
+    /// Whether a widget has everything it leads with at `date`, so its picture has no dashes.
+    func fills(_ kind: RufiWidgetKind, at date: Date) -> Bool {
+        guard has(kind, at: date) else { return false }
+        return switch kind {
+        case .doses, .sleep: true
+        case .morning: current(at: date)?.doses?.isEmpty == false && ["sleepMinutes", "steps", "restingHr"].allSatisfy(hasReading)
+        case .signals: hasReading("steps")
+        }
+    }
+
+    private func hasReading(_ name: String) -> Bool { signals?[name]?.doubleValue != nil }
+
     /// The day a widget shows at `date`: today, tomorrow once it has come, then none.
     func current(at date: Date) -> WidgetDay? {
         if date < midnight { return WidgetDay(day: day, midnight: midnight, doses: doses, comingUp: comingUp) }
@@ -176,10 +201,13 @@ nonisolated enum HealthDay {
                                                 timeZone: TimeZone(identifier: zone) ?? .current, calendar: Calendar(identifier: .gregorian)))
     }
 
+    static func date(_ day: String) -> Date? {
+        try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(day)
+    }
+
     /// A day in the last week by its weekday, an earlier one by its date.
     static func short(_ day: String, before today: String) -> String? {
-        let style = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
-        guard let date = try? style.parse(day), let now = try? style.parse(today) else { return nil }
+        guard let date = Self.date(day), let now = Self.date(today) else { return nil }
         let words = Date.FormatStyle(timeZone: .gmt)
         return now.timeIntervalSince(date) < 7 * 86400 ? date.formatted(words.weekday(.abbreviated))
             : date.formatted(words.day().month(.abbreviated))
