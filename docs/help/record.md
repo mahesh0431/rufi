@@ -4,7 +4,7 @@ Rufi shows your whole health record: Overview at a glance, and a page for each k
 
 ## Overview
 
-Overview is the first page you see. It has three parts, in this order:
+Overview is the first page you see. It has two parts, in this order:
 
 1. **Needs you:** documents that wait for you, then follow-ups that are overdue, due now or coming up in the next 30 days:
    - a document that was read, with results not saved yet, says how many it has and how many to check;
@@ -13,21 +13,27 @@ Overview is the first page you see. It has three parts, in this order:
 
    Click **Open** to go to the document's page (see [Documents](documents.md)), or to that follow-up on Follow-ups. Click **Ask Rufi** to put it in the chat's box and ask about it (see [Adding to a message](chat.md#adding-to-a-message)). A document read with nothing to save isn't here. When nothing waits, this part isn't shown.
 
-2. **Health record:** a tile for each of its pages that has something in it, with its count and a short summary. Click a tile to open that page. The pages with nothing in them are on one line under the tiles, **Nothing yet:** and their names. Click a name to open that page. When a page gets its first record, it gets its tile.
-3. **Recent changes:** your last 5 saves and undos, newest first, also the changes you made to your profile in Settings. Click one to see its receipt, the same as in the chat.
+2. **Recent changes:** your last 5 saves and undos, newest first, also the changes you made to your profile in Settings. Click one to see its receipt, the same as in the chat.
 
-Rufi works out the tiles from your saved health record, not with the AI. Each tile says what it counts:
+## My Health
 
-| Tile                          | What it says                                                                                                                                                                |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lab results                   | How many tests it lists, then the latest report (or the latest lab results you typed in the chat), its date, how many results it has, and how many have a note from the lab |
-| Measurements                  | The latest day with measurements, what was measured that day, and the date                                                                                                  |
-| Medicines                     | How many you take now, with their names, and how many more are in your history (stopped, paused, completed)                                                                 |
-| Conditions                    | How many are ongoing, with their names                                                                                                                                      |
-| Allergies                     | How many are active, with their names, or **None known** when you said so. **None recorded** means only that none is saved                                                  |
-| Visits, Symptoms, Care events | The latest one and its date, for example "Latest: Dr A. Fictional · Lakeview Family Clinic · 20 Aug 2026"                                                                   |
+My Health has a tile for each page of your health record, also for a page with nothing in it. A tile shows how many records the page has, when it has any, and a short line. Click a tile to open its page.
 
-A stopped medicine is still in your health record: its tile counts it in your history, and its page shows it.
+Rufi works out the tiles from your saved health record, not with the AI. The line says:
+
+| Tile                  | What its line says                                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Labs                  | How many tests, and the latest date                                                                                                                                            |
+| Measurements          | What was measured last, and the date                                                                                                                                           |
+| Medicines             | How many are active, or how many are in your history when none is, and today's doses taken                                                                                     |
+| Conditions            | How many are ongoing, or how many are recorded when none is                                                                                                                    |
+| Allergies             | How many are active, **None known** with the date when you said so, or **None recorded**, which means only that none is saved. For the names of your allergies, click the tile |
+| Visits                | How many, and the latest date                                                                                                                                                  |
+| Symptoms, Care events | How many entries, and the latest date                                                                                                                                          |
+
+On your iPhone some of these lines are shorter, such as only the latest date.
+
+A stopped medicine is still in your health record: its tile's count includes it, and its page shows it.
 
 ## The sidebar
 

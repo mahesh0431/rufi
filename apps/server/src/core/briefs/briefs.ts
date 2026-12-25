@@ -20,6 +20,7 @@ import {
   KINDS,
   dateColumn,
   kindNamed,
+  visitName,
   visitWords,
   type Kind,
   type Row,
@@ -69,7 +70,7 @@ const BriefChartInput = Schema.Struct({
   test_id: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points`).",
+        "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points` and `reference`).",
     }).check(
       Schema.isTrimmed(),
       Schema.isMinLength(1),
@@ -328,6 +329,8 @@ interface Source {
   kind: string;
   /** The record as the brief cited it: "HbA1c 6.8 % · 12 Aug 2026". */
   what: string;
+  /** The same for a brief that leaves Rufi: never the person's chat words. */
+  whatToShare: string;
   /** Where that record came from, in words, for the person's own screen. */
   from: string;
   /** The same for a brief that leaves Rufi: never the person's chat words. */
@@ -468,6 +471,7 @@ export async function readBrief(
     sources.push({
       kind: capital(kind.noun),
       what: summary(kind, row),
+      whatToShare: summary(kind, row, true),
       ...(await sourceOf(query, personId, kind, row, record.version)),
       changedSince:
         now.get(`${record.kind}:${record.id}`) !== record.version ||
@@ -682,9 +686,15 @@ async function resolveCharts(
       continue;
     }
 
-    const explicitRef = normalizeReference(spec.reference, basePath, problems);
-
     if (spec.test_id !== undefined) {
+      if (spec.reference !== undefined) {
+        problems.push({
+          path: `${basePath}.reference`,
+          got: JSON.stringify(spec.reference),
+          fix: "Leave reference out for test_id charts so Rufi uses the newest shown result's own range.",
+        });
+        continue;
+      }
       const test = await trx
         .selectFrom("tests")
         .select(["id", "name", "unit"])
@@ -737,47 +747,29 @@ async function resolveCharts(
       const canonicalUnit = test.unit?.trim() || undefined;
       if (
         spec.unit !== undefined &&
-        canonicalUnit !== undefined &&
-        cleanPlainText(spec.unit).toLowerCase() !== canonicalUnit.toLowerCase()
+        cleanPlainText(spec.unit).toLowerCase() !==
+          (canonicalUnit ?? "").toLowerCase()
       ) {
         problems.push({
           path: `${basePath}.unit`,
           got: JSON.stringify(spec.unit),
-          fix: `Leave unit out for test_id charts so Rufi uses the test's own unit (${canonicalUnit}).`,
+          fix: `Leave unit out for test_id charts so Rufi uses the test's own unit (${canonicalUnit ?? "it has none"}).`,
         });
         continue;
-      }
-
-      // When a test has no canonical unit of its own, only pool rows that share
-      // the latest dated result's unit so mixed units are never plotted together.
-      let targetUnit = canonicalUnit;
-      if (targetUnit === undefined) {
-        for (let i = rows.length - 1; i >= 0; i -= 1) {
-          const u = rows[i]?.unit?.trim();
-          if (u !== undefined && u !== "") {
-            targetUnit = u;
-            break;
-          }
-        }
       }
 
       const points: BriefChartPoint[] = [];
       // The newest point's own range. Another point's never stands in for it.
       let newestRange: string | null = null;
       for (const row of rows) {
-        const rowUnit = row.unit?.trim() || undefined;
         const sameUnit =
-          targetUnit === undefined
-            ? rowUnit === undefined
-            : rowUnit !== undefined &&
-              rowUnit.toLowerCase() === targetUnit.toLowerCase();
-        // Without a unit of its own, a test's mixed units never share a chart.
-        if (canonicalUnit === undefined && !sameUnit) continue;
+          (row.unit?.trim() ?? "").toLowerCase() ===
+          (canonicalUnit ?? "").toLowerCase();
         const numeric = row.test_number;
         const second = row.test_second_number;
 
         const converted =
-          !sameUnit ||
+          (canonicalUnit !== undefined && !sameUnit) ||
           (row.value_number !== null &&
             Math.abs(numeric - row.value_number) > 1e-9);
         const comp = row.comparator?.trim() ?? "";
@@ -818,12 +810,11 @@ async function resolveCharts(
         spec.title !== undefined
           ? cleanPlainText(spec.title)
           : cleanPlainText(test.name);
-      const unit = canonicalUnit ?? targetUnit;
-      const reference = explicitRef ?? parseReferenceRange(newestRange);
+      const reference = parseReferenceRange(newestRange);
 
       resolved.push({
         title: title === "" ? test.name : title,
-        ...(unit !== undefined && unit !== "" && { unit }),
+        ...(canonicalUnit !== undefined && { unit: canonicalUnit }),
         testId: test.id,
         ...(reference !== undefined && { reference }),
         points: bounded,
@@ -832,6 +823,7 @@ async function resolveCharts(
     }
 
     // Declarative `points` chart.
+    const explicitRef = normalizeReference(spec.reference, basePath, problems);
     if (spec.since !== undefined || spec.until !== undefined) {
       problems.push({
         path: basePath,
@@ -1000,19 +992,24 @@ async function rowAt(
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A record in one line: its label, its date and its state. */
-function summary(kind: Kind, row: Row): string {
+function summary(kind: Kind, row: Row, toShare = false): string {
   const column = dateColumn(kind);
   const date = column === undefined ? undefined : row[column];
   const state = row["status"];
-  return [
-    // A statement's label carries its date; here it shows once, after it.
-    kind.label(kind.name === "none_known" ? { ...row, asserted: null } : row),
+  const words = [
+    toShare && kind.name === "visit"
+      ? visitName(row)
+      : // A statement's label carries its date; here it shows once, after it.
+        kind.label(
+          kind.name === "none_known" ? { ...row, asserted: null } : row,
+        ),
     typeof date === "string" && date !== "next_visit" && shownDate(date),
     typeof state === "string" && state !== "unknown" && state,
     kind.name === "result" && row["replaces_id"] !== null && "amended",
   ]
     .filter((part) => typeof part === "string" && part !== "")
     .join(" · ");
+  return words === "" ? kind.noun : words;
 }
 
 /** Where a form's save was entered, as a source says it. */
@@ -1030,7 +1027,8 @@ const WORDS_MAX = 140;
  * last changed it then, null for none), in words: each of its sources then
  * (a document's page, with the report it was read from; the user's message
  * it rests on). `fromToShare` names a message by its day and place in the
- * chat, never its words: Copy and the PDF go to other people.
+ * chat, and a visit by its fields, never by the person's words: Copy and the
+ * PDF go to other people.
  */
 async function sourceOf(
   query: Kysely<Tables>,
@@ -1131,7 +1129,10 @@ async function sourceOf(
             : source.text;
         return `Your message, ${day}: “${said}”`;
       }
-      if (source.visit_id !== null) return `Visit · ${visitWords(source)}`;
+      if (source.visit_id !== null)
+        return ["Visit", visitWords(source, toShare)]
+          .filter((part) => part !== "")
+          .join(" · ");
       const page = `${source.file_name ?? "A document"}, page ${String(source.page)}`;
       return source.deleted_at === null ? page : `Document deleted (${page})`;
     });

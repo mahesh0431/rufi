@@ -47,7 +47,7 @@ Click a record to open it on its page, with its sources and history (see [Open a
 
 Click **Copy**. Rufi puts the brief on the clipboard as plain text: the line saying where it came from, the brief, its charts' values and its Sources. If your record changed since the brief was made, the copy says so before the brief, and marks each source that changed. **Copied** shows for a moment. Paste it into an email, a note or a message to your doctor.
 
-Copied text and the PDF never quote your chat. A record that came from your message says only its day and its place in the chat, such as **Your message, 7 Oct 2026 (chat #12)**. Your words show only on the brief's page in Rufi.
+In copied text and the PDF, the Sources never quote your chat. A record that came from your message says only its day and its place in the chat, such as **Your message, 7 Oct 2026 (chat #12)**. A visit says its doctor and place, or its reason, and its date. A visit without a doctor, place or reason says only its date, even when the brief's page in Rufi shows your words. The brief itself is copied as it's written.
 
 ## View a brief as a PDF
 

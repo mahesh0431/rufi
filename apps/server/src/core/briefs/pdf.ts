@@ -168,7 +168,7 @@ function sources(brief: Brief): Content {
           stack: [
             {
               text: [
-                source.what,
+                source.whatToShare,
                 ...(source.changedSince
                   ? [{ text: "  changed since", color: MUTED, fontSize: 8 }]
                   : []),

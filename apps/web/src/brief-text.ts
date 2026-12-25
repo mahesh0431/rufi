@@ -31,7 +31,7 @@ export function briefText(brief: Brief): string {
       : [];
   const sources = brief.sources.map(
     (source) =>
-      `- ${source.kind}: ${source.what}${source.changedSince ? ", changed since" : ""} (${source.fromToShare})`,
+      `- ${source.kind}: ${source.whatToShare}${source.changedSince ? ", changed since" : ""} (${source.fromToShare})`,
   );
   return [
     `Visit brief\n${brief.origin}`,

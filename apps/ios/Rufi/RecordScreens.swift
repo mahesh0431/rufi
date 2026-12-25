@@ -52,7 +52,7 @@ struct NativePageView: View {
             case let .row(kind, id): RowView(shell: shell, screen: screen, kind: kind, id: id)
             case .followUps: FollowUpsView(shell: shell)
             case .documents: DocumentsView(shell: shell)
-            case let .document(id): DocumentView(shell: shell, screen: screen, id: id)
+            case let .document(id, page): DocumentView(shell: shell, screen: screen, id: id, cited: page)
             case .briefs: BriefsListView(shell: shell)
             case let .brief(id): BriefView(shell: shell, screen: screen, id: id)
             case .missing:
@@ -582,7 +582,7 @@ struct SourceLine: View {
             if source.deleted == true {
                 Text("Document deleted (\(source.file ?? ""), page \(source.page ?? 0))").foregroundStyle(.secondary)
             } else {
-                Opens { go("/people/\(person)/documents/\(source.document ?? "")") } label: { Text(place) }
+                Opens { go("/people/\(person)/documents/\(source.document ?? "")\(source.page.map { "?page=\($0)" } ?? "")") } label: { Text(place) }
             }
         case "visit":
             if source.removed == true {

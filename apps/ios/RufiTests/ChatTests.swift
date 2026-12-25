@@ -278,6 +278,8 @@ struct ChatTests {
         #expect(NativePage.of("/people/asha/record/result?open=res-a1", person: "asha") == .row(kind: "result", id: "res-a1"))
         #expect(NativePage.of("/people/asha/record/result", person: "asha") == .labResults)
         #expect(NativePage.of("/people/asha/conversations/c-1", person: "asha") == .chat)
+        #expect(NativePage.of("/people/asha/documents/doc-1", person: "asha") == .document("doc-1", page: nil))
+        #expect(NativePage.of("/people/asha/documents/doc-1?page=4", person: "asha") == .document("doc-1", page: 4))
         #expect(NativePage.of("/help", person: "asha") == nil)
         #expect(NativePage.of("/people/asha/unknown", person: "asha") == nil)
         // Someone else's page is never Asha's.

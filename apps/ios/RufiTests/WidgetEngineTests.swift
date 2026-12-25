@@ -183,29 +183,32 @@ struct WidgetEngineTests {
     }
 
     @Test func aDoseRowSaysHowMuchToTake() throws {
-        func dose(_ amount: String?) -> WidgetDose {
-            WidgetDose(medicineId: "1", time: "08:00", name: "Metformin", strength: "500 mg", amount: amount, state: .open, scheduled: nil)
+        func dose(_ amount: String?, strength: String = "500 mg") -> WidgetDose {
+            WidgetDose(medicineId: "1", time: "08:00", name: "Metformin", strength: strength, amount: amount, state: .open, scheduled: nil)
         }
         #expect(dose("2 tablets").label == "Metformin 500 mg · 2 tablets")
-        #expect(dose("2 tablets").detail == "08:00 · 500 mg · 2 tablets")
+        #expect(dose("2 tablets").detail == "08:00 · 2 tablets · 500 mg")
         #expect(dose(nil).label == "Metformin 500 mg")
         // What a row draws and logs is read back from its fields.
         guard case .object(let fields) = dose("2 tablets").fields(day: "2026-10-06", at: .now) else { return #expect(Bool(false)) }
         #expect(ExprContext(providers: [:], item: fields).dose == dose("2 tablets"))
-        // Each dose list draws one tablet and two differently.
+        // Each dose list draws one tablet and two differently, also beside a strength too long for its row.
+        let long = "metformin hydrochloride 500 mg (extended release) + glimepiride 2 mg + pioglitazone 15 mg + voglibose 0.2 mg"
         for style in WidgetVisualStyle.allCases {
             for kind in [RufiWidgetKind.doses, .morning] {
                 for family in kind.families {
                     let spec = try WidgetSpecLibrary.load(try #require(kind.design(family, style: style)))
-                    func pixels(_ amount: String) throws -> Data {
+                    func pixels(_ amount: String, _ strength: String) throws -> Data {
                         let data = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-10-06", zone: "GMT",
-                            midnight: .distantFuture, doses: [dose(amount)], signals: nil, comingUp: nil)
+                            midnight: .distantFuture, doses: [dose(amount, strength: strength)], signals: nil, comingUp: nil)
                             .providers(at: .now).merging(family.rufiFlags) { _, flag in flag }
                         let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
                             .frame(width: 338, height: family == .systemLarge ? 354 : 158)
                         return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
                     }
-                    #expect(try pixels("1 tablet") != pixels("2 tablets"), "\(spec.id)")
+                    for strength in ["500 mg", long] {
+                        #expect(try pixels("1 tablet", strength) != pixels("2 tablets", strength), "\(spec.id)")
+                    }
                 }
             }
         }

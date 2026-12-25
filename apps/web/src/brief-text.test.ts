@@ -12,6 +12,7 @@ const brief: Brief = {
     {
       kind: "Medicine use",
       what: "Vitamin D3 2000 IU · current",
+      whatToShare: "Vitamin D3 2000 IU · current",
       from: "Your message, 4 Oct 2026: “Started it after arguing with my manager”",
       fromToShare: "Your message, 4 Oct 2026 (chat #1)",
       changedSince: false,
@@ -27,6 +28,20 @@ it("copies where a record came from, never the chat's words", () => {
   );
   expect(text).not.toContain("manager");
   expect(text).not.toContain("changed since");
+});
+
+it("copies a visit by its date, never by the person's words for it", () => {
+  const text = briefText({
+    ...brief,
+    sources: brief.sources.map((s) => ({
+      ...s,
+      kind: "Visit",
+      what: "I hid this appointment from my manager · 2 Oct 2026",
+      whatToShare: "2 Oct 2026",
+    })),
+  });
+  expect(text).toContain("- Visit: 2 Oct 2026 (");
+  expect(text).not.toContain("manager");
 });
 
 it("says the record changed before the brief itself, and which source did", () => {

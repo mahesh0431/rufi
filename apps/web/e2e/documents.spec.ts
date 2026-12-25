@@ -109,7 +109,9 @@ test("each document of a split upload opens on its own first page, image and lab
       ('asha', 'part-1', 1, '${file}', 1, 'both.pdf'),
       ('asha', 'part-1', 2, '${file}', 2, 'both.pdf'),
       ('asha', 'part-2', 3, '${file}', 3, 'both.pdf'),
-      ('asha', 'part-2', 4, '${file}', 4, 'both.pdf');`);
+      ('asha', 'part-2', 4, '${file}', 4, 'both.pdf');
+    INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page)
+      VALUES ('asha', 'medicine_use', 'med-a1', 'document_page', 'part-2', 4);`);
   await writeFile(join(rufi.home, "files", file), bytes);
   await rufi.start();
   const asked: string[] = [];
@@ -138,6 +140,17 @@ test("each document of a split upload opens on its own first page, image and lab
   await view.getByRole("button", { name: "Next page" }).click();
   await shows("Page 2 of 2", 4, "Page 2 of 2");
   expect(new Set(asked)).toEqual(new Set(["part-2 3", "part-2 4"]));
+
+  // A record's source opens on the page it cites.
+  await page.goto(
+    `${new URL(page.url()).origin}/people/asha/record/medicine_use?open=med-a1`,
+  );
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "both.pdf · page 4" })
+    .getByRole("link", { name: "Open" })
+    .click();
+  await shows("Page 2 of 2", 4, "Page 2 of 2");
 
   await open("part-1");
   await shows("Page 1 of 2", 1, "Page 1 of 2");

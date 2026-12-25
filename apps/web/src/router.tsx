@@ -237,8 +237,12 @@ const documents = createRoute({
 const document = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId/documents/$documentId",
+  // The page a record cites, by its position.
+  validateSearch: (search): { page?: number } =>
+    typeof search["page"] === "number" ? { page: search["page"] } : {},
   component: function Document() {
     const { personId, documentId } = document.useParams();
+    const { page } = document.useSearch();
     const people = usePeople();
     if (people.data === undefined) {
       return people.error ? (
@@ -252,7 +256,12 @@ const document = createRoute({
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
     return (
-      <DocumentPage key={documentId} person={person} documentId={documentId} />
+      <DocumentPage
+        key={`${documentId} ${String(page)}`}
+        person={person}
+        documentId={documentId}
+        cited={page}
+      />
     );
   },
 });

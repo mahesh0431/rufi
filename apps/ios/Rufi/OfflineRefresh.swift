@@ -5,13 +5,17 @@ extension Shell {
     var today: Today? { pages[.today]?.value as? Today }
     var currentToday: Today? { today?.on(clock) }
     /// Today's schedule is read, and neither it nor Needs you has anything
-    /// left, whatever Focus shows of them.
+    /// left, whatever Focus shows of them. A dose still to sync, a read that
+    /// failed, or a follow-up last read on another day leaves it unsure.
     var nothingWaiting: Bool {
-        guard let today = currentToday, let overview else { return false }
+        guard let today = currentToday, let overview, let read = pages[.overview]?.at,
+              pageProblems[.today] == nil, pageProblems[.overview] == nil else { return false }
+        let followUps = overview.needsYou.followUps
         return overview.needsYou.documents.isEmpty
-            && overview.needsYou.followUps.allSatisfy { $0.state == "coming_up" }
+            && followUps.allSatisfy { $0.state == "coming_up" }
+            && (followUps.isEmpty || HealthDay.name(of: read, zone: today.zone) == today.day)
             && today.doses.allSatisfy {
-            $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 != .open
+            if case .logged = $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 { true } else { false }
         }
     }
     var home: HomeLayoutState? { pages[.home]?.value as? HomeLayoutState }

@@ -735,6 +735,27 @@ struct OfflineTests {
         let done = today.doses.map { Today.Dose(at: $0.at, past: $0.past, medicine: $0.medicine, logged: logged) }
         shell.pages[.today] = .init(value: Today(day: today.day, zone: today.zone, doses: done, upcoming: true), at: shell.clock)
         #expect(shell.nothingWaiting)
+        // A dose just undone, still waiting on this iPhone.
+        try shell.outbox.add([UnsentLog(id: "undo", made: .init(pairing), medicine: today.doses[0].medicine.id, label: "Medicine",
+                                   doseAt: "\(today.day)T\(today.doses[0].at)", state: .cleared, loggedAt: "2026-10-06T09:59:00.000Z")])
+        #expect(!shell.nothingWaiting)
+        try shell.outbox.discard("undo")
+        #expect(shell.nothingWaiting)
+        // Today couldn't be read again: what was read before is no all-clear.
+        shell.pageProblems[.today] = "Rufi couldn't answer"
+        #expect(!shell.nothingWaiting)
+        shell.pageProblems[.today] = nil
+        // A follow-up coming up was so on the day it was read.
+        let next = try JSONDecoder().decode(RecordRow.self, from: Data(
+            #"{"kind":"follow_up","id":"fu-1","title":"Repeat HbA1c","due":{"date":"2026-10-07"},"status":"open"}"#.utf8))
+        shell.pages[.overview] = .init(value: Overview(person: "asha", needsYou: .init(documents: [],
+            followUps: [.init(state: "coming_up", followUp: next)]), tiles: [], recent: [], openFollowUps: 1), at: shell.clock)
+        #expect(shell.nothingWaiting)
+        shell.pages[.today] = .init(value: Today(day: today.day, zone: today.zone, doses: done, upcoming: true,
+                                                 tomorrow: .init(day: "2026-10-07", doses: [])), at: shell.clock)
+        shell.clock = try Date("2026-10-07T10:00:00Z", strategy: .iso8601)
+        #expect(shell.currentToday != nil)
+        #expect(!shell.nothingWaiting)
         // Yesterday's schedule says nothing about today.
         shell.clock = try Date("2026-10-08T10:00:00Z", strategy: .iso8601)
         #expect(!shell.nothingWaiting)

@@ -11,6 +11,8 @@ export const BriefSource = Schema.Struct({
   kind: Schema.String,
   /** The record as the brief cited it: "HbA1c 6.8 % · 12 Aug 2026". */
   what: Schema.String,
+  /** The same for a brief that leaves Rufi: never the person's chat words. */
+  whatToShare: Schema.String,
   /** Where that record came from, in words, for the person's own screen. */
   from: Schema.String,
   /** The same for a brief that leaves Rufi: never the person's chat words. */

@@ -2627,7 +2627,7 @@
               "properties": {
                 "test_id": {
                   "type": "string",
-                  "description": "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points`).",
+                  "description": "Saved test id: server loads this person's saved numeric results & reference range deterministically (omit `points` and `reference`).",
                   "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
                   "minLength": 1,
                   "maxLength": 100

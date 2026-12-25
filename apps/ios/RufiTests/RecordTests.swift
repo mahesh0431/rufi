@@ -215,6 +215,22 @@ struct RecordTests {
             """)
     }
 
+    @Test func copiedBriefNeverQuotesTheWordsAVisitIsNamedBy() throws {
+        func copied(_ toShare: String) throws -> String {
+            let json = """
+            {"brief":{"id":"b","createdAt":"2026-10-04T04:30:00Z","origin":"Prepared by Rufi (AI)",
+              "markdown":"Routine review","changedSince":true,"sources":[
+                {"kind":"Visit","what":"I hid this appointment from my manager · 2 Oct 2026",\(toShare)
+                 "from":"Your message, 4 Oct 2026: “I hid this”","changedSince":true,"record":null}]}}
+            """
+            return try JSONDecoder().decode(BriefPage.self, from: Data(json.utf8)).brief.plainText
+        }
+        #expect(try copied(#""whatToShare":"2 Oct 2026","fromToShare":"Your message, 4 Oct 2026 (chat #1)","#)
+            .hasSuffix("- Visit: 2 Oct 2026, changed since (Your message, 4 Oct 2026 (chat #1))"))
+        // An earlier Rufi on the Mac doesn't say which words are the person's.
+        #expect(try copied("").hasSuffix("- Visit, changed since"))
+    }
+
     @Test func aTileSaysThereAreNoAllergiesOnlyWhenThePersonDid() throws {
         func says(_ fields: String?) throws -> String {
             let tile = try fields.map {

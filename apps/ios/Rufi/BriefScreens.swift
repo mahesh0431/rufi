@@ -50,8 +50,9 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
         let kind: String
         let what: String
         let from: String
-        /// The same without the person's chat words, for Copy. An earlier
-        /// Rufi on the Mac doesn't say it.
+        /// The same two without the person's chat words, for Copy. An earlier
+        /// Rufi on the Mac doesn't say them.
+        let whatToShare: String?
         let fromToShare: String?
         let changedSince: Bool
         let record: Record?
@@ -173,7 +174,9 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
             sections.append((["Trends"] + chartLines).joined(separator: "\n"))
         }
         let lines = sources.map { source in
-            "- \(source.kind): \(source.what)" + (source.changedSince ? ", changed since" : "")
+            // Without the words to share, a visit's name can be the person's own.
+            let what = source.whatToShare ?? (source.kind == "Visit" ? nil : source.what)
+            return "- \(source.kind)" + (what.map { ": \($0)" } ?? "") + (source.changedSince ? ", changed since" : "")
                 + (source.fromToShare.map { " (\($0))" } ?? "")
         }
         sections.append((["Sources"] + lines).joined(separator: "\n"))

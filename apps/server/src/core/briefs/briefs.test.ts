@@ -303,6 +303,58 @@ describe("visit briefs", () => {
     expect(text).not.toContain("overwhelmed");
   });
 
+  it("never copies or exports the words of a visit told in the chat", async () => {
+    await saveSaid("I hid this appointment from my family", {
+      kind: "visit",
+      action: "add",
+      fields: {
+        date: { date: "2026-10-02", words: "on Friday" },
+        as_written: "I hid this appointment from my family",
+      },
+    });
+    const visit = (
+      rows("SELECT id FROM visits WHERE date = '2026-10-02'") as {
+        id: string;
+      }[]
+    )[0];
+    await saveSaid("And they gave me Vitamin D3", {
+      kind: "medicine_use",
+      action: "add",
+      fields: { name: "Vitamin D3", strength: "2000 IU", status: "current" },
+      from: [{ visit: visit?.id }],
+    });
+    const med = (
+      rows("SELECT id FROM medicine_uses WHERE name = 'Vitamin D3'") as {
+        id: string;
+      }[]
+    )[0];
+    const created = await use(
+      "create_brief",
+      {
+        markdown: "Routine review",
+        record_version: await version(),
+        cited: [
+          { kind: "visit", id: visit?.id },
+          { kind: "medicine_use", id: med?.id },
+        ],
+      },
+      "brief-visit-privacy",
+    );
+    expect(created.ok).toBe(true);
+    const { id } = rows("SELECT id FROM briefs")[0] as { id: string };
+    const brief = await readBrief(store.query, "asha", id);
+
+    // The person's own screen still names the visit by their words.
+    expect(brief?.sources[0]?.what).toContain("I hid this appointment");
+    expect(brief?.sources[1]?.from).toContain("I hid this appointment");
+
+    expect(brief?.sources[0]?.whatToShare).toBe("2 Oct 2026");
+    expect(brief?.sources[1]?.fromToShare).toBe("Visit · 2 Oct 2026");
+    const text = await pdfText(id);
+    expect(text).toContain("Visit · 2 Oct 2026");
+    expect(text).not.toContain("hid this appointment");
+  });
+
   it("loads grounded test_id trend charts + declarative charts immutably and embeds razor-sharp SVGs into PDFs", async () => {
     store.db.exec(`
       INSERT INTO results (id, person_id, report_id, category, test_name, value_text, value_number,
@@ -545,6 +597,22 @@ describe("visit briefs", () => {
     );
     expect(badUnit.ok).toBe(false);
 
+    // Nor does the AI give such a chart a range: only its newest result does.
+    const givenRange = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: v,
+        cited: CITED,
+        charts: [{ test_id: "tst-cr", reference: { low: 50, high: 70 } }],
+      },
+      "brief-cr-given-range",
+    );
+    expect(givenRange.ok).toBe(false);
+    expect(givenRange.body["issues"]).toMatchObject([
+      { path: "charts.0.reference" },
+    ]);
+
     // Default test_id chart plots converted canonical value (1.1), preserves comparator (<1.1),
     // and never prints raw 97 under mg/dL. The newest point's range is in µmol/L, so none is drawn.
     const ok = await use(
@@ -576,22 +644,30 @@ describe("visit briefs", () => {
       value: number;
       number: number | null;
       range?: string;
+      printed?: string | null;
     }[],
+    unit: string | null = "pg/mL",
   ) {
-    store.db.exec(
-      "INSERT INTO tests (id, person_id, name, unit) VALUES ('tst-b12', 'asha', 'Vitamin B12', 'pg/mL')",
-    );
+    store.db
+      .prepare(
+        "INSERT INTO tests (id, person_id, name, unit) VALUES ('tst-b12', 'asha', 'Vitamin B12', ?)",
+      )
+      .run(unit);
     const insert = store.db.prepare(
       `INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, unit, reference_range, entered_at)
-       VALUES (?, 'asha', 'tst-b12', 'Vitamin B12', 'lab', ?, ?, ?, ?, 'pg/mL', ?, '2026-10-01T10:00:00Z')`,
+       VALUES (?, 'asha', 'tst-b12', 'Vitamin B12', 'lab', ?, ?, ?, ?, ?, ?, '2026-10-01T10:00:00Z')`,
     );
-    for (const [at, { date, value, number, range }] of results.entries()) {
+    for (const [
+      at,
+      { date, value, number, range, printed },
+    ] of results.entries()) {
       insert.run(
         `b12-${String(at)}`,
         date,
         String(value),
         value,
         number,
+        printed === undefined ? unit : printed,
         range ?? null,
       );
     }
@@ -623,6 +699,28 @@ describe("visit briefs", () => {
     const page = await recordViews(store).test("asha", "tst-b12");
     expect(page?.line.map((point) => point.number)).toEqual([310, 340]);
     expect(chart?.points.map((point) => point.value)).toEqual([310, 340]);
+    expect(chart?.reference).toBeUndefined();
+  });
+
+  it("draws every comparable value of a test without a unit, however its unit is printed", async () => {
+    const chart = await chartOf(
+      [
+        { date: "2026-01-10", value: 1, number: 1, printed: null },
+        { date: "2026-03-10", value: 2, number: 2, printed: "ratio" },
+        {
+          date: "2026-09-10",
+          value: 3,
+          number: 3,
+          printed: "ratio",
+          range: "0 - 5",
+        },
+      ],
+      null,
+    );
+    const page = await recordViews(store).test("asha", "tst-b12");
+    expect(page?.line.map((point) => point.number)).toEqual([1, 2, 3]);
+    expect(chart?.points.map((point) => point.value)).toEqual([1, 2, 3]);
+    expect(chart?.unit).toBeUndefined();
     expect(chart?.reference).toBeUndefined();
   });
 

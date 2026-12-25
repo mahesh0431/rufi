@@ -12,8 +12,9 @@ nonisolated struct WidgetDose: Codable, Sendable, Equatable {
     let scheduled: Date?
     var id: String { "\(medicineId)@\(time)" }
     var label: String { [[name, strength].compactMap(\.self).joined(separator: " "), amount].compactMap(\.self).joined(separator: " · ") }
-    /// What goes under the name when one line can't hold it all.
-    var detail: String { [time, strength, amount].compactMap(\.self).joined(separator: " · ") }
+    /// What goes under the name when one line can't hold it all: a long
+    /// strength is cut before how much to take.
+    var detail: String { [time, amount, strength].compactMap(\.self).joined(separator: " · ") }
     var status: String {
         switch state {
         case .open: "Take"

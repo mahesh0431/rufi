@@ -151,13 +151,19 @@ const required = (field: Field): Field => ({ ...field, required: true });
 const join = (...parts: unknown[]) =>
   parts.filter((part) => typeof part === "string" && part !== "").join(" ");
 
-/** A visit's name: its doctor and place, else its reason, else its words' start. */
-function visitLabel(row: Row): string {
+/** A visit's name from its fields: its doctor and place, else its reason, else none. */
+export function visitName(row: Row): string {
   const named = [row["doctor"], row["place"]]
     .filter((part) => typeof part === "string" && part !== "")
     .join(" · ");
   if (named !== "") return named;
-  if (typeof row["reason"] === "string") return row["reason"];
+  return typeof row["reason"] === "string" ? row["reason"] : "";
+}
+
+/** A visit's name on the person's own screen: without one, its words' start. */
+function visitLabel(row: Row): string {
+  const name = visitName(row);
+  if (name !== "") return name;
   const written = row["as_written"];
   const words = (typeof written === "string" ? written : "")
     .replace(/[#*_>`]/g, "")
@@ -166,11 +172,17 @@ function visitLabel(row: Row): string {
   return words === undefined || words === "" ? "visit" : words.slice(0, 60);
 }
 
-/** A Visit as a source names it: its doctor and place, and its date. */
-export function visitWords(row: Row): string {
+/**
+ * A Visit as a source names it: its doctor and place, and its date. To share,
+ * never by its words: a visit told in the chat keeps the person's own.
+ */
+export function visitWords(row: Row, toShare = false): string {
   const date = row["date"];
-  return [visitLabel(row), typeof date === "string" && shownDate(date)]
-    .filter((part) => typeof part === "string")
+  return [
+    toShare ? visitName(row) : visitLabel(row),
+    typeof date === "string" && shownDate(date),
+  ]
+    .filter((part) => typeof part === "string" && part !== "")
     .join(" · ");
 }
 

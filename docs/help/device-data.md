@@ -48,7 +48,7 @@ Unpairing the iPhone, on either side, stops background observers, cancels any sy
 
 ## How Rufi AI reads device data
 
-In the chat, Rufi AI reads only the active person's device data, through bounded, read-only tools. What it reads goes to the AI service your chat's model runs on, like the parts of your health record it reads (see [What goes to the AI](your-data-and-the-ai.md#what-goes-to-the-ai)). It can read:
+In the chat, Rufi AI reads only the active person's device data, through bounded, read-only tools. What it reads goes to the AI service it runs on, like the parts of your health record it reads: your chat's model's or, for a sub-agent's work, its own model's (see [What goes to the AI](your-data-and-the-ai.md#what-goes-to-the-ai)). It can read:
 
 - **Trends:** daily, weekly, or monthly summaries, nightly sleep totals (with circular bedtime averages), workouts, and sparse readings, alongside coverage so missing days are never treated as zero.
 - **Time window (up to 72 hours):** 15-minute heart rate, steps, and active energy, single-night sleep stage hypnograms, and all clinical readings, alerts, and workouts returned in your reporting time zone with their UTC offset.
