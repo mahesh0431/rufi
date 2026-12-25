@@ -57,6 +57,7 @@ type DoseState = "open" | "taken" | "skipped" | "pending";
 export interface SampleDose {
   name: string;
   strength: string | null;
+  amount?: string;
   time: string;
   state: DoseState;
   past: boolean;
@@ -67,7 +68,7 @@ export function dosesData(doses: readonly SampleDose[]): JsonObject {
   const count = (state: DoseState) =>
     doses.filter((dose) => dose.state === state).length;
   const items = doses.map((dose): JsonObject => {
-    const { name, strength, time, state, past } = dose;
+    const { name, strength, amount = null, time, state, past } = dose;
     const medicineId = name.toLowerCase().replaceAll(" ", "-");
     return {
       id: `${medicineId}@${time}`,
@@ -76,6 +77,7 @@ export function dosesData(doses: readonly SampleDose[]): JsonObject {
       time,
       name,
       strength,
+      amount,
       past,
       state,
       taken: state === "taken",

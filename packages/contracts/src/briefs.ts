@@ -1,14 +1,20 @@
 // What a visit brief's page gets from Rufi's local API.
 import { Schema } from "effect";
 
+/** What a brief says, on its page and wherever it goes, once the record changed. */
+export const BRIEF_CHANGED =
+  "The record changed since this brief was made. The brief stays as it was; ask Rufi in the chat for a new one to include the changes.";
+
 /** One record a brief cites, as Rufi has it saved. */
 export const BriefSource = Schema.Struct({
   /** The record's kind in words: "Medicine use", "Result". */
   kind: Schema.String,
   /** The record as the brief cited it: "HbA1c 6.8 % · 12 Aug 2026". */
   what: Schema.String,
-  /** Where that record came from, in words. */
+  /** Where that record came from, in words, for the person's own screen. */
   from: Schema.String,
+  /** The same for a brief that leaves Rufi: never the person's chat words. */
+  fromToShare: Schema.String,
   /** A save changed this record after the brief cited it. */
   changedSince: Schema.Boolean,
   /** The record to open: this one, or the result that amends it now; null once removed. */

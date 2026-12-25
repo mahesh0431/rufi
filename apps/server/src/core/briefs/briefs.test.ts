@@ -16,6 +16,7 @@ import {
   openWritable,
   type Store,
 } from "../store/database.ts";
+import { recordViews } from "../record/views.ts";
 import { rufiCaller } from "../tools/tools.ts";
 import { turnScope } from "../../../tests/scope.ts";
 import { listBriefs, readBrief } from "./briefs.ts";
@@ -97,6 +98,23 @@ const CITED = [
   { kind: "medicine_use", id: "med-a2" },
   { kind: "result", id: "res-a1" },
 ];
+
+/** Every word of a brief's PDF. */
+async function pdfText(id: string): Promise<string> {
+  const made = await briefPdf(store.query, "asha", id);
+  const task = getDocument({
+    data: (made?.bytes ?? new Uint8Array()).slice(),
+    verbosity: 0,
+  });
+  const pdf = await task.promise;
+  const words: string[] = [];
+  for (let page = 1; page <= pdf.numPages; page++) {
+    const { items } = await (await pdf.getPage(page)).getTextContent();
+    words.push(...items.map((item) => ("str" in item ? item.str : "")));
+  }
+  await task.destroy();
+  return words.join(" ");
+}
 
 const rows = (sql: string) => store.db.prepare(sql).all();
 const written = () => ({
@@ -184,6 +202,9 @@ describe("visit briefs", () => {
 
     const brief = await readBrief(store.query, "asha", id);
     expect(brief?.changedSince).toBe(true);
+    expect(await pdfText(id)).toContain(
+      "The record changed since this brief was made.",
+    );
     expect(brief?.markdown).toBe(MARKDOWN);
     expect(
       brief?.sources.map(({ what, changedSince, record }) => ({
@@ -237,7 +258,7 @@ describe("visit briefs", () => {
     expect(text).toContain("HbA1c 6.8 %");
   });
 
-  it("keeps chat excerpts in-app but omits raw chat text from exported Visit Brief PDFs", async () => {
+  it("keeps chat excerpts in-app but omits raw chat text from what is copied or exported as a PDF", async () => {
     const privateRemark =
       "Started Vitamin D 2000 IU after arguing with my manager and feeling overwhelmed";
     await saveSaid(privateRemark, {
@@ -272,23 +293,14 @@ describe("visit briefs", () => {
     const inApp = await readBrief(store.query, "asha", id);
     expect(inApp?.sources[0]?.from).toContain("arguing with my manager");
 
-    // Exported PDF prints only date + message reference, never raw user chat text.
-    const made = await briefPdf(store.query, "asha", id);
-    expect(made).toBeDefined();
-    const task = getDocument({
-      data: (made?.bytes ?? new Uint8Array()).slice(),
-      verbosity: 0,
-    });
-    const pdf = await task.promise;
-    const { items } = await (await pdf.getPage(1)).getTextContent();
-    const pdfText = items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
-    await task.destroy();
-
-    expect(pdfText).toContain("Your message, 4 Oct 2026 (chat #1)");
-    expect(pdfText).not.toContain("arguing with my manager");
-    expect(pdfText).not.toContain("overwhelmed");
+    // What leaves Rufi, copied or as a PDF, says only the day and the message.
+    expect(inApp?.sources[0]?.fromToShare).toBe(
+      "Your message, 4 Oct 2026 (chat #1)",
+    );
+    const text = await pdfText(id);
+    expect(text).toContain("Your message, 4 Oct 2026 (chat #1)");
+    expect(text).not.toContain("arguing with my manager");
+    expect(text).not.toContain("overwhelmed");
   });
 
   it("loads grounded test_id trend charts + declarative charts immutably and embeds razor-sharp SVGs into PDFs", async () => {
@@ -508,7 +520,7 @@ describe("visit briefs", () => {
     expect(svg).not.toContain("<script>");
   });
 
-  it("uses converted canonical values and matching-unit reference ranges for test_id charts", async () => {
+  it("uses converted canonical values for test_id charts, and never a range in another unit or from another point", async () => {
     // Seed a creatinine test in mg/dL, one native mg/dL result, and one converted µmol/L result (97 µmol/L -> 1.1 mg/dL).
     store.db.exec(`
       INSERT INTO tests (id, person_id, name, unit)
@@ -534,7 +546,7 @@ describe("visit briefs", () => {
     expect(badUnit.ok).toBe(false);
 
     // Default test_id chart plots converted canonical value (1.1), preserves comparator (<1.1),
-    // never prints raw 97 under mg/dL, and uses only the matching mg/dL reference range (0.7 - 1.3).
+    // and never prints raw 97 under mg/dL. The newest point's range is in µmol/L, so none is drawn.
     const ok = await use(
       "create_brief",
       {
@@ -552,14 +564,101 @@ describe("visit briefs", () => {
     const brief = await readBrief(store.query, "asha", briefRow.id);
     const chart = brief?.charts?.[0];
     expect(chart?.unit).toBe("mg/dL");
-    expect(chart?.reference).toEqual({
-      low: 0.7,
-      high: 1.3,
-      label: "0.7 - 1.3",
-    });
+    expect(chart?.reference).toBeUndefined();
     expect(chart?.points.map((p) => p.value)).toEqual([0.9, 1.1]);
     expect(chart?.points.map((p) => p.label)).toEqual(["<0.9", "<1.1"]);
   });
+
+  /** One test's rows, then the chart a new brief draws of it. */
+  async function chartOf(
+    results: readonly {
+      date: string | null;
+      value: number;
+      number: number | null;
+      range?: string;
+    }[],
+  ) {
+    store.db.exec(
+      "INSERT INTO tests (id, person_id, name, unit) VALUES ('tst-b12', 'asha', 'Vitamin B12', 'pg/mL')",
+    );
+    const insert = store.db.prepare(
+      `INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, unit, reference_range, entered_at)
+       VALUES (?, 'asha', 'tst-b12', 'Vitamin B12', 'lab', ?, ?, ?, ?, 'pg/mL', ?, '2026-10-01T10:00:00Z')`,
+    );
+    for (const [at, { date, value, number, range }] of results.entries()) {
+      insert.run(
+        `b12-${String(at)}`,
+        date,
+        String(value),
+        value,
+        number,
+        range ?? null,
+      );
+    }
+    const made = await use(
+      "create_brief",
+      {
+        markdown: MARKDOWN,
+        record_version: await version(),
+        cited: CITED,
+        charts: [{ test_id: "tst-b12" }],
+      },
+      "brief-b12",
+    );
+    if (!made.ok) return undefined;
+    const { id } = rows("SELECT id FROM briefs")[0] as { id: string };
+    return (await readBrief(store.query, "asha", id))?.charts?.[0];
+  }
+
+  it("leaves out of a new chart what the test's own line leaves out", async () => {
+    const chart = await chartOf([
+      { date: "2026-01-10", value: 310, number: 310 },
+      // Saved without a comparable number, in the very same unit, with a range.
+      { date: "2026-02-10", value: 7, number: null, range: "1 - 9" },
+      { date: "2026-03-10", value: 340, number: 340 },
+      { date: "2026 (date unclear)", value: 999, number: 999 },
+      { date: null, value: 888, number: 888 },
+      { date: "2026-09-10", value: 5, number: null, range: "1 - 9" },
+    ]);
+    const page = await recordViews(store).test("asha", "tst-b12");
+    expect(page?.line.map((point) => point.number)).toEqual([310, 340]);
+    expect(chart?.points.map((point) => point.value)).toEqual([310, 340]);
+    expect(chart?.reference).toBeUndefined();
+  });
+
+  it("makes no chart when only one value can be compared", async () => {
+    expect(
+      await chartOf([
+        { date: "2026-01-10", value: 310, number: 310 },
+        { date: "2026-02-10", value: 320, number: null },
+      ]),
+    ).toBeUndefined();
+    expect(written().briefs).toHaveLength(0);
+  });
+
+  it.each([
+    ["none when the newest has none", undefined, undefined],
+    ["its own", "250 - 900", { low: 250, high: 900, label: "250 - 900" }],
+  ])(
+    "draws the newest shown point's range, not one from before the 60 shown: %s",
+    async (_, range, reference) => {
+      const day = (at: number) =>
+        new Date(Date.UTC(2026, 0, 1 + at)).toISOString().slice(0, 10);
+      const chart = await chartOf(
+        Array.from({ length: 62 }, (_each, at) => ({
+          date: day(at),
+          value: 300 + at,
+          number: 300 + at,
+          // An older lab's, in and before the shown points; then the newest's.
+          ...(at < 40 && { range: "100 - 200" }),
+          ...(at === 61 && range !== undefined && { range }),
+        })),
+      );
+      expect(chart?.points).toHaveLength(60);
+      expect(chart?.points[0]?.date).toBe(day(2));
+      expect(chart?.reference).toEqual(reference);
+    },
+  );
 
   it("refuses stale record_version for test_id charts, keeps idempotent retries valid after later writes, and hides multi-result foreign tests", async () => {
     // Seed a second LDL result on Ravi so foreign test_id has >=2 rows.

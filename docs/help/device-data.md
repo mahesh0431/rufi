@@ -48,11 +48,12 @@ Unpairing the iPhone, on either side, stops background observers, cancels any sy
 
 ## How Rufi AI reads device data
 
-In the chat, Rufi AI reads only the active person's device data through three bounded, read-only tools (it never queries the database directly):
+In the chat, Rufi AI reads only the active person's device data, through bounded, read-only tools. What it reads goes to the AI service your chat's model runs on, like the parts of your health record it reads (see [What goes to the AI](your-data-and-the-ai.md#what-goes-to-the-ai)). It can read:
 
 - **Trends:** daily, weekly, or monthly summaries, nightly sleep totals (with circular bedtime averages), workouts, and sparse readings, alongside coverage so missing days are never treated as zero.
 - **Time window (up to 72 hours):** 15-minute heart rate, steps, and active energy, single-night sleep stage hypnograms, and all clinical readings, alerts, and workouts returned in your reporting time zone with their UTC offset.
 - **Readings list:** bounded, newest-first lists of clinical readings, workouts, or summarized sleep nights.
+- **A calculation over many months:** device data beside your labs, medicines and doses, worked out in a temporary, read-only copy in your Mac's memory.
 
 Sleep nights are worked out on read from stored sleep stage intervals: asleep intervals within 90 minutes cluster into one episode, one source wins each episode so Watch and third-party apps never double-count, and each episode belongs to the day you woke up (the longest is your main sleep; shorter ones are naps).
 

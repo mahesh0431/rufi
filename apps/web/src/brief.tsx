@@ -7,12 +7,17 @@
 // the Mac in a popup, in the iPhone app in Quick Look. A brief never
 // changes; when a later save changed the record, the page says so.
 import type { Person } from "@rufi/contracts";
-import type { Brief, BriefSource } from "@rufi/contracts/briefs";
+import {
+  BRIEF_CHANGED,
+  type Brief,
+  type BriefSource,
+} from "@rufi/contracts/briefs";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, Copy, FileText, Info } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AskRufi } from "./ask.tsx";
 import { BriefCharts } from "./brief-chart.tsx";
+import { briefText } from "./brief-text.ts";
 import { printedDate } from "./dates.ts";
 import { FilePopup, FileShown } from "./documents.tsx";
 import { askRufi, openPanel } from "./panel.ts";
@@ -154,7 +159,7 @@ function Shown({ brief, person }: { brief: Brief; person: Person }) {
           <p className="text-muted">{brief.origin}</p>
         </div>
         <div className="flex items-start gap-3">
-          <CopyButton text={() => asText(brief)} />
+          <CopyButton text={() => briefText(brief)} />
           <Button
             icon={FileText}
             onClick={() => {
@@ -185,8 +190,7 @@ function Shown({ brief, person }: { brief: Brief; person: Person }) {
           className="mb-3.5 flex items-start gap-2.5 rounded-lg border border-line bg-side px-3 py-2"
         >
           <Info size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden />
-          The record changed since this brief was made. The brief stays as it
-          was; ask Rufi in the chat for a new one to include the changes.
+          {BRIEF_CHANGED}
         </p>
       )}
       <article
@@ -290,44 +294,6 @@ function Cited({
     );
   }
   return what;
-}
-
-/** The brief as plain text, to paste anywhere: where it came from, the brief, trends, and its Sources. */
-function asText(brief: Brief): string {
-  const trends =
-    brief.charts !== undefined && brief.charts.length > 0
-      ? [
-          [
-            "Trends",
-            ...brief.charts.map((chart) => {
-              const unit =
-                chart.unit !== undefined && chart.unit.trim() !== ""
-                  ? ` (${chart.unit.trim()})`
-                  : "";
-              const series = chart.points
-                .map((p) => {
-                  const val =
-                    p.label ??
-                    (p.secondValue !== undefined
-                      ? `${String(p.value)}/${String(p.secondValue)}`
-                      : String(p.value));
-                  return `${p.date}: ${val}`;
-                })
-                .join(", ");
-              return `- ${chart.title}${unit}: ${series}`;
-            }),
-          ].join("\n"),
-        ]
-      : [];
-  const sources = brief.sources.map(
-    (source) => `- ${source.kind}: ${source.what} (${source.from})`,
-  );
-  return [
-    `Visit brief\n${brief.origin}`,
-    brief.markdown,
-    ...trends,
-    ["Sources", ...sources].join("\n"),
-  ].join("\n\n");
 }
 
 function CopyButton({ text }: { text: () => string }) {

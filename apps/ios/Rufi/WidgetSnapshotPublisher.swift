@@ -97,7 +97,8 @@ final class WidgetSnapshotPublisher {
             case .logged(let log): log.state == "taken" ? .taken : .skipped
             }
             return WidgetDose(medicineId: dose.medicine.id, time: dose.at, name: dose.medicine.name ?? "Medicine",
-                              strength: dose.medicine.strength, state: state, scheduled: scheduled)
+                              strength: dose.medicine.strength, amount: dose.medicine.amount,
+                              state: state, scheduled: scheduled)
         }
     }
 
@@ -191,7 +192,8 @@ final class WidgetSnapshotPublisher {
               WidgetSpecLibrary.design(intent.widgetId, owner: intent.owner, in: storage)?.offersDoseActions == true else { return false }
         let matches = today.doses.filter { $0.medicine.id == intent.medicineId && $0.at == intent.time }
         guard matches.count == 1, let dose = matches.first, let name = dose.medicine.name, !name.isEmpty,
-              intent.name == name, intent.strength == dose.medicine.strength else { return false }
+              intent.name == name, intent.strength == dose.medicine.strength,
+              intent.amount == dose.medicine.amount else { return false }
         let state: UnsentLog.State
         switch (intent.targetState, dose.shown(day: today.day, pairing: shell.pairing, outbox: shell.outbox).0) {
         case ("taken", .open): state = .taken

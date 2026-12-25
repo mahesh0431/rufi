@@ -11,6 +11,7 @@ import type {
   BriefChartReference,
   BriefSummary,
 } from "@rufi/contracts/briefs";
+import { isComparable } from "@rufi/contracts/line";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
@@ -327,8 +328,10 @@ interface Source {
   kind: string;
   /** The record as the brief cited it: "HbA1c 6.8 % · 12 Aug 2026". */
   what: string;
-  /** Where that record came from, in words. */
+  /** Where that record came from, in words, for the person's own screen. */
   from: string;
+  /** The same for a brief that leaves Rufi: never the person's chat words. */
+  fromToShare: string;
   /** A save changed this record after the brief cited it. */
   changedSince: boolean;
   /** The record to open: this one, or the result that amends it now; null once removed. */
@@ -447,9 +450,7 @@ export async function readBrief(
   query: Kysely<Tables>,
   personId: string,
   briefId: string,
-  options: { includeMessageText?: boolean } = {},
 ): Promise<Brief | undefined> {
-  const includeMessageText = options.includeMessageText ?? true;
   const brief = await query
     .selectFrom("briefs")
     .selectAll()
@@ -467,14 +468,7 @@ export async function readBrief(
     sources.push({
       kind: capital(kind.noun),
       what: summary(kind, row),
-      from: await sourceOf(
-        query,
-        personId,
-        kind,
-        row,
-        record.version,
-        includeMessageText,
-      ),
+      ...(await sourceOf(query, personId, kind, row, record.version)),
       changedSince:
         now.get(`${record.kind}:${record.id}`) !== record.version ||
         (kind.name === "result" &&
@@ -707,33 +701,37 @@ async function resolveCharts(
       }
 
       const dateCol = sql.ref("r.measured_at");
-      const calendar = sql`${dateCol} GLOB '[0-9][0-9][0-9][0-9]*'`;
       const atBoth = (bound: string) =>
         sql`substr(${dateCol}, 1, min(length(${dateCol}), ${bound.length}))`;
-      const { rows } = await sql<{
-        measured_at: string;
+      const { rows: saved } = await sql<{
+        measured_at: string | null;
         value_text: string;
         value_number: number | null;
-        second_number: number | null;
         test_number: number | null;
         test_second_number: number | null;
         comparator: string | null;
         unit: string | null;
         reference_range: string | null;
         flag_text: string | null;
-      }>`SELECT r.measured_at, r.value_text, r.value_number, r.second_number,
-                r.test_number, r.test_second_number, r.comparator, r.unit,
-                r.reference_range, r.flag_text
+      }>`SELECT r.measured_at, r.value_text, r.value_number, r.test_number,
+                r.test_second_number, r.comparator, r.unit, r.reference_range, r.flag_text
          FROM results r
          WHERE r.person_id = ${personId}
            AND r.test_id = ${test.id}
            AND ${isCurrent(resultKind, "r")}
-           AND ${calendar}
-           AND (r.test_number IS NOT NULL OR r.value_number IS NOT NULL)
            ${spec.since === undefined ? sql`` : sql`AND ${atBoth(spec.since)} >= substr(${spec.since}, 1, length(${dateCol}))`}
            ${spec.until === undefined ? sql`` : sql`AND ${atBoth(spec.until)} <= substr(${spec.until}, 1, length(${dateCol}))`}
          ORDER BY r.measured_at ASC, r.entered_at ASC, r.rowid ASC`.execute(
         trx,
+      );
+
+      // What the test's own line leaves out, its chart in a brief does too.
+      const rows = saved.flatMap(({ measured_at, test_number, ...row }) =>
+        measured_at !== null &&
+        test_number !== null &&
+        isComparable(test_number, measured_at)
+          ? [{ ...row, measured_at, test_number }]
+          : [],
       );
 
       const canonicalUnit = test.unit?.trim() || undefined;
@@ -764,7 +762,8 @@ async function resolveCharts(
       }
 
       const points: BriefChartPoint[] = [];
-      let latestMatchingRange: string | null = null;
+      // The newest point's own range. Another point's never stands in for it.
+      let newestRange: string | null = null;
       for (const row of rows) {
         const rowUnit = row.unit?.trim() || undefined;
         const sameUnit =
@@ -772,29 +771,10 @@ async function resolveCharts(
             ? rowUnit === undefined
             : rowUnit !== undefined &&
               rowUnit.toLowerCase() === targetUnit.toLowerCase();
-
-        const numeric =
-          canonicalUnit !== undefined
-            ? row.test_number !== null
-              ? row.test_number
-              : sameUnit
-                ? row.value_number
-                : null
-            : sameUnit
-              ? (row.test_number ?? row.value_number)
-              : null;
-        if (numeric === null || !Number.isFinite(numeric)) continue;
-
-        const second =
-          canonicalUnit !== undefined
-            ? row.test_second_number !== null
-              ? row.test_second_number
-              : sameUnit
-                ? row.second_number
-                : null
-            : sameUnit
-              ? (row.test_second_number ?? row.second_number)
-              : null;
+        // Without a unit of its own, a test's mixed units never share a chart.
+        if (canonicalUnit === undefined && !sameUnit) continue;
+        const numeric = row.test_number;
+        const second = row.test_second_number;
 
         const converted =
           !sameUnit ||
@@ -821,13 +801,7 @@ async function resolveCharts(
           ...(label !== "" && { label }),
           ...(flag !== undefined && flag !== "" && { flag }),
         });
-        if (
-          sameUnit &&
-          row.reference_range !== null &&
-          row.reference_range.trim() !== ""
-        ) {
-          latestMatchingRange = row.reference_range;
-        }
+        newestRange = sameUnit ? row.reference_range : null;
       }
 
       const bounded = points.slice(-CHART_POINTS_MAX);
@@ -845,7 +819,7 @@ async function resolveCharts(
           ? cleanPlainText(spec.title)
           : cleanPlainText(test.name);
       const unit = canonicalUnit ?? targetUnit;
-      const reference = explicitRef ?? parseReferenceRange(latestMatchingRange);
+      const reference = explicitRef ?? parseReferenceRange(newestRange);
 
       resolved.push({
         title: title === "" ? test.name : title,
@@ -1055,7 +1029,8 @@ const WORDS_MAX = 140;
  * Where a record came from when it was cited (its version: the save that
  * last changed it then, null for none), in words: each of its sources then
  * (a document's page, with the report it was read from; the user's message
- * it rests on).
+ * it rests on). `fromToShare` names a message by its day and place in the
+ * chat, never its words: Copy and the PDF go to other people.
  */
 async function sourceOf(
   query: Kysely<Tables>,
@@ -1063,8 +1038,7 @@ async function sourceOf(
   kind: Kind,
   row: Row,
   version: string | null,
-  includeMessageText = true,
-): Promise<string> {
+): Promise<{ from: string; fromToShare: string }> {
   // Saves up to the cited version; none when no save had changed it.
   const upTo =
     version === null
@@ -1139,32 +1113,36 @@ async function sourceOf(
           .where("id", "=", reportId)
           .executeTakeFirst()
       : undefined;
-  const words = sources.map((source) => {
-    if (source.type === "form" && source.saved_at !== null) {
-      return `Entered ${ENTERED[source.origin ?? ""] ?? "in Rufi"}, ${shownDate(localTime(source.saved_at).slice(0, 10))}`;
-    }
-    if (source.text !== null && source.created_at !== null) {
-      const day = shownDate(localTime(source.created_at).slice(0, 10));
-      if (!includeMessageText) {
-        const ref = source.seq !== null ? ` (chat #${String(source.seq)})` : "";
-        return `Your message, ${day}${ref}`;
+  const words = (toShare: boolean): string => {
+    const parts = sources.map((source) => {
+      if (source.type === "form" && source.saved_at !== null) {
+        return `Entered ${ENTERED[source.origin ?? ""] ?? "in Rufi"}, ${shownDate(localTime(source.saved_at).slice(0, 10))}`;
       }
-      const said =
-        source.text.length > WORDS_MAX
-          ? `${source.text.slice(0, WORDS_MAX - 1)}…`
-          : source.text;
-      return `Your message, ${day}: “${said}”`;
+      if (source.text !== null && source.created_at !== null) {
+        const day = shownDate(localTime(source.created_at).slice(0, 10));
+        if (toShare) {
+          const ref =
+            source.seq !== null ? ` (chat #${String(source.seq)})` : "";
+          return `Your message, ${day}${ref}`;
+        }
+        const said =
+          source.text.length > WORDS_MAX
+            ? `${source.text.slice(0, WORDS_MAX - 1)}…`
+            : source.text;
+        return `Your message, ${day}: “${said}”`;
+      }
+      if (source.visit_id !== null) return `Visit · ${visitWords(source)}`;
+      const page = `${source.file_name ?? "A document"}, page ${String(source.page)}`;
+      return source.deleted_at === null ? page : `Document deleted (${page})`;
+    });
+    if (report && sources.some((source) => source.file_name !== null)) {
+      parts.unshift(
+        `${report.issuer ?? "A"} report${report.collected === null ? "" : `, collected ${shownDate(report.collected)}`}`,
+      );
     }
-    if (source.visit_id !== null) return `Visit · ${visitWords(source)}`;
-    const page = `${source.file_name ?? "A document"}, page ${String(source.page)}`;
-    return source.deleted_at === null ? page : `Document deleted (${page})`;
-  });
-  if (report && sources.some((source) => source.file_name !== null)) {
-    words.unshift(
-      `${report.issuer ?? "A"} report${report.collected === null ? "" : `, collected ${shownDate(report.collected)}`}`,
-    );
-  }
-  return words.length > 0
-    ? words.join(" · ")
-    : "Saved before Rufi kept sources";
+    return parts.length > 0
+      ? parts.join(" · ")
+      : "Saved before Rufi kept sources";
+  };
+  return { from: words(false), fromToShare: words(true) };
 }

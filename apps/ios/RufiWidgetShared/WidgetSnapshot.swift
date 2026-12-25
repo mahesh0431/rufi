@@ -6,10 +6,14 @@ nonisolated struct WidgetDose: Codable, Sendable, Equatable {
     let time: String
     let name: String
     let strength: String?
+    /// How much to take. Two doses of one medicine can differ in this alone.
+    var amount: String?
     let state: State
     let scheduled: Date?
     var id: String { "\(medicineId)@\(time)" }
-    var label: String { [name, strength].compactMap { $0 }.joined(separator: " ") }
+    var label: String { [[name, strength].compactMap(\.self).joined(separator: " "), amount].compactMap(\.self).joined(separator: " · ") }
+    /// What goes under the name when one line can't hold it all.
+    var detail: String { [time, strength, amount].compactMap(\.self).joined(separator: " · ") }
     var status: String {
         switch state {
         case .open: "Take"
@@ -28,6 +32,7 @@ nonisolated struct WidgetDose: Codable, Sendable, Equatable {
         .object([
             "id": .string(id), "medicineId": .string(medicineId), "doseAt": .string(day + "T" + time),
             "time": .string(time), "name": .string(name), "strength": strength.map(WidgetValue.string) ?? .null,
+            "amount": amount.map(WidgetValue.string) ?? .null,
             "past": scheduled.map { .bool($0 <= date) } ?? .null, "state": .string(state.rawValue),
             "taken": .bool(state == .taken), "pending": .bool(state == .pending),
             "open": .bool(state == .open), "done": .bool(state == .taken || state == .skipped),
@@ -41,8 +46,11 @@ nonisolated extension ExprContext {
         guard case .string(let medicine) = item?["medicineId"], case .string(let time) = item?["time"],
               case .string(let name) = item?["name"], case .string(let state) = item?["state"],
               let state = WidgetDose.State(rawValue: state) else { return nil }
-        let strength: String? = if case .string(let value) = item?["strength"] { value } else { nil }
-        return WidgetDose(medicineId: medicine, time: time, name: name, strength: strength, state: state, scheduled: nil)
+        func words(_ field: String) -> String? {
+            if case .string(let value) = item?[field] { value } else { nil }
+        }
+        return WidgetDose(medicineId: medicine, time: time, name: name, strength: words("strength"),
+                          amount: words("amount"), state: state, scheduled: nil)
     }
 }
 

@@ -151,7 +151,7 @@ function Checking({
   const [lookOnly, setLookOnly] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [fixing, setFixing] = useState<string | undefined>(undefined);
-  const [shown, setShown] = useState(items.items[0]?.page ?? 1);
+  const [shown, setShown] = useState(items.items[0]?.page);
   const [original, setOriginal] = useState(false);
   const { name } = describe(document);
   // A draft whose page was read again since can't be saved: it isn't counted.
@@ -767,7 +767,7 @@ function FixForm({
 function PageView({
   personId,
   documentId,
-  position,
+  position: asked,
   pages,
   place,
   show,
@@ -775,7 +775,8 @@ function PageView({
 }: {
   personId: string;
   documentId: string;
-  position: number;
+  /** The page asked for, if any; the first when it isn't this document's. */
+  position: number | undefined;
   pages: readonly Page[];
   /** Its pages in what the person added, when it is split from it. */
   place: DocumentSummary["place"];
@@ -783,11 +784,14 @@ function PageView({
   count: (position: number) => number;
 }) {
   // A document split from an add keeps the add's page numbers: pages 3–4.
+  // Its labels and its image all come from the one page found here.
   const index = Math.max(
     0,
-    pages.findIndex((p) => p.position === position),
+    pages.findIndex((p) => p.position === asked),
   );
   const page = pages[index];
+  if (!page) return null;
+  const { position } = page;
   const of = pages.length;
   const before = pages[index - 1];
   const after = pages[index + 1];
@@ -822,11 +826,9 @@ function PageView({
           }}
         />
         <span className="flex-1" />
-        {page && (
-          <span className="text-xs text-muted">
-            {pageWords(page, count(position))}
-          </span>
-        )}
+        <span className="text-xs text-muted">
+          {pageWords(page, count(position))}
+        </span>
       </div>
       <div
         tabIndex={0}

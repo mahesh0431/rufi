@@ -24,7 +24,7 @@ Rufi works out the tiles from your saved health record, not with the AI. Each ti
 | Measurements                  | The latest day with measurements, what was measured that day, and the date                                                                                                  |
 | Medicines                     | How many you take now, with their names, and how many more are in your history (stopped, paused, completed)                                                                 |
 | Conditions                    | How many are ongoing, with their names                                                                                                                                      |
-| Allergies                     | How many are active, with their names, or **None known** when you said so                                                                                                   |
+| Allergies                     | How many are active, with their names, or **None known** when you said so. **None recorded** means only that none is saved                                                  |
 | Visits, Symptoms, Care events | The latest one and its date, for example "Latest: Dr A. Fictional · Lakeview Family Clinic · 20 Aug 2026"                                                                   |
 
 A stopped medicine is still in your health record: its tile counts it in your history, and its page shows it.

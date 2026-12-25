@@ -28,7 +28,7 @@ Codex keeps its ChatGPT sign-in in `codex/`, Claude keeps its sign-in in your Ma
 
 | In the data folder | What it is                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rufi.sqlite`      | Your health record (people, documents, reports, lab results and measurements) and your chat, with what the AI did in it (see below)                                                                                                                                                                                                                                                                    |
+| `rufi.sqlite`      | Your health record (people, documents, reports, lab results and measurements), your [device data](device-data.md) and your chat, with what the AI did in it (see below)                                                                                                                                                                                                                                |
 | `agents.sqlite`    | The AI's working state: the agents that run your chat, and what the AI did for each reply (its **Activity**). It isn't in your backups or your export; when it's missing, Rufi makes a new one, a reply that was running shows as stopped, the AI starts a new thread with your chat's last messages, replies since this version say their Activity is gone, and your chat and record stay as they are |
 | `files/`           | Your documents, exactly as you added them (see [Documents](documents.md))                                                                                                                                                                                                                                                                                                                              |
 | `backups/`         | Rufi's backups of your record and your documents (see [Backups and export](backups-and-export.md))                                                                                                                                                                                                                                                                                                     |
@@ -97,9 +97,23 @@ Then Rufi doesn't read or change the location file, and [Settings › Data](rufi
 
 ## What goes to the AI
 
-> **Note:** When you ask Rufi something, the AI reads the parts of your health record it needs. That text goes to the AI service your chat's model runs on, so it can answer: OpenAI, through your ChatGPT plan, Anthropic, through your Claude account, when you chose one of Claude's models, or Google, through your Google account, when you chose one of Antigravity's models. A sub-agent's work goes to the service of its own model. See [OpenAI's policies](https://openai.com/policies/), [Anthropic's](https://www.anthropic.com/legal/privacy), and Antigravity's [terms](https://antigravity.google/terms/) and [privacy page](https://antigravity.google/privacy/) for how they handle it.
+> **Note:** When you ask Rufi something, the AI reads the parts of your health record and your device data it needs. What it reads goes, with your message and the chat, to the AI service your chat's model runs on, so it can answer: OpenAI, through your ChatGPT plan, Anthropic, through your Claude account, when you chose one of Claude's models, or Google, through your Google account, when you chose one of Antigravity's models. A sub-agent's work goes to the service of its own model. See [OpenAI's policies](https://openai.com/policies/), [Anthropic's](https://www.anthropic.com/legal/privacy), and Antigravity's [terms](https://antigravity.google/terms/) and [privacy page](https://antigravity.google/privacy/) for how they handle it.
 
-When the AI reads your record with Rufi's tools, it gets your name and your profile (birth date, your age from it, sex for lab ranges, blood group and height), and the records it asks for. It gets only those of the person whose chat it is: Rufi chooses the person, and the AI can't name another one. The AI can't read the chat or Rufi's settings this way, and it can't change anything. It doesn't read your [device data](device-data.md) yet.
+With Rufi's tools, the AI can read:
+
+- **Your health record:** your name and your profile (birth date, your age from it, sex for lab ranges, blood group and height), and the records it asks for, such as your lab results, medicines and visits.
+- **Your documents:** their pages and the copies made of them (see [The pages the AI looks at](#the-pages-the-ai-looks-at)).
+- **Your dose log:** the doses you logged as taken or skipped.
+- **Your [device data](device-data.md):** what your iPhone sent from Apple Health, such as steps, heart rate, sleep, workouts, blood pressure, weight, glucose, and heart rhythm alerts. For example, when you ask "How did I sleep last week?", it reads those nights.
+- **This chat:** its earlier messages.
+- **Your Focus:** which cards are on it, when you ask to change it.
+
+It gets only those of the person whose chat it is: Rufi chooses the person, and the AI can't name another one. Reading changes nothing. The AI saves to your health record only after your yes, and logs a dose only when you say so.
+
+What stays on your Mac:
+
+- **What the AI doesn't read for a reply.** Your record, your documents, your device data and your backups are in your data folder. Rufi has no server of its own that they go to.
+- **Apple Health data as it syncs.** Your iPhone sends it to your Mac, not to an AI service. Values go to one only when the AI reads them to answer you.
 
 Rufi's tools aren't all that the chat's AI can do: it also works in its own folder (see below).
 

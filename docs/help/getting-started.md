@@ -90,7 +90,7 @@ Choose the pencil at the top right or right-click a card and choose **Edit Focus
 
 To change a card on Focus, right-click it and pick a size or style. While you edit Focus, you can also click **S**, **M** or **L** on the card. Sleep and signals can be Small or Medium. The other widgets can be Medium or Large.
 
-In a widget, choose **Take** or **Undo** to log a dose, as in **Medicines**. To skip a dose, open **Medicines**. Click a tab to switch signals, or anywhere else on the widget to open its page. If a card says **Update Rufi**, this version can’t show it yet. It keeps its place, and you can move or remove it.
+In a widget, choose **Take** or **Undo** to log a dose, as in **Medicines**. Each dose says how much to take when your record has it, such as **2 tablets**. To skip a dose, open **Medicines**. Click a tab to switch signals, or anywhere else on the widget to open its page. If a card says **Update Rufi**, this version can’t show it yet. It keeps its place, and you can move or remove it.
 
 A signal preview shows the latest reading. On Focus, signals show today’s values. Click a signal card to open its history. Cards such as **Coming up** appear when there’s something to show.
 

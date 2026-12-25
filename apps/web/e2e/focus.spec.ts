@@ -78,6 +78,35 @@ test("Focus shows a calm empty line instead of onboarding when clinical records 
   );
 });
 
+test("a Focus without its dose card never says nothing is waiting while a dose is", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(
+    `UPDATE follow_ups SET status = 'done' WHERE person_id = 'asha';
+     UPDATE documents SET deleted_at = '2026-10-05T00:00:00Z' WHERE person_id = 'asha';`,
+    metforminAt("08:00"),
+    layout([{ kind: "recent" }]),
+  );
+  await rufi.start();
+  const read = page.waitForResponse((answer) =>
+    answer.url().endsWith("/people/asha/today"),
+  );
+  await page.goto(rufi.link());
+  await read;
+  const edit = page.getByRole("button", { name: "Edit Focus" });
+  await expect(edit).toBeVisible();
+  await expect(page.getByText("Nothing waiting today")).toHaveCount(0);
+
+  await open(page, "record/medicine_use");
+  await page
+    .getByRole("region", { name: /^Today/ })
+    .getByRole("button", { name: "Taken" })
+    .click();
+  await page.goBack();
+  await expect(page.getByText("Nothing waiting today")).toBeVisible();
+});
+
 test("a native proposal can be cancelled, applied and undone while another Focus is open", async ({
   page,
   rufi,
@@ -644,7 +673,9 @@ test("Take and Undo log the dose shown, for every widget and Medicines", async (
   const doses = main.getByRole("region", { name: "Today’s Doses" });
   const morning = main.getByRole("region", { name: "Morning Brief" });
   const first = (where: typeof doses, word: string) =>
-    where.getByRole("button", { name: `Metformin 500 mg, 08:00, ${word}` });
+    where.getByRole("button", {
+      name: `Metformin 500 mg · 1 tablet, 08:00, ${word}`,
+    });
   const logs: unknown[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/doses")) {

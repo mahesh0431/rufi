@@ -4,6 +4,16 @@ extension Shell {
     var overview: Overview? { pages[.overview]?.value as? Overview }
     var today: Today? { pages[.today]?.value as? Today }
     var currentToday: Today? { today?.on(clock) }
+    /// Today's schedule is read, and neither it nor Needs you has anything
+    /// left, whatever Focus shows of them.
+    var nothingWaiting: Bool {
+        guard let today = currentToday, let overview else { return false }
+        return overview.needsYou.documents.isEmpty
+            && overview.needsYou.followUps.allSatisfy { $0.state == "coming_up" }
+            && today.doses.allSatisfy {
+            $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 != .open
+        }
+    }
     var home: HomeLayoutState? { pages[.home]?.value as? HomeLayoutState }
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }

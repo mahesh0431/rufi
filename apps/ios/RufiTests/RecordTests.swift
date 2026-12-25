@@ -180,6 +180,58 @@ struct RecordTests {
         #expect(brief.plainText.contains("HbA1c (%): 2025-11-10: 7.1, 2026-08-12: 6.8"))
     }
 
+    @Test func copiedBriefSaysTheRecordChangedAndNeverQuotesTheChat() throws {
+        func brief(changed: Bool, toShare: String) throws -> VisitBrief {
+            let json = """
+            {"brief":{"id":"b","createdAt":"2026-10-04T04:30:00Z","origin":"Prepared by Rufi (AI)",
+              "markdown":"## For the visit","changedSince":\(changed),"sources":[
+                {"kind":"Medicine use","what":"Vitamin D3 2000 IU",\(toShare)
+                 "from":"Your message, 4 Oct 2026: “Started it after arguing with my manager”",
+                 "changedSince":\(changed),"record":null}]}}
+            """
+            return try JSONDecoder().decode(BriefPage.self, from: Data(json.utf8)).brief
+        }
+        let named = #""fromToShare":"Your message, 4 Oct 2026 (chat #1)","#
+        #expect(try brief(changed: false, toShare: named).plainText == """
+            Visit brief
+            Prepared by Rufi (AI)
+
+            ## For the visit
+
+            Sources
+            - Medicine use: Vitamin D3 2000 IU (Your message, 4 Oct 2026 (chat #1))
+            """)
+        // An earlier Rufi on the Mac says only the chat's words: Copy leaves them out.
+        #expect(try brief(changed: true, toShare: "").plainText == """
+            Visit brief
+            Prepared by Rufi (AI)
+
+            \(VisitBrief.changedNotice)
+
+            ## For the visit
+
+            Sources
+            - Medicine use: Vitamin D3 2000 IU, changed since
+            """)
+    }
+
+    @Test func aTileSaysThereAreNoAllergiesOnlyWhenThePersonDid() throws {
+        func says(_ fields: String?) throws -> String {
+            let tile = try fields.map {
+                try JSONDecoder().decode(Tile.self, from: Data(#"{"kind":"allergy","names":[],\#($0)}"#.utf8))
+            }
+            return Words.tileContext(.allergies, count: tile?.count, tile: tile, empty: "None recorded")
+        }
+        // Not read yet, then read with nothing in it.
+        #expect(try says(nil) == "")
+        #expect(try says(#""count":0,"now":0"#) == "None recorded")
+        #expect(try says(#""count":0,"now":0,"noneKnown":"2026-10-04""#) == "None known · \(Words.printed("2026-10-04"))")
+        // One whose state isn't known is no "0 active".
+        #expect(try says(#""count":1,"now":0"#) == "1 saved")
+        #expect(try says(#""count":2,"now":1"#) == "1 active")
+        #expect(Words.tileContext(.followUps, count: nil, tile: nil, empty: "No open follow-ups") == "")
+    }
+
     @Test func briefFormattingHandlesLargeAndTinyNumbersAndSkipsMalformedCharts() throws {
         #expect(!VisitBrief.formatNumber(1e20).isEmpty)
         #expect(VisitBrief.formatNumber(0.001) == "0.001")

@@ -720,6 +720,26 @@ struct OfflineTests {
         #expect(shell.currentToday == nil)
     }
 
+    @Test func nothingIsWaitingOnlyOnceTodayIsReadAndDone() throws {
+        defer { clean() }
+        let shell = shell()
+        shell.clock = try Date("2026-10-06T10:00:00Z", strategy: .iso8601)
+        let calm = Overview(person: "asha", needsYou: .init(documents: [], followUps: []), tiles: [], recent: [], openFollowUps: 0)
+        shell.pages[.overview] = .init(value: calm, at: shell.clock)
+        // Not read, a dose left, then all logged.
+        #expect(!shell.nothingWaiting)
+        let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
+        shell.pages[.today] = .init(value: today, at: shell.clock)
+        #expect(!shell.nothingWaiting)
+        let logged = try #require(today.doses[0].logged)
+        let done = today.doses.map { Today.Dose(at: $0.at, past: $0.past, medicine: $0.medicine, logged: logged) }
+        shell.pages[.today] = .init(value: Today(day: today.day, zone: today.zone, doses: done, upcoming: true), at: shell.clock)
+        #expect(shell.nothingWaiting)
+        // Yesterday's schedule says nothing about today.
+        shell.clock = try Date("2026-10-08T10:00:00Z", strategy: .iso8601)
+        #expect(!shell.nothingWaiting)
+    }
+
     @Test func oldArraySurvivesAcknowledgementCrashAndFailedTodayWrite() async throws {
         defer { clean() }
         let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
