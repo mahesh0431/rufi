@@ -55,8 +55,6 @@ final class Shell {
     private(set) var navigator: Navigator
     /// Increments when tapping an already-active tab while at its root, so each screen can return to its newest content.
     private(set) var rootReselections: [Tab: Int] = [:]
-    /// Increments when jumping directly to `My Health › Signals` so active search clears and scrolls.
-    private(set) var signalsJump = 0
     /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
     var profileSheetOpen = false
     let offline: OfflineStore
@@ -103,6 +101,8 @@ final class Shell {
     var scanning = false
     /// The still photo camera is up.
     var photographing = false
+    /// The document the next photo or scan is a better one of.
+    @ObservationIgnored private var replacing: Chip?
     /// Files from `+` are being added.
     private(set) var adding = false
     /// Why files couldn't be added, in one line.
@@ -290,7 +290,7 @@ final class Shell {
     }
 
     /// Posts for a page drawn here: a delete. Out of reach or unpaired, as a read.
-    func post<Answer: Decodable>(_ path: String, body: [String: String]) async throws(Door.Problem) -> Answer {
+    func post<Answer: Decodable>(_ path: String, body: any Encodable & Sendable) async throws(Door.Problem) -> Answer {
         do {
             return try await door.post(path, for: pairing.person.id, body: body)
         } catch {
@@ -504,8 +504,9 @@ final class Shell {
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.
-    func scan() {
+    func scan(replacing chip: Chip? = nil) {
         guard canAddDocuments else { return }
+        replacing = chip
         if DocumentCamera.available {
             scanning = true
         } else {
@@ -514,8 +515,9 @@ final class Shell {
     }
 
     /// Take Photo: system camera, where the iPhone has one.
-    func takePhoto() {
+    func takePhoto(replacing chip: Chip? = nil) {
         guard canAddDocuments else { return }
+        replacing = chip
         if PhotoCamera.available {
             photographing = true
         } else {
@@ -532,7 +534,7 @@ final class Shell {
         case let .pages(pages):
             await attach(pages.enumerated().map { index, page in
                 Door.Upload(name: "Scan page \(index + 1).jpg", type: "image/jpeg", data: page)
-            }, together: true)
+            }, together: true, replacing: replacing)
         }
     }
 
@@ -543,19 +545,21 @@ final class Shell {
         case .cancelled: return
         case .failed: addProblem = "The camera couldn't take that photo. Try again."
         case let .photo(data):
-            await attach([Door.Upload(name: "Photo.jpg", type: "image/jpeg", data: data)], together: true)
+            await attach([Door.Upload(name: "Photo.jpg", type: "image/jpeg", data: data)], together: true, replacing: replacing)
         }
     }
 
     /// Files from `+`: added with the key, as one document or each its own, and
-    /// their chips go in the box. When added from another tab, opens Chat cleanly.
-    func attach(_ files: [Door.Upload], together: Bool) async {
+    /// their chips go in the box, after the document's they replace, if any.
+    /// When added from another tab, opens Chat cleanly.
+    func attach(_ files: [Door.Upload], together: Bool, replacing old: Chip? = nil) async {
         guard !adding, !files.isEmpty else { return }
         adding = true
         defer { adding = false }
         do throws(Door.Problem) {
             let answer = try await door.add(person: pairing.person.id, files: files, together: together)
             guard let added = try? JSONDecoder().decode(Added.self, from: answer) else { throw Door.Problem.mismatch }
+            if let old { _ = chat.append("", [old]) }
             chat.added(added)
             changed(.documents)
             if !onChat { openChat() }
@@ -580,10 +584,20 @@ final class Shell {
         }
     }
 
-    /// A link in the chat to a page of the person's: opens on top.
+    /// The document page a reply cites, open over the chat.
+    var citation: CitedSource?
+
+    /// A link in the chat to a page of the person's: a document opens over
+    /// the chat on the page cited, so the conversation stays; any other page
+    /// opens on top.
     func follow(_ path: String, fromSheet: Bool = false) async {
         _ = fromSheet
-        await go(path)
+        if onChat, case let .document(id, page)? = NativePage.of(path, person: pairing.person.id) {
+            clearComposerFocus()
+            citation = CitedSource(document: id, page: page)
+        } else {
+            await go(path)
+        }
     }
 
     /// View original: fetches the document's files with the key and shows
@@ -664,12 +678,12 @@ final class Shell {
         }
     }
 
-    /// Opens My Health and scrolls smoothly to its Signals section.
+    /// Opens Signals on My Health, with Back to it.
     func openSignals() {
         clearComposerFocus()
         chat.clearPendingComposerFocus()
-        signalsJump += 1
         navigator.go(Navigator.myHealthPath(pairing.person.id))
+        navigator.go(Navigator.signalsPath(pairing.person.id))
     }
 
     /// Pushes a core synced metric detail onto the active tab's bound navigation stack.

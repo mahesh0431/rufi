@@ -9,7 +9,7 @@ nonisolated enum Words {
 
     /// The pages by their title.
     static let titles: [String: String] = [
-        "lab_result": "Lab results", "measurement": "Measurements", "medicine_use": "Medicines",
+        "lab_result": "Lab results", "measurement": "Vitals", "medicine_use": "Medicines",
         "visit": "Visits", "condition": "Conditions", "allergy": "Allergies",
         "symptom": "Symptoms", "care_event": "Care events",
     ]
@@ -292,6 +292,7 @@ nonisolated enum Words {
         if row.kind == "visit" { return "/visits/\(row.id)" }
         if row.kind == "follow_up" { return "/follow-ups?open=\(row.id)" }
         if row.kind == "test" { return "/tests/\(row.id)" }
+        if row.kind == "thread" { return "/threads/\(row.id)" }
         guard let page = page(of: row) else { return nil }
         return "/record/\(page)?open=\(row.id)" + (row.kind == page ? "" : "&kind=\(row.kind)")
     }
@@ -335,79 +336,46 @@ nonisolated enum Words {
 
     // MARK: Overview
 
-    /// What a tile says under its title, from what the core counted.
-    static func tileLines(_ tile: Tile) -> [String] {
-        if let noneKnown = tile.noneKnown {
-            return ["None known" + (noneKnown.isEmpty ? "" : " (as of \(printed(noneKnown)))")]
-                + (tile.count > 0 ? ["\(tile.count) inactive"] : [])
-        }
-        let names = tile.names.joined(separator: ", ")
-        let named = names.isEmpty ? "" : ": \(names)"
-        let latest = tile.latest
-        let latestLine = latest.map { latest in
-            ["Latest: \(latest.label)", latest.date.map(printed)].compactMap { $0 }.joined(separator: " · ")
-        }
-        switch tile.kind {
-        case "measurement", "visit", "symptom", "care_event":
-            return latestLine.map { [$0] } ?? []
-        case "lab_result":
-            guard let latest else { return [] }
-            return [["Latest: \(latest.label)", latest.date.map(printed), latest.results.map { plural($0, "result", "results") }]
-                .compactMap { $0 }.joined(separator: " · ")]
-                + ((latest.flagged ?? 0) > 0 ? ["\(latest.flagged ?? 0) with a lab note"] : [])
-        case "medicine_use":
-            let now = tile.now ?? 0
-            return ["\(now) taking now\(named)"] + (tile.count > now ? ["\(tile.count - now) in history"] : [])
-        case "condition":
-            return ["\(tile.now ?? 0) ongoing\(named)"]
-        case "allergy":
-            return ["\(tile.now ?? 0) active\(named)"]
-        default:
-            return []
-        }
+    /// How many conditions, allergies or care events there are, by what the
+    /// record says of them. Only a "none known" the person stated says there
+    /// are none, and one not known to be active isn't called "0 active".
+    static func fact(_ place: Place, count: Int?, tile: Tile?) -> String {
+        if tile?.noneKnown != nil { return "None known" }
+        if let now = tile?.now, now > 0 { return "\(now) \(place == .allergies ? "active" : "ongoing")" }
+        return count.map { $0 > 0 ? String($0) : "" } ?? ""
     }
 
-    /// What a My Health tile says under its title: nothing until the record
-    /// is read, and `empty` when it holds none. Only a "none known" the
-    /// person stated says there are none.
-    static func tileContext(_ place: Place, count: Int?, tile: Tile?, empty: String) -> String {
-        guard let count else { return "" }
-        if place == .followUps { return count > 0 ? "\(count) open" : empty }
-        guard let tile else { return count > 0 ? "\(count) saved" : empty }
-        if let none = tile.noneKnown {
-            return none.isEmpty ? "None known" : "None known · \(printed(none))"
+    /// A document in Needs you, in a few words: "1 to check · 22 Dec".
+    static func waits(_ document: Overview.Waiting, date: String?, now: Date) -> String {
+        let what = switch document.state {
+        case "failed": "Couldn't finish reading"
+        case "unread_pages": "Couldn't be read"
+        default: document.toCheck > 0 ? "\(document.toCheck) to check" : plural(document.results, "result", "results") + ", not saved"
         }
-        if tile.count == 0 { return empty }
-        // An allergy that isn't known to be active isn't known to be over.
-        if let now = tile.now, place == .medicines || (place == .allergies && now > 0) { return "\(now) active" }
-        if let now = tile.now, place == .conditions { return "\(now) ongoing" }
-        if let date = tile.latest?.date { return printed(date) }
-        return "\(tile.count) saved"
+        return [what, date.map { thisYear($0, now: now) }].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// A page gets its tile when it has something in it; "none known" is something.
-    static func hasTile(_ tile: Tile) -> Bool {
-        tile.count > 0 || tile.noneKnown != nil
-    }
-
-    /// A document waiting in Needs you: what's left to do with it.
-    static func waiting(_ document: Overview.Waiting) -> String {
-        switch document.state {
-        case "failed": return "couldn't finish reading"
-        case "unread_pages": return "couldn't be read · try a clearer scan"
-        default:
-            return ["\(plural(document.results, "result", "results")) read, not saved",
-                    document.toCheck > 0 ? "\(document.toCheck) to check" : nil]
-                .compactMap { $0 }.joined(separator: " · ")
-        }
-    }
-
-    /// A follow-up in Needs you: "overdue, was due Feb 2020".
-    static func need(_ need: Overview.Need, now: Date, calendar: Calendar = .current) -> String {
+    /// A follow-up in Needs you: "Was due 18 Dec", "Due today".
+    static func needs(_ need: Overview.Need, now: Date, calendar: Calendar = .current) -> String {
         let words = whenDue(need.state, need.followUp.due, now: now, calendar: calendar)
-            .replacingOccurrences(of: " · ", with: ", ")
-        return (need.state == "coming_up" ? "coming up, " : "") + words.prefix(1).lowercased() + words.dropFirst()
+        let short = words.hasPrefix("Overdue · was") ? "Was" + words.dropFirst("Overdue · was".count) : words
+        return short.replacingOccurrences(of: " \(calendar.component(.year, from: now))", with: "")
     }
+
+    /// A date as printed, this year's year left out.
+    static func thisYear(_ date: String, now: Date, calendar: Calendar = .current) -> String {
+        printed(date).replacingOccurrences(of: " \(calendar.component(.year, from: now))", with: "")
+    }
+
+    /// A planned visit: what it is for, then with whom and when.
+    static func visitWords(_ row: RecordRow, now: Date) -> (title: String, detail: String) {
+        let who = joined([row.doctor, row.place])
+        let when = row.date.map { weekdayDate(String($0.date.prefix(10))) + ($0.date.count > 10 ? ", \($0.date.dropFirst(11))" : "") }
+        return (row.reason ?? (who.isEmpty ? "Visit" : who), joined([row.reason == nil ? nil : who, when]))
+    }
+
+    /// How much of a medicine to take, before its strength: "1 tablet · 75 mcg".
+    static func much(_ medicine: RecordRow) -> String { joined([medicine.amount, medicine.strength]) }
 
     /// A receipt's first line as plain words, and how many more.
     static func summary(_ receipt: String) -> String {
@@ -430,26 +398,13 @@ nonisolated enum Words {
         [row.value, row.unit].compactMap { $0 }.joined(separator: " ")
     }
 
-    /// A result's value in its test's unit, when that isn't what was
-    /// printed: "= 97 µmol/L".
-    static func converted(_ row: RecordRow, unit: String?) -> String? {
+    /// A result as its test's chart has it: in the test's unit, and how it was
+    /// written when that is another: 116 mg/dL, "written as 6.4 mmol/L".
+    static func inTest(_ row: RecordRow, unit: String?) -> (value: String, unit: String?, written: String?) {
         guard let first = row.test_number,
-              first != row.number || row.test_second_number != row.second_number else { return nil }
+              first != row.number || row.test_second_number != row.second_number else { return (row.value ?? "", row.unit, nil) }
         let numbers = [first, row.test_second_number].compactMap { $0 }.map(number).joined(separator: "/")
-        return "= " + [(row.comparator ?? "") + numbers, unit].compactMap { $0 }.joined(separator: " ")
-    }
-
-    /// A day of measurements: "20 Sep 2026" and "2 measurements".
-    static func day(_ group: RecordGroup) -> (name: String, detail: String) {
-        (group.date.map(printed) ?? "No date", plural(group.rows.rows.count, "measurement", "measurements"))
-    }
-
-    /// A measurement's own date, only where its day's doesn't say it: on the
-    /// same day only its time.
-    static func measured(_ row: RecordRow, on day: String?) -> String {
-        guard let measured = row.measured?.date, measured != day else { return "" }
-        if let day, measured.hasPrefix(day + "T") { return String(measured.dropFirst(11)) }
-        return printed(measured)
+        return ((row.comparator ?? "") + numbers, unit, "written as \(value(of: row))")
     }
 
     /// "Measured 12 Aug 2026 · entered in Rufi at 09:01 on 13 Aug 2026".
@@ -458,8 +413,8 @@ nonisolated enum Words {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    private static func number(_ value: Double) -> String {
-        value.rounded() == value ? String(Int(value)) : String(value)
+    static func number(_ value: Double) -> String {
+        value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 
     // MARK: Medicines
@@ -529,21 +484,6 @@ nonisolated enum Words {
         return "\(log.doseAt.dropFirst(11)) \(what) (\(place)\(late))"
     }
 
-    /// A day of doses: "Today", "Yesterday", "Wed 4 Nov", with its year when
-    /// it isn't this one. `day` and `today` are 'YYYY-MM-DD'.
-    static func doseDay(_ day: String, today: String) -> String {
-        let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = TimeZone(identifier: "UTC")!
-        guard let at = try? Date(day + "T00:00:00Z", strategy: .iso8601),
-              let now = try? Date(today + "T00:00:00Z", strategy: .iso8601) else { return day }
-        if day == today { return "Today" }
-        if utc.date(byAdding: .day, value: -1, to: now) == at { return "Yesterday" }
-        let parts = utc.dateComponents([.year, .month, .day, .weekday], from: at)
-        let words = "\(weekdays[(parts.weekday ?? 1) - 1]) \(parts.day ?? 0) \(months[(parts.month ?? 1) - 1])"
-        return day.prefix(4) == today.prefix(4) ? words : "\(words) \(parts.year ?? 0)"
-    }
-
     // MARK: Visits
 
     /// Rufi's or a doctor's Markdown as lines: bold and italics kept, a
@@ -563,12 +503,16 @@ nonisolated enum Words {
 
     /// What a record is, by its kind: "Lab result", "Medicine".
     static func noun(_ row: RecordRow) -> String {
-        if row.kind == "result" { return row.category == "measurement" ? "Measurement" : "Lab result" }
-        return [
+        if row.kind == "result" { return row.category == "measurement" ? "Vital" : "Lab result" }
+        return noun(kind: row.kind)
+    }
+
+    static func noun(kind: String) -> String {
+        [
             "test": "Test", "medicine_use": "Medicine", "visit": "Visit", "condition": "Condition",
             "allergy": "Allergy", "symptom": "Symptom", "care_event": "Care event", "none_known": "Statement",
             "follow_up": "Follow-up", "profile": "Profile",
-        ][row.kind] ?? "Record"
+        ][kind] ?? "Record"
     }
 
     private static func joined(_ parts: [String?]) -> String {

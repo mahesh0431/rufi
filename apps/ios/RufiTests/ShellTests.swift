@@ -237,12 +237,12 @@ struct ShellTests {
         shell.select(.settings)
         #expect(shell.rootReselections[.settings] == 1)
 
-        // Jumping to Signals switches to My Health root and bumps signalsJump for ScrollViewReader.
-        let beforeJump = shell.signalsJump
+        // A widget's Signals opens its page on My Health, with Back to it.
         shell.openSignals()
         #expect(shell.tab == .myHealth)
-        #expect(shell.navigator.stack(for: .myHealth).isEmpty)
-        #expect(shell.signalsJump == beforeJump + 1)
+        #expect(shell.navigator.stack(for: .myHealth).count == 1)
+        #expect(shell.native(shell.navigator.top) == .signals)
+        shell.select(.myHealth)
 
         // Opening a metric detail pushes onto the bound stack (including Year grain), and 1-tap reselection pops to root.
         shell.openMetric(.sleep, grain: .year, day: "2026-10-06", week: "2026-10-05", month: "2026-10")

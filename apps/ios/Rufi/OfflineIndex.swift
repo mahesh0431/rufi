@@ -26,6 +26,13 @@ nonisolated struct OfflineIndex: Sendable {
                 tests[page.test.id] = page
                 for value in page.values { add(value.row) }
             }
+        } else if let list = value as? Vitals {
+            for vital in list.vitals {
+                if let test = vital.test { add(test) }
+                for value in vital.values ?? [] { add(value.row) }
+            }
+        } else if let list = value as? ThreadList {
+            for item in list.threads { add(item.thread) }
         } else if let list = value as? BriefList {
             for brief in list.briefs {
                 briefs[brief.id] = brief.body
@@ -34,8 +41,8 @@ nonisolated struct OfflineIndex: Sendable {
         } else if let list = value as? DocumentList {
             for doc in list.documents where doc.status != "deleted" && doc.deleted != true {
                 let type = doc.kind.flatMap { Words.kinds[$0] }
-                add(id: doc.id, kind: "document", title: Words.describe(doc).name, subtitle: type,
-                    path: "/documents/\(doc.id)", extra: [doc.lab, doc.kind] + doc.files.map(\.name))
+                add(id: doc.id, kind: "document", title: doc.name, subtitle: type,
+                    path: "/documents/\(doc.id)", extra: [doc.lab, doc.kind, doc.summary] + doc.files.map(\.name))
             }
         }
     }

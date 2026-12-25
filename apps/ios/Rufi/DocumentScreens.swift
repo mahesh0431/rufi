@@ -2,11 +2,50 @@ import SwiftUI
 
 // Documents and a document's page, drawn here (NativePage). As on the Mac,
 // what a page asks of Rufi goes through the chat: adding puts the files'
-// chips in the box, and Retry, Ask Rufi and Save in chat put their chip
-// there too (Shell.ask); the chat then opens on them. A fix to a read item
-// starts in the chat as well: Ask Rufi on the item.
+// chips in the box, and Retry, Ask Rufi and Save put their chip there too
+// (Shell.ask); the chat then opens on them.
 
-/// Documents: newest first, each with its status; the Kind filter and Add.
+/// Papers added together, in page order; most are one paper alone.
+nonisolated struct Packet: Equatable, Identifiable, Sendable {
+    let id: String
+    let parts: [DocumentSummary]
+
+    /// Its newest paper's date, else when it was added.
+    var date: String { parts.map { $0.date ?? String($0.addedAt.prefix(10)) }.max() ?? "" }
+    /// Something in it is left for the person.
+    var waits: Bool { parts.contains(where: \.waits) }
+    /// "Paperboat Lab packet".
+    var name: String { parts.lazy.compactMap(\.lab).first.map { "\($0) packet" } ?? "One file" }
+
+    /// The list's sections: To check, then by year, newest first.
+    static func sections(_ documents: [DocumentSummary]) -> [(title: String, packets: [Packet])] {
+        // In the order they came, for those of one date.
+        var ids: [String] = []
+        var groups: [String: [DocumentSummary]] = [:]
+        for document in documents {
+            let id = document.packet ?? document.id
+            if groups[id] == nil { ids.append(id) }
+            groups[id, default: []].append(document)
+        }
+        var packets = ids.map { id in
+            Packet(id: id, parts: (groups[id] ?? []).sorted { ($0.place?.pages.first ?? 0) < ($1.place?.pages.first ?? 0) })
+        }
+        packets.sort { $0.date > $1.date }
+        let waiting = packets.filter(\.waits)
+        let years = Dictionary(grouping: packets.filter { !$0.waits }) { String($0.date.prefix(4)) }
+        let sections = years.keys.sorted(by: >).map { (title: $0, packets: years[$0] ?? []) }
+        return waiting.isEmpty ? sections : [(title: "To check", packets: waiting)] + sections
+    }
+}
+
+nonisolated extension DocumentSummary {
+    /// Not read yet, couldn't be read, or read and not saved or set aside.
+    var waits: Bool { status != "done" || canRetry || notSorted || (reading?.results ?? 0) > 0 }
+    /// It was read, and a page of it couldn't be.
+    var unreadable: Bool { status == "done" && canRetry }
+}
+
+/// Documents: what is left to check, then by year; the Kind filter and Add.
 struct DocumentsView: View {
     let shell: Shell
     /// The Kind filter: none for all kinds.
@@ -30,18 +69,13 @@ struct DocumentsView: View {
             } else {
                 let shown = list.documents.filter { kind == nil || $0.kind == kind }
                 List {
-                    Section {
-                        if shown.isEmpty {
-                            let name = Words.kindFilters.first { $0.0 == kind }?.1 ?? ""
-                            Text("No \(name.lowercased()) yet.").foregroundStyle(.secondary)
-                        }
-                        ForEach(shown) { document in
-                            DocumentLine(shell: shell, document: document) { reading = document }
-                        }
-                    } footer: {
-                        Text("Newest first. Two files with the same name are two documents when their content differs.")
+                    if shown.isEmpty {
+                        let name = Words.kindFilters.first { $0.0 == kind }?.1 ?? ""
+                        Text("No \(name.lowercased()) yet.").foregroundStyle(.secondary).listRowBackground(shell.theme.surface)
                     }
-                    .listRowBackground(shell.theme.surface)
+                    ForEach(Packet.sections(shown), id: \.title) { section in
+                        self.section(section.title, section.packets)
+                    }
                 }
             }
         }
@@ -53,6 +87,34 @@ struct DocumentsView: View {
         }
         .addingDocuments(shell: shell, from: $adding)
         .sheet(item: $reading) { ReadingSheet(shell: shell, document: $0) }
+    }
+
+    /// Papers alone share a card; those of one file have their own.
+    @ViewBuilder private func section(_ title: String, _ packets: [Packet]) -> some View {
+        let runs = packets.reduce(into: [[Packet]]()) { runs, packet in
+            if packet.parts.count == 1, let last = runs.last, last[0].parts.count == 1 { runs[runs.count - 1].append(packet) }
+            else { runs.append([packet]) }
+        }
+        ForEach(runs, id: \.[0].id) { run in
+            Section {
+                ForEach(run) { packet in
+                    if packet.parts.count > 1 {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(packet.name).font(.headline).foregroundStyle(shell.theme.ink)
+                            Spacer(minLength: 8)
+                            Text("\(packet.parts.count) parts").font(.subheadline).foregroundStyle(shell.theme.muted)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    ForEach(packet.parts) { document in
+                        DocumentLine(shell: shell, document: document, part: packet.parts.count > 1) { reading = document }
+                    }
+                }
+            } header: {
+                if run[0].id == packets.first?.id { Text(title) }
+            }
+            .listRowBackground(shell.theme.surface)
+        }
     }
 
     private var filter: some View {
@@ -79,40 +141,34 @@ struct DocumentsView: View {
     }
 }
 
-/// A document on the list: its name, what more there is, its kind, date and
-/// when it was added, and its status. It opens its page; Retry, View reading
-/// and Ask Rufi are in its menu.
+/// A paper on the list: what it is called, what is in it or left to do, and
+/// its date. Retry, View reading and Ask Rufi are in its menu.
 private struct DocumentLine: View {
     let shell: Shell
     let document: DocumentSummary
+    /// One of the papers of a file.
+    let part: Bool
     let viewReading: () -> Void
 
     var body: some View {
-        let (name, more) = Words.describe(document)
-        Opens { Task { await shell.go("/people/\(shell.pairing.person.id)/documents/\(document.id)") } } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: document.files.first?.mediaType == "application/pdf" ? "doc.text" : "photo")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).fontWeight(.semibold)
-                if !more.isEmpty { Text(more).font(.subheadline).foregroundStyle(.secondary) }
-                Text([document.kind.flatMap { Words.kinds[$0] }, document.date.map(Words.printed),
-                      "Added \(Words.printedDay(document.addedAt))"].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Text(document.statusLabel).font(.subheadline.weight(.medium))
+        let place = part ? document.place.map { "\($0.pages.count == 1 ? "Page" : "Pages") \(Words.ranges($0.pages))" } : nil
+        Opens { Task { await shell.go(shell.documentPath(document.id, page: nil)) } } label: {
+            HStack(spacing: 12) {
+                RowIcon(symbol: document.isPhoto ? "photo" : "doc.text").accessibilityHidden(true)
+                RecordLine(title: document.name,
+                           detail: [place, document.waits ? Words.waits(document) : document.summary ?? document.lab]
+                               .compactMap(\.self).joined(separator: " · "),
+                           fact: part ? "" : Words.monthDay(document.date ?? String(document.addedAt.prefix(10))))
             }
-            }
-            .padding(.vertical, 2)
         }
         .contextMenu {
-            if document.canRetry {
+            if document.canRetry, !(document.unreadable && document.isPhoto) {
                 Button("Retry", systemImage: "arrow.clockwise") { Task { await retry(shell, document) } }
             }
             if document.reading != nil { Button("View reading", systemImage: "text.viewfinder", action: viewReading) }
             if document.status != "reading" {
                 Button("Ask Rufi", systemImage: "message") {
-                    Task { await shell.ask([Chip(type: "document", id: document.id, label: name)]) }
+                    Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)]) }
                 }
             }
         }
@@ -125,8 +181,17 @@ private func retry(_ shell: Shell, _ document: DocumentSummary) async {
     await shell.ask([Chip(type: "document", id: document.id, readAgain: true, label: "")])
 }
 
-/// A document's page: what it is, its pages, and what the reader read from
-/// them, by page; View original, View reading, Retry and Delete.
+// MARK: - A document's page
+
+/// What its page reads: what was read from it, and for any paper but a lab
+/// report's results, the reader's copy of its words.
+private nonisolated struct DocumentRead: Sendable, Decodable {
+    let items: DocumentItems
+    let reading: ReadingView?
+}
+
+/// A document's page: the original, what was read from it and what is left
+/// to check; Delete and the rest are in its menu.
 struct DocumentView: View {
     let shell: Shell
     let screen: Screen
@@ -134,14 +199,19 @@ struct DocumentView: View {
     /// The page a record cites, by its position.
     let cited: Int?
 
-    private var summary: DocumentSummary? { shell.documents?.first { $0.id == id } }
+    private var summary: DocumentSummary? { shell.document(id) }
 
     var body: some View {
-        Reading(shell: shell, path: "documents/\(id)/items", again: { _ in summary?.status == "reading" }) {
-            (items: DocumentItems, at: Date) in
+        Reading(shell: shell, path: "documents/\(id)/items", again: { _ in summary?.status == "reading" },
+                load: { shell async throws(Door.Problem) -> DocumentRead in
+                    let items: DocumentItems = try await shell.read("documents/\(id)/items")
+                    let words = shell.document(id)?.kind != "lab_report" || items.items.isEmpty
+                    let reading: ReadingView? = words ? try await shell.read("documents/\(id)/reading") : nil
+                    return DocumentRead(items: items, reading: reading)
+                }) { (read: DocumentRead, _: Date) in
             if let document = summary {
-                DocumentPage(shell: shell, screen: screen, document: document, items: items, at: at,
-                             shown: items.pages.contains { $0.position == cited } ? cited : nil)
+                DocumentPage(shell: shell, screen: screen, document: document, items: read.items, reading: read.reading,
+                             shown: document.opening(on: cited))
             } else if shell.documents == nil {
                 Waiting(shell: shell, problem: shell.pageProblems[.documents])
             } else {
@@ -158,262 +228,430 @@ private struct DocumentPage: View {
     let screen: Screen
     let document: DocumentSummary
     let items: DocumentItems
-    /// When it was read: a page image not read yet is tried again with it.
-    let at: Date
-    /// The page shown, by its position: an item tapped shows its own.
+    let reading: ReadingView?
+    /// The page shown, by its position: a result tapped shows its own.
     @State var shown: Int?
-    @State private var lookOnly = false
+    /// The results the person says are right as read.
+    @State private var sure: Set<String> = []
+    /// The ones changed here, until the page is read again.
+    @State private var fixed: [String: DraftItem] = [:]
+    @State private var changing: DraftItem?
     @State private var viewing = false
     @State private var deleting = false
+    @State private var retaking: AddFrom?
 
-    private var surface: Color { shell.theme.surface }
+    private var theme: Theme { shell.theme }
 
     var body: some View {
-        let name = Words.describe(document).name
+        let results = items.items.map { item in fixed[item.id].map { ($0.version ?? 0) > (item.version ?? 0) ? $0 : item } ?? item }
+        let checks = results.filter { $0.toCheck && !sure.contains($0.id) }
         ScrollViewReader { scroll in
             List {
-                about
-                actions
-                page.id("page")
-                read { position in
-                    shown = position
-                    withAnimation { scroll.scrollTo("page", anchor: .top) }
+                if checks.isEmpty { original }
+                heading
+                unread
+                if !checks.isEmpty {
+                    ForEach(checks) { item in
+                        Section {
+                            CheckCard(shell: shell, document: document.id, item: item) { sure.insert(item.id) } change: { changing = item }
+                        }
+                        .listRowBackground(theme.surface)
+                    }
                 }
-                save(name)
-                Section {
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
-                        .foregroundStyle(.red)
+                let clear = results.filter { item in !checks.contains { $0.id == item.id } }
+                if !clear.isEmpty {
+                    Section {
+                        ForEach(clear) { item in
+                            ResultLine(item: item, sure: sure.contains(item.id))
+                                .contentShape(.rect)
+                                .onTapGesture {
+                                    shown = item.page
+                                    withAnimation { scroll.scrollTo("page", anchor: .top) }
+                                }
+                                .contextMenu { choices(item) }
+                        }
+                    } header: {
+                        Text(Words.plural(clear.count, "result", "results"))
+                    }
+                    .listRowBackground(theme.surface)
                 }
-                .listRowBackground(surface)
+                save(results, waiting: checks.count)
+                found
+                words
+                if !checks.isEmpty { original }
             }
         }
-        .onAppear { shell.titled(screen, name) }
-        .onChange(of: name) { _, now in shell.titled(screen, now) }
+        .onChange(of: document.name, initial: true) { _, name in shell.titled(screen, name) }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
         .sheet(isPresented: $viewing) { ReadingSheet(shell: shell, document: document) }
         .sheet(isPresented: $deleting) { DeleteSheet(shell: shell, document: document) }
-    }
-
-    /// What it is, how far it was read, and whether anything was saved.
-    private var about: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Words.about(document, pages: items.pages.count)).font(.subheadline).foregroundStyle(.secondary)
-                if document.notSorted { Text("Not sorted yet") }
-                Text(Words.settled(items) ?? "What the reader read, not saved. These become part of your health record only when you save them in the chat.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            ForEach(items.savedAs, id: \.id) { visit in
-                Opens { Task { await shell.go("/people/\(shell.pairing.person.id)/visits/\(visit.id)") } } label: {
-                    LabeledContent("Saved as", value: "Visit · \(visit.label)")
-                }
-            }
+        .sheet(item: $changing) { item in
+            ChangeSheet(shell: shell, document: document.id, item: item) { fixed[item.id] = $0 }
         }
-        .listRowBackground(surface)
+        .addingDocuments(shell: shell, from: $retaking,
+                         replacing: Chip(type: "document", id: document.id, label: document.name))
     }
 
-    private var actions: some View {
-        Section {
-            Button("View original", systemImage: "doc") {
-                Task { await shell.show(document.id, document.files.map { (id: $0.id, name: $0.name) }) }
-            }
-            if document.reading != nil { Button("View reading", systemImage: "text.viewfinder") { viewing = true } }
-            if document.canRetry {
-                Button("Retry", systemImage: "arrow.clockwise") { Task { await retry(shell, document) } }
-            }
-        }
-        .listRowBackground(surface)
-    }
-
-    /// The page shown, as Rufi AI saw it, with the arrows to the others.
-    @ViewBuilder
-    private var page: some View {
-        let pages = items.pages
-        if !pages.isEmpty {
-            let at = pages.firstIndex { $0.position == (shown ?? items.items.first?.page ?? 1) } ?? 0
-            let page = pages[at]
+    /// Its pages as they came, one at a time.
+    @ViewBuilder private var original: some View {
+        if !document.positions.isEmpty {
             Section {
-                PageImage(shell: shell, document: document.id, position: page.position,
-                          label: "Page \(at + 1) of \(pages.count)", read: self.at)
-                    .listRowInsets(EdgeInsets())
-            } header: {
-                HStack {
-                    Button("Previous page", systemImage: "chevron.left") { shown = pages[at - 1].position }
-                        .disabled(at == 0)
-                    Spacer()
-                    VStack(spacing: 0) {
-                        Text("Page \(at + 1) of \(pages.count)").fontWeight(.semibold)
-                        if let place = document.place {
-                            Text("(page \(page.position) of \(place.of) in the file)").font(.caption)
-                        }
-                    }
-                    Spacer()
-                    Button("Next page", systemImage: "chevron.right") { shown = pages[at + 1].position }
-                        .disabled(at == pages.count - 1)
-                }
-                .labelStyle(.iconOnly)
-                .textCase(nil)
-            } footer: {
-                Text(Words.page(page, items: items.items.count { $0.page == page.position }))
+                PagePager(shell: shell, document: document, shown: $shown)
+                    .frame(height: 340)
+                    .contentShape(.rect)
+                    .onTapGesture(perform: view)
+                    .accessibilityAction(named: "View original", view)
+                    .id("page")
             }
-            .listRowBackground(surface)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
-    /// What the reader read, by page: each item, and Ask Rufi on one not saved.
-    @ViewBuilder
-    private func read(_ show: @escaping (Int) -> Void) -> some View {
-        let marked = items.items.filter { !$0.unsure.isEmpty }
+    private var heading: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(document.name).font(.title2.weight(.bold)).foregroundStyle(theme.ink)
+                Text([document.lab, document.date.map(Words.printed) ?? "added \(Words.printedDay(document.addedAt))"]
+                    .compactMap(\.self).joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(theme.muted)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+    }
+
+    /// Pages Rufi has no words from: why, and the one thing to do about it.
+    @ViewBuilder private var unread: some View {
+        let missed = items.pages.filter { $0.state == "unreadable" || $0.state == "not_looked_at" }
         if document.status == "reading" {
-            Section { Text("The reader is reading this document. Its items show here when it's done.") }
-                .listRowBackground(surface)
-        } else if document.status == "not_read" {
-            Section { Text("This document isn't read yet.") }.listRowBackground(surface)
-        } else {
+            Section { Label("Reading…", systemImage: "text.viewfinder") }.listRowBackground(theme.surface)
+        } else if document.canRetry || document.status == "not_read" {
             Section {
-                Toggle("Worth a look only (\(marked.count))", isOn: $lookOnly)
-            } footer: {
-                Text(Words.counts(items))
-            }
-            .listRowBackground(surface)
-            let pages = lookOnly ? items.pages.filter { page in marked.contains { $0.page == page.position } } : items.pages
-            if pages.isEmpty {
-                Section { Text(lookOnly ? "Nothing is worth a look." : "No items were read.").foregroundStyle(.secondary) }
-                    .listRowBackground(surface)
-            }
-            ForEach(pages, id: \.position) { page in
-                Section {
-                    ForEach(items.items.filter { $0.page == page.position && (!lookOnly || !$0.unsure.isEmpty) }) { item in
-                        DraftLine(item: item) { show(item.page) } ask: {
-                            let label = [item.fields.test_name, item.fields.value_text, item.fields.unit ?? ""]
-                                .filter { !$0.isEmpty }.joined(separator: " ")
-                            Task { await shell.ask([Chip(type: "draft_item", id: item.id, label: label)]) }
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(document.status == "not_read" ? "Not read yet" : "Couldn't be read").font(.headline).foregroundStyle(theme.ink)
+                        ForEach(missed, id: \.position) { page in
+                            if let why = page.why {
+                                Text(items.pages.count > 1 ? "Page \(page.position): \(why)" : why).font(.subheadline).foregroundStyle(theme.muted)
+                            }
                         }
                     }
-                } header: {
-                    HStack {
-                        Text("Page \(page.position) · \(Words.page(page, items: items.items.count { $0.page == page.position }))")
-                        if page.state == "not_looked_at" || page.state == "unreadable", document.status != "reading" {
-                            Spacer()
-                            Button("Retry", systemImage: "arrow.clockwise") { Task { await retry(shell, document) } }
-                                .textCase(nil)
+                    if document.unreadable, document.isPhoto {
+                        Menu { AddFrom.choices { retaking = $0 } } label: {
+                            Label("Retake", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .menuOrder(.fixed)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!shell.canAddDocuments)
+                    } else if document.canRetry {
+                        Button { Task { await retry(shell, document) } } label: {
+                            Label("Retry", systemImage: "arrow.clockwise").frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .listRowBackground(theme.surface)
+        }
+    }
+
+    /// What the reader found in a paper that isn't a lab report, and the
+    /// visit it was saved as.
+    @ViewBuilder private var found: some View {
+        let extracts = (items.extracts ?? []).filter { $0.status != "dismissed" }
+        if !extracts.isEmpty || !items.savedAs.isEmpty {
+            Section("Found in it") {
+                ForEach(extracts) { extract in
+                    let words = Words.found(extract)
+                    HStack(spacing: 12) {
+                        RowIcon(symbol: Place(rawValue: extract.kind)?.symbol ?? "text.document").accessibilityHidden(true)
+                        RecordLine(title: words.title, detail: words.detail, fact: extract.status == "saved" ? "Saved" : "Not saved")
+                    }
+                    .contentShape(.rect)
+                    .onTapGesture { shown = extract.page }
+                }
+                ForEach(items.savedAs, id: \.id) { visit in
+                    Opens { Task { await shell.go(shell.path("visits/\(visit.id)")) } } label: {
+                        HStack(spacing: 12) {
+                            RowIcon(symbol: "stethoscope").accessibilityHidden(true)
+                            RecordLine(title: visit.label, detail: "Visit")
                         }
                     }
                 }
-                .listRowBackground(surface)
+            }
+            .listRowBackground(theme.surface)
+        }
+    }
+
+    /// The words on it, as the reader copied them.
+    @ViewBuilder private var words: some View {
+        let copies = (reading?.pages ?? []).filter { $0.copy?.isEmpty == false }
+        if !copies.isEmpty {
+            Section("What it says") {
+                ForEach(copies, id: \.position) { page in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if copies.count > 1 {
+                            Text("Page \(page.position)").font(.footnote).foregroundStyle(theme.muted)
+                        }
+                        Text(page.copy ?? "").font(.subheadline).foregroundStyle(theme.ink).lineSpacing(3).textSelection(.enabled)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .listRowBackground(theme.surface)
+        }
+    }
+
+    /// Save, in the chat: once each result to check has its answer.
+    @ViewBuilder private func save(_ results: [DraftItem], waiting: Int) -> some View {
+        let pending = results.filter(\.savable)
+        if !pending.isEmpty {
+            Section {
+                Button {
+                    let said = pending.filter { sure.contains($0.id) }.map { "I checked \($0.fields.test_name), it says \($0.fields.value_text)." }
+                    let text = ([pending.count == 1 ? "Save this result." : "Save these \(pending.count) results."] + said).joined(separator: " ")
+                    Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)], text: text) }
+                } label: {
+                    Label("Save \(Words.plural(pending.count, "result", "results"))", systemImage: "message")
+                        .fontWeight(.medium).frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .disabled(waiting > 0)
+            }
+            .listRowBackground(theme.surface)
+        }
+    }
+
+    @ViewBuilder private func choices(_ item: DraftItem) -> some View {
+        if item.savable { Button("Change", systemImage: "pencil") { changing = item } }
+        if item.status == "pending" {
+            Button("Ask Rufi", systemImage: "message") {
+                let label = [item.fields.test_name, item.fields.value_text, item.fields.unit ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+                Task { await shell.ask([Chip(type: "draft_item", id: item.id, label: label)]) }
             }
         }
     }
 
-    /// What waits to be saved, and Save in chat.
-    private func save(_ name: String) -> some View {
-        Section {
-            if let left = Words.left(items) {
-                Text("Not saved yet: \(left).")
-                let count = Words.toSave(items)
-                Button("Save in chat", systemImage: "message") {
-                    let text = count == 1 ? "Save this result." : "Save these \(count) results."
-                    Task { await shell.ask([Chip(type: "document", id: document.id, label: name)], text: text) }
-                }
-                .disabled(count == 0)
-            } else {
-                Text("Nothing here waits to be saved.").foregroundStyle(.secondary)
+    private var menu: some View {
+        Menu {
+            Section(document.files.map(\.name).joined(separator: ", ")) {
+                Button("View original", systemImage: "doc", action: view)
+                if document.reading != nil { Button("View reading", systemImage: "text.viewfinder") { viewing = true } }
             }
+            if document.status != "reading" {
+                Button("Ask Rufi", systemImage: "message") {
+                    Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)]) }
+                }
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+        } label: {
+            Label("More", systemImage: "ellipsis")
         }
-        .listRowBackground(surface)
+        .menuOrder(.fixed)
+    }
+
+    private func view() {
+        Task { await shell.show(document.id, document.files.map { (id: $0.id, name: $0.name) }) }
     }
 }
 
-/// A page as Rufi AI saw it, read with the key and kept in memory while
-/// Rufi is open.
-private struct PageImage: View {
+extension DraftItem {
+    /// It waits to be saved, and can be.
+    nonisolated var savable: Bool { status == "pending" && !outOfDate }
+    /// The reader wasn't sure of it, and no one changed it since.
+    nonisolated var toCheck: Bool { savable && !unsure.isEmpty && fields == original }
+
+    /// Its value as the reader copied it, with the part it wasn't sure of:
+    /// "9[8?]" is ("9", "8?", ""). None when it marked no part.
+    nonisolated var unclear: (before: String, part: String, after: String)? {
+        for cell in (quote ?? "").split(separator: "|") {
+            guard let match = cell.wholeMatch(of: /\s*([^\[\]]*)\[([^\[\]]+)\?\]([^\[\]]*?)\s*/),
+                  "\(match.1)\(match.2)\(match.3)" == fields.value_text else { continue }
+            return (String(match.1), "\(match.2)?", String(match.3))
+        }
+        return nil
+    }
+}
+
+/// A result the reader wasn't sure of: its row on the page, enlarged, the
+/// value with the unclear part marked, why, and It's 98 or Change.
+private struct CheckCard: View {
     let shell: Shell
     let document: String
-    let position: Int
-    let label: String
-    /// When the page around it was read; on reconnect or a pull, an image
-    /// not read yet is tried again.
-    let read: Date
-    @State private var image: (key: String, data: Data)?
-    @State private var problem: String?
+    let item: DraftItem
+    let agree: () -> Void
+    let change: () -> Void
 
-    private var key: String { "page:\(document):\(position)" }
+    var body: some View {
+        let theme = shell.theme
+        let fields = item.fields
+        VStack(alignment: .leading, spacing: 10) {
+            if let box = item.bbox, box.count == 4 { Closer(shell: shell, document: document, item: item, box: box) }
+            HStack(alignment: .firstTextBaseline) {
+                Text(fields.test_name).font(.headline).foregroundStyle(theme.ink)
+                Spacer(minLength: 8)
+                if let range = fields.reference_range { Text("Lab range \(range)").font(.footnote).foregroundStyle(theme.muted) }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(spacing: 1) {
+                    if let unclear = item.unclear {
+                        Text(unclear.before)
+                        Text(unclear.part).foregroundStyle(theme.accentInk).padding(.horizontal, 4)
+                            .background(theme.accentSoft, in: .rect(cornerRadius: 7))
+                            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(theme.accent, lineWidth: 1.5) }
+                        Text(unclear.after)
+                    } else {
+                        Text(fields.value_text)
+                    }
+                }
+                .font(.largeTitle.weight(.bold).monospacedDigit()).foregroundStyle(theme.ink)
+                Text(fields.unit ?? "").font(.subheadline).foregroundStyle(theme.muted)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([fields.value_text, fields.unit].compactMap(\.self).joined(separator: " "))
+            ForEach(item.unsure, id: \.self) { Text($0).font(.subheadline).foregroundStyle(theme.muted) }
+            HStack(spacing: 10) {
+                Button(action: agree) {
+                    Label("It's \(fields.value_text)", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                Button(action: change) {
+                    Label("Change", systemImage: "pencil").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+            }
+            .fontWeight(.medium)
+            .lineLimit(1)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// A result's row on its page, enlarged to the width there is.
+private struct Closer: View {
+    let shell: Shell
+    let document: String
+    let item: DraftItem
+    let box: [Double]
+    @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let data = image?.key == key ? image?.data : shell.kept[key] as? Data, let image = UIImage(data: data) {
-                // Room for the items under it; View original shows it whole.
-                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 420).accessibilityLabel(label)
-            } else if let problem {
-                Text(problem).foregroundStyle(.secondary).padding()
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+                Color.clear.frame(height: 56)
             }
         }
         .frame(maxWidth: .infinity)
-        .task(id: "\(key) \(read.timeIntervalSince1970)") {
-            problem = nil
-            guard shell.kept[key] == nil else { return }
-            do throws(Door.Problem) {
-                let data = try await shell.page(of: document, at: position)
-                image = (key, data)
-                shell.kept[key] = data
-                problem = nil
-            } catch {
-                problem = error.shown
-            }
+        .background(shell.theme.band)
+        .clipShape(.rect(cornerRadius: 10))
+        .accessibilityLabel("\(item.fields.test_name) on the page, enlarged")
+        .task(id: shell.fresh) {
+            guard image == nil, let data = try? await shell.keptPage(of: document, at: item.page) else { return }
+            image = Self.cropped(data, to: box)
         }
+    }
+
+    /// The part of a page in `box`, with a little above and below it.
+    private static func cropped(_ data: Data, to box: [Double]) -> UIImage? {
+        guard let page = UIImage(data: data)?.cgImage else { return nil }
+        let (wide, tall) = (Double(page.width), Double(page.height))
+        let room = box[3] * 0.25
+        let part = CGRect(x: box[0] * wide, y: (box[1] - room) * tall, width: box[2] * wide, height: (box[3] + 2 * room) * tall)
+        return page.cropping(to: part.intersection(CGRect(x: 0, y: 0, width: wide, height: tall))).map { UIImage(cgImage: $0) }
     }
 }
 
-/// One item the reader read: its test, value and range, its marks, why it is
-/// worth a look, the words it came from, and what a fix changed.
-private struct DraftLine: View {
+/// A result read clearly, or answered: its name, range and value as printed.
+private struct ResultLine: View {
     let item: DraftItem
-    let select: () -> Void
-    let ask: () -> Void
+    let sure: Bool
 
     var body: some View {
         let fields = item.fields
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(fields.test_name).fontWeight(.semibold)
-                        + Text(fields.context_text.map { " · \($0)" } ?? "").foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Text([fields.value_text, fields.unit].compactMap { $0 }.joined(separator: " ")).monospacedDigit()
-                }
-                if let range = fields.reference_range { Text("Range \(range)").font(.subheadline).foregroundStyle(.secondary) }
-                let marks = Words.marks(item)
-                if !marks.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(marks, id: \.self) { mark in
-                            Text(mark).font(.caption)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .overlay { Capsule().strokeBorder(.secondary, lineWidth: 0.5) }
-                        }
+        let state: String? = item.outOfDate ? "This page was read again"
+            : item.status == "dismissed" ? "Set aside" : sure ? "Checked by you" : Words.drafted(item)
+        RecordLine(title: fields.test_name,
+                   detail: [fields.context_text, fields.reference_range.map { "Lab range \($0)" }, state]
+                       .compactMap(\.self).joined(separator: " · ")) {
+            ValueText(value: fields.value_text, unit: fields.unit, flag: fields.flag_text)
+        }
+        .opacity(item.status == "dismissed" || item.outOfDate ? 0.6 : 1)
+    }
+}
+
+/// Change: the value as the person reads it on the paper. The draft keeps
+/// what it said before.
+private struct ChangeSheet: View {
+    let shell: Shell
+    let document: String
+    let item: DraftItem
+    let changed: (DraftItem) -> Void
+    @State private var value = ""
+    @State private var saving = false
+    @State private var problem: String?
+    @FocusState private var typing: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    private nonisolated struct Fix: Encodable, Sendable {
+        let version: Int
+        let fields: [String: String]
+    }
+
+    var body: some View {
+        let words = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent {
+                        Text(item.fields.unit ?? "")
+                    } label: {
+                        TextField(item.fields.test_name, text: $value)
+                            .font(.title2.weight(.semibold).monospacedDigit())
+                            .focused($typing)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { if !words.isEmpty { save(words) } }
                     }
+                } footer: {
+                    if let problem { Text(problem) }
                 }
-                Group {
-                    if item.outOfDate {
-                        Text("Out of date: this page was read again")
-                    } else {
-                        ForEach(item.unsure, id: \.self) { Text("Worth a look: \($0)").foregroundStyle(.secondary) }
-                        if let quote = item.quote { Text("From the page: “\(quote)”").foregroundStyle(.secondary) }
-                    }
-                    if let drafted = Words.drafted(item) { Text(drafted).foregroundStyle(.secondary) }
-                }
-                .font(.footnote)
+                .listRowBackground(shell.theme.surface)
             }
-            .opacity(item.status == "pending" ? 1 : 0.6)
-            if item.status == "pending" {
-                Button("Ask Rufi about this", systemImage: "message", action: ask)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+            .navigationTitle(item.fields.test_name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { save(words) }.disabled(words.isEmpty || saving)
+                }
+            }
+            .themed(shell.theme)
+        }
+        .presentationDetents([.height(220), .medium])
+        .onAppear {
+            value = item.fields.value_text
+            typing = true
+        }
+    }
+
+    private func save(_ words: String) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do throws(Door.Problem) {
+                let fixed: DraftItem = try await shell.post("documents/\(document)/items/\(item.id)/fix",
+                                                            body: Fix(version: item.version ?? 1, fields: ["value_text": words]))
+                changed(fixed)
+                dismiss()
+            } catch {
+                problem = error.shown ?? "Can't reach Rufi"
             }
         }
-        .padding(.vertical, 2)
-        .contentShape(.rect)
-        .onTapGesture(perform: select)
     }
 }
 
@@ -443,7 +681,7 @@ struct ReadingSheet: View {
                     }) { (read: Read, _: Date) in
                 pages(read.reading, read.items, current)
             }
-            .navigationTitle(Words.describe(document).name)
+            .navigationTitle(document.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -457,7 +695,9 @@ struct ReadingSheet: View {
 
     private func pages(_ reading: ReadingView, _ items: DocumentItems, _ document: DocumentSummary) -> some View {
         let surface = shell.theme.surface
-        let canRetry = document.status != "reading" && (reading.status == "failed" || (reading.status == "done"
+        // A photo that couldn't be read needs a new one, on its page.
+        let photo = document.unreadable && document.isPhoto
+        let canRetry = !photo && document.status != "reading" && (reading.status == "failed" || (reading.status == "done"
             && reading.pages.contains { $0.state == "unreadable" || $0.state == "not_looked_at" }))
         return List {
             Section {
@@ -476,7 +716,7 @@ struct ReadingSheet: View {
                 } header: {
                     HStack {
                         Text("Page \(page.position) · \(Words.summary(page))")
-                        if document.status != "reading", page.state == "unreadable" || page.state == "not_looked_at" {
+                        if !photo, document.status != "reading", page.state == "unreadable" || page.state == "not_looked_at" {
                             Spacer()
                             Button("Retry", systemImage: "arrow.clockwise") { again(document) }.textCase(nil)
                         }
@@ -529,7 +769,7 @@ struct DeleteSheet: View {
                 if let problem { Section { Text(problem).foregroundStyle(.secondary) } }
             }
             .listRowBackground(shell.theme.surface)
-            .navigationTitle("Delete \(preview?.name ?? Words.describe(document).name)?")
+            .navigationTitle("Delete \(document.name)?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

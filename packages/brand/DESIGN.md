@@ -35,7 +35,7 @@ In the app, the person picks **System**, **Light**, or **Dark** in Settings › 
 | `--band`                            | The lab's printed range, behind a line                               |
 | `--chart-1` .. `--chart-6`          | Calm multi-series chart and visual colours, tuned for light and dark |
 
-The app's own greys are a little warmer than `:root`'s, and its muted text a little darker: one more block in `tokens.css`, for a page that sets `data-theme`. The iPhone and the website keep `:root`'s for now.
+The app's own greys are a little warmer than `:root`'s, and its muted text a little darker: one more block in `tokens.css`, for a page that sets `data-theme`. The iPhone uses the same ones (`Theme.swift`). The website keeps `:root`'s.
 
 Rufi's own colours, for light pages (the website); they have no dark values and the app doesn't use them:
 

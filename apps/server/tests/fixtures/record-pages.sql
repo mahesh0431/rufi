@@ -170,3 +170,12 @@ INSERT INTO record_links (person_id,from_kind,from_id,to_kind,to_id,operation_id
   ('asha','follow_up','fu-a2','symptom','sym-a1','op-a1'),
   ('asha','follow_up','fu-a4','result','res-a7','op-a1'),
   ('asha','follow_up','fu-a5','result','res-a4','op-a1');
+
+-- A thread: her sugar, with the condition, the medicine and the visit.
+INSERT INTO threads (id, person_id, name, main_test_id) VALUES
+  ('thr-a1', 'asha', 'Diabetes', 'tst-hba1c');
+INSERT INTO record_links (person_id,from_kind,from_id,to_kind,to_id,operation_id) VALUES
+  ('asha','thread','thr-a1','condition','cond-a1','op-a1'),
+  ('asha','thread','thr-a1','medicine_use','med-a1','op-a1'),
+  ('asha','thread','thr-a1','test','tst-glucose','op-a1'),
+  ('asha','thread','thr-a1','visit','vis-a1','op-a1');

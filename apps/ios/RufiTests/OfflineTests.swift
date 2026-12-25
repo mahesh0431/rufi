@@ -72,13 +72,13 @@ struct OfflineTests {
         let shell = shell()
         await shell.start()
         await shell.syncTask?.value
-        #expect(shell.pages.count == 21)
+        #expect(shell.pages.count == 23)
         #expect(shell.pageProblems.isEmpty)
         let warm = calls.withLock { urls in
             defer { urls.removeAll() }
             return urls
         }
-        #expect(warm.count == 21)
+        #expect(warm.count == 23)
         let history = try #require(warm.first { $0.lastPathComponent == "doses" })
         #expect(history.query() == "from=2026-09-23&to=2026-10-06")
         #expect(shell.doseHistory?.forMedicine("med-a1").doses.doses.count == 5)
@@ -88,8 +88,8 @@ struct OfflineTests {
         #expect(shell.history.todayLocalDate == "2026-10-06")
         let cold = self.shell()
         let elapsed = await ContinuousClock().measure { await cold.hydrate() }
-        print("Fictional 21-page cold read: \(elapsed)")
-        #expect(cold.pages.count == 21)
+        print("Fictional 23-page cold read: \(elapsed)")
+        #expect(cold.pages.count == 23)
         #expect(cold.overview == shell.overview)
         #expect(cold.history == shell.history)
         #expect(cold.doseHistory?.doses == shell.doseHistory?.doses)
@@ -98,6 +98,8 @@ struct OfflineTests {
         #expect(test.line?.first?.number == 4.6)
         #expect(cold.row("result", "res-a5")?.value == "4.6")
         #expect(cold.row("visit", "vis-a1")?.as_written != nil)
+        // A thread is found by its name, and opens on its page.
+        #expect(cold.localSearch("diabetes").contains { $0.kind == "thread" && $0.path == "/people/asha/threads/thr-a1" })
         let brief = try #require(cold.pages[.briefs]?.index.briefs["brief-a1"])
         #expect(brief.markdown == "## Autumn visit" && brief.changedSince)
         #expect(brief.charts?.first?.points.count == 2)
@@ -131,7 +133,9 @@ struct OfflineTests {
         // appearance task is observable, as well as one in navigation itself.
         let screens: [AnyView] = [
             AnyView(TodayScreen(shell: shell)), AnyView(BrowseScreen(shell: shell, health: nil)),
-            AnyView(RecordListView(shell: shell, kind: "medicine_use")),
+            AnyView(MedicinesView(shell: shell)), AnyView(VitalsView(shell: shell)),
+            AnyView(VitalView(shell: shell, screen: Screen(), opened: "tst-weight")), AnyView(DocumentsView(shell: shell)),
+            AnyView(ThreadView(shell: cold, screen: Screen(), id: "thr-a1")),
             AnyView(RecordListView(shell: shell, kind: "condition")),
             AnyView(SignalsScreen(shell: shell, health: nil)),
             AnyView(TestView(shell: cold, screen: Screen(), id: "tst-tsh")),
@@ -252,7 +256,7 @@ struct OfflineTests {
         let deadline = ContinuousClock.now + .seconds(2)
         while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(live.pendingLayout == nil)
-        #expect(live.home == home)
+        #expect(live.home?.layout == home.layout.withOneSignalsCard)
         #expect(live.homeNotice != nil && live.homeNoticeFor == nil)
         live.lost()
         live.saveHome(wide, baseRevision: home.revision)

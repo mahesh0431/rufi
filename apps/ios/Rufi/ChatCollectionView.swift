@@ -2743,7 +2743,7 @@ final class PlainMessageBubbleCell: UICollectionViewCell {
         }
         if appearanceChanged {
             let styleTraits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-            bubbleView.backgroundColor = theme.uiAccentSoft.resolvedColor(with: styleTraits)
+            bubbleView.backgroundColor = theme.uiChosen.resolvedColor(with: styleTraits)
             textView.textColor = theme.uiInk.resolvedColor(with: styleTraits)
         }
         if textChanged {

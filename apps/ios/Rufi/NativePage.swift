@@ -28,6 +28,10 @@ nonisolated enum NativePage: Hashable, Sendable {
     case labResults
     /// A test's page: its values.
     case test(String)
+    /// A vital: its key, its test's id, or one of its values.
+    case vital(String)
+    /// A health thread: a test followed, with what goes with it.
+    case thread(String)
     /// A visit's page: the doctor's words and what was saved from it.
     case visit(String)
     /// One row opened: what it is, its sources and its history.
@@ -113,6 +117,9 @@ nonisolated enum NativePage: Hashable, Sendable {
             return .document(rest[1], page: query("page").flatMap(Int.init))
         case ("tests", 2) where !rest[1].isEmpty:
             return opened.map { .row(kind: "result", id: $0) } ?? .test(rest[1])
+        // The threads are on My Health; the Mac has no list of them either.
+        case ("threads", 2) where !rest[1].isEmpty:
+            return .thread(rest[1])
         case ("visits", 2) where !rest[1].isEmpty:
             return .visit(rest[1])
         case ("record", 2) where rest[1] == "result":
@@ -121,6 +128,7 @@ nonisolated enum NativePage: Hashable, Sendable {
             let page = rest[1]
             if page == "care_event", opened == nil, query("type") == "procedure" { return .procedures }
             guard let opened else { return page == "lab_result" ? .labResults : .list(page) }
+            if page == "measurement", query("kind") == nil { return .vital(opened) }
             if page == "visit" { return .visit(opened) }
             // A row whose kind isn't its page's says so: a result, "No known allergies".
             return .row(kind: query("kind") ?? (page == "lab_result" || page == "measurement" ? "result" : page), id: opened)

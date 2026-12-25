@@ -1,0 +1,86 @@
+{
+  "vitals": [
+    {
+      "key": "tst-bp",
+      "name": "Blood pressure",
+      "unit": "mmHg",
+      "test": {
+        "kind": "test",
+        "id": "tst-bp",
+        "name": "Blood pressure",
+        "category": "measurement",
+        "unit": "mmHg"
+      },
+      "values": [
+        {
+          "row": {
+            "kind": "result",
+            "id": "res-a9",
+            "test": "Blood pressure",
+            "value": "128/84",
+            "category": "measurement",
+            "unit": "mmHg",
+            "measured": { "date": "2026-09-20" },
+            "in_test": "tst-bp"
+          },
+          "report": null
+        }
+      ],
+      "line": [],
+      "home": []
+    },
+    {
+      "key": "tst-weight",
+      "name": "Weight",
+      "unit": "kg",
+      "test": {
+        "kind": "test",
+        "id": "tst-weight",
+        "name": "Weight",
+        "category": "measurement",
+        "unit": "kg"
+      },
+      "values": [
+        {
+          "row": {
+            "kind": "result",
+            "id": "res-a10",
+            "test": "Weight",
+            "value": "61.5",
+            "category": "measurement",
+            "number": 61.5,
+            "unit": "kg",
+            "measured": { "date": "2026-09-20" },
+            "in_test": "tst-weight",
+            "test_number": 61.5
+          },
+          "report": null
+        },
+        {
+          "row": {
+            "kind": "result",
+            "id": "res-a11",
+            "test": "Weight",
+            "value": "62",
+            "category": "measurement",
+            "number": 62,
+            "unit": "kg",
+            "measured": { "date": "2026-08" },
+            "in_test": "tst-weight",
+            "test_number": 62
+          },
+          "report": null
+        }
+      ],
+      "line": [
+        { "value": "62", "number": 62, "measured": { "date": "2026-08" } },
+        {
+          "value": "61.5",
+          "number": 61.5,
+          "measured": { "date": "2026-09-20" }
+        }
+      ],
+      "home": []
+    }
+  ]
+}

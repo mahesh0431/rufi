@@ -1,10 +1,9 @@
 import SwiftUI
 import WidgetKit
 
-/// Focus (Tab 1): anchored strictly to today and coming up — Today's doses,
-/// Needs you, Coming up, Today's synced pulse tiles (navigating into metric
-/// detail or Signals), and Recent saves. Historical Day/Week/Month browsing
-/// lives in My Health › Signals.
+/// Focus (Tab 1): today and what is coming up: Today's doses, Needs you,
+/// Coming up, the Signals card or pinned signals, and Recent saves. Earlier
+/// days are in My Health › Signals.
 struct TodayScreen: View {
     let shell: Shell
 
@@ -19,8 +18,6 @@ struct TodayScreen: View {
     @State private var pendingReveal: String?
     @State private var highlighted: String?
     @State private var offlineResize = false
-    @State private var doseProblem: String?
-    @State private var doseDetails = false
 
     // Haptic choreography triggers
     @State private var editEnteredTrigger = 0
@@ -127,19 +124,6 @@ struct TodayScreen: View {
                 .sheet(item: $customizing) { block in
                     FocusWidgetSheet(shell: shell, block: block) { _ in customizing = nil }
                 }
-                .sheet(isPresented: $doseDetails) {
-                    NavigationStack {
-                        ScrollView {
-                            if let today = shell.currentToday { dosesCard(today: today).padding() }
-                        }
-                        .background(theme.canvas)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Close", systemImage: "xmark") { doseDetails = false }
-                            }
-                        }
-                    }
-                }
                 .sensoryFeedback(.impact(weight: .medium), trigger: editEnteredTrigger)
                 .sensoryFeedback(.impact(weight: .medium), trigger: dragLiftTrigger)
                 .sensoryFeedback(.selection, trigger: dragSwapTrigger)
@@ -196,7 +180,7 @@ struct TodayScreen: View {
             settling = nil
         }
         .refreshable {
-            let slide = reduceMotion ? Animation.easeOut(duration: 0.2) : Self.focusSpring
+            let slide = reduceMotion ? nil : Self.focusSpring
             withAnimation(slide) { refreshing = true }
             await shell.refreshPages()
             withAnimation(slide) { refreshing = false }
@@ -204,17 +188,21 @@ struct TodayScreen: View {
         // The page makes room, so Rufi hangs over no words.
         .offset(y: pulled * 86)
         .overlay(alignment: .top) {
-            HangingRufi(down: pulled).ignoresSafeArea(edges: .top)
+            HangingRufi(down: reduceMotion ? 1 : pulled)
+                .opacity(reduceMotion && !refreshing ? 0 : 1)
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : nil, value: refreshing)
+                .ignoresSafeArea(edges: .top)
         }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
     }
 
     /// How far Rufi hangs down, 0 to 1: with the finger, and all the way
-    /// while the page refreshes.
+    /// while the page refreshes. With Reduce Motion nothing follows the
+    /// finger or slides: he fades in while it refreshes.
     private var pulled: CGFloat {
         if refreshing { return 1 }
-        guard dragSession == nil else { return 0 }
+        guard dragSession == nil, !reduceMotion else { return 0 }
         return min(1, max(0, -scrollMetrics.offsetY / 110))
     }
 
@@ -322,7 +310,8 @@ struct TodayScreen: View {
 
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
         switch block.kind {
-        case "widget": true
+        // The Signals card waits for something to show; a widget is as added.
+        case "widget": !block.isOwnSignals || SignalsCard.has(history)
         case "doses": !(shell.currentToday?.doses.isEmpty ?? true)
         case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
         case "upcoming": !shown.needsYou.upcoming.isEmpty
@@ -585,14 +574,12 @@ struct TodayScreen: View {
             }
             .frame(maxWidth: .infinity, minHeight: block.compact ? FocusTileMetrics.compactHeight : 86)
             .focusCard(theme)
+        } else if block.isOwnDoses {
+            if let today = shell.currentToday { DosesCard(shell: shell, today: today) }
+        } else if block.isOwnSignals {
+            SignalsCard(shell: shell)
         } else if let subject = block.widgetKind {
-            VStack(spacing: 6) {
-                FocusWidgetCard(shell: shell, subject: subject, style: block.look, family: block.focusSize.family)
-                if subject == .doses {
-                    Button("Dose details", systemImage: "list.bullet") { doseDetails = true }
-                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 36)
-                }
-            }
+            FocusWidgetCard(shell: shell, subject: subject, style: block.look, family: block.focusSize.family)
         } else {
             standardCard(block, shown: shown)
         }
@@ -723,94 +710,36 @@ struct TodayScreen: View {
         }
     }
 
-    // MARK: - Today's Doses Card
-
-    private func medicineProgress(today: Today?) -> (taken: Int, total: Int) {
-        guard let today, !today.doses.isEmpty else { return (0, 0) }
-        var taken = 0
-        for dose in today.doses {
-            let (shown, _) = dose.shown(day: today.day, pairing: shell.pairing, outbox: shell.outbox)
-            switch shown {
-            case let .logged(logged) where logged.state == "taken":
-                taken += 1
-            case let .pending(waiting) where waiting.state == .taken:
-                taken += 1
-            default:
-                break
-            }
-        }
-        return (taken, today.doses.count)
-    }
-
-    private func dosesCard(today: Today) -> some View {
-        let stats = medicineProgress(today: today)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Today's doses")
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                if stats.total > 0 {
-                    Text("\(stats.taken) / \(stats.total)")
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.accentInk)
-                }
-                Button("All") { doseDetails = false; go(Place.medicines.path(person)) }
-                    .font(.subheadline.weight(.medium))
-            }
-            if let doseProblem {
-                Text(doseProblem)
-                    .font(.footnote)
-                    .foregroundStyle(theme.muted)
-            }
-            ForEach(Array(today.doses.enumerated()), id: \.element.key) { index, dose in
-                if index > 0 { Divider() }
-                TodayDoseRow(shell: shell, dose: dose, day: today.day) { state in
-                    guard !today.isOver(at: .now) else { return }
-                    doseProblem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
-                }
-            }
-        }
-        .padding(16)
-        .focusCard(theme)
+    private func cardTitle(_ title: String) -> some View {
+        Text(title).font(.headline).foregroundStyle(theme.ink).accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Needs You Card
 
     private func needsYouCard(block: HomeBlock, documents: [Overview.Waiting], followUps: [Overview.Need]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Needs you")
-                .font(.headline)
-                .foregroundStyle(theme.ink)
-            VStack(spacing: 0) {
-                ForEach(Array(documents.enumerated()), id: \.element.id) { index, document in
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go("/people/\(person)/documents/\(document.id)") } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(document.name).fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(Words.waiting(document)).font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    }
-                    .contextMenu {
-                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)]) } }
-                        focusActions(block)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            cardTitle("Needs you").padding(.bottom, 6)
+            ForEach(Array(documents.enumerated()), id: \.element.id) { index, waiting in
+                let document = shell.document(waiting.id)
+                let name = document?.name ?? waiting.name
+                if index > 0 { rowDivider }
+                FocusRow(title: name, detail: Words.waits(waiting, date: document?.date, now: now)) {
+                    RowIcon(symbol: document?.isPhoto == true ? "photo" : "doc.text")
+                } open: { go("/people/\(person)/documents/\(waiting.id)") }
+                .contextMenu {
+                    Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(type: "document", id: waiting.id, label: name)]) } }
+                    focusActions(block)
                 }
-                if !documents.isEmpty, !followUps.isEmpty {
-                    Divider().padding(.vertical, 8)
-                }
-                ForEach(Array(followUps.enumerated()), id: \.element.followUp.id) { index, need in
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    }
-                    .contextMenu {
-                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? "")]) } }
-                        focusActions(block)
-                    }
+            }
+            ForEach(Array(followUps.enumerated()), id: \.element.followUp.id) { index, need in
+                let title = need.followUp.title ?? ""
+                if index > 0 || !documents.isEmpty { rowDivider }
+                FocusRow(title: title, detail: Words.needs(need, now: overviewAt)) {
+                    RowIcon(symbol: "clock")
+                } open: { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") }
+                .contextMenu {
+                    Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: "follow_up", id: need.followUp.id, label: title)]) } }
+                    focusActions(block)
                 }
             }
         }
@@ -818,34 +747,31 @@ struct TodayScreen: View {
         .focusCard(theme)
     }
 
+    private var rowDivider: some View { Divider().padding(.leading, 46) }
+
     // MARK: - Coming Up Card
 
     private func comingUpCard(block: HomeBlock, items: [RecordRow]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Coming up")
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
+                cardTitle("Coming up")
                 Spacer()
                 Button("All") { go(Place.followUps.path(person)) }
                     .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.accentInk)
             }
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
-                    let visit = row.kind == "visit"
-                    let title = visit ? Words.cells(row).title : row.title ?? ""
-                    let path = visit ? "/people/\(person)/visits/\(row.id)" : "/people/\(person)/follow-ups?open=\(row.id)"
-                    if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go(path) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(title).fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(visit ? Words.visitWhen(row) : Words.need(.init(state: "coming_up", followUp: row), now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    }
-                    .contextMenu {
-                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: row.kind, id: row.id, label: title)]) } }
-                        focusActions(block)
-                    }
+            .padding(.bottom, 6)
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
+                let visit = row.kind == "visit"
+                let words = visit ? Words.visitWords(row, now: overviewAt)
+                    : (title: row.title ?? "", detail: Words.needs(.init(state: "coming_up", followUp: row), now: overviewAt))
+                if index > 0 { rowDivider }
+                FocusRow(title: words.title, detail: words.detail) {
+                    if visit, let date = row.date { DateIcon(date: date.date) } else { RowIcon(symbol: "clock") }
+                } open: { go(visit ? "/people/\(person)/visits/\(row.id)" : "/people/\(person)/follow-ups?open=\(row.id)") }
+                .contextMenu {
+                    Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: row.kind, id: row.id, label: words.title)]) } }
+                    focusActions(block)
                 }
             }
         }
@@ -1004,68 +930,222 @@ struct IconBadge: View {
 
 // MARK: - Focus Subcomponents
 
-private struct TodayDoseRow: View {
+extension Today.Dose.Shown {
+    /// Taken, on this iPhone or already on the Mac.
+    var isTaken: Bool {
+        switch self {
+        case let .pending(log): log.state == .taken
+        case let .logged(log): log.state == "taken"
+        case .open: false
+        }
+    }
+}
+
+/// Today's doses, on Focus and Medicines. As tall as what it holds: the
+/// doses still to take first, by time, then each one done on a quiet line.
+struct DosesCard: View {
+    let shell: Shell
+    let today: Today
+    /// Why the last log couldn't be kept, in a few words.
+    @State private var problem: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let theme = shell.theme
+        let doses = today.doses.map { ($0, $0.shown(day: today.day, pairing: shell.pairing, outbox: shell.outbox)) }
+        let open = doses.filter { $0.1.0 == .open }
+        let done = doses.filter { $0.1.0 != .open }
+        let taken = done.count { $0.1.0.isTaken }
+        let log = { (dose: Today.Dose, state: UnsentLog.State) in
+            guard !today.isOver(at: .now) else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { problem = nil }
+            Task { problem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)") }
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Today's doses").font(.headline).foregroundStyle(theme.ink).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                HStack(spacing: 3) {
+                    ForEach(0..<doses.count, id: \.self) { index in
+                        if index < taken { Circle().fill(theme.accent) } else { Circle().strokeBorder(theme.markInk, lineWidth: 1) }
+                    }
+                    .frame(width: 8, height: 8)
+                }
+                .accessibilityHidden(true)
+                Text("\(taken) of \(doses.count)").font(.footnote.monospacedDigit()).foregroundStyle(theme.muted)
+                    .accessibilityLabel("\(taken) of \(doses.count) taken")
+            }
+            .padding(.bottom, 4)
+            if let problem {
+                Text(problem).font(.footnote).foregroundStyle(theme.muted).padding(.vertical, 4)
+            }
+            ForEach(Array(open.enumerated()), id: \.element.0.key) { index, item in
+                OpenDoseRow(shell: shell, dose: item.0, refused: item.1.refused,
+                            showsTime: index == 0 || open[index - 1].0.at != item.0.at) { log(item.0, $0) }
+            }
+            if !open.isEmpty, !done.isEmpty { Divider().padding(.vertical, 6) }
+            ForEach(done, id: \.0.key) { item in
+                DoneDoseRow(shell: shell, dose: item.0, shown: item.1.0) { log(item.0, .cleared) }
+            }
+        }
+        .padding(16)
+        .focusCard(theme)
+    }
+}
+
+/// A dose still to take: its everyday name in full, how much, and Take. Skip
+/// is under touch and hold, and on the medicine's page.
+private struct OpenDoseRow: View {
     let shell: Shell
     let dose: Today.Dose
-    let day: String
-    let log: (UnsentLog.State) async -> Void
-    @State private var sending = false
-    @State private var loggedHaptic = 0
+    let refused: String?
+    /// The first of the doses at its time says the time.
+    let showsTime: Bool
+    let log: (UnsentLog.State) -> Void
+    @State private var haptic = 0
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let medicine = dose.medicine
-        let detail = [medicine.amount, medicine.directions, Words.until(medicine.until, now: .now)]
-            .compactMap { $0 }.joined(separator: " · ")
-        let (shown, refused) = dose.shown(day: day, pairing: shell.pairing, outbox: shell.outbox)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(dose.at).monospacedDigit().fontWeight(.semibold)
-                Text([medicine.display_name ?? medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "))
-                    .fontWeight(.semibold)
+        let large = size.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout {
+            Text(dose.at)
+                .font(.body.weight(.semibold).monospacedDigit())
+                .foregroundStyle(shell.theme.ink)
+                .opacity(showsTime ? 1 : 0)
+                .frame(minWidth: 50, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(medicine.display_name ?? medicine.name ?? "").font(.body.weight(.semibold)).foregroundStyle(shell.theme.ink)
+                let much = Words.much(medicine)
+                if !much.isEmpty { Text(much).font(.subheadline).foregroundStyle(shell.theme.muted) }
+                if let refused { Text(refused).font(.footnote).foregroundStyle(shell.theme.muted) }
             }
-            .foregroundStyle(dose.past ? shell.theme.muted : shell.theme.ink)
-            if !detail.isEmpty {
-                Text(detail).font(.subheadline).foregroundStyle(shell.theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                haptic += 1
+                log(.taken)
+            } label: {
+                Text("Take").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(shell.theme.accentInk)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 34)
+                    .background(shell.theme.accentSoft, in: .capsule)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
             }
-            if let refused {
-                Text(refused).font(.footnote).foregroundStyle(shell.theme.muted)
-            }
-            switch shown {
-            case let .pending(waiting):
-                Text("\(Words.unsent(waiting)) · Pending")
-                    .font(.subheadline)
-                    .foregroundStyle(shell.theme.muted)
-            case let .logged(logged):
-                HStack {
-                    Text(Words.logged(logged))
-                        .font(.subheadline)
-                        .foregroundStyle(shell.theme.muted)
-                    Spacer()
-                    doseButton("Undo", "arrow.uturn.backward", .cleared)
-                }
-            case .open:
-                HStack(spacing: 8) {
-                    doseButton("Taken", "checkmark", .taken)
-                    doseButton("Skipped", "forward", .skipped)
-                }
-            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -5)
+            .accessibilityLabel("Take \(medicine.display_name ?? medicine.name ?? "")")
         }
-        .sensoryFeedback(.success, trigger: loggedHaptic)
+        .padding(.vertical, 8)
+        .contentShape(.rect)
+        .contextMenu {
+            Button("Skip", systemImage: "forward") { log(.skipped) }
+            Button("Open medicine", systemImage: "pills") { open() }
+        }
+        .accessibilityAction(named: "Skip") { log(.skipped) }
+        .accessibilityAction(named: "Open medicine") { open() }
+        .sensoryFeedback(.success, trigger: haptic)
     }
 
-    private func doseButton(_ title: String, _ symbol: String, _ state: UnsentLog.State) -> some View {
-        Button(title, systemImage: symbol) {
-            if state == .taken || state == .skipped { loggedHaptic += 1 }
-            sending = true
-            Task {
-                await log(state)
-                sending = false
+    private func open() {
+        Task { await shell.go("/people/\(shell.pairing.person.id)/record/medicine_use?open=\(dose.medicine.id)") }
+    }
+}
+
+/// A dose done, on one quiet line. Its mark opens Undo.
+private struct DoneDoseRow: View {
+    let shell: Shell
+    let dose: Today.Dose
+    let shown: Today.Dose.Shown
+    let undo: () -> Void
+
+    var body: some View {
+        let words = words
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(words.time).monospacedDigit().frame(minWidth: 50, alignment: .leading)
+            Text(dose.medicine.display_name ?? dose.medicine.name ?? "")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                if canUndo { Button("Undo", systemImage: "arrow.uturn.backward", action: undo) }
+                Button("Open medicine", systemImage: "pills") {
+                    Task { await shell.go("/people/\(shell.pairing.person.id)/record/medicine_use?open=\(dose.medicine.id)") }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    if let note = words.note { Text(note) }
+                    if shown.isTaken { Image(systemName: "checkmark").fontWeight(.semibold) }
+                }
+                .foregroundStyle(shell.theme.muted)
+                .frame(minWidth: 44, minHeight: 36, alignment: .trailing)
+                .contentShape(.rect)
             }
+            .accessibilityLabel(words.note ?? "Taken")
         }
         .font(.subheadline)
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(sending)
+        .foregroundStyle(shell.theme.muted)
+    }
+
+    private var canUndo: Bool { if case .logged = shown { true } else { false } }
+
+    private var words: (time: String, note: String?) {
+        switch shown {
+        case let .logged(log): log.state == "taken" ? (log.takenAt.map { Words.clock($0) } ?? dose.at, nil) : (dose.at, "Skipped")
+        case let .pending(log): (dose.at, log.state == .taken ? "Pending" : "\(Words.unsent(log)) · Pending")
+        case .open: (dose.at, nil)
+        }
+    }
+}
+
+/// A row in a Focus card: a small picture, what it is and one quiet line.
+private struct FocusRow<Icon: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder let icon: Icon
+    let open: () -> Void
+    @Environment(Theme.self) private var theme
+
+    var body: some View {
+        Opens(open: open) {
+            HStack(spacing: 12) {
+                icon.accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(theme.ink)
+                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(theme.muted) }
+                }
+                .multilineTextAlignment(.leading)
+            }
+            .padding(.vertical, 8)
+        }
+    }
+}
+
+struct RowIcon: View {
+    let symbol: String
+    @Environment(Theme.self) private var theme
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(theme.muted)
+            .frame(width: 34, height: 34)
+            .background(theme.band, in: .rect(cornerRadius: 9))
+    }
+}
+
+/// A day as a small calendar leaf: "DEC 29".
+private struct DateIcon: View {
+    let date: String
+    @Environment(Theme.self) private var theme
+
+    var body: some View {
+        let parts = Words.monthDay(String(date.prefix(10))).split(separator: " ")
+        VStack(spacing: -1) {
+            Text(parts.last?.uppercased() ?? "").font(.system(size: 9, weight: .semibold)).foregroundStyle(theme.muted)
+            Text(parts.first ?? "").font(.system(size: 15, weight: .bold)).foregroundStyle(theme.ink)
+        }
+        .frame(width: 34, height: 34)
+        .background(theme.band, in: .rect(cornerRadius: 9))
     }
 }
 

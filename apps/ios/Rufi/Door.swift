@@ -154,7 +154,7 @@ nonisolated struct Door: Sendable {
     }
 
     /// Posts `body` to `path` under the person's routes, as the Mac's pages do.
-    func post<Answer: Decodable>(_ path: String, for person: String, body: [String: String])
+    func post<Answer: Decodable>(_ path: String, for person: String, body: any Encodable & Sendable)
         async throws(Problem) -> Answer {
         try await Self.call(origin: origin, key: key, method: "POST", path: "\(Self.people)/\(person)/\(path)", body: body)
     }

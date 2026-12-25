@@ -115,6 +115,11 @@ nonisolated struct ReceiptItem: Codable, Equatable, Hashable, Sendable {
     let category: String
     /// Primary record label (e.g. "Vitamin D3 10,000 IU", "HbA1c 6.4 %").
     let label: String
+    /// A result by its test, its value with its unit, and the lab's flag;
+    /// absent for other records and from older Macs.
+    var name: String?
+    var value: String?
+    var flag: String?
     /// Optional compact detail string (e.g. "directions daily · start 12 Dec 2026").
     let detail: String?
     /// Optional source caption (e.g. "Your message" or "Sunrise Labs, p. 2").
@@ -128,11 +133,17 @@ nonisolated struct ReceiptItem: Codable, Equatable, Hashable, Sendable {
         label: String,
         detail: String? = nil,
         source: String? = nil,
-        path: String? = nil
+        path: String? = nil,
+        name: String? = nil,
+        value: String? = nil,
+        flag: String? = nil
     ) {
         self.action = action
         self.category = category
         self.label = label
+        self.name = name
+        self.value = value
+        self.flag = flag
         self.detail = detail
         self.source = source
         self.path = path
@@ -155,10 +166,11 @@ nonisolated struct ReceiptItem: Codable, Equatable, Hashable, Sendable {
         return path
     }
 
-    /// Short verb pill label for this item's action.
-    var actionLabel: String {
+    /// What was done, when it isn't an add: the card is what was saved, so
+    /// only another change is named.
+    var actionLabel: String? {
         switch action {
-        case "add": "Added"
+        case "add": nil
         case "change": "Changed"
         case "remove": "Removed"
         case "restore": "Restored"

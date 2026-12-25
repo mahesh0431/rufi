@@ -20,6 +20,9 @@ nonisolated enum Due: Codable, Equatable, Sendable {
     case date(Dated)
     case nextVisit
 
+    /// Its date, when it has one.
+    var day: String? { if case let .date(when) = self { when.date } else { nil } }
+
     func encode(to encoder: any Encoder) throws {
         switch self {
         case .nextVisit: try "next_visit".encode(to: encoder)
@@ -53,6 +56,8 @@ nonisolated struct RecordRow: Codable, Equatable, Identifiable, Sendable {
     // Conditions, symptoms, care events.
     var name: String?
     var display_name: String?
+    /// What a medicine is taken for.
+    var purpose: String?
     var status: String?
     var certainty: String?
     var recognised: Dated?
@@ -92,6 +97,11 @@ nonisolated struct RecordRow: Codable, Equatable, Identifiable, Sendable {
     var in_test: String?
     var test_number: Double?
     var test_second_number: Double?
+    /// The printed range's edges as numbers, in the printed unit.
+    var ref_low: Double?
+    var ref_high: Double?
+    /// The report it was read from.
+    var document: String?
     // A test.
     var section: String?
     // A visit and a medicine, as a follow-up names what it is about.
@@ -166,7 +176,10 @@ nonisolated struct RecordSource: Decodable, Equatable, Sendable {
     let page: Int?
     let file: String?
     let deleted: Bool?
+    /// The words on the page, or of the message, the record rests on.
+    var quote: String?
     // The person's message.
+    var entry: String?
     let text: String?
     let at: String?
     // A visit.
@@ -222,6 +235,103 @@ nonisolated struct LabResults: Decodable, Equatable, Sendable {
 
     let sections: [Section]
     let pages: [TestPage]?
+}
+
+/// Vitals: each body measurement once, the clinic's values in the record and
+/// the readings a device took at home, newest first.
+nonisolated struct Vitals: Decodable, Equatable, Sendable {
+    struct Reading: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        /// "2026-11-21T07:04", where it was taken.
+        let at: String
+        let value: Double
+        /// A blood pressure's second number.
+        let second: Double?
+        let device: String?
+    }
+
+    struct Vital: Decodable, Equatable, Identifiable, Sendable {
+        var id: String { key }
+        let key: String
+        let name: String
+        let unit: String?
+        let test: RecordRow?
+        let values: [TestPage.Value]?
+        let line: [LineValue]?
+        let home: [Reading]
+    }
+
+    let vitals: [Vital]
+}
+
+extension Vitals.Reading {
+    /// As its device gave it, to one decimal: "123/78", "72".
+    nonisolated var text: String {
+        let one = { (value: Double) in Words.number((value * 10).rounded() / 10) }
+        return second.map { "\(one(value))/\(one($0))" } ?? one(value)
+    }
+}
+
+extension Vitals.Vital {
+    /// A vital's newest reading, from the clinic or from home.
+    nonisolated struct Newest: Equatable, Sendable {
+        let text: String
+        let unit: String?
+        let date: String?
+        /// Where it was taken, when there are both.
+        let place: String?
+        let flag: String?
+    }
+
+    /// Its latest value in the record.
+    nonisolated var clinic: RecordRow? { values?.lazy.map(\.row).first { $0.problem == nil && $0.kind == "result" } }
+    nonisolated var both: Bool { !home.isEmpty && values?.isEmpty == false }
+
+    nonisolated var newest: Newest? {
+        if let reading = home.first, reading.at >= clinic?.measured?.date ?? "" {
+            return Newest(text: reading.text, unit: unit, date: String(reading.at.prefix(10)), place: "Home", flag: nil)
+        }
+        return clinic.map {
+            Newest(text: $0.value ?? "", unit: $0.unit, date: ($0.measured?.date.prefix(10)).map(String.init),
+                   place: home.isEmpty ? nil : "Clinic", flag: $0.flag)
+        }
+    }
+
+    /// Home's readings as points, oldest first.
+    nonisolated var homePoints: [ChartPoint] {
+        home.reversed().map { ChartPoint(date: $0.at, value: $0.value, second: $0.second, text: $0.text) }
+    }
+}
+
+/// A health thread at a glance: its main test, what it is about, the
+/// medicines taken for it now, and what comes next.
+nonisolated struct ThreadSummary: Decodable, Equatable, Identifiable, Sendable {
+    struct Main: Decodable, Equatable, Sendable {
+        let test: RecordRow
+        let latest: RecordRow?
+        let line: [LineValue]
+    }
+
+    var id: String { thread.id }
+    let thread: RecordRow
+    let main: Main?
+    let conditions: Rows
+    let medicines: Rows
+    let next: RecordRow?
+}
+
+nonisolated struct ThreadList: Decodable, Equatable, Sendable {
+    let threads: [ThreadSummary]
+}
+
+/// A thread opened: also each of its tests, and its records newest first.
+nonisolated struct ThreadPage: Decodable, Equatable, Sendable {
+    let thread: RecordRow
+    let main: ThreadSummary.Main?
+    let conditions: Rows
+    let next: RecordRow?
+    let tests: [LabResults.Test]
+    let records: Rows
 }
 
 /// A test's page: the test, and its current values newest first.
@@ -1141,6 +1251,11 @@ nonisolated struct HomeBlock: Codable, Hashable, Identifiable, Sendable {
         }
     }
     var compact: Bool { focusSize == .small }
+
+    /// The cards drawn here, as tall as what they hold: Minimal at Medium.
+    /// Other looks are the widgets' designs.
+    var isOwnDoses: Bool { kind == "doses" && look == .minimal && focusSize == .medium }
+    var isOwnSignals: Bool { widgetKind == .signals && look == .minimal && focusSize == .medium }
     var title: String {
         switch id {
         case "doses": "Today’s Doses"
@@ -1199,9 +1314,26 @@ nonisolated struct HomeLayout: Codable, Hashable, Sendable {
     }
 }
 
+extension HomeLayout {
+    /// The Sleep and Steps cards Focus starts with, as one Signals card in
+    /// the first one's place. A signal the person added themselves stays its
+    /// own card.
+    nonisolated var withOneSignalsCard: HomeLayout {
+        let started = blocks.indices.filter {
+            ["sleep", "steps"].contains(blocks[$0].metric) && blocks[$0].kind == "signal" && blocks[$0].when == "available"
+                && blocks[$0].compact && blocks[$0].look == .minimal
+        }
+        guard started.count == 2, !blocks.contains(where: { $0.widgetKind == .signals }) else { return self }
+        var layout = self
+        layout.blocks[started[0]] = HomeBlock(kind: "widget", widgetId: "signals", style: "minimal")
+        layout.blocks.remove(at: started[1])
+        return layout
+    }
+}
+
 nonisolated struct HomeLayoutState: Codable, Equatable, Sendable {
     let revision: Int
-    let layout: HomeLayout
+    var layout: HomeLayout
     let isDefault: Bool
     let canUndo: Bool
 }

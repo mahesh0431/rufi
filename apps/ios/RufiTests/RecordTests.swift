@@ -96,6 +96,12 @@ struct RecordTests {
         _ = try read("follow-ups", as: FollowUps.self)
         _ = try read("lab-results", as: LabResults.self)
         _ = try read("test-tsh", as: TestPage.self)
+        #expect(try read("vitals", as: Vitals.self).vitals.map(\.key) == ["tst-bp", "tst-weight"])
+        let thread = try #require(try read("threads", as: ThreadList.self).threads.first)
+        #expect(thread.latest?.value == "6.8" && thread.range == nil)
+        let opened = try read("thread-diabetes", as: ThreadPage.self)
+        #expect(opened.tracks.map(\.name) == ["Metformin 500 mg"])
+        #expect(ThreadMoment.of(opened).map(\.date) == ThreadMoment.of(opened).map(\.date).sorted(by: >))
         _ = try read("today", as: Today.self)
         _ = try read("doses", as: Doses.self)
 
@@ -244,21 +250,20 @@ struct RecordTests {
         #expect(try copied("").hasSuffix("- Visit, changed since"))
     }
 
-    @Test func aTileSaysThereAreNoAllergiesOnlyWhenThePersonDid() throws {
+    @Test func myHealthSaysThereAreNoAllergiesOnlyWhenThePersonDid() throws {
         func says(_ fields: String?) throws -> String {
             let tile = try fields.map {
                 try JSONDecoder().decode(Tile.self, from: Data(#"{"kind":"allergy","names":[],\#($0)}"#.utf8))
             }
-            return Words.tileContext(.allergies, count: tile?.count, tile: tile, empty: "None recorded")
+            return Words.fact(.allergies, count: tile?.count, tile: tile)
         }
         // Not read yet, then read with nothing in it.
         #expect(try says(nil) == "")
-        #expect(try says(#""count":0,"now":0"#) == "None recorded")
-        #expect(try says(#""count":0,"now":0,"noneKnown":"2026-10-04""#) == "None known · \(Words.printed("2026-10-04"))")
+        #expect(try says(#""count":0,"now":0"#) == "")
+        #expect(try says(#""count":0,"now":0,"noneKnown":"2026-10-04""#) == "None known")
         // One whose state isn't known is no "0 active".
-        #expect(try says(#""count":1,"now":0"#) == "1 saved")
+        #expect(try says(#""count":1,"now":0"#) == "1")
         #expect(try says(#""count":2,"now":1"#) == "1 active")
-        #expect(Words.tileContext(.followUps, count: nil, tile: nil, empty: "No open follow-ups") == "")
     }
 
     @Test func briefFormattingHandlesLargeAndTinyNumbersAndSkipsMalformedCharts() throws {

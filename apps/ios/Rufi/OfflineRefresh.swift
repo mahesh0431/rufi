@@ -20,11 +20,17 @@ extension Shell {
             if case .logged = $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 { true } else { false }
         }
     }
-    var home: HomeLayoutState? { pages[.home]?.value as? HomeLayoutState }
+    var home: HomeLayoutState? {
+        guard var home = pages[.home]?.value as? HomeLayoutState else { return nil }
+        home.layout = home.layout.withOneSignalsCard
+        return home
+    }
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }
     var doseHistory: DoseHistory? { pages[.doses]?.value as? DoseHistory }
     var documents: [DocumentSummary]? { (pages[.documents]?.value as? DocumentList)?.documents }
+    var vitals: [Vitals.Vital]? { (pages[.vitals]?.value as? Vitals)?.vitals }
+    var threads: [ThreadSummary]? { (pages[.threads]?.value as? ThreadList)?.threads }
     var documentCount: Int? { documents?.count }
     var briefCount: Int? { (pages[.briefs]?.value as? BriefList)?.briefs.count }
     var counts: Door.Counts? {

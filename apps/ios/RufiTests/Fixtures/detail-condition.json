@@ -18,7 +18,7 @@
       "deleted": false
     }
   ],
-  "linked": [],
+  "linked": [{ "kind": "thread", "id": "thr-a1", "label": "Diabetes" }],
   "history": [
     {
       "save": "op-a1",
