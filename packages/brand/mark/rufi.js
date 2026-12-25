@@ -151,8 +151,8 @@ function svg({ palette: colours = 'light', expression = 'calm', size = 256, grou
     return open(`${left} ${top} ${w} ${h}`, Math.round(size * w / h)) + `<defs>${page}</defs>${inner}</svg>`;
   }
   const edge = ground === 'circle' ? CIRCLE : ground === 'square' ? 'M0 0H120V120H0Z' : SQUIRCLE;
-  // the rim stays at least a pixel wide, so a small dark mark keeps its edge too
-  const rim = P.rim ? `<path class="rim" d="${edge}" fill="none" stroke="#FFFFFF" stroke-opacity="${P.rim}" stroke-width="${f(Math.max(2, 240 / size))}"/>` : '';
+  // the rim stays at least a pixel wide, so a small dark mark keeps its edge too; a system that cuts a square one draws its own
+  const rim = P.rim && ground !== 'square' ? `<path class="rim" d="${edge}" fill="none" stroke="#FFFFFF" stroke-opacity="${P.rim}" stroke-width="${f(Math.max(2, 240 / size))}"/>` : '';
   return open('0 0 120 120', size) + `<defs><clipPath id="${id}"><path d="${edge}"/></clipPath>${page}</defs>`
     + `<g clip-path="url(#${id})"><path class="ground" d="M0 0H120V120H0Z" fill="${P.bg}"/>${inner}${rim}</g></svg>`;
 }

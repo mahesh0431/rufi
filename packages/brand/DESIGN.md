@@ -102,7 +102,7 @@ Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the dra
 | `dark`  | Quiet Paper         | `#10141C` | `#DFD7C8` | `#EDA434` | `#1B2028` | The dark app icon and the dark theme         |
 
 - In the dark Rufi is the same page, dimmed so it doesn't glare: never a dark page with light eyes.
-- On its dark ground a pale rim (white at 10%, at least a pixel wide) keeps the edge on a black screen.
+- On its dark ground a pale rim (white at 10%, at least a pixel wide) keeps the edge on a black screen. iOS draws that edge on its icons itself, so the iPhone's icon has none of its own.
 - In the app the mark sits on its ground, a tile or a badge, in the theme's palette. Without a ground, the light page needs something darker than white behind it.
 - No stethoscope or other medical sign: Rufi keeps the record and prepares a person for the doctor; it is not the doctor.
 

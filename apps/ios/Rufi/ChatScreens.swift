@@ -1481,7 +1481,7 @@ struct ThinkingLine: View {
 
     private func content(now: Date) -> some View {
         HStack(spacing: 8) {
-            Image("Mark").resizable().scaledToFit().frame(width: 20, height: 20)
+            Image(decorative: "Mark").resizable().scaledToFit().frame(width: 20, height: 20)
             let seconds = now.timeIntervalSince(since)
             Text(seconds >= 1 ? "Thinking · \(Words.clock(seconds))" : "Thinking")
         }
@@ -1561,7 +1561,7 @@ struct ActivityView: View {
     private func header(unfolded: Bool, now: Date) -> some View {
         HStack(spacing: 6) {
             if running {
-                Image("Mark").resizable().scaledToFit().frame(width: 20, height: 20)
+                Image(decorative: "Mark").resizable().scaledToFit().frame(width: 20, height: 20)
             } else {
                 Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
                     .font(.caption.weight(.semibold))
