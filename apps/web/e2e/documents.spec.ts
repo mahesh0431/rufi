@@ -38,7 +38,7 @@ test.afterEach(async ({ page }) => {
 
 const chat = (page: Page) => page.getByRole("region", { name: "Chat" });
 const rows = (page: Page) =>
-  page.getByRole("row").filter({ hasNot: page.getByRole("columnheader") });
+  page.getByRole("main").getByRole("region").getByRole("listitem");
 
 test("adding and sending a PDF lists it in Documents and opens its document page and original viewer", async ({
   page,
@@ -52,10 +52,6 @@ test("adding and sending a PDF lists it in Documents and opens its document page
   await page.goto(rufi.link());
   await page
     .getByRole("complementary")
-    .getByRole("link", { name: "My Health", exact: true })
-    .click();
-  await page
-    .getByRole("main")
     .getByRole("link", { name: /^Documents/ })
     .click();
   await expect(page.getByText("No documents yet")).toBeVisible();
@@ -83,7 +79,7 @@ test("adding and sending a PDF lists it in Documents and opens its document page
     "1 page",
   );
 
-  await page.getByRole("link", { name: "lipid.pdf" }).click();
+  await rows(page).getByRole("link", { name: "lipid.pdf" }).click();
   await page.getByRole("button", { name: "View original" }).click();
   const popup = page.getByRole("dialog", { name: /lipid\.pdf/ });
   await expect(popup).toContainText("PDF · 1 page");
@@ -123,7 +119,7 @@ test("each document of a split upload opens on its own first page, image and lab
   const view = page.getByRole("region", { name: "Page", exact: true });
   const shows = async (words: string, position: number, alt: string) => {
     await expect(view).toContainText(
-      `${words}(page ${String(position)} of 4 in the file)`,
+      `${words} (page ${String(position)} of 4 in the file)`,
     );
     await expect(
       view.getByRole("group", { name: `Page ${String(position)}` }),
@@ -146,9 +142,8 @@ test("each document of a split upload opens on its own first page, image and lab
     `${new URL(page.url()).origin}/people/asha/record/medicine_use?open=med-a1`,
   );
   await page
-    .getByRole("listitem")
-    .filter({ hasText: "both.pdf · page 4" })
-    .getByRole("link", { name: "Open" })
+    .getByRole("region", { name: "Proof" })
+    .getByRole("link", { name: "both.pdf · p4" })
     .click();
   await shows("Page 2 of 2", 4, "Page 2 of 2");
 

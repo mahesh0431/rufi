@@ -101,7 +101,7 @@ test("a Focus without its dose card never says nothing is waiting while a dose i
   await open(page, "record/medicine_use");
   await page
     .getByRole("region", { name: /^Today/ })
-    .getByRole("button", { name: "Taken" })
+    .getByRole("button", { name: "Take" })
     .click();
   await page.goBack();
   await expect(page.getByText("Nothing waiting today")).toBeVisible();
@@ -273,10 +273,11 @@ test("size and style save from either menu, keep what is stored and roll back a 
   const choose = (name: string) =>
     page.getByRole("menuitemradio", { name, exact: true }).click();
   // An earlier style is flat; a summary without one is Visual.
-  await expect(drawn("minimal-sleep")).toBeVisible();
+  const card = main.getByRole("link", { name: /^Sleep/ });
+  await expect(card).toBeVisible();
   await expect(drawn("visual-morning-brief-medium")).toBeVisible();
 
-  await drawn("minimal-sleep").click({ button: "right" });
+  await card.click({ button: "right" });
   await expect(
     page.getByRole("menuitemradio", { name: "Large", exact: true }),
   ).toHaveCount(0);
@@ -698,7 +699,7 @@ test("Take and Undo log the dose shown, for every widget and Medicines", async (
   await doses.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
   await expect(page).toHaveURL(/\/record\/medicine_use$/);
   await expect(
-    page.getByRole("region", { name: /^Today/ }).getByText(/^Taken .* · Mac$/),
+    page.getByRole("region", { name: /^Today/ }).getByText(/^Taken \d/),
   ).toHaveCount(1);
   await page.goBack();
   await first(doses, "Undo").click();
@@ -796,14 +797,14 @@ test("the second click of a double one never undoes the first, also once it is l
     main.getByRole("button", { name: new RegExp(`08:00, ${word}$`) });
   await dose("Take").hover();
   await press(1);
-  // The answer came between the clicks: Undo is under the pointer now.
-  await expect(dose("Undo")).toBeEnabled();
+  // The answer came between the clicks, and Undo is under the second one.
+  await dose("Undo").hover();
   await press(2);
   // A press of its own undoes, so nothing of the second click was waiting.
   await expect(dose("Undo")).toBeEnabled();
   expect(states()).toEqual(["taken"]);
   await press(1);
-  await expect(dose("Take")).toBeEnabled();
+  await dose("Take").hover();
   await press(2);
   await expect(dose("Take")).toBeEnabled();
   expect(states()).toEqual(["taken", "cleared"]);
@@ -811,11 +812,11 @@ test("the second click of a double one never undoes the first, also once it is l
   // On Medicines, Undo comes where Skipped was.
   await open(page, "record/medicine_use");
   const today = page.getByRole("region", { name: /^Today/ });
-  await today.getByRole("button", { name: "Skipped" }).hover();
+  await today.getByRole("button", { name: "Skip" }).hover();
   await press(1);
-  await expect(today.getByRole("button", { name: "Undo" })).toBeEnabled();
+  await today.getByRole("button", { name: "Undo" }).hover();
   await press(2);
-  await expect(today).toContainText("Skipped · Mac");
+  await expect(today).toContainText("Skipped");
   expect(states()).toEqual(["taken", "cleared", "skipped"]);
 });
 
@@ -856,7 +857,7 @@ test("a logged dose whose Today can't be read again offers no dose until it can"
   await expect(today).toHaveCount(0);
   down = false;
   await retry.click();
-  await expect(today.getByText(/^Taken .* · Mac$/)).toHaveCount(1);
+  await expect(today.getByText(/^Taken \d/)).toHaveCount(1);
   // The same on Medicines, with a day already read.
   down = true;
   await today.getByRole("button", { name: "Undo" }).click();
@@ -915,8 +916,8 @@ test("a dose still being logged stays so on Medicines, and once logged is never 
   post.shut();
   await main.getByRole("button", { name: /08:00, Take$/ }).click();
   await main.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
-  await expect(button("Taken")).toBeDisabled();
-  await expect(button("Skipped")).toBeDisabled();
+  await expect(button("Take")).toBeDisabled();
+  await expect(button("Skip")).toBeDisabled();
   await expect(main.getByRole("alert")).toHaveCount(0);
 
   // It is logged, and only Today is missing.
@@ -954,8 +955,8 @@ test("a logged dose waits for Today on every page, also when none was reading it
   await take.click();
   await taken;
   await main.getByRole("link", { name: "Open Today’s Doses" }).press("Enter");
-  await expect(button("Taken")).toBeDisabled();
-  await expect(button("Skipped")).toBeDisabled();
+  await expect(button("Take")).toBeDisabled();
+  await expect(button("Skip")).toBeDisabled();
   await expect(main.getByRole("alert")).toHaveCount(0);
   read.open();
   await expect(button("Undo")).toBeEnabled();
@@ -1012,7 +1013,7 @@ test("a dose left unanswered says its day once its time changes, also the same d
   await expect(
     page
       .getByRole("region", { name: /^Today/ })
-      .getByRole("button", { name: "Taken" }),
+      .getByRole("button", { name: "Take" }),
   ).toBeEnabled();
 });
 
@@ -1050,7 +1051,7 @@ test("a dose left unanswered can be sent again the next day, and leaves that day
   await expect(main.getByRole("alert")).toHaveText(yesterdays);
   const taken = page
     .getByRole("region", { name: /^Today/ })
-    .getByRole("button", { name: "Taken" });
+    .getByRole("button", { name: "Take" });
   await expect(taken).toBeEnabled();
 
   await page.goto(rufi.link());
@@ -1133,10 +1134,9 @@ test("a planned visit opens from Coming up without a blank doctor's note", async
   await rufi.start();
   await page.goto(rufi.link());
   await expect(page.getByRole("heading", { name: "Coming up" })).toBeVisible();
-  await page.getByRole("link", { name: "Open Dr Iyer · Fern Arch" }).click();
-  await expect(
-    page.getByRole("main").getByText(/Planned · .*10:30/),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "Dr Iyer · Fern Arch" }).click();
+  const visit = page.getByRole("region", { name: "Dr Iyer · Fern Arch" });
+  await expect(visit.getByRole("definition")).toHaveText([/10:30$/, "Planned"]);
   await expect(
     page.getByRole("heading", { name: "The doctor's words" }),
   ).toHaveCount(0);

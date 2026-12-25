@@ -253,7 +253,10 @@ function saysOf(row: RecordRow): {
     case "visit":
       return {
         title: row.reason ?? visitTitle(row),
-        state: [row.doctor, row.place].filter(Boolean).join(" · "),
+        state:
+          row.reason === undefined
+            ? undefined
+            : [row.doctor, row.place].filter(Boolean).join(" · "),
         facts: [
           [
             "When",

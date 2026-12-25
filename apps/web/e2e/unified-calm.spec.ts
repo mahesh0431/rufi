@@ -104,7 +104,7 @@ test("Focus opens signal details and Signals shows Day/Week/Month, Month Calenda
   await done.click();
   await expect(pulse.getByRole("link", { name: /Workouts/ })).toHaveCount(0);
 
-  await pulse.getByRole("link", { name: "Open Sleep" }).click();
+  await pulse.getByRole("link", { name: /^Sleep/ }).click();
   await expect(page).toHaveURL(/\/people\/asha\/signals\/sleep$/);
   await expect(
     page.getByRole("heading", { name: "Sleep", level: 1 }),
@@ -123,7 +123,9 @@ test("Focus opens signal details and Signals shows Day/Week/Month, Month Calenda
   await expect(metrics).toContainText("58");
   await expect(metrics).toContainText("8,420");
   await expect(metrics).toContainText("460");
-  await expect(metrics).toContainText("1 workout · Running");
+  await expect(page.getByRole("region", { name: "Workouts" })).toContainText(
+    "Running",
+  );
 
   // Switch to Week mode and confirm 7-day average appears
   await page.getByRole("button", { name: "Week", exact: true }).click();
@@ -178,9 +180,7 @@ test("Focus stays calm without devices, and Signals shows Connect Apple Health w
   await expect(
     page.getByRole("heading", { name: "Focus", level: 1 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Open Sleep|Steps/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Sleep|Steps/ })).toHaveCount(0);
 
   await page
     .getByRole("complementary")
@@ -261,10 +261,10 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
     page.getByRole("heading", { name: "My Health", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Health history", level: 2 }),
+    page.getByRole("heading", { name: "Medicines", level: 2 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Activity & Sleep", level: 2 }),
+    page.getByRole("heading", { name: "Signals", level: 2 }),
   ).toHaveCount(0);
 
   const { violations: healthViolations } = await new AxeBuilder({
@@ -272,19 +272,12 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
   }).analyze();
   expect(healthViolations.map((v) => v.id)).toEqual([]);
 
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: /^Procedures/ })
-    .click();
+  await page.goto(`${origin}/people/asha/record/care_event?type=procedure`);
   await expect(page.getByRole("main")).toContainText("Knee arthroscopy");
   await expect(page.getByRole("main")).not.toContainText("Flu vaccine");
-  await sidebar.getByRole("link", { name: "My Health", exact: true }).click();
 
-  // Open Visit briefs list from My Health › Files and open the brief
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: /^Visit briefs/ })
-    .click();
+  // Open the Visit briefs list and open the brief
+  await sidebar.getByRole("link", { name: /^Visit briefs/ }).click();
   await expect(page).toHaveURL(/\/people\/asha\/briefs$/);
   await expect(
     page.getByRole("heading", { name: "Visit briefs", level: 1 }),
@@ -295,20 +288,15 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
     sidebar.getByRole("link", { name: /^Visit briefs/ }),
   ).toHaveAttribute("aria-current", "page");
 
-  // Navigate back to My Health via the MY HEALTH › heading and use instant search
+  // Navigate back to My Health via its row, then to a medicine
   await sidebar.getByRole("link", { name: "My Health", exact: true }).click();
   await expect(
     sidebar.getByRole("link", { name: "My Health", exact: true }),
   ).toHaveAttribute("aria-current", "page");
-  const healthSearch = page.getByRole("searchbox", {
-    name: "Search health records",
-  });
-  await healthSearch.fill("Metformin");
-  const medHit = page
-    .getByRole("region", { name: "Search results" })
-    .getByRole("button", { name: /Metformin/i });
-  await expect(medHit).toBeVisible();
-  await medHit.click();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Metformin/ })
+    .click();
   await expect(page).toHaveURL(/\/people\/asha\/record\/medicine_use/);
 
   // Open ⌘K search dialog from anywhere and jump to a lab test
@@ -388,7 +376,7 @@ test("My Health, Visit briefs, flat sidebar sections, ⌘K search, ChatDock, and
   ).toBeVisible();
 });
 
-test("clean top bar hides empty header on pages with own heading, floats notifications, and keeps title bar on sub-pages", async ({
+test("every page has its own heading and no empty top bar, and notifications float", async ({
   page,
   rufi,
 }) => {
@@ -429,13 +417,11 @@ test("clean top bar hides empty header on pages with own heading, floats notific
   await popover.getByRole("link", { name: /open follow-up/i }).click();
   await expect(page).toHaveURL(/\/people\/asha\/follow-ups$/);
   await expect(popover).toHaveCount(0);
-  // Sub-pages without their own <h1> keep the title header bar.
-  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toHaveCount(0);
   await expect(
-    toolbar.getByRole("heading", { name: "Follow-ups", level: 1 }),
+    page.getByRole("heading", { name: "Follow-ups", level: 1 }),
   ).toBeVisible();
 
-  // Rufi chat page owns its title, so no empty header bar appears
   await page
     .getByRole("complementary")
     .getByRole("link", { name: "Rufi", exact: true })
@@ -489,6 +475,8 @@ test("Recorded signals, Sources, 15m intraday, filtered links, Workouts, Ask Ruf
   const wkEndMs = wkStartMs + 2400_000;
 
   await rufi.family(`
+    UPDATE tests SET canonical_key = 'blood_pressure' WHERE id = 'tst-bp';
+    UPDATE tests SET canonical_key = 'weight' WHERE id = 'tst-weight';
     INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone) VALUES
       ('src-new', 'asha', 'apple_health', 'Asha''s iPhone', '2026-10-01T00:00:00.000Z', '${now.toISOString()}', '${zone}'),
       ('src-old', 'asha', 'apple_health', 'Spare Phone', '2026-09-01T00:00:00.000Z', '2026-10-02T08:00:00.000Z', '${zone}');
@@ -510,29 +498,18 @@ test("Recorded signals, Sources, 15m intraday, filtered links, Workouts, Ask Ruf
   await page.getByRole("link", { name: "My Health", exact: true }).click();
   const health = page.getByRole("main");
   await expect(health.getByRole("heading", { level: 2 })).toHaveText([
-    "Results",
-    "Care",
-    "Health history",
-    "Activity & Sleep",
-    "Heart & Vitals",
-    "Body",
-    "Files",
+    /^Signals/,
+    "Labs",
+    "Medicines",
+    "Vitals",
   ]);
+  // The clinic's readings and the ones from home are one blood pressure.
   await expect(
     health.getByRole("link", { name: /^Blood pressure/ }),
   ).toContainText("122/78");
   await expect(
     health.getByRole("link", { name: /Blood glucose|Sleep|Active Energy/ }),
   ).toHaveCount(0);
-  const search = health.getByRole("searchbox");
-  await search.fill("blood glucose");
-  await expect(
-    health.getByRole("button", { name: /Blood glucose.*Signal/ }),
-  ).toHaveCount(0);
-  await search.fill("weight");
-  await expect(
-    health.getByRole("button", { name: /Body weight|Weight/ }),
-  ).toBeVisible();
 
   await page
     .getByRole("complementary")
@@ -544,13 +521,9 @@ test("Recorded signals, Sources, 15m intraday, filtered links, Workouts, Ask Ruf
   await expect(
     page.getByRole("heading", { name: "Vitals & Breathing", level: 2 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Body", level: 2 }),
-  ).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("122/78");
-  await expect(page.getByRole("main")).toContainText("Omron Cuff");
-  await expect(page.getByRole("main")).toContainText("64.2");
-  await expect(page.getByRole("main")).toContainText("Withings Scale");
+  // Blood pressure and weight are on Vitals.
+  await expect(page.getByRole("main")).not.toContainText("122/78");
+  await expect(page.getByRole("main")).not.toContainText("64.2");
 
   await expect(page.getByRole("button", { name: /More signals/ })).toHaveCount(
     0,
@@ -573,10 +546,9 @@ test("Recorded signals, Sources, 15m intraday, filtered links, Workouts, Ask Ruf
   await expect(sourcesDialog).toHaveCount(0);
 
   // Open Blood pressure detail (defaults to Year), verify monthly breakdown (both systolic/diastolic, empty months omitted)
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: /Blood pressure/ })
-    .click();
+  await page.goto(
+    `${new URL(page.url()).origin}/people/asha/signals/blood_pressure`,
+  );
   await expect(page).toHaveURL(/\/people\/asha\/signals\/blood_pressure/);
   await expect(
     page.getByRole("heading", { name: "Blood pressure", level: 1 }),

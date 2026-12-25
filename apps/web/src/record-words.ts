@@ -68,6 +68,10 @@ export const STATUS: Record<string, string> = {
   dropped: "Dropped",
 };
 
+/** Where a visit was; empty when not known. */
+const settingOf = (visit: { setting: string }) =>
+  visit.setting === "unknown" ? "" : visit.setting;
+
 interface Cells {
   /** What the row is, as its chip names it. */
   title: string;
@@ -131,7 +135,9 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
           .filter(Boolean)
           .join(" · "),
         status:
-          row.status === "completed" ? row.setting : (STATUS[row.status] ?? ""),
+          row.status === "completed"
+            ? settingOf(row)
+            : (STATUS[row.status] ?? ""),
         date: row.ended
           ? `${dated(row.date) ?? "?"} to ${dated(row.ended) ?? ""}`
           : (dated(row.date) ?? ""),
@@ -215,7 +221,7 @@ export function wordsOf(row: RecordRow): {
     case "visit":
       return {
         title: row.reason ?? visitTitle(row),
-        sub: row.reason === undefined ? row.setting : visitTitle(row),
+        sub: row.reason === undefined ? settingOf(row) : visitTitle(row),
         fact: dated(row.date),
       };
     case "condition":
