@@ -267,7 +267,7 @@ describe("Rufi's MCP endpoint", () => {
     expect(agyTools[0]?.inputSchema).toHaveProperty("$defs");
     expect(agyTools.every((t) => t._meta === undefined)).toBe(true);
 
-    // Small Claude scope (<= 6 tools, e.g. a reader sub-agent) stays 100% eager.
+    // Small Claude scope (<= 6 tools) stays 100% eager.
     const smallClaude = door.registration(
       "agent-reader",
       ["get_documents", "save_changes"],

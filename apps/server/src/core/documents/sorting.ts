@@ -702,7 +702,7 @@ export function sorting(
           ...(outOfDate > 0 && { out_of_date: outOfDate }),
         };
       }),
-      note: `Sorted. Nothing is saved: the drafts wait for the user on each document's page.${all.some(old) ? " Drafts counted out_of_date came from an older copy of their page than its current one: they can't be saved. Read the copies again with get_documents and sort those pages again." : ""} Tell the user in a few lines what you found.`,
+      note: `Sorted. Nothing is saved: the drafts wait for the user on each document's page.${all.some(old) ? " Drafts counted out_of_date came from an older copy of their page than its current one: they can't be saved. Read the copies again with get_documents and sort those pages again." : ""} Report the documents, drafts and anything unresolved.`,
     };
     return answer;
   };

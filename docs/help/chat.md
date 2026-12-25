@@ -255,7 +255,11 @@ If you stop the reply while the AI saves, the save can still finish. Then its re
 
 ### When the AI starts agents of its own
 
-For a task that can run on its own, the AI can start an agent of its own, a sub-agent. It gets only the task the AI gives it, never your chat, and works with the tools for its role (all of the AI's tools except asking you, or a narrower reader or researcher set), on the AI's model or another of Rufi's six, at any of the four efforts. A model whose provider isn't signed in can't start one. Between a sub-agent's turns, the AI can move it to another of the six, never while it works. On another provider's model, the sub-agent starts a new conversation there, which has its last 10 turns. It can go on after the reply ends: what it saves shows in the chat with Rufi's receipt, also after the reply, with its title after **Saved**. It saves only what you said yes to. A reader that copies your files' pages saves its copies with no receipt: they aren't part of your health record (see [Documents](documents.md#when-the-reading-ends)). In the Activity of the reply that started it, it is one line, which opens its pop-up (see [Activity](#activity)).
+Rufi AI answers quick questions in the chat. For a document, a comparison across records, a calculation or a web search, it starts a **sub-agent**. You can keep chatting while it works. If you correct something, Rufi AI passes it to the same sub-agent.
+
+The sub-agent starts with the task Rufi AI gives it. It can use the same tools for your record and chat. Only Rufi AI asks you questions or proposes changes to Focus. Rufi AI handles charts, visit briefs and saving what you approve. A sub-agent preparing [document drafts](documents.md#when-the-reading-ends) leaves your record unchanged.
+
+A sub-agent uses the same model and effort unless Rufi AI chooses another. It needs a signed-in provider. Rufi AI can switch its model between turns. On a different provider it starts a new conversation with its last 10 turns. A save made on your instructions shows a receipt with the name of the agent that made it.
 
 **At work.** While the AI's sub-agents work, each is a chip in a row above the message box, below your waiting messages: a spinner, the name the AI gave it, and how long its turn has run, such as **Reading report.pdf 0:42**. When its turn ends (done, with a question, stopped or failed), or it can't start while you're signed out, its chip goes; when the AI gives it more to do, it comes back while it works. With no sub-agent at work, there is no row.
 
@@ -281,7 +285,7 @@ If you click Stop, what the AI did so far stays in Activity, and the folded line
 
 If Rufi closes again and again while they work, they stop carrying on: after 5 restarts in a row, the AI and its sub-agents stay stopped, and your waiting messages show **Not sent · Stopped after 5 restarts in a row.** They go when you click **Send**, or with the next message you send. Choose how many times in [Settings › Chat](rufi:/settings/chat) › **After a restart**. With 0, the AI never carries on by itself: the reply stays stopped, and your waiting messages go as usual. The count starts again when a reply finishes, or when you send a message.
 
-**Files.** When your message brings files that aren't read yet, Rufi tells the AI which ones. The AI has them read by readers, sub-agents it starts: each reader is a line in the reply's Activity, and a chip above the box while it works. A reader's result shows in the chat under its name, and wakes the AI, which sorts the file and tells you what it found (see [Documents](documents.md#while-a-document-is-read)). Stop ends the reply, not the readers.
+**Files.** A sub-agent copies the pages, sorts the file and prepares drafts. Its result appears under its name and wakes Rufi AI. You can [follow the work](documents.md#while-a-document-is-read) or stop it separately. Stopping the chat reply leaves the sub-agent running.
 
 **Sending while the AI replies.** You choose where a message goes:
 

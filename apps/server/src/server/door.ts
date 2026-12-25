@@ -29,7 +29,7 @@ const EAGER_CLAUDE_TOOLS = new Set([
   "ask",
 ]);
 
-/** Small scopes (such as a 4-tool document reader) stay eager on Claude. */
+/** Small tool sets stay eager on Claude. */
 const CLAUDE_DEFER_THRESHOLD = 6;
 
 export function agentDoor(deps: {

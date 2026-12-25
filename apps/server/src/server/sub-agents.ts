@@ -33,26 +33,6 @@ import type { ProviderUsage } from "./rufi-ai.ts";
 /** How many turns a page of an agent's conversation holds. */
 const PAGE = 10;
 
-/**
- * Tool allowlists for scoped sub-agent roles, always intersected with the
- * parent's tools so grandchild ceilings can never escalate.
- */
-const ROLE_TOOLS: Record<"reader" | "researcher", readonly string[]> = {
-  reader: ["get_documents", "save_reading", "send_agent", "start_agent"],
-  researcher: [
-    "get_overview",
-    "get_records",
-    "get_documents",
-    "read_chat",
-    "read_doses",
-    "get_device_trends",
-    "get_device_window",
-    "get_device_readings",
-    "query_health_data",
-    "send_agent",
-  ],
-};
-
 /** The agent, then the agent that started it, up to its root. */
 export const lineOf = (agents: Agents, id: string): string[] => {
   const line: string[] = [];
@@ -125,10 +105,7 @@ export function subAgents(deps: {
         ? Promise.resolve([])
         : handOffsOf(deps.record.query, personId, documents);
     return {
-      start: async (
-        { title, task, role, model, effort, documents },
-        callId,
-      ) => {
+      start: async ({ title, task, model, effort, documents }, callId) => {
         const parent = agents.get(scope.agent);
         if (!parent) throw new Error(`No agent ${scope.agent}.`);
         // Its own or its parent's: one of the four either way.
@@ -137,10 +114,6 @@ export function subAgents(deps: {
         // Each step again finds what it did: a crash before the owner is
         // kept leaves an agent the next start removes, its task with it.
         if (!agents.get(callId)) {
-          const allowed =
-            role === undefined || role === "general"
-              ? undefined
-              : new Set(ROLE_TOOLS[role]);
           agents.create({
             id: callId,
             parent: scope.agent,
@@ -148,13 +121,7 @@ export function subAgents(deps: {
             provider: on.provider,
             model: on.id,
             effort: effort ?? parent.effort,
-            // Scoped to the role allowlist intersected with parent.tools,
-            // excluding tools reserved for the main chat.
-            tools: parent.tools.filter(
-              (name) =>
-                !CHAT_ONLY.includes(name) &&
-                (allowed === undefined || allowed.has(name)),
-            ),
+            tools: parent.tools.filter((name) => !CHAT_ONLY.includes(name)),
             cwd: parent.cwd,
           });
         }

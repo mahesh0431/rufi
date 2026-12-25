@@ -131,6 +131,30 @@ const written = () => ({
 });
 
 describe("save_changes", () => {
+  it("accepts spacing and case variants of mmHg without changing the printed reading", async () => {
+    store.db.exec(`UPDATE tests SET unit='mm HG' WHERE id='tst-bp';
+      UPDATE results SET unit='mm Hg',test_number=128,test_second_number=84 WHERE id='res-a9'`);
+    await say("Link my blood pressure readings");
+    const result = await save([
+      {
+        action: "change",
+        kind: "test",
+        id: "tst-bp",
+        fields: { canonical_key: "blood_pressure" },
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(row("tests", "tst-bp")).toMatchObject({
+      unit: "mmHg",
+      canonical_key: "blood_pressure",
+    });
+    expect(row("results", "res-a9")).toMatchObject({
+      unit: "mm Hg",
+      test_number: 128,
+      test_second_number: 84,
+    });
+  });
+
   it("refuses to turn a recorded 168 lb into 168 kg by assigning the weight key", async () => {
     store.db.exec(`UPDATE tests SET unit='lb' WHERE id='tst-weight';
       UPDATE results SET unit='lb',value_text='168',value_number=168,test_number=168 WHERE test_id='tst-weight'`);

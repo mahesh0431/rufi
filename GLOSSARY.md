@@ -32,15 +32,15 @@ _Avoid_: your record (on screen), health file, chart
 A group of one person's related records, such as Thyroid. Its main test can be TSH. Other links can include a condition, medicines, tests and the next visit. Linking a test brings in future values too. A chat thread is a separate conversation. **My Health** has a card for each.
 
 **Document**:
-A paper in a packet, such as a lab report photographed page by page. A packet starts as one document. Its pages are the PDF's pages or the photos, in order. Rufi keeps each original file exactly as it came, and the same content only once per person, until the user deletes the document. A file the user chooses goes in the chat box as a **chip** and is stored at once, but it is not yet sent: it is not listed, read or seen by the AI until a message sends it, and taking its chip out removes it from Rufi, with its pages. A file always arrives through the chat; zip files and folders are not taken yet. Once read, **Rufi AI** sorts it: each report or paper in it becomes a document of its own, with its pages of the file ("pages 1–2 of 5"), its kind, date and, for a report, its lab and report number. Each is deleted on its own.
+A paper in a packet, such as a lab report photographed page by page. A packet starts as one document. Its pages are the PDF's pages or the photos, in order. Rufi keeps each original file exactly as it came, and the same content only once per person, until the user deletes the document. A file the user chooses goes in the chat box as a **chip** and is stored at once, but it is not yet sent: it is not listed, read or seen by the AI until a message sends it, and taking its chip out removes it from Rufi, with its pages. A file always arrives through the chat; zip files and folders are not taken yet. Once read, the **reader** sorts it: each report or paper in it becomes a document of its own, with its pages of the file ("pages 1–2 of 5"), its kind, date and, for a report, its lab and report number. Each is deleted on its own.
 _Avoid_: upload, attachment
 
 **Reading**:
-A **reader** copying a document's pages, for Rufi AI to sort. When a message sends files that aren't read yet, Rufi names them, with the pages to read, in its note to **Rufi AI**, which starts a reader for each file or gives a file to a reader at work, giving it the document and its pages; the message itself steers or queues like any other. Rufi tracks each page as it is read. The document shows **Reading** while that reader, or a helper it started, is at work and the pages aren't all saved. The reader saves its copies, and a helper its share, and the reader's result wakes Rufi AI, which sorts the file (**sorting**). A reading that ends first (the reader never started, stopped working without saving, was stopped or failed) keeps what it saved, and the document shows **Not read yet**, or its other pages as not looked at, with **Retry**; Rufi AI hears it, and may start a reader again or tell the user. Pages that could not be read are read again only when the user asks: a chip marked **read again**, or in the chat.
+A **reader** copying a document's pages. Rufi AI passes the document and page numbers to the reader. **Reading** lasts until those copies are saved or the work stops. Rufi keeps partial copies. **Retry** lets the user send unreadable or missing pages again. A finished reading can still be waiting for **sorting**.
 _Avoid_: import, scan, parsing, extraction
 
 **Reader**:
-A **sub-agent** Rufi AI starts to read a document, with Rufi's instructions for copying pages and the Rufi tools Rufi AI gives it (look at a page, save its copies). Rufi AI gives it the documents and pages to read as it starts it or writes to it; one reader can read several documents, several readers can share one, and a reader can share its pages with a helper of its own. It copies what is printed, and marks what is unclear; it decides nothing (not the kind, date or results), never judges your results and never saves to the record. Its saved copies get no **receipt**: they aren't the record.
+A **sub-agent** working on a document. It copies the printed words, marks unclear text and saves the copies before sorting. It can share copying with another sub-agent. One agent sorts each packet and prepares its drafts. Copies and drafts change no health records and get no **receipt**.
 _Avoid_: parser, OCR, extractor
 
 **Packet**:
@@ -51,7 +51,7 @@ The current text of a document page in Markdown, with marks for unclear print. E
 _Avoid_: extraction, transcription, OCR text
 
 **Sorting**:
-Rufi AI's work on a file once it is read, usually when its reader's result wakes it: it splits the file into documents and drafts their results from the page copies, as much of it at once as it chooses, each call kept whole or not at all, then answers what the user wrote, or tells them what it found when they wrote nothing. It saves nothing without the user's yes. A file read and not sorted shows **Not sorted yet** (Rufi AI asked the user, or its reply failed or was stopped) with **Ask Rufi**; nothing tries again by itself. The user can ask Rufi AI to sort a file again in the chat.
+Grouping the pages of a **packet** into titled documents and preparing drafts from the page copies. The same sub-agent that took the file normally does both reading and sorting. Rufi AI handles questions, corrections and approval in the chat. A file with copies awaiting sorting shows **Not sorted yet**.
 _Avoid_: classification, grouping, parsing
 
 **Draft item**:
@@ -310,7 +310,7 @@ An AI working in a conversation of its own, on a model and effort, with the tool
 _Avoid_: worker, thread (a conversation is the agent's, not the agent)
 
 **Sub-agent**:
-An agent another agent started for one task, with a title, such as checking a set of results. It sees its task and nothing of the chat, runs on the model and effort of the agent that started it, or another of Rufi's six models it was given, with the tools for its role (never broader than its parent's), and goes on after the reply ends. What it saves to the record shows in the chat with Rufi's **receipt**, which names it by its title. When its turn ends, the agent that started it hears how it went (its **done message**), and Rufi AI says what it found. It is waiting while it waits for that agent's answer to its question, or for a sign-in to start; done only once it finished. In the **Activity** of the reply that started it, it is one line. While one of Rufi AI's sub-agents works, it is a chip in the row above the message box; its line, its chip or its name on its message opens its pop-up: its own Activity, and Stop while it works. Its messages to Rufi AI show in the chat under its name.
+An agent another agent started for one task, with a title, such as checking a set of results. It starts with its task and inherits its parent's tools except asking the user and reading or proposing Focus. It can read the chat through Rufi's tools. It works for the same person and can continue after the reply ends. What it saves to the record shows in the chat with Rufi's **receipt**, which names it by its title. When its turn ends, the agent that started it hears how it went (its **done message**), and Rufi AI says what it found. It is waiting while it waits for that agent's answer to its question, or for a sign-in to start; done only once it finished. In the **Activity** of the reply that started it, it is one line. While one of Rufi AI's sub-agents works, it is a chip in the row above the message box; its line, its chip or its name on its message opens its pop-up: its own Activity, and Stop while it works. Its messages to Rufi AI show in the chat under its name.
 _Avoid_: helper, child (in screens and help), delegate
 
 **Done message**:
@@ -466,7 +466,7 @@ _Avoid_: download, dump
 
 - **You** keep the **records** of one or more **people**.
 - A **packet** contains one or more **documents**. A lab **report** is one document. A **result** can also be typed in.
-- A **reader** Rufi AI starts makes a **reading** of a **document**: its **page copies**. The reader's result wakes Rufi AI, whose **sorting** makes **documents** and their **draft items**; they become **results** only when you save them.
+- A **reader** makes **page copies** before **sorting** a **packet** into **documents** with **draft items**. Drafts enter the record only when you save them.
 - A **save** changes one **person**'s **records**, rests on their messages, **documents**' pages or **visits** as its **sources**, and gives one **receipt**; an **undo** is a new save.
 - A **visit** rests on its paper's page; the **records** saved from it (a **medicine use**, a condition, a **follow-up**) cite it, and one record can cite several visits.
 - A message's **chips** point at the person's **results**, **documents** or **draft items**; "save it" with a document's chip saves its **draft items** as **results**.

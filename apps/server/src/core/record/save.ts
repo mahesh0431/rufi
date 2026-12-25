@@ -699,7 +699,12 @@ export async function saveChanges(
       const key = { ...before, ...columns }.canonical_key;
       if (typeof key === "string") {
         const unit = key === "blood_pressure" ? "mmHg" : "kg";
-        if (before && change.id && before.unit !== unit) {
+        if (
+          before &&
+          change.id &&
+          (typeof before.unit !== "string" ||
+            before.unit.replace(/\s/g, "").toLowerCase() !== unit.toLowerCase())
+        ) {
           // Removed and amended results can come back through undo.
           const numbered = await trx
             .selectFrom("results")

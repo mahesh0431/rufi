@@ -156,11 +156,11 @@ Rufi draws a page again when it needs it; the drawn pages aren't in your backups
 
 A file you add goes nowhere until you send the message: it waits in the box, on your Mac. When you send it, Rufi tells Rufi AI, the AI you chat with, which files aren't read yet, and Rufi AI has them read by readers, sub-agents it starts (see [Documents](documents.md#how-rufi-reads-a-document)).
 
-- A reader is one of the AI's sub-agents, like any other (see [When the AI starts agents of its own](chat.md#when-the-ai-starts-agents-of-its-own)). It gets the task Rufi AI gives it, never your chat, and works in the AI's folder with the Rufi tools Rufi AI gives it, on one of Rufi's six models. Rufi AI points it to Rufi's instructions for copying pages.
+- A reader is a [sub-agent](chat.md#when-the-ai-starts-agents-of-its-own). Its conversation starts with its task. It works in the same folder as Rufi AI and can read your chat and record through Rufi's tools. Only Rufi AI asks you questions and handles Focus.
 - It looks at each page with Rufi's tool, as above, so the pages go to the AI service it runs on, one you signed in with. Rufi's tools give it only the documents of the person whose chat it is.
 - The reader can keep working notes in `ai/work/`. It saves the page copies in `rufi.sqlite`. The reader's own steps stay in `agents.sqlite`. Your chat keeps a line for the work Rufi handed to the reader.
 
-When a reader's result comes back, Rufi AI sorts the file into documents and drafts their results, then tells you what it found (see [Documents](documents.md#how-rufi-ai-sorts-a-file)). Rufi AI reads the copies with Rufi's tools, as it reads your record, and saves nothing to your record without your yes. What it did shows in **Activity**, like any reply.
+The same sub-agent uses the copies to [sort the file and prepare drafts](documents.md#how-rufi-ai-sorts-a-file). It sends its findings and questions to Rufi AI. You choose what to save. You can see the work in **Activity**.
 
 Drafts go into your health record only when you save them. Backups and exports include the drafts in `document_extracts` and the page copies in `document_pages`.
 
