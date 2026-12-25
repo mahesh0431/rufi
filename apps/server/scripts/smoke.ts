@@ -603,7 +603,7 @@ const result = (
     row: `('${id}', 'asha', NULL, NULL, '${test}', '${value}', ${comparator === null ? "NULL" : `'${comparator}'`}, ${number}, '${unit}', NULL, NULL, NULL, '${measured}', '${measured}T09:00:00Z', NULL, 'seed:${test}:${unit}', ${number})`,
   };
 };
-/** Results with one test for each printed name and unit, as older results have. */
+/** Seeded results have one test for each printed name and unit. */
 const seeded = (rows: readonly ReturnType<typeof result>[]) => {
   const tests = new Map(rows.map((r) => [`seed:${r.test}:${r.unit}`, r]));
   return `INSERT INTO tests (id, person_id, category, name, unit) VALUES ${[
@@ -729,10 +729,9 @@ const SEEDS: Record<string, string> = {
     result("u2", "Glucose", "118", "mg/dL", "2026-06-03"),
     result("u3", "Glucose", "112", "mg/dL", "2026-09-08"),
   ]),
-  // A blood pressure the August report printed, saved before results had
-  // categories: it counts as a lab result until the person moves it.
-  move_category: `UPDATE tests SET category='lab' WHERE id='tst-bp'; INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, value_number, unit, measured_at, measured_words, entered_at, test_id, test_number) VALUES
-    ('bp-aug', 'asha', 'doc-asha-aug', 'Sunrise Labs', 'Blood pressure', '124/80', 124, 'mmHg', '2026-08-12', 'Collected 12/08/2026', '2026-08-13T09:01:00Z', 'tst-bp', 124);
+  // The August report’s blood pressure was saved under the wrong test.
+  move_category: `INSERT INTO tests (id, person_id, category, name, unit) VALUES ('bp-lab','asha','lab','Blood pressure','mmHg'); INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, value_number, unit, measured_at, measured_words, entered_at, test_id, test_number) VALUES
+    ('bp-aug', 'asha', 'doc-asha-aug', 'Sunrise Labs', 'Blood pressure', '124/80', 124, 'mmHg', '2026-08-12', 'Collected 12/08/2026', '2026-08-13T09:01:00Z', 'bp-lab', 124);
     INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page) VALUES
     ('asha', 'result', 'bp-aug', 'document_page', 'doc-asha-aug', 1);`,
 };
@@ -804,7 +803,7 @@ function draftsOf(home: string, documentId: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, page, status, saved_as, record_id, fields, original FROM document_extracts WHERE document_id = ? ORDER BY page, seq",
+      "SELECT id, page, status, saved_as, record_id, fields, original FROM document_extracts WHERE document_id = ? AND kind='result' ORDER BY page, seq",
     )
     .all(documentId) as {
     id: string;
@@ -924,7 +923,12 @@ function followUps(home: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, title, due_date AS due, due_words, status, outcome, (SELECT to_kind FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_kind,(SELECT to_id FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_id FROM follow_ups WHERE person_id = 'asha' AND removed = 0 ORDER BY rowid",
+      `SELECT f.id, f.title, CASE WHEN f.due_kind='next_visit' THEN f.due_kind ELSE f.due_date END AS due,
+        f.due_words, f.status, f.outcome, first_link.to_kind AS linked_kind, first_link.to_id AS linked_id
+       FROM follow_ups f LEFT JOIN record_links first_link ON first_link.rowid = (
+         SELECT l.rowid FROM record_links l WHERE l.person_id=f.person_id AND l.from_kind='follow_up'
+         AND l.from_id=f.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1)
+       WHERE f.person_id = 'asha' AND f.removed = 0 ORDER BY f.rowid`,
     )
     .all() as {
     id: string;
@@ -1708,7 +1712,7 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
       .prepare(
         `SELECT d.packet_id AS add_id, i.page, i.fields, i.unsure, i.quote
          FROM document_extracts i JOIN documents d ON d.person_id = i.person_id AND d.id = i.document_id
-         WHERE i.person_id = 'asha' AND d.packet_id IN (?, ?)`,
+         WHERE i.person_id = 'asha' AND i.kind='result' AND d.packet_id IN (?, ?)`,
       )
       .all(mixed, photo) ?? []) as {
       add_id: string;
@@ -2047,10 +2051,7 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
       "DELETE FROM document_extracts WHERE document_id = ? AND page = 2",
     ).run(doc);
     db.prepare(
-      "UPDATE document_pages SET state = 'unreadable', state_why = 'The photo is too blurred to read.' WHERE document_id = ? AND position = 2",
-    ).run(doc);
-    db.prepare(
-      "UPDATE document_pages SET state = 'unreadable', copy_markdown = '', state_why = 'The photo is too blurred to read.' WHERE (person_id, file_id, page_in_file) IN (SELECT person_id, file_id, page_in_file FROM document_pages WHERE document_id = ? AND position = 2)",
+      "UPDATE document_pages SET state = 'unreadable', copy_markdown = '', state_why = 'The photo is too blurred to read.' WHERE document_id = ? AND position = 2",
     ).run(doc);
     db.close();
     const pageOne = draftsOf(home, doc);

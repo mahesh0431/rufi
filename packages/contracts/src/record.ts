@@ -103,7 +103,7 @@ export const VisitRow = Schema.Struct({
   kind: Schema.Literal("visit"),
   id: Id,
   status: Schema.Literals(["planned", "completed", "cancelled"]),
-  about: Schema.optionalKey(Schema.Array(RecordLink)),
+  links: Schema.optionalKey(Schema.Array(RecordLink)),
   setting: Schema.String,
   /** When it happened; a hospital stay's admission. */
   date: When,

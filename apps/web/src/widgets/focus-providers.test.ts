@@ -253,6 +253,34 @@ describe("coming up", () => {
   const next = (...followUps: FollowUpNeed[]) =>
     read({ today: today(), overview: overview(...followUps) })["comingUp.next"];
 
+  it("includes a planned visit before a later follow-up", () => {
+    const data = overview(need("Eye test", "2026-10-20"));
+    expect(
+      read({
+        today: today(),
+        overview: {
+          ...data,
+          needsYou: {
+            ...data.needsYou,
+            visits: [
+              {
+                kind: "visit",
+                id: "v1",
+                status: "planned",
+                setting: "clinic",
+                doctor: "Dr Iyer",
+                date: { date: "2026-10-15T10:30" },
+              },
+            ],
+          },
+        },
+      })["comingUp.next"],
+    ).toEqual({
+      hasNext: true,
+      title: "Dr Iyer",
+      dueLabel: "Due tomorrow at 10:30",
+    });
+  });
   it("skips what is due already, then takes the first one ahead", () => {
     expect(
       next(

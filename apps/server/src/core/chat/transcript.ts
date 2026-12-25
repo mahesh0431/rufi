@@ -1,8 +1,7 @@
 // Each person's chat and its transcript (docs/adr/0004): what the user
 // said, the AI's replies and the questions it asked, receipts and events,
 // in order, and each call to Rufi's tools. Rufi AI's steps and reasoning
-// are kept by the agent system and merged into their replies when read;
-// older replies keep theirs here. Every change is one transaction that
+// come from the agent while running and stay with the reply once it ends. Every change is one transaction that
 // moves the chat's revision on, and is published to listeners only after
 // it is stored.
 import {

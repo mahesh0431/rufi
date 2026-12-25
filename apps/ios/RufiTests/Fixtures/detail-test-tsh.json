@@ -3,10 +3,12 @@
     "kind": "test",
     "id": "tst-tsh",
     "name": "TSH",
+    "category": "lab",
     "section": "Thyroid",
     "unit": "mIU/L"
   },
   "removed": false,
   "sources": [],
+  "linked": [],
   "history": []
 }

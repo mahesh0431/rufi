@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 import { AskRufi } from "./ask.tsx";
 import { dayLine, printedTime } from "./dates.ts";
 import type { BoxChip } from "./draft.ts";
-import { whenDue } from "./due.ts";
+import { whenDue, visitTitle, type upcoming } from "./due.ts";
 import { ListCard } from "./focus-cards.tsx";
 import { askRufi } from "./panel.ts";
 import { Receipt } from "./transcript.tsx";
@@ -155,11 +155,11 @@ export function NeedsYou({
 
 export function ComingUp({
   personId,
-  followUps,
+  items,
   now,
 }: {
   personId: string;
-  followUps: readonly FollowUpNeed[];
+  items: ReturnType<typeof upcoming>;
   now: Date;
 }) {
   return (
@@ -167,7 +167,7 @@ export function ComingUp({
       id="coming-up"
       icon={CalendarDays}
       title="Coming up"
-      rows={followUps.length}
+      rows={items.length}
       link={
         <Link
           to="/people/$personId/follow-ups"
@@ -178,9 +178,38 @@ export function ComingUp({
         </Link>
       }
     >
-      {followUps.map((need) => (
-        <FollowUpItem key={need.followUp.id} {...{ personId, need, now }} />
-      ))}
+      {items.map((need) => {
+        if ("followUp" in need)
+          return (
+            <FollowUpItem key={need.followUp.id} {...{ personId, need, now }} />
+          );
+        const title = visitTitle(need);
+        return (
+          <Row
+            key={need.id}
+            title={title}
+            detail={whenDue("coming_up", need.date, now)}
+            ask={{
+              label: `Ask Rufi about this visit: ${title}`,
+              personId,
+              chip: {
+                pointer: { type: "record", kind: "visit", id: need.id },
+                label: title,
+                detail: "",
+              },
+            }}
+          >
+            <Link
+              to="/people/$personId/visits/$visitId"
+              params={{ personId, visitId: need.id }}
+              aria-label={`Open ${title}`}
+              className={OPEN}
+            >
+              <ArrowUpRight size={ICON} aria-hidden />
+            </Link>
+          </Row>
+        );
+      })}
     </ListCard>
   );
 }

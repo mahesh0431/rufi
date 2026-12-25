@@ -471,16 +471,19 @@ export async function saveChanges(
       change.from !== undefined &&
       change.source === undefined &&
       change.action !== "remove_source";
-    const source =
+    const message =
       fromAlone || where.form !== undefined
         ? undefined
         : await messageAt(change.source);
-    if (typeof source === "string") {
-      problem(`${at}.source`, change.source, source);
+    if (typeof message === "string") {
+      problem(`${at}.source`, change.source, message);
       continue;
     }
 
-    if (source && change.quote !== undefined) source.quote = change.quote;
+    const source =
+      message && change.quote !== undefined
+        ? { ...message, quote: change.quote }
+        : message;
     let before: Row | undefined;
     if (change.action !== "add") {
       const id = change.id ?? "";
@@ -826,7 +829,6 @@ export async function saveChanges(
         .set({
           status: "saved",
           saved_as: done.item.as,
-
           record_id: String(done.after["id"]),
           operation_id: id,
         })
@@ -974,8 +976,6 @@ export interface Planned {
   report?: {
     document: string;
     issuer: string | null;
-    number: string | null;
-    collected: string | null;
   };
 }
 
@@ -1659,7 +1659,7 @@ async function linksOf(
         const linked = await recordOf(trx, kind, personId, link.id);
         if (linked)
           links.set(
-            linkKey(link.kind, link.id),
+            linkKey("member:" + link.kind, link.id),
             `${kind.noun} ${kind.label(linked)}`,
           );
       }
@@ -1702,7 +1702,10 @@ function shownField(field: Field, row: Row, links: Links): string | undefined {
     case "links":
       return (
         linksIn(row)
-          .map((link) => links.get(linkKey(link.kind, link.id)) ?? link.id)
+          .map(
+            (link) =>
+              links.get(linkKey("member:" + link.kind, link.id)) ?? link.id,
+          )
           .join(", ") || undefined
       );
     case "amount":
@@ -1899,6 +1902,8 @@ function receiptPath(w: Written): string | undefined {
   if (typeof rawId !== "string" || rawId === "") return undefined;
   const id = encodeURIComponent(rawId);
   switch (w.kind.name) {
+    case "thread":
+      return undefined;
     case "result": {
       if (w.after["category"] === "measurement") {
         return `/record/measurement?open=${id}`;
@@ -1948,7 +1953,21 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
     .toSorted((a, b) => rank(a) - rank(b))
     .map((w) => {
       const { kind, action, before, after } = w;
-      const rawLabel = plain(kind.label(after));
+      const result = kind.name === "result" && action === "add";
+      const rawLabel = plain(
+        result
+          ? [
+              kind.label({
+                ...after,
+                test_name:
+                  links.get(linkKey("test", after.test_id)) ?? after.test_name,
+              }),
+              after.flag_text,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : kind.label(after),
+      );
       const label =
         kind.name === "none_known" || kind.single
           ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
@@ -1988,7 +2007,7 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
               continue;
             }
             if (kind.inLabel.includes(key)) continue;
-            if (kind.name === "result" && key === "category") continue;
+            if (result && key === "flag") continue;
             if (
               kind.name === "result" &&
               key === "in_test" &&

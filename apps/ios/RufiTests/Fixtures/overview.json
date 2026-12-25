@@ -11,7 +11,8 @@
             "title": "Repeat HbA1c",
             "due": { "date": "2020-02" },
             "status": "open",
-            "about": { "kind": "result", "id": "res-a1" }
+            "about": { "kind": "result", "id": "res-a1" },
+            "links": [{ "kind": "result", "id": "res-a1" }]
           }
         }
       ],
@@ -20,7 +21,7 @@
           "id": "doc-asha-aug",
           "name": "Sunrise Labs August.pdf",
           "state": "to_save",
-          "results": 2,
+          "results": 3,
           "toCheck": 1
         }
       ]

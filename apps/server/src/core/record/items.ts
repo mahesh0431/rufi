@@ -206,7 +206,7 @@ export async function planItems(
       ? []
       : await trx
           .selectFrom("documents")
-          .select(["id", "version", "issuer", "report_number", "date"])
+          .select(["id", "version", "issuer"])
           .where("person_id", "=", personId)
           .where("id", "in", documentIds)
           .execute()
@@ -540,8 +540,6 @@ export async function planItems(
       report: {
         document: row.document_id,
         issuer: own?.issuer ?? null,
-        number: own?.report_number ?? null,
-        collected: own?.date ?? null,
       },
     });
   }
@@ -636,6 +634,7 @@ export async function dismissItems(
     )
     .select([
       "d.id",
+      "d.kind",
       "d.document_id",
       "d.page",
       "d.version",
@@ -714,9 +713,12 @@ export async function dismissItems(
   const names = [...new Set(now.map((r) => r.file_name))];
   const lines = now.map((row) => {
     const fields = JSON.parse(row.fields) as Fields;
-    const label = [fields.test_name, fields.value_text, fields.unit]
-      .filter((part) => part !== undefined)
-      .join(" ");
+    const label =
+      row.kind !== "result"
+        ? (kindNamed(row.kind)?.noun ?? row.kind)
+        : [fields.test_name, fields.value_text, fields.unit]
+            .filter((part) => part !== undefined)
+            .join(" ");
     const where =
       names.length === 1
         ? `page ${String(row.page)}`

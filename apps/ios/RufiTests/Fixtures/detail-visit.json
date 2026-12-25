@@ -2,6 +2,8 @@
   "row": {
     "kind": "visit",
     "id": "vis-a1",
+    "status": "completed",
+    "links": [],
     "setting": "clinic",
     "date": { "date": "2026-10-05" },
     "doctor": "Dr A. Fictional",
@@ -11,6 +13,7 @@
   },
   "removed": false,
   "sources": [],
+  "linked": [],
   "history": [],
   "fromVisit": [
     {

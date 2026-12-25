@@ -226,7 +226,10 @@ export function MedicinesToday({
                       {past && <span className="sr-only">, earlier today</span>}
                     </span>
                     <span className="min-w-0 font-semibold">
-                      {[medicine.name, medicine.strength]
+                      {[
+                        medicine.display_name ?? medicine.name,
+                        medicine.strength,
+                      ]
                         .filter(Boolean)
                         .join(" ")}
                     </span>

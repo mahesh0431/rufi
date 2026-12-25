@@ -1,7 +1,8 @@
 import type { ShownRow, LabTest } from "@rufi/contracts/record";
-import { type Kysely } from "kysely";
+import type { Store } from "../store/database.ts";
+import type { Kysely } from "kysely";
 import type { Tables } from "../store/tables.ts";
-import { dateColumn, kindNamed, type Kind, type Row } from "./kinds.ts";
+import { kindNamed, type Kind, type Row } from "./kinds.ts";
 import { linksIn } from "./read.ts";
 import { shown, stored, testPages } from "./views.ts";
 
@@ -9,7 +10,7 @@ type Db = Kysely<Tables>;
 function when(row: ShownRow) {
   if ("problem" in row) return "";
   const kind = kindNamed(row.kind) as Kind;
-  const date = (row as Row)[kind.dated ?? dateColumn(kind) ?? ""];
+  const date = (row as Row)[kind.dated ?? ""];
   return typeof date === "string"
     ? date
     : date && typeof date === "object" && "date" in date
@@ -31,7 +32,7 @@ async function threadPages(db: Db, person: string, id?: string) {
     const raw = await stored(db, person, kind, item.id);
     if (!raw) continue;
     const thread = shown(kind, raw);
-    const members = linksIn(raw);
+    const members = [...linksIn(raw)];
     if (typeof raw.main_test_id === "string")
       members.unshift({ kind: "test", id: raw.main_test_id });
     const records: ShownRow[] = [];
@@ -84,7 +85,7 @@ async function threadPages(db: Db, person: string, id?: string) {
   return pages.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export function threadViews(store: import("../store/database.ts").Store) {
+export function threadViews(store: Store) {
   const read = <A>(work: (db: Db) => Promise<A>) =>
     store.query.transaction().execute(work);
   return {

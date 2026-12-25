@@ -211,9 +211,9 @@ export function shown(kind: Kind, row: Row): ShownRow {
   const record = {
     kind: kind.name,
     id,
-    ...fieldsOf(kind, row),
-    ...(kind.name === "follow_up" && {
-      about: linksIn(row)[0],
+    ...fieldsOf(kind, row, (name) => name !== "about"),
+    ...(kind.name === "follow_up" && { about: linksIn(row)[0] }),
+    ...((kind.name === "visit" || kind.name === "follow_up") && {
       links: linksIn(row),
     }),
     ...(kind.name === "result" && {
@@ -771,7 +771,6 @@ export async function testPages(
   const result = kindOf("result");
   const { rows } = await sql<Row>`
     SELECT r.*, r.lab AS report_issuer,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id
-    LEFT JOIN documents p ON p.person_id = r.person_id AND p.id = r.document_id
     WHERE r.person_id = ${personId} AND r.test_id IN (${sql.join(tests.map((t) => t.id))}) AND ${isCurrent(result, "r")}
     ORDER BY ${NEWEST}`.execute(db);
   const groups = Map.groupBy(rows, (row) => String(row["test_id"]));
@@ -779,7 +778,7 @@ export async function testPages(
     const values = (groups.get(test.id) ?? []).map((row) => ({
       row: shown(result, row),
       report:
-        row["report_id"] === null
+        row["document_id"] === null
           ? null
           : typeof row["report_issuer"] === "string"
             ? { issuer: row["report_issuer"] }
@@ -1114,16 +1113,11 @@ export function recordViews(store: Store, now: () => Date = () => new Date()) {
           const at = now();
           const placed = await followUps(db, personId, at);
           const visits = (
-            await db
-              .selectFrom("visits")
-              .selectAll()
-              .where("person_id", "=", personId)
-              .where("status", "=", "planned")
-              .where("removed", "=", 0)
-              .orderBy("date")
-              .execute()
-          ).flatMap((visit) => {
-            const state = classify(visit.date, at);
+            await sql<Row>`SELECT r.*${linkColumns(kindOf("visit"))} FROM visits r WHERE r.person_id=${personId} AND r.status='planned' AND r.removed=0 ORDER BY r.date`.execute(
+              db,
+            )
+          ).rows.flatMap((visit) => {
+            const state = classify(visit.date as string, at);
             const row = shown(kindOf("visit"), visit);
             return (state === "due" || state === "coming_up") &&
               !("problem" in row) &&

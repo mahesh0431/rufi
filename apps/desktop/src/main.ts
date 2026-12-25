@@ -117,6 +117,13 @@ function tell(person: PersonNotices): void {
   if (person.due + person.overdue > 0) {
     notify(noticeText(person), `${page}/follow-ups`);
   }
+  if (person.visits)
+    notify(
+      person.visits === 1
+        ? "1 appointment today"
+        : `${String(person.visits)} appointments today`,
+      `${page}/record/visit`,
+    );
   if (person.medicines > 0) {
     // Today is the top of the Medicines page.
     notify(medicinesText(person), `${page}/record/medicine_use`);

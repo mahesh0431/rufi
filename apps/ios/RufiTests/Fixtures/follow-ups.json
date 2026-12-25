@@ -9,7 +9,8 @@
           "title": "Repeat HbA1c",
           "due": { "date": "2020-02" },
           "status": "open",
-          "about": { "kind": "result", "id": "res-a1" }
+          "about": { "kind": "result", "id": "res-a1" },
+          "links": [{ "kind": "result", "id": "res-a1" }]
         }
       ]
     },
@@ -21,7 +22,8 @@
           "id": "fu-a3",
           "title": "Dental cleaning",
           "due": { "date": "2099-03" },
-          "status": "open"
+          "status": "open",
+          "links": []
         },
         {
           "kind": "follow_up",
@@ -29,7 +31,8 @@
           "title": "Recheck TSH",
           "due": { "date": "2099-06" },
           "status": "open",
-          "about": { "kind": "result", "id": "res-a4" }
+          "about": { "kind": "result", "id": "res-a4" },
+          "links": [{ "kind": "result", "id": "res-a4" }]
         }
       ]
     },
@@ -42,7 +45,8 @@
           "title": "Ask about the headaches",
           "due": "next_visit",
           "status": "open",
-          "about": { "kind": "symptom", "id": "sym-a1" }
+          "about": { "kind": "symptom", "id": "sym-a1" },
+          "links": [{ "kind": "symptom", "id": "sym-a1" }]
         }
       ]
     },
@@ -56,7 +60,8 @@
           "due": { "date": "2026-10-01" },
           "status": "done",
           "outcome": "Done at Sunrise Labs",
-          "about": { "kind": "result", "id": "res-a7" }
+          "about": { "kind": "result", "id": "res-a7" },
+          "links": [{ "kind": "result", "id": "res-a7" }]
         }
       ]
     }

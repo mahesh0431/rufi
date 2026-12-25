@@ -215,7 +215,7 @@ export function useDoseLogs(personId: string, today: Today | undefined) {
         // Taken on a tap is taken as it is tapped.
         ...(state === "taken" && { takenAt: loggedAt }),
       },
-      name: medicine.name,
+      name: medicine.display_name ?? medicine.name,
     });
   };
 
@@ -226,7 +226,7 @@ export function useDoseLogs(personId: string, today: Today | undefined) {
       ({ at, medicine }) =>
         at === shown.time &&
         medicine.id === shown.medicineId &&
-        medicine.name === shown.name,
+        (medicine.display_name ?? medicine.name) === shown.name,
     );
     const from = state === "taken" ? undefined : "taken";
     if (dose && dose.logged?.state === from) press(dose, state);

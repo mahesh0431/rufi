@@ -1120,3 +1120,24 @@ test("a style picked in Add to Focus keeps a size changed elsewhere, and the key
     },
   ]);
 });
+
+test("a planned visit opens from Coming up without a blank doctor's note", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(`
+    INSERT INTO visits(id,person_id,status,date,doctor,place)
+    VALUES('future','asha','planned',date('now','localtime','+4 day')||'T10:30','Dr Iyer','Fern Arch');
+    ${layout([{ kind: "upcoming" }])}
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+  await expect(page.getByRole("heading", { name: "Coming up" })).toBeVisible();
+  await page.getByRole("link", { name: "Open Dr Iyer · Fern Arch" }).click();
+  await expect(
+    page.getByRole("main").getByText(/Planned · .*10:30/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "The doctor's words" }),
+  ).toHaveCount(0);
+});

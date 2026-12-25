@@ -45,7 +45,7 @@ test("adding and sending a PDF lists it in Documents and opens its document page
   rufi,
 }) => {
   await rufi.family(
-    `DELETE FROM record_sources; DELETE FROM results; DELETE FROM reports;
+    `DELETE FROM record_sources; DELETE FROM results;
      DELETE FROM document_pages; DELETE FROM documents;`,
   );
   await rufi.start();
