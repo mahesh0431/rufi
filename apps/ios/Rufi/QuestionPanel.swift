@@ -17,7 +17,7 @@ extension EnvironmentValues {
     @Entry var openQuestion: (Chip) -> Void = { _ in }
 }
 
-/// Rufi on its round badge, beside its question.
+/// Rufi on its round badge, on its question opened again.
 struct RufiBadge: View {
     var size: CGFloat = 32
 
@@ -41,6 +41,8 @@ struct QuestionPanelView: View {
     let chat: ChatModel
     let entry: Entry
     let card: QuestionCard
+    /// Rufi looks over the card's top.
+    var peeking = false
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @State private var folded = false
@@ -50,6 +52,7 @@ struct QuestionPanelView: View {
         VStack(spacing: 4) {
             if folded {
                 QuestionLine(key: card.key) { folded = false }
+                    .peeking(.asking, up: peeking, from: .leading, x: -28)
             } else {
                 panel
             }
@@ -84,7 +87,7 @@ struct QuestionPanelView: View {
                 }
                 .accessibilityLabel("Minimise")
             }
-            .padding(.leading, 34)
+            .padding(.leading, 4)
             .accessibilityElement(children: .contain)
             if let details = card.details, !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 RufiMarkdown(text: details)
@@ -122,8 +125,7 @@ struct QuestionPanelView: View {
         .background(theme.side, in: .rect(cornerRadius: 26))
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5) }
         .shadow(color: .black.opacity(0.1), radius: 15, y: 6)
-        .overlay(alignment: .topLeading) { RufiBadge().offset(x: 12, y: -14) }
-        .padding(.top, 14)
+        .peeking(.asking, up: peeking, from: .leading, x: -22)
     }
 
     /// The person's own answer: what the buttons don't offer.
@@ -232,7 +234,6 @@ struct QuestionLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                RufiBadge(size: 30)
                 Asks(key: key).foregroundStyle(Color(.label))
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up")
@@ -242,7 +243,7 @@ struct QuestionLine: View {
                     .background(theme.surface, in: .circle)
                     .overlay { Circle().strokeBorder(Color(.separator), lineWidth: 0.5) }
             }
-            .padding(.leading, 8)
+            .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.vertical, 7)
             .background(theme.side, in: .capsule)
@@ -266,15 +267,13 @@ struct QuestionQuote: View {
         Button {
             open(chip)
         } label: {
-            HStack(spacing: 6) {
-                RufiBadge(size: 18)
-                Text(verbatim: chip.label).lineLimit(1)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color(.separator)).frame(height: 0.5) }
+            Text(verbatim: chip.label)
+                .lineLimit(1)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color(.separator)).frame(height: 0.5) }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(chip.label)

@@ -172,10 +172,11 @@ struct Waiting: View {
     }
 }
 
-/// Rufi, resting: a page never read while Rufi can't be reached.
+/// Rufi, resting on a line: a page never read while Rufi can't be reached.
 struct Resting: View {
     var body: some View {
-        Image("Resting").resizable().scaledToFit().frame(width: 72)
+        Image("Resting").resizable().scaledToFit().frame(width: 120)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(.separator)).frame(height: 0.5) }
             .accessibilityLabel("Rufi, resting")
     }
 }

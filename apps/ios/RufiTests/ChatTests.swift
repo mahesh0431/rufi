@@ -93,6 +93,26 @@ struct ChatTests {
         }
     }
 
+    /// Rufi ducks behind its question on `false`, and rises again on `true`.
+    @Test func scrollingUpToReadSaysTheChatNoLongerFollows() async throws {
+        try await withChatWindow { _, collection, coordinator, _ in
+            var told: [Bool] = []
+            coordinator.parent.onFollowing = { told.append($0) }
+            let end = collection.contentOffset.y
+            coordinator.scrollViewWillBeginDragging(collection)
+            collection.contentOffset.y = end - 300
+            coordinator.scrollViewDidEndDragging(collection, willDecelerate: false)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(told == [false])
+
+            coordinator.scrollViewWillBeginDragging(collection)
+            collection.contentOffset.y = end
+            coordinator.scrollViewDidEndDragging(collection, willDecelerate: false)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(told == [false, true])
+        }
+    }
+
     @Test func keyboardTracksComposerWithoutReversing() async throws {
         try await withChatWindow { shell, collection, coordinator, views in
             // A real input view makes UIKit drive the keyboard transition even

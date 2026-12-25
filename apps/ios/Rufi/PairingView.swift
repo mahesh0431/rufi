@@ -12,14 +12,43 @@ struct PairingView: View {
     @State private var pairing = false
 
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(decorative: "Mark").resizable().scaledToFit().frame(width: 96, height: 96)
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            card.peeking(.greeting, up: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(app.theme.page)
+        .disabled(pairing)
+        .sheet(isPresented: $unsent) {
+            NavigationStack {
+                List { UnsentSection(outbox: app.outbox, pairing: nil) }
+                    .navigationTitle("Not on Your Mac Yet")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "checkmark") { unsent = false }
+                        }
+                    }
+            }
+        }
+        .fullScreenCover(isPresented: $scanning) {
+            ScannerView { text in
+                scanning = false
+                Task { await pair(text) }
+            }
+        }
+    }
+
+    /// What to do, on a card Rufi looks over.
+    private var card: some View {
+        VStack(spacing: 14) {
             Text("Rufi").font(.largeTitle.bold())
             Text("Rufi keeps your health record on your Mac. Pair this iPhone to open it here.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Spacer()
+                .padding(.bottom, 8)
             if let problem {
                 Text(problem).multilineTextAlignment(.center).foregroundStyle(.red)
             }
@@ -44,25 +73,13 @@ struct PairingView: View {
                     .font(.footnote)
             }
         }
-        .padding(24)
-        .disabled(pairing)
-        .sheet(isPresented: $unsent) {
-            NavigationStack {
-                List { UnsentSection(outbox: app.outbox, pairing: nil) }
-                    .navigationTitle("Not on Your Mac Yet")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") { unsent = false }
-                        }
-                    }
-            }
-        }
-        .fullScreenCover(isPresented: $scanning) {
-            ScannerView { text in
-                scanning = false
-                Task { await pair(text) }
-            }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 26)
+        .background {
+            RoundedRectangle(cornerRadius: 36).fill(app.theme.surface)
+                .strokeBorder(app.theme.hairline, lineWidth: 1)
+                .shadow(color: .black.opacity(0.1), radius: 20, y: 10)
         }
     }
 

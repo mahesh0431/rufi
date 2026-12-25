@@ -79,10 +79,18 @@ try {
   await png(still({ palette: 'dark', size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Dark.png', { opaque: true });
   const TINT = { bg: 'none', paper: '#F2F2F2', accent: '#A6A6A6', ink: '#1F1F1F' };
   await png(still({ palette: TINT, size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Tinted.png');
+  // at the sizes and depths PeekingRufi.swift draws them
+  const PEEKS = {
+    PeekGreeting: { expression: 'greeting', width: 176, depth: 24 },
+    PeekAsking: { expression: 'asking', width: 104, depth: 20 },
+    PeekHanging: { expression: 'hanging', width: 104, hang: true },
+  };
   for (const [key, end] of [['light', ''], ['dark', '-Dark']]) {
-    write(`ios/Mark.imageset/Mark${end}.svg`, still({ palette: key, size: 96, ground: 'tile' }));
     write(`ios/Badge.imageset/Badge${end}.svg`, still({ palette: key, size: 32, ground: 'circle' }));
-    write(`ios/Resting.imageset/Resting${end}.svg`, still({ palette: key, size: 72, ground: 'tile', expression: 'resting' }));
+    // with no ground: resting on a line, and the peeks, each as the page and its eyes, so the app can blink them
+    write(`ios/Resting.imageset/Resting${end}.svg`, Rufi.peek({ palette: key, expression: 'tucked', width: 72, depth: 0 }));
+    for (const [name, o] of Object.entries(PEEKS)) for (const [part, more] of [['page', ''], ['eyes', 'Eyes']])
+      write(`ios/${name}${more}.imageset/${name}${more}${end}.svg`, Rufi.peek({ palette: key, part, ...o }));
   }
 } catch (cause) {
   await browser.close();
