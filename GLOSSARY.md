@@ -372,7 +372,7 @@ The short steps a new data folder starts with: what Rufi is and isn't, what goes
 _Avoid_: onboarding, setup wizard
 
 **Demo folder**:
-A data folder of made-up people for trying Rufi, `~/Rufi-demo`, apart from yours. `pnpm demo` gives it the same test data each time and keeps only Codex's and Claude's sign-ins.
+A separate folder for trying Rufi, `~/Rufi-demo`. Each run of `pnpm demo` restores Asha and Ravi Nair’s fictional records, dates recent activity around today and keeps only Codex's and Claude's sign-ins.
 _Avoid_: sandbox, test account
 
 ## Device data

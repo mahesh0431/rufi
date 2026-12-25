@@ -40,11 +40,9 @@ If something goes wrong:
 
 To try Rufi without your own records, run `pnpm demo` in the Rufi folder. It opens the Rufi app, as `pnpm desktop` does, on its own demo folder, `~/Rufi-demo`. It never uses your data folder.
 
-Each time you run it, the demo folder starts again with the same test data:
+Each run starts with the fictional records of Asha and Ravi Nair. The first run is done, and the emergency region is India.
 
-- A made-up family, Asha and Ravi Fictional, with their lab results, measurements (blood pressure and weight), medicines and an allergy.
-- The first run is done, and the emergency region is India.
-- A few days of Asha's chat with Rufi, with one change saved to her health record and its receipt.
+Asha has two years of lab results, visits, medicines and device readings. You can follow a corrected thyroid result from the original report to her visit briefs. Her latest chats, doses, walks and follow-ups move with today's date. Ravi has his own chat and lipid report.
 
 Each time, everything that was in the demo folder is removed first: the record, its backups, the AI's earlier chats, and any file you put there yourself. Only Codex's and Claude's sign-ins stay, so you sign in once (see [Signing in](signing-in.md#sign-in-in-rufi)), and the next demo is signed in.
 

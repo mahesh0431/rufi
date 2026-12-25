@@ -17,7 +17,8 @@ import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { openRecord } from "../src/core/store/install.ts";
 import { holdRufiLock } from "../src/platform/files.ts";
-import { writeGolden } from "../tests/fixtures/golden.ts";
+import { signals } from "./golden-demo/signals.ts";
+import { story } from "./golden-demo/story.ts";
 
 /** The demo folder: in your home folder, not in a checkout, so every worktree shares its sign-in. */
 export const demoFolder = (home = homedir()) => join(home, "Rufi-demo");
@@ -88,7 +89,8 @@ export async function resetDemo(
     }
     const store = await openRecord(folder);
     try {
-      await writeGolden(folder, store, today);
+      await story(store, folder, today);
+      await signals(store, today);
     } finally {
       store.close();
     }
