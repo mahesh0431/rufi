@@ -14,6 +14,7 @@ import { FileDrop } from "./attach.tsx";
 import { Box } from "./box.tsx";
 import { CHAT_WIDTH_CLASSES, useChatWidth } from "./chat-width.ts";
 import { liveStore, loadOlder, retain } from "./live.ts";
+import { BehindBox, useChatPeek } from "./chat-peek.tsx";
 import { Menus } from "./model-menu.tsx";
 import { chatPage, isSmall, openPanel, usePanel } from "./panel.ts";
 import { QuestionPanel, useOpenCard } from "./question.tsx";
@@ -39,10 +40,12 @@ export function ChatDock({ person }: { person: Person }) {
   const open = usePanel((state) => state.open);
   const asked = usePanel((state) => state.asked);
   const [lit, setLit] = useState(false);
-  const [room, setRoom] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [following, setFollowing] = useState(true);
   const seen = useRef(asked);
   const refocus = useRef(false);
   const live = useLive(person.id);
+  const peek = useChatPeek(live, person.id);
   const navigate = useNavigate();
   const field = useRef<HTMLElement | null>(null);
   const menus = useRef<HTMLDivElement | null>(null);
@@ -165,7 +168,8 @@ export function ChatDock({ person }: { person: Person }) {
                 personId={person.id}
                 onOlder={() => void loadOlder(person.id)}
                 className="flex-1 overflow-auto px-[18px] py-4"
-                room={room}
+                room={Math.max(waiting, peek?.room ?? 0)}
+                onFollowing={setFollowing}
               />
             )}
             <div
@@ -179,18 +183,35 @@ export function ChatDock({ person }: { person: Person }) {
                 <FloatingWaiting
                   live={live}
                   personId={person.id}
-                  onHeight={setRoom}
+                  onHeight={setWaiting}
                   className="inset-x-3 bottom-[calc(100%-0.25rem)]"
                 />
               )}
-              {open && <AgentsAtWork personId={person.id} />}
-              <BoxPlace
-                person={person}
-                live={live}
-                size={open ? "panel" : "bar"}
-                inputRef={field}
-                onOpen={openChat}
-              />
+              {open ? (
+                <>
+                  <AgentsAtWork personId={person.id} />
+                  <BehindBox
+                    personId={person.id}
+                    peek={peek}
+                    ducked={!following || waiting > 0}
+                  >
+                    <BoxPlace
+                      person={person}
+                      live={live}
+                      size="panel"
+                      inputRef={field}
+                    />
+                  </BehindBox>
+                </>
+              ) : (
+                <BoxPlace
+                  person={person}
+                  live={live}
+                  size="bar"
+                  inputRef={field}
+                  onOpen={openChat}
+                />
+              )}
             </div>
           </FileDrop>
           {open && <AiCanMakeMistakes />}
@@ -207,7 +228,9 @@ export function ChatPage({ person }: { person: Person }) {
   const widthClass = CHAT_WIDTH_CLASSES[useChatWidth()];
   const field = useRef<HTMLTextAreaElement | null>(null);
   const menus = useRef<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [following, setFollowing] = useState(true);
+  const peek = useChatPeek(live, person.id);
 
   useEffect(() => {
     field.current?.focus();
@@ -246,23 +269,30 @@ export function ChatPage({ person }: { person: Person }) {
           onOlder={() => void loadOlder(person.id)}
           className="flex-1 scroll-pt-6 overflow-auto"
           inner={`mx-auto w-full ${widthClass} px-gutter pt-6 pb-6`}
-          room={room}
+          room={Math.max(waiting, peek?.room ?? 0)}
+          onFollowing={setFollowing}
         />
         <div className={`mx-auto w-full ${widthClass} px-gutter pb-2`}>
           <div className="relative">
             <FloatingWaiting
               live={live}
               personId={person.id}
-              onHeight={setRoom}
+              onHeight={setWaiting}
               className="inset-x-0 bottom-full"
             />
             <AgentsAtWork personId={person.id} />
-            <BoxPlace
-              person={person}
-              live={live}
-              size="page"
-              inputRef={field}
-            />
+            <BehindBox
+              personId={person.id}
+              peek={peek}
+              ducked={!following || waiting > 0}
+            >
+              <BoxPlace
+                person={person}
+                live={live}
+                size="page"
+                inputRef={field}
+              />
+            </BehindBox>
             <AiCanMakeMistakes />
           </div>
         </div>

@@ -71,7 +71,7 @@ Rufi is a living page: a rounded sheet of warm paper that rises from the bottom 
 **Draw it only from the source.** `mark/rufi.js` is the one source: `svg(options)` returns a complete SVG, named "Rufi" for screen readers. Import it (`@rufi/brand/mark`), or use the generated files in `mark/assets/`. Never redraw, trace or copy the shapes into another file or project. To change the mark, change `rufi.js` once; every palette, size and expression follows.
 
 ```js
-import { svg, live, follow, stencil } from "@rufi/brand/mark";
+import { svg, peek, live, follow, stencil } from "@rufi/brand/mark";
 svg({
   palette: "light", // or "dark"
   expression: "calm", // see below
@@ -79,6 +79,7 @@ svg({
   ground: "tile", // "tile" (the app icon), "circle" (a badge), "square" (full-bleed, for a system that cuts its own shape) or "none"
   motion: false, // leave out for the expression's own motion
 });
+peek({ palette: "light", expression: "greeting", width: 176, depth: 20 }); // behind an edge of the screen, no ground: see "Peeking"
 const rufi = live(svgElement, { expression: "calm" }); // it moves: blinks, glances, follows the pointer
 rufi.set("thinking"); // the page, the fold and the eyes move smoothly into the new expression
 rufi.stop();
@@ -86,7 +87,7 @@ const stop = follow(svgElement); // or only the pointer: stop() ends it
 stencil("ready", 18); // one colour: "ready", "working" or "asleep"
 ```
 
-Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the drawing still moves by CSS alone (blinks, the fold, looks); `live()` adds the smooth changes between expressions and the pointer, with one animation frame per screen refresh, so use it for a large mark people look at (an empty page, the website), not for a small one in a list or the sidebar. Under reduced motion both keep it still.
+Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the drawing still moves by CSS alone (blinks, the fold, looks); `live()` adds the smooth changes between expressions and the pointer, with one animation frame per screen refresh, so use it for a large mark people look at (behind the message box, the website), not for a small one in a list. The eyes follow the pointer only on the website: in the app, pass `pointer: false`. Under reduced motion both keep it still.
 
 ### The shape
 
@@ -103,8 +104,28 @@ Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the dra
 
 - In the dark Rufi is the same page, dimmed so it doesn't glare: never a dark page with light eyes.
 - On its dark ground a pale rim (white at 10%, at least a pixel wide) keeps the edge on a black screen. iOS draws that edge on its icons itself, so the iPhone's icon has none of its own.
-- In the app the mark sits on its ground, a tile or a badge, in the theme's palette. Without a ground, the light page needs something darker than white behind it.
+- The tile is for the app's icon and the favicon only, never on a screen of the app. The round badge is for a control or a sheet that names Rufi (Ask Rufi, a question opened again).
+- Without a ground, `peek()` draws a fine warm line around the page (a pale one in the dark), and the screen adds a soft shadow, so the bone paper stays crisp on white.
 - No stethoscope or other medical sign: Rufi keeps the record and prepares a person for the doctor; it is not the doctor.
+
+### Peeking
+
+In the app Rufi has no tile: it is a sheet of paper tucked behind something real, whose edge covers its lower end. `peek()` draws it, and `PEEKS` has the poses for it.
+
+| Key                        | Behind what                               | What it does                                  |
+| -------------------------- | ----------------------------------------- | --------------------------------------------- |
+| `greeting`                 | The empty chat's box; the pairing card    | Stands tall, a little right of the middle     |
+| `asking`                   | The top left rim of Rufi's own question   | A curious 4° tilt, the fold perked            |
+| `scanning`                 | The right of the box while the AI works   | The eyes go gently left to right              |
+| `tucked`                   | The right of the box while out of reach   | Low, the eyes shut                            |
+| `waiting`                  | The empty Documents card                  | Leans a little, looking down at the card      |
+| `reaching`, `reachingLeft` | The same card, with a file over the page  | Stretches toward the file's side              |
+| `hanging`, with `hang`     | The top of the iPhone, on pull to refresh | Hangs like a bookmark, its fold at the bottom |
+| `ducked`                   | Any of them                               | Down behind the edge: where it rises from     |
+
+- **One Rufi on a screen.**
+- **Never over words.** The chat keeps room for it above the box; it ducks when the person scrolls up, and when something else stands over the box.
+- A page with nothing to peek from (the first run, an empty list) has Rufi small, standing on a line.
 
 ### The stencil
 
@@ -134,11 +155,11 @@ The face reacts to Rufi's own work, never to a person's health: beside a result,
 | `alert`     | Something new came in                 | Rises; the fold perks up                    |
 
 - **Always respect reduced motion:** nothing moves and the eyes don't follow, also when the setting changes while the page is open (`motion.css` and `live()` do this). Rufi goes straight to each expression's settled pose, without the ^ ^.
-- In the app, the sidebar's mark (36 px) shows what Rufi is doing, by one rule from what the app already knows, and the chat's AI can choose a face for a moment of the conversation (the `show_face` tool); it moves by CSS only. A large mark on an empty page or in the first run uses `live()`. The working line under a reply shows Rufi thinking at 20 px.
+- While a reply runs, the chat's AI can choose a face for a moment of the conversation (the `show_face` tool); Rufi shows it from behind the message box in place of `scanning`.
 
 ### The generated files
 
-`mark/assets/` holds the files to use without code, kept in git: both palettes as SVGs (the page alone, the app tile, the badge, every expression moving), the app icon PNGs (1024 to 16 px, and dark), the Mac icon on the Mac's icon grid (`png/mac-icon-512.png`, the desktop app's Dock and bundle icon), the favicons, the stencil and the iPhone app's pictures (`ios/`: its light, dark and tinted icon, the mark, the badge and Rufi resting). Never edit them by hand: change the source, then
+`mark/assets/` holds the files to use without code, kept in git: both palettes as SVGs (the page alone, the app tile, the badge, every expression moving), the app icon PNGs (1024 to 16 px, and dark), the Mac icon on the Mac's icon grid (`png/mac-icon-512.png`, the desktop app's Dock and bundle icon), the favicons, the stencil and the iPhone app's pictures (`ios/`: its light, dark and tinted icon, the badge, Rufi resting, and the peeks, each as the page and its eyes so the eyes can blink). Never edit them by hand: change the source, then
 
 ```sh
 pnpm --filter @rufi/brand regenerate
