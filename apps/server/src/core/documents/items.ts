@@ -57,6 +57,7 @@ const itemOf = (
     original: string;
     unsure: string;
     quote: string | null;
+    bbox: string | null;
     copy_version: number;
   },
   /** Each page's current copy's reading: a draft from another is out of date. */
@@ -76,6 +77,7 @@ const itemOf = (
     original,
     unsure: JSON.parse(row.unsure) as string[],
     quote: row.quote,
+    ...(row.bbox !== null && { bbox: JSON.parse(row.bbox) as number[] }),
     outOfDate:
       copied.has(row.page) && copied.get(row.page) !== row.copy_version,
   };
@@ -108,6 +110,7 @@ export function draftItems(
     "original",
     "unsure",
     "quote",
+    "bbox",
     "copy_version",
     "kind",
   ] as const;

@@ -1,42 +1,18 @@
-// Today on the Medicines page (docs/help/record.md): what to take at each
-// time today, from each current medicine's times, and what the person
-// logged for each dose (docs/adr/0033). A time already past is muted: it
-// means only "earlier today". A dose with no log is not logged, never
-// missed, and has Taken and Skipped; a logged one says so, with Undo. With
-// no dose today but one to come, it says so; with none to come, it isn't
-// shown. Reminders are a status here: they change in the chat, with Ask Rufi.
+// A dose of today, wherever it is shown (Medicines, Focus): what the person
+// logged for it (docs/adr/0033), with Undo, or Take and Skip. A dose with no
+// log is not logged, never missed.
 import type { DoseState, MedicineUseRow, Today } from "@rufi/contracts/record";
-import {
-  Bell,
-  BellOff,
-  Check,
-  RotateCw,
-  SkipForward,
-  Undo2,
-} from "lucide-react";
+import { Check, RotateCw, SkipForward, Undo2 } from "lucide-react";
 import type { MouseEvent } from "react";
-import { AskRufi } from "./ask.tsx";
-import { shortDate, today as longDay } from "./dates.ts";
-import { type DoseLogs, logOf, useDoseLogs } from "./dose-log.ts";
-import { useToday } from "./reads.ts";
-import { Button, ICON, Problem } from "./ui.tsx";
+import { shortDate } from "./dates.ts";
+import type { DoseLogs } from "./dose-log.ts";
+import { Button, ICON, IconButton } from "./ui.tsx";
 
 /** "until 6 Nov, 08:00": a course's last dose, without its year this year. */
 export function untilWords(until: MedicineUseRow["until"]): string | undefined {
   if (until === undefined) return undefined;
   const [date = "", time] = until.date.split("T");
   return `until ${shortDate(date)}${time === undefined ? "" : `, ${time}`}`;
-}
-
-/** A medicine's reminders, as a status. */
-export function Reminders({ on }: { on: boolean }) {
-  const Icon = on ? Bell : BellOff;
-  return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted">
-      <Icon size={ICON} aria-hidden />
-      {on ? "Reminders on" : "Reminders off"}
-    </span>
-  );
 }
 
 /** Where a dose was logged: "Mac", "iPhone" or "Rufi AI". */
@@ -84,19 +60,24 @@ export function DoseTroubles({ logs }: { logs: DoseLogs }) {
 }
 
 /**
- * A dose's log on Today: what was logged, with Undo, or Taken and Skipped.
- * When a log's answer is lost, the same log goes again on Try again.
+ * A dose's log: what was logged, with Undo, or Take and Skip. When a log's
+ * answer is lost, the same log goes again on Try again.
  */
-function DoseLogged({
-  dose,
+export function DoseLogged({
+  logged,
   log,
+  dose,
   press,
 }: {
-  dose: Dose;
+  logged: Dose["logged"];
   /** Its log, when Today doesn't show it yet. */
   log: DoseLogs[number] | undefined;
+  /** What its buttons are said to log, where its row doesn't: Focus. */
+  dose?: string;
   press: (state: DoseState) => void;
 }) {
+  const said = (action: string) =>
+    dose !== undefined && { "aria-label": `${dose}, ${action}` };
   if (log?.state === "unsure") {
     return (
       <span className="flex items-center gap-2">
@@ -114,7 +95,6 @@ function DoseLogged({
     // The second click of a double one can land on the button that came.
     if (event.detail < 2) press(state);
   };
-  const { logged } = dose;
   return (
     <span className="flex items-center justify-end gap-1">
       {typeof log?.state === "object" && (
@@ -124,149 +104,50 @@ function DoseLogged({
       )}
       {logged ? (
         <>
-          <span className="whitespace-nowrap">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted">
+            {logged.state === "taken" && (
+              <Check size={ICON} aria-hidden className="text-ink" />
+            )}
             {logged.state === "taken"
               ? // Without when it was taken, only that it was.
                 logged.takenAt === undefined
                 ? "Taken"
                 : `Taken ${clockTime(logged.takenAt)}`
-              : "Skipped"}{" "}
-            · {loggedWhere(logged.by)}
+              : "Skipped"}
           </span>
-          <Button
-            look="quiet"
+          <IconButton
+            label={dose === undefined ? "Undo" : `${dose}, Undo`}
+            tip="Undo"
             icon={Undo2}
-            busy={busy("cleared", "Undo")}
             disabled={sending}
             onClick={pressed("cleared")}
-          >
-            Undo
-          </Button>
+          />
         </>
       ) : (
         <>
           <Button
             look="quiet"
-            icon={Check}
-            busy={busy("taken", "Taken")}
-            disabled={sending}
-            onClick={pressed("taken")}
-          >
-            Taken
-          </Button>
-          <Button
-            look="quiet"
             icon={SkipForward}
-            busy={busy("skipped", "Skipped")}
+            busy={busy("skipped", "Skip")}
             disabled={sending}
             onClick={pressed("skipped")}
+            {...said("Skip")}
+            className="px-2.5 text-muted"
           >
-            Skipped
+            Skip
+          </Button>
+          <Button
+            icon={Check}
+            busy={busy("taken", "Take")}
+            disabled={sending}
+            onClick={pressed("taken")}
+            {...said("Take")}
+            className="px-2.5"
+          >
+            Take
           </Button>
         </>
       )}
     </span>
-  );
-}
-
-const dayOf = (day: Today["day"]) => {
-  const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
-  return longDay(new Date(y, m - 1, d));
-};
-
-export function MedicinesToday({
-  personId,
-  onAsk,
-}: {
-  personId: string;
-  onAsk: (medicine: MedicineUseRow) => void;
-}) {
-  const read = useToday(personId);
-  // A read that failed leaves the one before: what it says may be over.
-  const today = read.isError ? undefined : read.data;
-  const { logs, press } = useDoseLogs(personId, today);
-  return (
-    <>
-      {!read.isPending && (
-        <DoseTroubles logs={logs.filter(({ onToday }) => !onToday)} />
-      )}
-      {read.error && (
-        <div className="mb-4">
-          <Problem error={read.error} retry={() => void read.refetch()} />
-        </div>
-      )}
-      {today && (today.doses.length > 0 || today.upcoming) && (
-        <section
-          aria-labelledby="today-heading"
-          className="mb-4 rounded-xl border border-line bg-surface"
-        >
-          <h2
-            id="today-heading"
-            className="border-b border-line px-3 py-2 font-semibold"
-          >
-            Today{" "}
-            <span className="font-normal text-muted">· {dayOf(today.day)}</span>
-          </h2>
-          {today.doses.length === 0 ? (
-            <p className="px-3 py-2 text-muted">Nothing to take today.</p>
-          ) : (
-            <ul>
-              {today.doses.map((dose) => {
-                const { at, past, medicine } = dose;
-                return (
-                  // Below 640 px of page: the time, the medicine and Ask Rufi,
-                  // then its amount and directions, then what was logged and
-                  // its buttons; whether it reminds is on the medicine's row.
-                  <li
-                    key={`${today.day}T${at}:${medicine.id}`}
-                    className={`grid grid-cols-[48px_1.2fr_2fr_224px_auto_auto] items-center gap-2 border-t border-line px-3 py-2 first:border-t-0 @max-[640px]:grid-cols-[48px_1fr_auto] @max-[640px]:gap-y-0 ${past ? "text-muted" : ""}`}
-                  >
-                    <span className="font-semibold tabular-nums">
-                      {at}
-                      {past && <span className="sr-only">, earlier today</span>}
-                    </span>
-                    <span className="min-w-0 font-semibold">
-                      {[
-                        medicine.display_name ?? medicine.name,
-                        medicine.strength,
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                    </span>
-                    <span className="min-w-0 text-muted @max-[640px]:col-start-2 @max-[640px]:row-start-2">
-                      {[
-                        medicine.amount,
-                        medicine.directions,
-                        untilWords(medicine.until),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                    <div className="@max-[640px]:col-span-2 @max-[640px]:col-start-2 @max-[640px]:row-start-3 @max-[640px]:[&>span]:justify-start">
-                      <DoseLogged
-                        dose={dose}
-                        log={logOf(logs, today, dose)}
-                        press={(state) => {
-                          press(dose, state);
-                        }}
-                      />
-                    </div>
-                    <span className="contents @max-[640px]:hidden">
-                      <Reminders on={medicine.remind} />
-                    </span>
-                    <AskRufi
-                      className="@max-[640px]:col-start-3 @max-[640px]:row-span-2 @max-[640px]:row-start-1 @max-[640px]:self-start"
-                      onClick={() => {
-                        onAsk(medicine);
-                      }}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
-    </>
   );
 }

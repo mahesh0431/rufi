@@ -423,19 +423,11 @@ body {
   background-color: color-mix(in srgb, var(--ink) 36%, transparent);
 }
 
-/* Subtle frosted top header bar: lets page and chat content glide underneath
-   while staying crisp in both light and dark modes. */
-[data-toolbar] {
-  background: color-mix(in srgb, var(--page) 78%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-}
-
 /* In the Rufi app on the Mac: the window's own sidebar material shows
    through the sidebar (a desktop exception to "glass only on floating
    parts"), the content stays opaque, the window buttons sit in the
-   sidebar's top corner, and the sidebar's edges and the toolbar move the
-   window. */
+   sidebar's top corner, and the sidebar's edges and a page's heading move
+   the window. */
 [data-app] body {
   background: transparent;
 }
@@ -446,10 +438,21 @@ body {
 }
 [data-app] [data-sidebar] > *,
 [data-app]
-  :is([data-toolbar], [data-floating-notifications])
-  :is(a, button, input, select, textarea, [data-no-drag]) {
+  :is([data-page-head], [data-floating-notifications])
+  :is(a, button, input, select, textarea) {
   -webkit-app-region: no-drag;
 }
-[data-app] [data-toolbar] {
+[data-app] [data-page-head] {
+  -webkit-app-region: drag;
+}
+/* With the sidebar tucked away the window buttons stand over the chat: it
+   starts under them, and that strip moves the window. */
+.window-strip {
+  display: none;
+}
+[data-app] .window-strip {
+  display: block;
+  height: 44px;
+  flex: none;
   -webkit-app-region: drag;
 }

@@ -1,81 +1,97 @@
-/**
- * A signal's last days in its own colour, filling the width and height it is
- * given: totals as bars from zero, a rate as a line on its own scale. A day
- * without a reading stays an empty gap.
- */
-export function MiniChart({
+// A signal's days, drawn one way everywhere (Signals, Focus, My Health):
+// totals as bars from zero, a rate as a line on its own scale, in a neutral
+// tone with the newest or chosen day in teal. A day with no reading stays an
+// empty gap. HTML sized in shares, so it fills the room it is given.
+import { shortDate } from "../dates.ts";
+
+export interface SignalDay {
+  date: string;
+  value: number | null;
+}
+type Kind = "bars" | "line";
+
+/** Where each day stands, in hundredths of the drawing's width and height. */
+function placed(values: readonly (number | null)[], kind: Kind) {
+  const known = values.filter((value) => value !== null);
+  const most = Math.max(...known);
+  const low = Math.min(...known);
+  const range = most - low;
+  return values.map((value, at) => {
+    if (value === null) return null;
+    return {
+      at,
+      x:
+        kind === "bars"
+          ? ((at + 0.5) / values.length) * 100
+          : values.length === 1
+            ? 50
+            : (at / (values.length - 1)) * 100,
+      height:
+        kind === "bars"
+          ? most === 0
+            ? 0
+            : (value / most) * 100
+          : range === 0
+            ? 50
+            : 6 + ((value - low) / range) * 88,
+    };
+  });
+}
+
+function Drawing({
   values,
-  colorVar,
   kind,
-  className = "h-6",
+  marked,
+  named,
 }: {
   values: readonly (number | null)[];
-  colorVar: string;
-  kind: "bars" | "line";
-  className?: string;
+  kind: Kind;
+  /** The day in teal. */
+  marked: number;
+  /** Other days the line marks: they have their words beside them. */
+  named?: readonly number[] | undefined;
 }) {
-  const known = values.filter((value) => value !== null);
-  const last = values.findLastIndex((value) => value !== null);
-  if (known.length === 0) {
-    return (
-      <div aria-hidden className={`flex items-end ${className}`}>
-        <span
-          className="h-0.5 w-full rounded-full opacity-20"
-          style={{ background: colorVar }}
-        />
-      </div>
-    );
-  }
+  const points = placed(values, kind);
   if (kind === "bars") {
-    const most = Math.max(...known) || 1;
     return (
       <div
-        aria-hidden
-        className={`flex items-end ${className}`}
+        className="flex h-full items-end"
         style={{ gap: `${String(24 / values.length)}%` }}
       >
-        {values.map((value, at) => (
+        {points.map((point, at) => (
           <span
             key={at}
-            className={`flex-1 rounded-[min(4px,25%)] ${at === last ? "" : "opacity-35"}`}
+            className={`flex-1 rounded-t-[min(4px,25%)] ${at === marked ? "bg-accent" : "bg-mark"}`}
             style={
-              value === null
-                ? undefined
-                : {
-                    height: `max(2px, ${String((value / most) * 100)}%)`,
-                    background: colorVar,
-                  }
+              point
+                ? { height: `max(2px, ${String(point.height)}%)` }
+                : undefined
             }
           />
         ))}
       </div>
     );
   }
-  const low = Math.min(...known);
-  const span = Math.max(...known) - low;
-  const points = values.map((value, at) =>
-    value === null
-      ? null
-      : {
-          x: values.length === 1 ? 50 : (at / (values.length - 1)) * 100,
-          y: span === 0 ? 50 : 88 - ((value - low) / span) * 76,
-        },
-  );
   // Days in a row are joined; a gap starts another line.
   const line = points
     .flatMap((point, at) =>
       point
-        ? [`${points[at - 1] ? "L" : "M"}${String(point.x)},${String(point.y)}`]
+        ? [
+            `${points[at - 1] ? "L" : "M"}${String(point.x)},${String(100 - point.height)}`,
+          ]
         : [],
     )
     .join(" ");
   const dots = points.flatMap((point, at) =>
-    point && (at === last || (!points[at - 1] && !points[at + 1]))
-      ? [{ ...point, latest: at === last }]
+    point &&
+    (at === marked ||
+      named?.includes(at) === true ||
+      (!points[at - 1] && !points[at + 1]))
+      ? [point]
       : [],
   );
   return (
-    <div aria-hidden className={`px-1 ${className}`}>
+    <div className="h-full px-1">
       <div className="relative h-full">
         <svg
           viewBox="0 0 100 100"
@@ -84,23 +100,18 @@ export function MiniChart({
         >
           <path
             d={line}
-            fill="none"
-            stroke={colorVar}
-            strokeWidth="2"
+            className={`fill-none ${named ? "stroke-accent" : "stroke-mark-ink"}`}
+            strokeWidth="1.75"
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
           />
         </svg>
-        {dots.map(({ x, y, latest }) => (
+        {dots.map(({ at, x, height }) => (
           <span
-            key={x}
-            className={`absolute size-2 -translate-1/2 rounded-full border-2 ${latest ? "bg-surface" : ""}`}
-            style={{
-              left: `${String(x)}%`,
-              top: `${String(y)}%`,
-              borderColor: colorVar,
-            }}
+            key={at}
+            className={`absolute -translate-x-1/2 translate-y-1/2 rounded-full ${at === marked ? "size-2 bg-accent" : "size-2 border-[1.5px] border-accent bg-surface"}`}
+            style={{ left: `${String(x)}%`, bottom: `${String(height)}%` }}
           />
         ))}
       </div>
@@ -108,45 +119,134 @@ export function MiniChart({
   );
 }
 
-export function SignalMetricCard({
-  label,
-  dotClass,
-  value,
-  unit,
-  footer,
-  chart,
+/** A signal's last days in a row or a small card, with no words. */
+export function MiniDays({
+  values,
+  kind,
+  className = "h-6",
 }: {
-  label: string;
-  dotClass: string;
-  value: string;
-  unit?: string;
-  footer: string;
-  chart: React.ReactNode;
+  values: readonly (number | null)[];
+  kind: Kind;
+  className?: string;
 }) {
-  const fullReading = unit !== undefined ? `${value} ${unit}` : value;
+  const last = values.findLastIndex((value) => value !== null);
   return (
-    <div className="flex h-[7.5rem] flex-col gap-1.5 rounded-[14px] border border-line bg-surface px-3 py-2.5 transition-[box-shadow,border-color] duration-200">
-      <div className="flex min-w-0 items-center gap-1.5 text-[0.71875rem] font-semibold text-muted">
-        <span
-          aria-hidden
-          className={`size-2 shrink-0 rounded-[3px] ${dotClass}`}
-        />
-        <span className="truncate">{label}</span>
-      </div>
-      <div
-        title={fullReading}
-        className="flex min-w-0 items-baseline gap-1 text-[1.1875rem] leading-tight font-bold tracking-[-0.02em] tabular-nums"
-      >
-        <span className="min-w-0 truncate">{value}</span>
-        {unit !== undefined && (
-          <span className="max-w-[48%] shrink-0 truncate text-[0.6875rem] font-semibold text-muted">
-            {unit}
-          </span>
-        )}
-      </div>
-      <div className="h-6 shrink-0">{chart}</div>
-      <div className="mt-auto min-w-0 truncate text-[0.6875rem] text-muted">
-        {footer}
+    <div aria-hidden className={className}>
+      {last < 0 ? (
+        <span className="block h-0.5 w-full translate-y-5 rounded-full bg-line" />
+      ) : (
+        <Drawing values={values} kind={kind} marked={last} />
+      )}
+    </div>
+  );
+}
+
+/** Words over or under their day, kept inside the drawing. */
+function DayWords({
+  x,
+  words,
+  under = false,
+}: {
+  x: number;
+  words: readonly [value: string, date: string];
+  under?: boolean;
+}) {
+  const [value, date] = words;
+  const edge = x < 18 ? "left" : x > 82 ? "right" : "middle";
+  return (
+    <span
+      className={`absolute text-xs whitespace-nowrap ${under ? "top-full mt-1" : "bottom-full mb-1"} ${edge === "middle" ? "-translate-x-1/2" : ""}`}
+      style={
+        edge === "left"
+          ? { left: 0 }
+          : edge === "right"
+            ? { right: 0 }
+            : { left: `${String(x)}%` }
+      }
+    >
+      <span className="font-semibold text-ink tabular-nums">{value}</span>{" "}
+      <span className="text-muted">{date}</span>
+    </span>
+  );
+}
+
+/**
+ * A signal's days with their words: the highest and, on a line, the lowest,
+ * each with its date, over the first day and the last.
+ */
+export function DayChart({
+  name,
+  days,
+  kind,
+  text,
+  today,
+  chosen,
+}: {
+  /** What it shows, for a screen reader. */
+  name: string;
+  days: readonly SignalDay[];
+  kind: Kind;
+  text: (value: number) => string;
+  today: string;
+  /** The day in teal; none: the newest with a reading. */
+  chosen?: string | undefined;
+}) {
+  const known = days.flatMap(({ value }, at) =>
+    value === null ? [] : [{ value, at }],
+  );
+  const [first] = known;
+  if (first === undefined) return null;
+  const marked =
+    chosen === undefined
+      ? (known.at(-1)?.at ?? -1)
+      : days.findIndex(({ date }) => date === chosen);
+  const most = known.reduce((a, b) => (b.value > a.value ? b : a), first);
+  const least = known.reduce((a, b) => (b.value < a.value ? b : a), first);
+  const points = placed(
+    days.map(({ value }) => value),
+    kind,
+  );
+  const day = (at: number) => {
+    const date = days[at]?.date ?? "";
+    return date === today ? "Today" : shortDate(date);
+  };
+  // Every day the same: nothing stands out.
+  const apart = known.length > 1 && most.value !== least.value;
+  return (
+    <div
+      role="img"
+      aria-label={`${name}: ${known.map(({ value, at }) => `${text(value)} on ${day(at)}`).join(", ")}`}
+    >
+      <div aria-hidden className="pt-6">
+        <div
+          className={`relative ${kind === "bars" ? "h-24 border-b border-line" : "h-[4.5rem]"}`}
+        >
+          <Drawing
+            values={days.map(({ value }) => value)}
+            kind={kind}
+            marked={marked}
+            named={apart ? [most.at, least.at] : []}
+          />
+          {apart && (
+            <DayWords
+              x={points[most.at]?.x ?? 0}
+              words={[text(most.value), day(most.at)]}
+            />
+          )}
+          {apart && kind === "line" && (
+            <DayWords
+              under
+              x={points[least.at]?.x ?? 0}
+              words={[text(least.value), day(least.at)]}
+            />
+          )}
+        </div>
+        <div
+          className={`flex justify-between text-xs text-muted ${kind === "line" ? "mt-6 border-t border-line pt-1" : "pt-1"}`}
+        >
+          <span>{day(0)}</span>
+          <span>{day(days.length - 1)}</span>
+        </div>
       </div>
     </div>
   );

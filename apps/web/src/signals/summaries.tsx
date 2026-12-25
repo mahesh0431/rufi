@@ -160,7 +160,6 @@ export function SummaryDetailBody({
 
         <DetailSeriesChart
           slots={chartSlots}
-          colorVar={entry.chartVar}
           kind={entry.chartKind}
           ariaLabel={`${entry.label} chart`}
         />
@@ -296,7 +295,6 @@ export function SleepDetailBody({
         </div>
         <DetailSeriesChart
           slots={slots}
-          colorVar="var(--chart-1)"
           kind="bars"
           ariaLabel="Main sleep chart"
         />
@@ -497,7 +495,6 @@ export function YearDetailBody({
 
         <DetailSeriesChart
           slots={chartSlots}
-          colorVar={entry.chartVar}
           kind={isWorkout || isEventOnly ? "bars" : entry.chartKind}
           ariaLabel={`${entry.label} ${String(year)} monthly chart`}
         />

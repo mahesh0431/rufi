@@ -1,4 +1,5 @@
 import type { threadViews } from "../core/record/threads.ts";
+import type { vitalViews } from "../core/record/vitals.ts";
 // The routes of one person: their record, documents and chat, all under
 // /api/people/:personId. Every one is held to the person in its path, and
 // each object it reads or changes is checked to be that person's. A
@@ -99,7 +100,10 @@ export interface PersonDeps {
   ) => Promise<HealthHistory>;
   /** The record's pages, tests, rows and search, read only. */
   record: Pick<
-    RecordViews & ReturnType<typeof threadViews>,
+    RecordViews &
+      ReturnType<typeof threadViews> &
+      ReturnType<typeof vitalViews>,
+    | "vitals"
     | "threads"
     | "thread"
     | "page"
@@ -371,6 +375,10 @@ export function personRoutes(
     c.json(
       await deps.record.labResults((await person(c)).id, includes(c, "values")),
     ),
+  );
+  // Body measurements, the record's and the devices' together.
+  app.get("/api/people/:personId/vitals", conditional, async (c) =>
+    c.json(await deps.record.vitals((await person(c)).id)),
   );
   app.get("/api/people/:personId/threads", conditional, async (c) =>
     c.json(await deps.record.threads((await person(c)).id)),

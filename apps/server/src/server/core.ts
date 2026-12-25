@@ -1,4 +1,5 @@
 import { threadViews } from "../core/record/threads.ts";
+import { vitalViews } from "../core/record/vitals.ts";
 // The core: one long-lived process that holds rufi.lock, owns the database,
 // each person's chat and the agent system, and serves the local API on 127.0.0.1.
 // Each part is opened in a scope; closing it closes them all in reverse,
@@ -514,6 +515,7 @@ export const startCore = (options: CoreOptions) =>
     const record = {
       ...recordViews(reader ?? writer, clock),
       ...threadViews(reader ?? writer),
+      ...vitalViews(reader ?? writer),
     };
     const personDocuments = documents(
       writer,

@@ -3,54 +3,56 @@
 import type {
   FollowUpNeed,
   RecentChange,
+  VisitRow,
   WaitingDocument,
 } from "@rufi/contracts/record";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, CalendarDays, Clock, Inbox } from "lucide-react";
-import type { ReactNode } from "react";
+import { Link, type LinkProps } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
 import { AskRufi } from "./ask.tsx";
 import { dayLine, printedTime } from "./dates.ts";
 import type { BoxChip } from "./draft.ts";
-import { whenDue, visitTitle, type upcoming } from "./due.ts";
+import { dueDate, whenDue, type upcoming } from "./due.ts";
 import { ListCard } from "./focus-cards.tsx";
 import { askRufi } from "./panel.ts";
+import { wordsOf } from "./record-words.ts";
 import { Receipt } from "./transcript.tsx";
-import { buttonLook, ICON } from "./ui.tsx";
 
-const OPEN = buttonLook({ look: "quiet", shape: "icon" });
-
-/** One line to read and one quieter, then Ask Rufi and Open. */
+/** One line to read and one quieter; it opens its page. */
 function Row({
+  to,
   title,
   detail,
+  fact,
   ask,
-  children,
 }: {
+  to: LinkProps;
   title: string;
   detail: string;
+  fact?: string | undefined;
   ask: { label: string; personId: string; chip: BoxChip };
-  children: ReactNode;
 }) {
   return (
-    <li className="flex items-center gap-1 border-t border-line py-0.75 first:border-t-0">
-      <span className="min-w-0 flex-1 leading-[1.0625rem]">
-        <span title={title} className="block truncate font-medium">
-          {title}
-        </span>
-        <span
-          title={detail}
-          className="block truncate text-[0.6875rem] text-muted"
+    <li className="group relative mx-4 flex min-h-[3.25rem] items-center gap-3 border-t border-line/70 py-1.5 first:border-t-0">
+      <span className="min-w-0 flex-1">
+        <Link
+          {...to}
+          className="block text-sm leading-5 font-semibold after:absolute after:-inset-x-2 after:inset-y-0 after:rounded-lg hover:text-accent-ink"
         >
-          {detail}
-        </span>
+          {title}
+        </Link>
+        <span className="block text-muted">{detail}</span>
       </span>
+      {fact !== undefined && (
+        <span className="shrink-0 text-muted tabular-nums">{fact}</span>
+      )}
       <AskRufi
         aria-label={ask.label}
+        className="relative size-7"
         onClick={() => {
           askRufi(ask.personId, [ask.chip]);
         }}
       />
-      {children}
+      <ChevronRight size={14} aria-hidden className="-ml-2 text-mark-ink" />
     </li>
   );
 }
@@ -67,6 +69,11 @@ function FollowUpItem({
   const { id, title, due } = followUp;
   return (
     <Row
+      to={{
+        to: "/people/$personId/follow-ups",
+        params: { personId },
+        search: { open: id },
+      }}
       title={title}
       detail={whenDue(state, due, now)}
       ask={{
@@ -78,17 +85,7 @@ function FollowUpItem({
           detail: "",
         },
       }}
-    >
-      <Link
-        to="/people/$personId/follow-ups"
-        params={{ personId }}
-        search={{ open: id }}
-        aria-label={`Open ${title}`}
-        className={OPEN}
-      >
-        <ArrowUpRight size={ICON} aria-hidden />
-      </Link>
-    </Row>
+    />
   );
 }
 
@@ -117,13 +114,16 @@ export function NeedsYou({
   return (
     <ListCard
       id="needs-you"
-      icon={Inbox}
       title="Needs you"
-      rows={documents.length + followUps.length}
+      note={String(documents.length + followUps.length)}
     >
       {documents.map((document) => (
         <Row
           key={document.id}
+          to={{
+            to: "/people/$personId/documents/$documentId",
+            params: { personId, documentId: document.id },
+          }}
           title={document.name}
           detail={waits(document)}
           ask={{
@@ -135,21 +135,45 @@ export function NeedsYou({
               detail: "",
             },
           }}
-        >
-          <Link
-            to="/people/$personId/documents/$documentId"
-            params={{ personId, documentId: document.id }}
-            aria-label={`Open ${document.name}`}
-            className={OPEN}
-          >
-            <ArrowUpRight size={ICON} aria-hidden />
-          </Link>
-        </Row>
+        />
       ))}
       {followUps.map((need) => (
         <FollowUpItem key={need.followUp.id} {...{ personId, need, now }} />
       ))}
     </ListCard>
+  );
+}
+
+/** A planned visit: what it is for, with whom, and when. */
+function VisitItem({
+  personId,
+  visit,
+  now,
+}: {
+  personId: string;
+  visit: VisitRow;
+  now: Date;
+}) {
+  const { title, sub } = wordsOf(visit);
+  return (
+    <Row
+      to={{
+        to: "/people/$personId/visits/$visitId",
+        params: { personId, visitId: visit.id },
+      }}
+      title={title}
+      detail={visit.reason === undefined ? "" : sub}
+      fact={visit.date && dueDate(visit.date.date, now)}
+      ask={{
+        label: `Ask Rufi about this visit: ${title}`,
+        personId,
+        chip: {
+          pointer: { type: "record", kind: "visit", id: visit.id },
+          label: title,
+          detail: "",
+        },
+      }}
+    />
   );
 }
 
@@ -165,51 +189,16 @@ export function ComingUp({
   return (
     <ListCard
       id="coming-up"
-      icon={CalendarDays}
       title="Coming up"
-      rows={items.length}
-      link={
-        <Link
-          to="/people/$personId/follow-ups"
-          params={{ personId }}
-          className="shrink-0 text-xs font-medium text-muted transition-colors hover:text-ink"
-        >
-          All follow-ups
-        </Link>
-      }
+      link={{ to: "/people/$personId/follow-ups", params: { personId } }}
     >
-      {items.map((need) => {
-        if ("followUp" in need)
-          return (
-            <FollowUpItem key={need.followUp.id} {...{ personId, need, now }} />
-          );
-        const title = visitTitle(need);
-        return (
-          <Row
-            key={need.id}
-            title={title}
-            detail={whenDue("coming_up", need.date, now)}
-            ask={{
-              label: `Ask Rufi about this visit: ${title}`,
-              personId,
-              chip: {
-                pointer: { type: "record", kind: "visit", id: need.id },
-                label: title,
-                detail: "",
-              },
-            }}
-          >
-            <Link
-              to="/people/$personId/visits/$visitId"
-              params={{ personId, visitId: need.id }}
-              aria-label={`Open ${title}`}
-              className={OPEN}
-            >
-              <ArrowUpRight size={ICON} aria-hidden />
-            </Link>
-          </Row>
-        );
-      })}
+      {items.map((need) =>
+        "followUp" in need ? (
+          <FollowUpItem key={need.followUp.id} {...{ personId, need, now }} />
+        ) : (
+          <VisitItem key={need.id} {...{ personId, visit: need, now }} />
+        ),
+      )}
     </ListCard>
   );
 }
@@ -222,12 +211,7 @@ export function RecentSaves({
   now: Date;
 }) {
   return (
-    <ListCard
-      id="recent-saves"
-      icon={Clock}
-      title="Recent saves"
-      rows={changes.length}
-    >
+    <ListCard id="recent-saves" title="Recent saves">
       {changes.map((change) => (
         <RecentView key={change.id} change={change} now={now} />
       ))}
@@ -268,13 +252,13 @@ function savedAt(iso: string, now: Date): string {
 /** One recent save: its summary and when, opening the receipt in full. */
 function RecentView({ change, now }: { change: RecentChange; now: Date }) {
   return (
-    <li className="border-t border-line py-0.75 first:border-t-0">
+    <li className="mx-4 border-t border-line/70 py-1.5 first:border-t-0">
       <details>
-        <summary className="cursor-pointer list-none rounded-lg leading-[1.0625rem] [&::-webkit-details-marker]:hidden">
-          <span className="block truncate font-medium">
+        <summary className="cursor-pointer list-none rounded-lg [&::-webkit-details-marker]:hidden">
+          <span className="block truncate text-sm leading-5 font-semibold">
             {summaryOf(change.receipt)}
           </span>
-          <span className="block truncate text-[0.6875rem] text-muted">
+          <span className="block truncate text-muted">
             {savedAt(change.at, now)}
           </span>
         </summary>

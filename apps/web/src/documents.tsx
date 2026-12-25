@@ -1,5 +1,6 @@
-// The Documents page: everything added for the person, newest first, with
-// a kind filter. Files are added from the button or by dropping them on the
+// The Documents page: everything added for the person, by what it is: first
+// what needs them, then by month, newest first, with a kind filter. The
+// papers of one file stand together. Files are added from the button or by dropping them on the
 // page; with none yet, Rufi waits behind the empty card and leans toward a
 // file dragged in. Two or more photos first show "3 photos → one document", with a
 // switch to make them separate and their order to change; a PDF is always
@@ -14,7 +15,19 @@ import {
   type DocumentSummary,
 } from "@rufi/contracts/documents";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FileText, Image, Plus, ScanText, X } from "lucide-react";
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  EyeOff,
+  Files,
+  FileText,
+  Image as ImageIcon,
+  LoaderCircle,
+  Plus,
+  ScanEye,
+  X,
+} from "lucide-react";
 import {
   type DragEvent,
   type ReactNode,
@@ -25,13 +38,15 @@ import {
 import { fetchFile } from "./api.ts";
 import { ACCEPT } from "./attach-choice.tsx";
 import { chooseFiles, showChat } from "./attach.tsx";
-import { AskRufi } from "./ask.tsx";
+import { AskRufi, ASKS } from "./ask.tsx";
+import type { BoxChip } from "./draft.ts";
+import { PageHead } from "./panes.tsx";
 import { askRufi, openPanel, usePanel } from "./panel.ts";
 import { printedDate, printedDay } from "./dates.ts";
 import { useDocuments } from "./reads.ts";
-import { openReading, RetryButton } from "./reading.tsx";
+import { RetryButton } from "./reading.tsx";
 import { PeekingRufi } from "./rufi-mark.tsx";
-import { Button, DOT, EmptyState, IconButton, Problem, TOUCH } from "./ui.tsx";
+import { Button, EmptyState, type Icon, IconButton, Problem } from "./ui.tsx";
 
 const KINDS: readonly { id: DocumentKind; name: string }[] = [
   { id: "lab_report", name: "Lab reports" },
@@ -78,8 +93,7 @@ export function DocumentsPage({ person }: { person: Person }) {
 
   return (
     <div
-      // A container: below 640 px of page the list stacks (List).
-      className="@container relative mx-auto min-h-full max-w-[880px] px-6 py-8"
+      className="@container relative mx-auto min-h-full max-w-[1160px] px-gutter"
       onDragOver={(event: DragEvent) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -98,39 +112,46 @@ export function DocumentsPage({ person }: { person: Person }) {
         choose([...event.dataTransfer.files]);
       }}
     >
-      <div className="mb-3 flex items-center gap-2.5">
-        <select
-          aria-label="Kind"
-          value={kind}
-          onChange={(event) => {
-            setKind(event.target.value as DocumentKind | "all");
-          }}
-          className="rounded-lg border border-line bg-surface px-2 py-1.5"
-        >
-          <option value="all">All kinds</option>
-          {KINDS.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.name}
-            </option>
-          ))}
-        </select>
-        <div className="flex-1" />
-        <Button look="main" icon={Plus} onClick={pick}>
-          Add…
-        </Button>
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          accept={ACCEPT}
-          aria-label="Choose documents"
-          className="hidden"
-          onChange={(event) => {
-            choose([...(event.target.files ?? [])]);
-            event.target.value = "";
-          }}
-        />
-      </div>
+      <PageHead
+        title="Documents"
+        actions={
+          <>
+            <select
+              aria-label="Kind"
+              value={kind}
+              onChange={(event) => {
+                setKind(event.target.value as DocumentKind | "all");
+              }}
+              className="h-9 rounded-lg border border-line bg-surface px-2 font-medium"
+            >
+              <option value="all">All kinds</option>
+              {KINDS.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name}
+                </option>
+              ))}
+            </select>
+            <Button look="main" icon={Plus} onClick={pick}>
+              Add…
+            </Button>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              accept={ACCEPT}
+              aria-label="Choose documents"
+              className="hidden"
+              onChange={(event) => {
+                choose([...(event.target.files ?? [])]);
+                event.target.value = "";
+              }}
+            />
+          </>
+        }
+      >
+        {list.length > 0 &&
+          `${String(list.length)} ${list.length === 1 ? "document" : "documents"}, newest first`}
+      </PageHead>
 
       {documents.data === undefined && documents.error ? (
         <Problem
@@ -235,7 +256,10 @@ export function placeWords(
   return `${place.pages.length === 1 ? "page" : "pages"} ${ranges(place.pages)} of ${String(place.of)}`;
 }
 
-/** A document's name: its first file's, and what else it holds. */
+/**
+ * What a document is called: its title, or its first file's name until Rufi
+ * AI gives one; and what else it holds.
+ */
 export function describe(document: DocumentSummary): {
   name: string;
   more: string;
@@ -251,39 +275,207 @@ export function describe(document: DocumentSummary): {
       : photos > 1
         ? `+ ${String(photos - 1)} more ${photos === 2 ? "photo" : "photos"}`
         : "";
-  return { name: first?.name ?? "Document", more };
+  return { name: document.title ?? first?.name ?? "Document", more };
 }
 
-/** A document's reading, in words, with what can be done about it. */
-function Status({
+type Standing = "saved" | "review" | "unreadable" | "busy" | "other";
+
+/** Where a document stands, in a word or two, and what kind of standing it is. */
+function standingOf(document: DocumentSummary): {
+  standing: Standing;
+  words: string;
+} {
+  const { status, reading, notSorted } = document;
+  if (status === "reading") return { standing: "busy", words: "Processing" };
+  if (status === "not_read") return { standing: "other", words: "Not read" };
+  if (reading !== null && reading.results > 0) {
+    return { standing: "review", words: "Needs review" };
+  }
+  if (document.canRetry) return { standing: "unreadable", words: "Unreadable" };
+  if (notSorted) return { standing: "other", words: "Not sorted" };
+  if (reading !== null && reading.itemsSaved > 0) {
+    return { standing: "saved", words: "Saved" };
+  }
+  return { standing: "other", words: document.statusLabel };
+}
+
+const STANDING_ICONS: Record<Exclude<Standing, "other">, Icon> = {
+  saved: Check,
+  review: ScanEye,
+  unreadable: EyeOff,
+  busy: LoaderCircle,
+};
+const STANDING_LOOKS: Record<Standing, string> = {
+  saved: "text-muted",
+  review: "rounded-full bg-accent-soft px-2.5 font-semibold text-accent-ink",
+  unreadable: "rounded-full border border-mark-ink px-2.5 font-semibold",
+  busy: "rounded-full bg-chosen px-2.5 font-semibold",
+  other: "text-muted",
+};
+
+/** A document's standing: always a word with its icon, never a colour alone. */
+export function StandingView({ document }: { document: DocumentSummary }) {
+  const { standing, words } = standingOf(document);
+  const Glyph = standing === "other" ? undefined : STANDING_ICONS[standing];
+  return (
+    <span
+      title={document.statusLabel}
+      className={`inline-flex h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap ${STANDING_LOOKS[standing]}`}
+    >
+      {Glyph && (
+        <Glyph
+          size={13}
+          aria-hidden
+          className={standing === "busy" ? "animate-spin" : ""}
+        />
+      )}
+      {words}
+    </span>
+  );
+}
+
+/** Whether another photo is the way out: reading the same one gives the same. */
+const isBadPhoto = (document: DocumentSummary) =>
+  standingOf(document).standing === "unreadable" &&
+  document.files.every((file) => file.mediaType !== "application/pdf");
+
+/**
+ * The one thing to do about a document that couldn't be read: another photo
+ * in place of a bad one, with the words that say so in the chat box, or
+ * Retry. Nothing for any other document.
+ */
+export function WayOut({
   personId,
   document,
 }: {
   personId: string;
   document: DocumentSummary;
 }) {
+  const navigate = useNavigate();
+  const picker = useRef<HTMLInputElement | null>(null);
+  if (!document.canRetry) return null;
+  if (!isBadPhoto(document)) {
+    return <RetryButton personId={personId} documentId={document.id} />;
+  }
+  const { name } = describe(document);
   return (
     <>
-      <span className="rounded-full bg-side px-2 py-px text-xs text-muted">
-        {document.statusLabel}
-      </span>
-      {document.canRetry && (
-        <RetryButton personId={personId} documentId={document.id} />
-      )}
-      {document.reading !== null && (
-        <Button
-          look="quiet"
-          icon={ScanText}
-          onClick={() => {
-            openReading(personId, document.id);
-          }}
-        >
-          View reading
-        </Button>
-      )}
+      <Button
+        icon={Camera}
+        {...ASKS}
+        onClick={() => {
+          picker.current?.click();
+        }}
+      >
+        Replace photo
+      </Button>
+      <input
+        ref={picker}
+        type="file"
+        accept={PHOTOS}
+        aria-label={`Choose a new photo of ${name}`}
+        className="hidden"
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          if (files.length === 0) return;
+          showChat(personId, navigate);
+          askRufi(
+            personId,
+            [documentChip(document)],
+            "This photo replaces the one that couldn't be read.",
+          );
+          void chooseFiles(personId, files);
+        }}
+      />
     </>
   );
 }
+
+const PHOTOS = ACCEPT.split(",")
+  .filter((type) => !type.includes("pdf"))
+  .join(",");
+
+/** A document as a chip in the chat box. */
+export const documentChip = (document: DocumentSummary): BoxChip => ({
+  pointer: { type: "document", id: document.id },
+  label: describe(document).name,
+  detail: "",
+});
+
+const dateOf = (document: DocumentSummary) =>
+  document.date ?? localDay(document.addedAt);
+
+/** An ISO time's day on this Mac: "2026-12-23". */
+const localDay = (iso: string) => {
+  const at = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+};
+
+/** A paper on its own, or the papers of one file together, in page order. */
+interface Packet {
+  id: string;
+  parts: readonly DocumentSummary[];
+}
+
+/** The list's parts: what needs the person, then by month, newest first. */
+function sectionsOf(
+  documents: readonly DocumentSummary[],
+): [string, Packet[]][] {
+  const packets = [
+    ...Map.groupBy(documents, (each) => each.packet ?? each.id),
+  ].map(([id, parts]) => ({
+    id,
+    parts: parts.toSorted(
+      (a, b) => (a.place?.pages[0] ?? 0) - (b.place?.pages[0] ?? 0),
+    ),
+  }));
+  const newest = ({ parts }: Packet) =>
+    parts.map(dateOf).toSorted().at(-1) ?? "";
+  const waits = ({ parts }: Packet) =>
+    parts.some(
+      (each) =>
+        each.status !== "done" ||
+        each.canRetry ||
+        each.notSorted ||
+        (each.reading?.results ?? 0) > 0,
+    );
+  const ordered = packets.toSorted((a, b) =>
+    newest(b).localeCompare(newest(a)),
+  );
+  const months = Map.groupBy(
+    ordered.filter((packet) => !waits(packet)),
+    (packet) => printedMonth(newest(packet)),
+  );
+  const waiting = ordered.filter(waits);
+  return [
+    ...(waiting.length > 0
+      ? [["Needs you", waiting] as [string, Packet[]]]
+      : []),
+    ...months,
+  ];
+}
+
+const LONG_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+/** "December 2026", or the year alone when that is all that is known. */
+const printedMonth = (date: string) =>
+  [LONG_MONTHS[Number(date.slice(5, 7)) - 1], date.slice(0, 4)]
+    .filter(Boolean)
+    .join(" ");
 
 function List({
   personId,
@@ -292,110 +484,133 @@ function List({
   personId: string;
   documents: readonly DocumentSummary[];
 }) {
+  return sectionsOf(documents).map(([title, packets]) => (
+    <section key={title} aria-label={title} className="mt-4 first-of-type:mt-0">
+      <h2 className="mb-1.5 text-sm font-semibold">{title}</h2>
+      <ul className="overflow-hidden rounded-xl border border-line bg-surface">
+        {packets.map(({ id, parts }) =>
+          parts.length === 1 && parts[0] ? (
+            <DocumentRow key={id} personId={personId} document={parts[0]} />
+          ) : (
+            <PacketRows key={id} personId={personId} parts={parts} />
+          ),
+        )}
+      </ul>
+    </section>
+  ));
+}
+
+/** The papers Rufi AI found in one file, under what the person added. */
+function PacketRows({
+  personId,
+  parts,
+}: {
+  personId: string;
+  parts: readonly DocumentSummary[];
+}) {
+  const [first] = parts;
+  const file = first?.files[0]?.name ?? "";
+  const from = parts.map((part) => part.lab).find((lab) => lab !== null);
   return (
-    <>
-      {/* The name keeps a minimum width and the dates one line; the status
-          asks for room for one line and wraps first. In a page narrower than
-          640 px (a phone) each document stacks: its name, then kind, date and
-          when it was added on one line, then its status and actions. The
-          roles are written out because WebKit drops a table's roles when its
-          parts change display. */}
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface px-3">
-        <table
-          role="table"
-          className="w-full border-collapse @max-[640px]:block"
+    <li className="border-t border-line/70 first:border-t-0">
+      <details open className="group/packet">
+        <summary className="flex min-h-[58px] cursor-pointer list-none items-center gap-3.5 px-4 py-2 hover:bg-hover [&::-webkit-details-marker]:hidden">
+          <DocumentIcon icon={Files} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold">
+              {from === undefined ? "One file" : `${from} packet`}
+            </span>
+            <span className="block truncate text-muted">
+              1 file, {parts.length} parts · {file}
+            </span>
+          </span>
+          <ChevronDown
+            size={14}
+            aria-hidden
+            className="shrink-0 -rotate-90 text-mark-ink transition-transform group-open/packet:rotate-0 motion-reduce:transition-none"
+          />
+        </summary>
+        <ul>
+          {parts.map((part) => (
+            <DocumentRow
+              key={part.id}
+              personId={personId}
+              document={part}
+              part
+            />
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+function DocumentIcon({ icon: Glyph }: { icon: Icon }) {
+  return (
+    <span className="grid h-10 w-8 shrink-0 place-items-center rounded-[5px] border border-line bg-page text-muted">
+      <Glyph size={16} aria-hidden />
+    </span>
+  );
+}
+
+/** One paper: what it is, what is in it, where it stands and its date. */
+function DocumentRow({
+  personId,
+  document,
+  part = false,
+}: {
+  personId: string;
+  document: DocumentSummary;
+  /** It is one of the papers of a file. */
+  part?: boolean;
+}) {
+  const { name, more } = describe(document);
+  const Glyph =
+    document.files[0]?.mediaType === "application/pdf" ? FileText : ImageIcon;
+  const sub = [
+    part && document.place
+      ? `${document.place.pages.length === 1 ? "Page" : "Pages"} ${ranges(document.place.pages)}`
+      : document.lab,
+    document.summary ??
+      (document.kind ? KIND_NAMES[document.kind] : more || undefined),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <li
+      className={`relative flex min-h-[58px] flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-line/70 py-2 pr-2 hover:bg-hover ${part ? "pl-[62px]" : "pl-4 first:border-t-0"}`}
+    >
+      <DocumentIcon icon={Glyph} />
+      <span className="min-w-40 flex-1">
+        <Link
+          to="/people/$personId/documents/$documentId"
+          params={{ personId, documentId: document.id }}
+          className="text-sm font-semibold wrap-anywhere after:absolute after:inset-0"
         >
-          <thead className="@max-[640px]:hidden">
-            <tr className="text-left text-xs text-muted [&>th]:pr-2.5">
-              <th className="py-2 font-normal">Document</th>
-              <th className="py-2 font-normal">Kind</th>
-              <th className="py-2 font-normal">Date</th>
-              <th className="py-2 font-normal">Added</th>
-              <th className="w-[376px] py-2 font-normal">Status</th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup" className="@max-[640px]:block">
-            {documents.map((document) => {
-              const { name, more } = describe(document);
-              const Icon =
-                document.files[0]?.mediaType === "application/pdf"
-                  ? FileText
-                  : Image;
-              return (
-                <tr
-                  key={document.id}
-                  role="row"
-                  className="group border-t border-line hover:bg-side [&>td]:pr-2.5 [&>td:last-child]:pr-0 @max-[640px]:flex @max-[640px]:flex-wrap @max-[640px]:items-baseline @max-[640px]:gap-x-1.5 @max-[640px]:py-2.5 @max-[640px]:first:border-t-0 @max-[640px]:[&>td]:py-0 @max-[640px]:[&>td]:pr-0"
-                >
-                  <td role="cell" className="py-2.5 @max-[640px]:basis-full">
-                    <Link
-                      to="/people/$personId/documents/$documentId"
-                      params={{ personId, documentId: document.id }}
-                      className={`flex w-fit min-w-28 items-center gap-2 text-left font-semibold hover:underline ${TOUCH}`}
-                    >
-                      <Icon
-                        size={16}
-                        className="shrink-0 text-muted"
-                        aria-hidden
-                      />
-                      <span className="min-w-0 wrap-anywhere">{name}</span>
-                    </Link>
-                    {more && <div className="ml-6 text-muted">{more}</div>}
-                  </td>
-                  <td
-                    role="cell"
-                    className={`py-2.5 text-muted @max-[640px]:ml-6 ${document.kind ? DOT : "@max-[640px]:hidden"}`}
-                  >
-                    {document.kind ? KIND_NAMES[document.kind] : "—"}
-                  </td>
-                  <td
-                    role="cell"
-                    className={`py-2.5 whitespace-nowrap text-muted ${!document.date ? "@max-[640px]:hidden" : `${DOT} ${document.kind ? "" : "@max-[640px]:ml-6"}`}`}
-                  >
-                    {document.date ? printedDate(document.date) : "—"}
-                  </td>
-                  <td
-                    role="cell"
-                    className={`py-2.5 whitespace-nowrap @max-[640px]:text-muted ${document.kind || document.date ? "" : "@max-[640px]:ml-6"}`}
-                  >
-                    {/* Without the column's heading, the words say what it is. */}
-                    <span className="hidden @max-[640px]:inline">Added </span>
-                    {printedDay(document.addedAt)}
-                  </td>
-                  <td
-                    role="cell"
-                    className="py-2.5 @max-[640px]:mt-1.5 @max-[640px]:ml-6 @max-[640px]:basis-full"
-                  >
-                    {/* The status, then what can be done: on one line when there is room. */}
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Status personId={personId} document={document} />
-                      {document.status !== "reading" && (
-                        <AskRufi
-                          className="ml-auto"
-                          onClick={() => {
-                            askRufi(personId, [
-                              {
-                                pointer: { type: "document", id: document.id },
-                                label: name,
-                                detail: "",
-                              },
-                            ]);
-                          }}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-2 px-0.5 text-muted">
-        Newest first. Two files with the same name are two documents when their
-        content differs.
-      </p>
-    </>
+          {name}
+        </Link>
+        <span className="block text-muted">{sub}</span>
+      </span>
+      <span className="relative">
+        <WayOut personId={personId} document={document} />
+      </span>
+      <StandingView document={document} />
+      <span className="w-[92px] text-right whitespace-nowrap text-muted tabular-nums">
+        {document.date
+          ? printedDate(document.date)
+          : printedDay(document.addedAt)}
+      </span>
+      <span className="w-8">
+        {document.status !== "reading" && (
+          <AskRufi
+            className="size-7"
+            onClick={() => {
+              askRufi(personId, [documentChip(document)]);
+            }}
+          />
+        )}
+      </span>
+    </li>
   );
 }
 

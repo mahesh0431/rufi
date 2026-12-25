@@ -19,11 +19,8 @@ import { usePeople, useRecordDetail } from "./reads.ts";
 import { settingsSearch } from "./settings-link.tsx";
 import { buttonLook, ICON, Problem } from "./ui.tsx";
 
-const BriefPage = lazy(() =>
-  import("./brief.tsx").then((m) => ({ default: m.BriefPage })),
-);
-const BriefsListPage = lazy(() =>
-  import("./brief.tsx").then((m) => ({ default: m.BriefsListPage })),
+const BriefsPage = lazy(() =>
+  import("./brief.tsx").then((m) => ({ default: m.BriefsPage })),
 );
 const MyHealthPage = lazy(() =>
   import("./my-health.tsx").then((m) => ({ default: m.MyHealthPage })),
@@ -55,14 +52,17 @@ const RecordPage = lazy(() =>
 const SignIn = lazy(() =>
   import("./signin.tsx").then((m) => ({ default: m.SignIn })),
 );
-const LabResultsPage = lazy(() =>
-  import("./tests.tsx").then((m) => ({ default: m.LabResultsPage })),
+const LabsPage = lazy(() =>
+  import("./labs.tsx").then((m) => ({ default: m.LabsPage })),
 );
-const TestPage = lazy(() =>
-  import("./tests.tsx").then((m) => ({ default: m.TestPage })),
+const VitalsPage = lazy(() =>
+  import("./vitals.tsx").then((m) => ({ default: m.VitalsPage })),
 );
-const VisitPage = lazy(() =>
-  import("./visit.tsx").then((m) => ({ default: m.VisitPage })),
+const MedicinesPage = lazy(() =>
+  import("./medicines.tsx").then((m) => ({ default: m.MedicinesPage })),
+);
+const ThreadPage = lazy(() =>
+  import("./threads.tsx").then((m) => ({ default: m.ThreadPage })),
 );
 
 // `?settings=<group>`, on any page: Settings open over it (settings-link.tsx).
@@ -92,8 +92,12 @@ const home = createRoute({
 const chat = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId/chat",
+  // The message a record's source opens the chat at.
+  validateSearch: (search): { entry?: string } =>
+    typeof search["entry"] === "string" ? { entry: search["entry"] } : {},
   component: function Chat() {
     const { personId } = chat.useParams();
+    const { entry } = chat.useSearch();
     const people = usePeople();
     if (people.data === undefined) {
       return people.error ? (
@@ -106,7 +110,7 @@ const chat = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return <ChatPage key={personId} person={person} />;
+    return <ChatPage key={personId} person={person} at={entry} />;
   },
 });
 
@@ -368,7 +372,7 @@ const record = createRoute({
     // Lab results lists tests; a lab result opens on its test's page.
     if (person && kind === "lab_result") {
       return open === undefined ? (
-        <LabResultsPage key={personId} person={person} />
+        <LabsPage key={personId} person={person} />
       ) : (
         <LabResultAt key={open} personId={personId} open={open} />
       );
@@ -383,18 +387,24 @@ const record = createRoute({
         />
       );
     }
-    if (!person || !isPageKind(kind)) {
+    if (!person || !isPageKind(kind) || kind === "lab_result") {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    if (kind === "measurement") {
+      return <VitalsPage key={personId} person={person} opened={open} />;
+    }
+    if (kind === "medicine_use") {
+      return <MedicinesPage key={personId} person={person} opened={open} />;
     }
     return (
       <RecordPage
-        key={`${personId}/${kind}/${open ?? ""}`}
+        key={`${personId}/${kind}`}
         person={person}
         kind={kind}
         proceduresOnly={
           kind === "care_event" && type === "procedure" && open === undefined
         }
-        {...(open !== undefined && { opened: open })}
+        opened={open}
       />
     );
   },
@@ -417,7 +427,14 @@ const visit = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return <VisitPage key={visitId} person={person} visitId={visitId} />;
+    return (
+      <RecordPage
+        key={personId}
+        person={person}
+        kind="visit"
+        opened={visitId}
+      />
+    );
   },
 });
 
@@ -441,12 +458,7 @@ const test = createRoute({
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
     return (
-      <TestPage
-        key={`${personId}/${testId}/${open ?? ""}`}
-        person={person}
-        testId={testId}
-        {...(open !== undefined && { opened: open })}
-      />
+      <LabsPage key={personId} person={person} testId={testId} opened={open} />
     );
   },
 });
@@ -470,13 +482,28 @@ const followUps = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return (
-      <FollowUpsPage
-        key={`${personId}/${open ?? ""}`}
-        person={person}
-        {...(open !== undefined && { opened: open })}
-      />
-    );
+    return <FollowUpsPage key={personId} person={person} opened={open} />;
+  },
+});
+
+const thread = createRoute({
+  getParentRoute: () => root,
+  path: "/people/$personId/threads/$threadId",
+  component: function ThreadAt() {
+    const { personId, threadId } = thread.useParams();
+    const people = usePeople();
+    if (people.data === undefined) {
+      return people.error ? (
+        <div className="px-6 py-8">
+          <Problem error={people.error} retry={() => void people.refetch()} />
+        </div>
+      ) : null;
+    }
+    const person = people.data.find((p) => p.id === personId);
+    if (!person) {
+      return <div className="px-6 py-8 text-muted">There is no page here.</div>;
+    }
+    return <ThreadPage key={threadId} person={person} threadId={threadId} />;
   },
 });
 
@@ -497,7 +524,7 @@ const briefsList = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return <BriefsListPage key={personId} person={person} />;
+    return <BriefsPage key={personId} person={person} />;
   },
 });
 
@@ -518,7 +545,7 @@ const brief = createRoute({
     if (!person) {
       return <div className="px-6 py-8 text-muted">There is no page here.</div>;
     }
-    return <BriefPage key={briefId} person={person} briefId={briefId} />;
+    return <BriefsPage key={personId} person={person} briefId={briefId} />;
   },
 });
 
@@ -555,7 +582,8 @@ const signIn = createRoute({
   path: "/sign-in",
   component: function SignInPage() {
     return (
-      <div className="mx-auto flex max-w-[620px] flex-col gap-8 px-6 py-8">
+      <div className="mx-auto flex max-w-[620px] flex-col gap-8 px-6 py-7">
+        <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
         <section>
           <h2 className="mb-2 font-semibold">Codex</h2>
           <SignIn provider="codex" />
@@ -599,6 +627,7 @@ export const router = createRouter({
     home,
     chat,
     myHealth,
+    thread,
     browse,
     signals,
     signalDetail,

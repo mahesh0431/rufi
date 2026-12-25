@@ -127,6 +127,7 @@ import {
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
 import { Receipt, ReceiptEntryView } from "./receipt-card.tsx";
+import { DocumentChip } from "./proof.tsx";
 import { Button, buttonLook, ICON, Problem } from "./ui.tsx";
 
 export { Receipt };
@@ -164,6 +165,8 @@ const textOf = (node: {
 
 /** A page of Rufi, as a reply links it: rufi:/documents/<id>. */
 const RUFI = /^rufi:(\/[^/].*)$/i;
+/** A document, and the page of it a reply cites. */
+const DOCUMENT = /^\/documents\/([^/?#]+)(?:\?page=(\d+))?$/;
 
 /** Opens a page of Rufi a reply links, in place. */
 function useOpenPage() {
@@ -209,15 +212,36 @@ function ReplyVisual({ html }: { html: string }) {
 }
 
 /**
- * A link to a page of Rufi in a reply: the person's page at that path,
+ * A link to a page of Rufi in a reply: a document as its chip, which opens
+ * the page cited beside the chat; else the person's page at that path,
  * opened in place by Rufi's router. A wrong path shows Rufi's "no page";
  * one that would leave the person's pages is its words only.
  */
-function RufiLink({ path, children }: { path: string; children: ReactNode }) {
+function RufiLink({
+  path,
+  words,
+  children,
+}: {
+  path: string;
+  /** Its words, as text. */
+  words: string;
+  children: ReactNode;
+}) {
   const personId = use(Whose);
   const openPage = useOpenPage();
   const href = personId === "" ? undefined : ownPage(personId, path);
   if (href === undefined) return <span>{children}</span>;
+  const cited = DOCUMENT.exec(path);
+  if (cited?.[1] !== undefined) {
+    return (
+      <DocumentChip
+        personId={personId}
+        documentId={decodeURIComponent(cited[1])}
+        page={cited[2] === undefined ? undefined : Number(cited[2])}
+        file={words}
+      />
+    );
+  }
   return (
     <a
       href={href}
@@ -247,7 +271,11 @@ const REPLY: Components = {
     }
     const page = href === undefined ? null : RUFI.exec(href);
     if (page?.[1] !== undefined) {
-      return <RufiLink path={page[1]}>{children}</RufiLink>;
+      return (
+        <RufiLink path={page[1]} words={node ? textOf(node) : ""}>
+          {children}
+        </RufiLink>
+      );
     }
     const path = fileIn(href);
     if (path === undefined) return webLink({ href, children, node, ...rest });
@@ -522,6 +550,7 @@ export function TranscriptView({
   inner,
   room = 0,
   onFollowing,
+  at,
 }: {
   live: StoreApi<Live>;
   /** Whose chat it is, for the links its lines open. */
@@ -535,6 +564,8 @@ export function TranscriptView({
   room?: number;
   /** Told when the view starts or stops following the chat's end. */
   onFollowing: (following: boolean) => void;
+  /** An entry to show, however far up: a record's source opened it. */
+  at?: string | undefined;
 }) {
   const shown = useStore(live, useShallow(lines));
   const status = useStore(live, (state) => state.status);
@@ -974,6 +1005,33 @@ export function TranscriptView({
     anchor.current = node ? { node, top: topOf(node) } : null;
   });
 
+  // The entry asked for: older pages until it is there, then into view once.
+  const found = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root || at === undefined || found.current === at) return;
+    const node = log.current?.querySelector<HTMLElement>(
+      `[data-entry="${CSS.escape(at)}"]`,
+    );
+    if (!node) {
+      if (status === "open" && before !== null && older === "idle") onOlder();
+      return;
+    }
+    found.current = at;
+    stopChaseRef.current();
+    pinned.current = false;
+    syncFollowing(false);
+    node.scrollIntoView({ block: "center" });
+    seen.current = viewOf(root);
+    node.animate(
+      [
+        { boxShadow: "0 0 0 2px var(--accent)", offset: 0.6 },
+        { boxShadow: "0 0 0 2px transparent" },
+      ],
+      { duration: 2500 },
+    );
+  }, [at, shown, status, before, older, onOlder, syncFollowing]);
+
   // Positioned, so what is placed in the transcript (the screen-reader words
   // of each step) scrolls with it and never makes the page around it scroll.
   return (
@@ -1344,7 +1402,15 @@ function MessageView({
         >
           {added.map(({ ref, label, detail, deleted }) => (
             <li key={`${ref.type}:${ref.id}`} className="max-w-full">
-              <ChipView chip={{ pointer: ref, label, detail, deleted }} />
+              {ref.type === "document" && !deleted && !ref.readAgain ? (
+                <DocumentChip
+                  personId={personId}
+                  documentId={ref.id}
+                  file={label}
+                />
+              ) : (
+                <ChipView chip={{ pointer: ref, label, detail, deleted }} />
+              )}
             </li>
           ))}
         </ul>
@@ -1998,20 +2064,13 @@ function ReceiptEntry({
   );
 }
 
-/** An event's way to its document: Open its page, or Retry it. */
+/** An event's way to its document: its chip, or Retry it. */
 function EventLink({ link }: { link: NonNullable<Entry["link"]> }) {
   const personId = use(Whose);
   return link.action === "retry" ? (
     <RetryButton personId={personId} documentId={link.document} />
   ) : (
-    <Link
-      to="/people/$personId/documents/$documentId"
-      params={{ personId, documentId: link.document }}
-      className={buttonLook({ look: "quiet" })}
-    >
-      <ArrowUpRight size={ICON} aria-hidden />
-      Open
-    </Link>
+    <DocumentChip personId={personId} documentId={link.document} />
   );
 }
 

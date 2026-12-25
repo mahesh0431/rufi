@@ -142,17 +142,18 @@ export function seriesShape(type: string): Record<string, unknown> {
       borderSkipped: "bottom",
     };
   }
+  // Straight from value to value: a curve would say more than was measured.
   return {
     borderWidth: 2,
-    tension: 0.25,
+    tension: 0,
   };
 }
 
 /**
  * The look of a chart's `index`th series, of chart type `type`: curated
  * 6-colour soothing palette (`--chart-1`..`--chart-6`). Bars use rounded
- * corners with soft rich fill and no border; lines use crisp 2px strokes
- * with subtle smoothing and distinct point shapes.
+ * corners with soft rich fill and no border; lines are straight 2px
+ * strokes with distinct point shapes.
  */
 export function seriesLook(
   index: number,

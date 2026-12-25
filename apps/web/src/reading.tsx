@@ -9,19 +9,14 @@ import {
   type Fixable,
   ReadingView,
 } from "@rufi/contracts/documents";
-import { useQuery } from "@tanstack/react-query";
 import { RotateCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { create } from "zustand/react";
-import { read } from "./api.ts";
 import { useNavigate } from "@tanstack/react-router";
 import { showChat } from "./attach.tsx";
 import { askRufi } from "./panel.ts";
-import { useDocuments, useDocumentItems } from "./reads.ts";
+import { useDocuments, useDocumentItems, useReading } from "./reads.ts";
 import { Button, IconButton, Problem } from "./ui.tsx";
-
-const documentsPath = (personId: string) =>
-  `/api/people/${encodeURIComponent(personId)}/documents`;
 
 /**
  * What a document's page and its reading say once nothing waits, from its
@@ -171,17 +166,7 @@ function Sheet({
   personId: string;
   documentId: string;
 }) {
-  const view = useQuery({
-    queryKey: ["reading", personId, documentId],
-    queryFn: () =>
-      read(
-        ReadingView,
-        "GET",
-        `${documentsPath(personId)}/${encodeURIComponent(documentId)}/reading`,
-      ),
-    // Closed, its work is let go: opened again, it never shows an earlier run.
-    gcTime: 0,
-  });
+  const view = useReading(personId, documentId);
   const reading = view.data;
   const items = useDocumentItems(personId, documentId);
   const document = useDocuments(personId).data?.find(
@@ -305,21 +290,5 @@ function PageWork({
         </p>
       )}
     </section>
-  );
-}
-
-export function Tag({
-  children,
-  strong,
-}: {
-  children: string;
-  strong?: boolean;
-}) {
-  return (
-    <span
-      className={`ml-1 rounded-full border px-1.5 text-[0.6875rem] whitespace-nowrap ${strong ? "border-transparent bg-accent-soft text-accent-ink" : "border-line text-muted"}`}
-    >
-      {children}
-    </span>
   );
 }

@@ -245,6 +245,8 @@ export type ReceiptAction = typeof ReceiptAction.Type;
 
 /** One saved record change in a structured receipt card. */
 export const ReceiptItem = Schema.Struct({
+  /** A result's test, its value, the lab's flag and its date, each apart. */
+  name: Schema.optionalKey(Schema.String),
   value: Schema.optionalKey(Schema.String),
   flag: Schema.optionalKey(Schema.String),
   date: Schema.optionalKey(Schema.String),

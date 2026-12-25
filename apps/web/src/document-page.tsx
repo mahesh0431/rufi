@@ -1,16 +1,15 @@
-// A document's page: its draft items (Rufi AI's, from the reader's copies),
-// beside the page they came from, each with the
-// words it came from and why it is worth a look. A click on a row shows its
-// page; "Worth a look only" keeps the items with a reason. A fix changes an
-// item's printed fields and keeps the drafted ones; it names the item's
-// version, so a fix made on an older one (another tab fixed it first) is
-// refused with the value as it is now. A draft whose page was read again
-// since is out of date: shown so, and never saved.
-// Nothing here saves to the record: "Save in chat" puts the words
-// in the chat box, and the person sends them; once nothing waits, the page
-// says what was saved and set aside, and has no Save in chat. An item goes
-// into the chat as a chip too: Ask Rufi on its row. The page stays, to read
-// beside what you write.
+// A document's page: what Rufi read from it beside the original. A lab
+// report has its results, the ones to check first: each with the words why,
+// that part of the page enlarged and a field to fix it in. A prescription,
+// letter or other paper has its words, and what was saved from it (the
+// visit, its medicines and conditions). A click on a result marks it on the
+// page. A fix changes an item's printed fields and keeps the drafted ones;
+// it names the item's version, so a fix made on an older one (another tab
+// fixed it first) is refused with the value as it is now. A draft whose
+// page was read again since is out of date: shown so, and never saved.
+// Nothing here saves to the record: "Save in chat" puts the words in the
+// chat box, and the person sends them. An item goes into the chat as a chip
+// too: Ask Rufi on its row. The page stays, to read beside what you write.
 import {
   DocumentItems,
   DraftItem,
@@ -24,47 +23,63 @@ import { Schema } from "effect";
 import {
   Check,
   ChevronLeft,
-  ChevronRight,
+  EyeOff,
   FileText,
   MessageCircle,
   Pencil,
   ScanText,
   X,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { type SyntheticEvent, useEffect, useId, useState } from "react";
 import { useStore } from "zustand";
 import { ApiError, read } from "./api.ts";
 import { AskRufi, ASKS } from "./ask.tsx";
 import { boxFor } from "./boxes.ts";
 import { printedDate, printedDay } from "./dates.ts";
 import { DeleteDocument } from "./delete-document.tsx";
-import { describe, KIND_NAMES, placeWords, Viewer } from "./documents.tsx";
+import {
+  describe,
+  documentChip,
+  KIND_NAMES,
+  placeWords,
+  StandingView,
+  Viewer,
+  WayOut,
+} from "./documents.tsx";
 import type { BoxChip } from "./draft.ts";
 import { messageOf, retain } from "./live.ts";
+import { Original } from "./original.tsx";
 import { askRufi } from "./panel.ts";
+import { LinkedRow, Part } from "./panes.tsx";
 import { PageImage } from "./page-image.tsx";
 import { documentPath, pagePath } from "./pages.ts";
-import { queries, useDocumentItems, useDocuments } from "./reads.ts";
+import {
+  queries,
+  useDocumentItems,
+  useDocuments,
+  useReading,
+  useRecordDetail,
+} from "./reads.ts";
 import {
   FIELDS,
   fixesOf,
   openReading,
   ReaderRead,
-  RetryButton,
   settledLine,
-  Tag,
 } from "./reading.tsx";
-import { Button, IconButton, Problem } from "./ui.tsx";
-
-const PAGE_STATE = {
-  read: "read",
-  nothing_here: "nothing here",
-  unreadable: "couldn't be read",
-  not_looked_at: "not looked at",
-} as const;
+import {
+  cellsOf,
+  isBad,
+  linkOf,
+  linkTo,
+  nounNamed,
+  nounOf,
+} from "./record-words.ts";
+import { Marked } from "./transcript.tsx";
+import { Button, buttonLook, IconButton, Problem, Tag } from "./ui.tsx";
 
 type Item = DraftItem;
-type Page = DocumentItems["pages"][number];
+type Extract = NonNullable<DocumentItems["extracts"]>[number];
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${String(count)} ${count === 1 ? one : many}`;
@@ -103,19 +118,13 @@ export function DocumentPage({
     );
   }
   if (!document || items.data === undefined) return null;
-  // A container: in a page narrower than 640 px (a phone) the document grows
-  // with what it holds and scrolls as one, its page image first. It holds
-  // the whole document at every width, so the page's room under the chat bar
-  // stays after the document's footer.
   return (
-    <div className="@container flex min-h-full flex-col">
-      <Checking
-        person={person}
-        document={document}
-        items={items.data}
-        cited={cited}
-      />
-    </div>
+    <Checking
+      person={person}
+      document={document}
+      items={items.data}
+      cited={cited}
+    />
   );
 }
 
@@ -158,9 +167,7 @@ function Checking({
   items: DocumentItems;
   cited: number | undefined;
 }) {
-  const [lookOnly, setLookOnly] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(undefined);
-  const [fixing, setFixing] = useState<string | undefined>(undefined);
   const [shown, setShown] = useState(
     items.pages.some((page) => page.position === cited)
       ? cited
@@ -168,176 +175,139 @@ function Checking({
   );
   const [original, setOriginal] = useState(false);
   const { name } = describe(document);
+  const results = items.items;
+  const extracts = items.extracts ?? [];
   // A draft whose page was read again since can't be saved: it isn't counted.
-  const pending = items.items.filter(
-    (i) => i.status === "pending" && !i.outOfDate,
-  );
-  const look = pending.filter((i) => i.unsure.length > 0);
-  const fixed = pending.filter((i) => fixesOf(i).length > 0);
-  /** A page's items, also those the filter hides. */
-  const count = (position: number) =>
-    items.items.filter((i) => i.page === position).length;
-  const marked = items.items.filter((i) => i.unsure.length > 0);
-  const listed = lookOnly ? marked : items.items;
-  const left = plural(pending.length, "result");
-  const settled = settledLine(items);
-  const saved = items.items.filter((i) => i.status === "saved").length;
-  const setAside = items.items.filter((i) => i.status === "dismissed").length;
+  const pending = results.filter((i) => i.status === "pending" && !i.outOfDate);
   const about = [
-    ...(document.kind ? [KIND_NAMES[document.kind]] : []),
+    document.lab,
+    document.date && printedDate(document.date),
+    document.kind && KIND_NAMES[document.kind],
     document.place
       ? placeWords(document.place)
       : plural(items.pages.length, "page"),
-    ...(document.lab ? [document.lab] : []),
-    ...(document.date ? [printedDate(document.date)] : []),
     `added ${printedDay(document.addedAt)}`,
-  ].join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const select = (item: Item | Extract) => {
+    setSelected(item.id);
+    setShown(item.page);
+  };
+  const chosen = results.find(
+    (item) =>
+      item.id ===
+      (selected ?? pending.find((each) => each.unsure.length > 0)?.id),
+  );
+  const mark = chosen?.page === shown ? chosen?.bbox : undefined;
 
   return (
-    <div className="flex min-h-[420px] flex-1 flex-col @max-[640px]:flex-none">
-      <div className="flex flex-wrap items-center gap-2.5 px-5 pt-3.5 pb-2.5">
+    // Side by side, the two parts fill the room and scroll inside it; in a
+    // page narrower than 640 px (a phone) they scroll as one, the original
+    // first.
+    <div className="@container absolute inset-0 flex flex-col @max-[640px]/pane:overflow-y-auto">
+      <header
+        data-page-head=""
+        className="flex min-h-[80px] shrink-0 flex-wrap items-start gap-x-2.5 gap-y-2 border-b border-line py-[18px] pr-14 pl-3"
+      >
+        <Link
+          to="/people/$personId/documents"
+          params={{ personId: person.id }}
+          aria-label="Documents"
+          className={buttonLook({ look: "quiet", shape: "icon" })}
+        >
+          <ChevronLeft size={18} aria-hidden />
+        </Link>
         {/* The name and its lines keep room to read; in a small window the
             actions go below them. */}
         <div className="min-w-0 flex-1 basis-80">
-          <h2 className="truncate @max-[640px]:whitespace-normal @max-[640px]:wrap-anywhere">
-            <b className="text-[0.875rem]">{name}</b>{" "}
-            <span className="text-muted">· {about}</span>
-          </h2>
-          {document.notSorted && (
-            <p className="text-xs text-pretty">Not sorted yet</p>
-          )}
-          <p className="text-xs text-muted">
-            {settled ??
-              "What the reader read, not saved. These become part of your health record only when you save them in the chat."}
-          </p>
-          {items.savedAs.length > 0 && (
-            <p className="text-xs">
-              <span className="text-muted">Saved as</span>
-              {items.savedAs.map((visit) => (
-                <Link
-                  key={visit.id}
-                  to="/people/$personId/visits/$visitId"
-                  params={{ personId: person.id, visitId: visit.id }}
-                  className="ml-2 rounded-md text-accent-ink hover:bg-accent-soft"
-                >
-                  Visit · {visit.label}
-                </Link>
-              ))}
-            </p>
-          )}
+          <h1 className="text-xl leading-7 font-bold tracking-tight wrap-anywhere">
+            {name}
+          </h1>
+          <p className="text-muted">{about}</p>
         </div>
-        {document.canRetry && (
-          <RetryButton personId={person.id} documentId={document.id} />
-        )}
-        <Button
+        <span className="flex h-9 items-center">
+          <StandingView document={document} />
+        </span>
+        <WayOut personId={person.id} document={document} />
+        <IconButton
+          label="View original"
           icon={FileText}
           onClick={() => {
             setOriginal(true);
           }}
-        >
-          View original
-        </Button>
+        />
         {document.reading !== null && (
-          <Button
+          <IconButton
+            label="View reading"
             icon={ScanText}
             onClick={() => {
               openReading(person.id, document.id);
             }}
-          >
-            View reading
-          </Button>
+          />
         )}
         <DeleteDocument
           personId={person.id}
           documentId={document.id}
           name={name}
         />
-      </div>
-
-      {/* Side by side, the two parts fill the room and scroll inside it: their
-          size doesn't count towards the page's (contain: size). */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 px-5 pb-3.5 @min-[640px]:flex-row @min-[640px]:contain-size @max-[640px]:flex-none">
-        <section
-          aria-label="Items"
-          className="flex min-h-0 min-w-0 flex-[1.15] flex-col overflow-hidden rounded-xl border border-line bg-surface @max-[640px]:flex-none"
-        >
-          <div className="flex items-center gap-2.5 border-b border-line px-3 py-2">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={lookOnly}
-                onChange={(event) => {
-                  setLookOnly(event.target.checked);
-                }}
-                className="accent-accent"
-              />
-              Worth a look only ({marked.length})
-            </label>
-            <span className="flex-1" />
-            <span className="text-xs text-muted">
-              {(settled !== null
-                ? [
-                    ...(saved > 0 ? [`${String(saved)} saved`] : []),
-                    ...(setAside > 0 ? [`${String(setAside)} set aside`] : []),
-                  ]
-                : [
-                    left,
-                    `${String(look.length)} worth a look`,
-                    ...(fixed.length > 0
-                      ? [`${String(fixed.length)} fixed by you`]
-                      : []),
-                  ]
-              ).join(" · ")}
-            </span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Items
-              personId={person.id}
-              documentId={document.id}
-              status={document.status}
-              pages={items.pages}
-              items={listed}
-              lookOnly={lookOnly}
-              count={count}
-              selected={selected}
-              fixing={fixing}
-              select={(item) => {
-                setSelected(item.id);
-                setShown(item.page);
-              }}
-              fix={setFixing}
-              add={(item) => {
-                askRufi(person.id, [chipOf(item)]);
-              }}
-            />
-          </div>
-        </section>
-        <PageView
-          personId={person.id}
-          documentId={document.id}
-          position={shown}
-          pages={items.pages}
-          place={document.place}
-          show={setShown}
-          count={count}
+        <AskRufi
+          className="opacity-100"
+          onClick={() => {
+            askRufi(person.id, [documentChip(document)]);
+          }}
         />
-      </div>
+      </header>
 
-      <div className="flex items-center gap-2.5 border-t border-line bg-surface px-5 py-2.5">
-        <span className="text-muted">
-          {pending.length === 0
-            ? "Nothing here waits to be saved."
-            : `Not saved yet: ${left}.`}
-        </span>
-        <span className="flex-1" />
-        {pending.length > 0 && (
-          <SaveInChat
+      <div className="flex min-h-0 flex-1 @max-[640px]/pane:flex-none @max-[640px]/pane:flex-col">
+        <section
+          aria-label="What it says"
+          className="@container flex min-w-0 flex-1 flex-col bg-surface"
+        >
+          <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-1 pb-24 @max-[520px]:px-4 @max-[640px]/pane:overflow-visible">
+            <Unread document={document} items={items} />
+            {results.length > 0 ? (
+              <Results
+                personId={person.id}
+                documentId={document.id}
+                items={results}
+                selected={chosen?.id}
+                select={select}
+              />
+            ) : (
+              <Words personId={person.id} documentId={document.id} />
+            )}
+            <Extracts extracts={extracts} saved={items.savedAs.length > 0} />
+            <InTheRecord personId={person.id} visits={items.savedAs} />
+          </div>
+          {results.length > 0 && (
+            <div className="flex min-h-14 shrink-0 items-center gap-2.5 border-t border-line px-8 py-2.5 @max-[520px]:px-4">
+              <span className="flex-1 text-muted">
+                {pending.length === 0
+                  ? (settledLine(items) ?? "Nothing here waits to be saved.")
+                  : `${plural(pending.length, "result")}, not saved yet`}
+              </span>
+              {pending.length > 0 && (
+                <SaveInChat
+                  personId={person.id}
+                  document={document}
+                  count={pending.length}
+                />
+              )}
+            </div>
+          )}
+        </section>
+        <div className="flex min-w-0 flex-[1.15] border-l border-line @max-[640px]/pane:order-first @max-[640px]/pane:h-[60vh] @max-[640px]/pane:flex-none @max-[640px]/pane:border-b @max-[640px]/pane:border-l-0">
+          <Original
             personId={person.id}
-            document={document}
-            name={name}
-            count={pending.length}
+            documentId={document.id}
+            position={shown}
+            pages={items.pages}
+            place={document.place}
+            show={setShown}
+            mark={mark}
           />
-        )}
+        </div>
       </div>
 
       {original && (
@@ -353,6 +323,192 @@ function Checking({
   );
 }
 
+/** Pages Rufi has no words from, and why; what to do is in the heading. */
+function Unread({
+  document,
+  items,
+}: {
+  document: DocumentSummary;
+  items: DocumentItems;
+}) {
+  if (document.status === "reading") {
+    return <p className="mt-5 text-muted">Reading this document…</p>;
+  }
+  if (document.status === "not_read") {
+    return <p className="mt-5 text-muted">This document isn't read yet.</p>;
+  }
+  return items.pages
+    .filter(({ state }) => state === "unreadable" || state === "not_looked_at")
+    .map(({ position, state, why }) => (
+      <p
+        key={position}
+        className="mt-5 flex items-start gap-2.5 rounded-lg bg-hover px-3.5 py-2.5 text-sm"
+      >
+        <EyeOff size={16} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+        <span>
+          <b className="font-semibold">Page {position}</b> ·{" "}
+          {state === "unreadable" ? (why ?? "Couldn't be read") : "Not read"}
+        </span>
+      </p>
+    ));
+}
+
+/** The reader's copy of each page: the words on the paper. */
+function Words({
+  personId,
+  documentId,
+}: {
+  personId: string;
+  documentId: string;
+}) {
+  const reading = useReading(personId, documentId);
+  if (reading.error) {
+    return (
+      <div className="mt-5">
+        <Problem error={reading.error} retry={() => void reading.refetch()} />
+      </div>
+    );
+  }
+  const pages = (reading.data?.pages ?? []).filter(
+    (page) => page.state === "read" && page.copy !== null,
+  );
+  return pages.map((page) => (
+    <Part key={page.position} title={`Page ${String(page.position)}`}>
+      <div className="reply text-sm leading-relaxed whitespace-pre-line">
+        <Marked text={page.copy ?? ""} links={false} />
+      </div>
+    </Part>
+  ));
+}
+
+/** What an extract says, from the fields the reader gave it. */
+function extractWords({ fields }: Extract): { title: string; detail: string } {
+  const text = (name: string) =>
+    typeof fields[name] === "string" ? fields[name] : undefined;
+  return {
+    title:
+      text("display_name") ??
+      text("name") ??
+      text("substance") ??
+      text("title") ??
+      text("reason") ??
+      text("doctor") ??
+      "",
+    detail: [
+      text("strength"),
+      text("directions"),
+      text("reaction"),
+      text("severity"),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+const STATES: Record<string, string> = {
+  pending: "Not saved",
+  saved: "Saved",
+  dismissed: "Set aside",
+};
+
+/** What Rufi found in a paper that isn't a result; saved ones are below. */
+function Extracts({
+  extracts,
+  saved,
+}: {
+  extracts: readonly Extract[];
+  /** What was saved is listed as it is in the record. */
+  saved: boolean;
+}) {
+  const shown = extracts.filter((each) => !saved || each.status !== "saved");
+  if (shown.length === 0) return null;
+  return (
+    <Part title="Found in it">
+      <ul className="border-b border-line/70">
+        {shown.map((extract) => {
+          const { title, detail } = extractWords(extract);
+          return (
+            <li
+              key={extract.id}
+              className="flex min-h-10 items-center gap-3 border-t border-line/70 py-1.5"
+            >
+              <span className="w-20 shrink-0 text-muted">
+                {nounNamed(extract.kind)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <b className="text-sm font-semibold">{title}</b>
+                {detail !== "" && (
+                  <span className="block text-muted">{detail}</span>
+                )}
+                {extract.unsure.map((why) => (
+                  <span key={why} className="block text-muted">
+                    {why}
+                  </span>
+                ))}
+              </span>
+              <span className="text-muted">
+                {extract.outOfDate
+                  ? "Out of date"
+                  : (STATES[extract.status] ?? "")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </Part>
+  );
+}
+
+/** The visits saved from the document, and what was saved from each. */
+function InTheRecord({
+  personId,
+  visits,
+}: {
+  personId: string;
+  visits: DocumentItems["savedAs"];
+}) {
+  if (visits.length === 0) return null;
+  return (
+    <Part title="In the record">
+      <ul className="border-b border-line/70">
+        {visits.map((visit) => (
+          <VisitSaved key={visit.id} personId={personId} visit={visit} />
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+function VisitSaved({
+  personId,
+  visit,
+}: {
+  personId: string;
+  visit: DocumentItems["savedAs"][number];
+}) {
+  const saved = useRecordDetail(personId, "visit", visit.id).data?.fromVisit;
+  return (
+    <>
+      <LinkedRow
+        to={linkTo(personId, "visit", visit.id)}
+        kind="Visit"
+        title={visit.label}
+      />
+      {saved?.map((row) =>
+        isBad(row) ? null : (
+          <LinkedRow
+            key={row.id}
+            to={linkOf(personId, row)}
+            kind={nounOf(row)}
+            title={cellsOf(row).title}
+            fact={cellsOf(row).status}
+          />
+        ),
+      )}
+    </>
+  );
+}
+
 /** A draft item as a chip: what its row shows. */
 const chipOf = (item: Item): BoxChip => ({
   pointer: { type: "draft_item", id: item.id },
@@ -362,273 +518,284 @@ const chipOf = (item: Item): BoxChip => ({
   detail: "",
 });
 
-function Items({
+/** A lab report's results: to check, read clearly, then what was decided. */
+function Results({
   personId,
   documentId,
-  status,
-  pages,
   items,
-  lookOnly,
-  count,
   selected,
-  fixing,
   select,
-  fix,
-  add,
 }: {
   personId: string;
   documentId: string;
-  status: DocumentSummary["status"];
-  pages: readonly Page[];
   items: readonly Item[];
-  lookOnly: boolean;
-  /** A page's items, also those the filter hides. */
-  count: (position: number) => number;
   selected: string | undefined;
-  fixing: string | undefined;
   select: (item: Item) => void;
-  fix: (id: string | undefined) => void;
-  add: (item: Item) => void;
 }) {
-  if (status === "not_read" || status === "reading") {
-    return (
-      <p className="px-3 py-4 text-muted">
-        {status === "reading"
-          ? "The reader is reading this document. Its items show here when it's done."
-          : "This document isn't read yet."}
-      </p>
+  const waits = (item: Item) => item.status === "pending" && !item.outOfDate;
+  const check = items.filter((item) => waits(item) && item.unsure.length > 0);
+  const clear = items.filter((item) => waits(item) && item.unsure.length === 0);
+  const rest = (title: string, some: readonly Item[]) =>
+    some.length > 0 && (
+      <Part title={title}>
+        <ul className="border-b border-line/70">
+          {some.map((item) => (
+            <ResultRow
+              key={item.id}
+              personId={personId}
+              documentId={documentId}
+              item={item}
+              selected={item.id === selected}
+              select={() => {
+                select(item);
+              }}
+            />
+          ))}
+        </ul>
+      </Part>
     );
-  }
-  const shownPages = pages.filter(
-    (page) => !lookOnly || items.some((i) => i.page === page.position),
-  );
-  if (shownPages.length === 0) {
-    return (
-      <p className="px-3 py-4 text-muted">
-        {lookOnly ? "Nothing is worth a look." : "No items were read."}
-      </p>
-    );
-  }
-  // In a page narrower than 640 px, each item stacks: its name, then its
-  // value, range and marks, then its buttons. The roles are written out:
-  // WebKit drops a table's when its parts change display.
   return (
-    <table role="table" className="w-full border-collapse @max-[640px]:block">
-      <thead className="@max-[640px]:hidden">
-        <tr role="row" className="text-left text-xs text-muted">
-          <th
-            role="columnheader"
-            className="sticky top-0 bg-surface px-2.5 py-1.5 font-normal"
-          >
-            Test
-          </th>
-          <th
-            role="columnheader"
-            className="sticky top-0 bg-surface px-2.5 py-1.5 font-normal"
-          >
-            Value
-          </th>
-          <th
-            role="columnheader"
-            className="sticky top-0 bg-surface px-2.5 py-1.5 font-normal"
-          >
-            Range
-          </th>
-          <th
-            role="columnheader"
-            className="sticky top-0 bg-surface px-2.5 py-1.5 font-normal"
-          >
-            <span className="sr-only">Marks</span>
-          </th>
-        </tr>
-      </thead>
-      {shownPages.map((page) => {
-        const mine = items.filter((i) => i.page === page.position);
-        return (
-          <tbody
-            key={page.position}
-            role="rowgroup"
-            className="@max-[640px]:block"
-          >
-            <tr role="row" className="@max-[640px]:block">
-              <td
-                role="cell"
-                colSpan={4}
-                className="border-t border-line bg-side px-2.5 py-1 text-xs text-muted @max-[640px]:block"
-              >
-                <b className="font-semibold text-ink">Page {page.position}</b>
-                {" · "}
-                {pageWords(page, count(page.position))}
-                {page.state === "not_looked_at" ||
-                page.state === "unreadable" ? (
-                  <>
-                    {" "}
-                    <RetryButton personId={personId} documentId={documentId} />
-                  </>
-                ) : null}
-              </td>
-            </tr>
-            {mine.map((item) => (
-              <Row
+    <>
+      {check.length > 0 && (
+        <Part title={`${String(check.length)} to check`}>
+          <ul className="flex flex-col gap-3">
+            {check.map((item) => (
+              <CheckCard
                 key={item.id}
                 personId={personId}
                 documentId={documentId}
                 item={item}
-                selected={item.id === selected}
-                fixing={item.id === fixing}
                 select={() => {
                   select(item);
                 }}
-                fix={fix}
-                add={() => {
-                  add(item);
-                }}
               />
             ))}
-          </tbody>
-        );
-      })}
-    </table>
+          </ul>
+        </Part>
+      )}
+      {rest(check.length > 0 ? "Read clearly" : "Results", clear)}
+      {rest(
+        "Saved",
+        items.filter((item) => item.status === "saved"),
+      )}
+      {rest(
+        "Set aside",
+        items.filter((item) => item.status === "dismissed"),
+      )}
+      {rest(
+        "Out of date",
+        items.filter((item) => item.status === "pending" && item.outOfDate),
+      )}
+    </>
   );
 }
 
-/** A page's state in words, as its heading says it. */
-function pageWords(page: Page, items: number): string {
-  return page.state === null
-    ? "not read yet"
-    : page.state === "read"
-      ? `read · ${plural(items, "item")}`
-      : page.state === "unreadable" && page.why
-        ? `couldn't be read: ${page.why}`
-        : PAGE_STATE[page.state];
+/**
+ * A result the reader wasn't sure of: why, that part of the page enlarged,
+ * the words as it copied them, and its value to fix.
+ */
+function CheckCard({
+  personId,
+  documentId,
+  item,
+  select,
+}: {
+  personId: string;
+  documentId: string;
+  item: Item;
+  select: () => void;
+}) {
+  const { fields, bbox, quote } = item;
+  const fixed = fixesOf(item).length > 0;
+  return (
+    <li
+      aria-label={fields.test_name}
+      className="rounded-xl border border-accent px-5 pt-4 pb-5"
+    >
+      <div className="flex items-baseline gap-2">
+        <button
+          type="button"
+          onClick={select}
+          className="text-[1.0625rem] font-semibold"
+        >
+          {fields.test_name}
+        </button>
+        <span className="text-muted">{fields.context_text}</span>
+        {fixed && <Tag>fixed by you</Tag>}
+        <span className="ml-auto text-muted">Page {item.page}</span>
+        <span className="self-center">
+          <AskRufi
+            className="size-7"
+            onClick={() => {
+              askRufi(personId, [chipOf(item)]);
+            }}
+          />
+        </span>
+      </div>
+      {item.unsure.map((why) => (
+        <p key={why} className="mt-0.5 text-sm">
+          {why}
+        </p>
+      ))}
+      {bbox?.length === 4 ? (
+        <Closer
+          personId={personId}
+          documentId={documentId}
+          page={item.page}
+          bbox={bbox}
+          alt={`${fields.test_name} on the page, enlarged`}
+        />
+      ) : null}
+      {quote !== null && (
+        <p className="mt-2.5 mb-3 text-muted">
+          Read as <Unclear quote={quote} />
+        </p>
+      )}
+      <FixForm personId={personId} documentId={documentId} item={item} />
+      <ReaderRead item={item} />
+    </li>
+  );
 }
 
-function Row({
+/** The reader's words, with what it marked unclear ("[8?]") standing out. */
+function Unclear({ quote }: { quote: string }) {
+  return (
+    <span className="text-ink">
+      {quote.split(/(\[[^\]]*\?\])/).map((part, index) =>
+        index % 2 === 1 ? (
+          <mark
+            key={index}
+            className="rounded bg-accent-soft px-0.5 font-semibold text-accent-ink"
+          >
+            {part}
+          </mark>
+        ) : (
+          part.replaceAll(/\s*\|\s*/g, " · ")
+        ),
+      )}
+    </span>
+  );
+}
+
+/** A part of a page, enlarged to the width there is. */
+function Closer({
+  personId,
+  documentId,
+  page,
+  bbox,
+  alt,
+}: {
+  personId: string;
+  documentId: string;
+  page: number;
+  bbox: readonly number[];
+  alt: string;
+}) {
+  const [x = 0, y = 0, width = 1, height = 1] = bbox;
+  // The start of the row, with its value: at least twice the page's size.
+  const seen = Math.min(width, 0.5);
+  return (
+    <div className="relative mt-3 h-24 overflow-hidden rounded-lg border border-line bg-side">
+      <div
+        className="absolute inset-x-0 top-1/2"
+        style={{
+          width: `${String(100 / seen)}%`,
+          transform: `translate(${String(-x * 100)}%, ${String(-(y + height / 2) * 100)}%)`,
+        }}
+      >
+        <PageImage
+          personId={personId}
+          path={pagePath(personId, documentId, page, true)}
+          alt={alt}
+          className="block w-full max-w-none"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A result read clearly, or decided: its name, range and value as printed. */
+function ResultRow({
   personId,
   documentId,
   item,
   selected,
-  fixing,
   select,
-  fix,
-  add,
 }: {
   personId: string;
   documentId: string;
   item: Item;
   selected: boolean;
-  fixing: boolean;
   select: () => void;
-  fix: (id: string | undefined) => void;
-  add: () => void;
 }) {
+  const [fixing, setFixing] = useState(false);
   const { fields } = item;
-  const fixes = fixesOf(item);
-  const done = item.status !== "pending";
-  const cell =
-    "border-t border-line px-2.5 py-1.5 align-top @max-[640px]:border-t-0 @max-[640px]:p-0";
+  const waits = item.status === "pending" && !item.outOfDate;
   return (
-    <>
-      <tr
-        role="row"
-        onClick={select}
-        className={`group cursor-pointer ${selected ? "bg-accent-soft" : "hover:bg-page"} ${done ? "text-muted" : ""} @max-[640px]:flex @max-[640px]:flex-wrap @max-[640px]:items-baseline @max-[640px]:gap-x-1.5 @max-[640px]:border-t @max-[640px]:border-line @max-[640px]:px-2.5 @max-[640px]:py-2`}
-      >
-        <td role="cell" className={`${cell} @max-[640px]:basis-full`}>
+    <li
+      aria-label={fields.test_name}
+      className={`relative border-t border-line/70 ${selected ? "-mx-2 rounded-md bg-accent-soft px-2" : ""}`}
+    >
+      <div className="flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+        <span className="min-w-28 flex-1">
           <button
             type="button"
             aria-pressed={selected}
-            className="text-left"
-            onClick={(event) => {
-              event.stopPropagation();
-              select();
-            }}
+            onClick={select}
+            className="text-left text-sm font-semibold"
           >
             {fields.test_name}
           </button>
           {fields.context_text && (
-            <span className="text-muted"> · {fields.context_text}</span>
+            <span className="block text-muted">{fields.context_text}</span>
           )}
           {item.outOfDate && (
-            <span className="block text-xs text-ink">
-              Out of date: this page was read again
-            </span>
-          )}
-          {!item.outOfDate &&
-            item.unsure.map((why) => (
-              <span key={why} className="block text-xs text-muted">
-                Worth a look: {why}
-              </span>
-            ))}
-          {!item.outOfDate && item.quote !== null && (
-            <span className="block text-xs text-muted">
-              From the page: “{item.quote}”
-            </span>
+            <span className="block text-muted">This page was read again</span>
           )}
           <ReaderRead item={item} />
-        </td>
-        <td role="cell" className={`${cell} whitespace-nowrap`}>
-          {fields.value_text}
-          {fields.unit ? ` ${fields.unit}` : ""}
-        </td>
-        <td
-          role="cell"
-          className={`${cell} whitespace-nowrap ${fields.reference_range ? "@max-[640px]:text-muted @max-[640px]:before:mr-1.5 @max-[640px]:before:content-['·']" : "@max-[640px]:hidden"}`}
-        >
-          {fields.reference_range && (
-            <span className="hidden @max-[640px]:inline">Range </span>
-          )}
-          {fields.reference_range ?? ""}
-        </td>
-        <td
-          role="cell"
-          className={`${cell} text-right whitespace-nowrap @max-[640px]:mt-1 @max-[640px]:flex @max-[640px]:basis-full @max-[640px]:flex-wrap @max-[640px]:items-center @max-[640px]:gap-1.5 @max-[640px]:text-left @max-[640px]:whitespace-normal`}
-        >
-          {fields.flag_text && <Tag>{fields.flag_text}</Tag>}
-
-          {fixes.length > 0 && <Tag strong>fixed by you</Tag>}
-          {done && <Tag>{item.status === "saved" ? "saved" : "set aside"}</Tag>}
-          {selected && !done && !fixing && !item.outOfDate && (
-            <Button
-              look="quiet"
+        </span>
+        {fixesOf(item).length > 0 && <Tag>fixed by you</Tag>}
+        {fields.reference_range && (
+          <span className="text-muted">Lab range {fields.reference_range}</span>
+        )}
+        {fields.flag_text && <Tag>{fields.flag_text}</Tag>}
+        <span className="min-w-20 text-right text-base font-semibold tabular-nums">
+          {fields.value_text}{" "}
+          <small className="text-xs font-normal text-muted">
+            {fields.unit}
+          </small>
+        </span>
+        {waits && (
+          <>
+            <IconButton
+              label={`Fix ${fields.test_name}`}
               icon={Pencil}
+              aria-expanded={fixing}
               onClick={() => {
-                fix(item.id);
+                select();
+                setFixing(!fixing);
               }}
-            >
-              Fix
-            </Button>
-          )}
-          {!done && (
+            />
             <AskRufi
-              tipAfter
-              onClick={(event) => {
-                event.stopPropagation();
-                add();
+              className="size-7"
+              onClick={() => {
+                askRufi(personId, [chipOf(item)]);
               }}
             />
-          )}
-        </td>
-      </tr>
-      {fixing && (
-        <tr role="row" className="@max-[640px]:block">
-          <td
-            role="cell"
-            colSpan={4}
-            className="bg-accent-soft px-2.5 pt-1 pb-2.5 @max-[640px]:block"
-          >
-            <FixForm
-              personId={personId}
-              documentId={documentId}
-              item={item}
-              close={() => {
-                fix(undefined);
-              }}
-            />
-          </td>
-        </tr>
+          </>
+        )}
+      </div>
+      {fixing && waits && (
+        <FixForm
+          personId={personId}
+          documentId={documentId}
+          item={item}
+          close={() => {
+            setFixing(false);
+          }}
+        />
       )}
-    </>
+    </li>
   );
 }
 
@@ -647,7 +814,8 @@ function FixForm({
   personId: string;
   documentId: string;
   item: Item;
-  close: () => void;
+  /** None: only its value is asked, where it stands (a value to check). */
+  close?: () => void;
 }) {
   /** The item as this fix was made on: as opened, or as a refusal showed it. */
   const [base, setBase] = useState(item);
@@ -672,8 +840,10 @@ function FixForm({
           fields: Object.fromEntries(changed.map(({ id }) => [id, values[id]])),
         },
       ),
-    onSuccess: () => {
-      close();
+    onSuccess: (fixed) => {
+      setBase(fixed);
+      setRefused(undefined);
+      close?.();
     },
     onError: (error) => {
       const current =
@@ -703,30 +873,18 @@ function FixForm({
       queries.invalidateQueries({ queryKey: ["items", personId, documentId] }),
   });
   const problem = save.error && !refused ? messageOf(save.error) : undefined;
-  return (
-    <form
-      aria-label={`Fix ${item.fields.test_name}`}
-      className="grid grid-cols-2 gap-x-2.5 gap-y-1.5 rounded-[10px] border border-line bg-surface p-2.5 sm:grid-cols-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (changed.length > 0) save.mutate();
-      }}
+  const saveButton = (
+    <Button
+      type="submit"
+      icon={Check}
+      disabled={changed.length === 0}
+      busy={save.isPending && "Saving…"}
     >
-      {FIELDS.map(({ id, name, wide }) => (
-        <label
-          key={id}
-          className={`flex flex-col gap-0.5 text-xs text-muted ${wide ? "col-span-2" : ""}`}
-        >
-          {name}
-          <input
-            value={values[id]}
-            onChange={(event) => {
-              setValues({ ...values, [id]: event.target.value });
-            }}
-            className={`rounded-md border bg-surface px-1.5 py-1 text-[0.8125rem] text-ink ${changed.some((c) => c.id === id) ? "border-accent" : "border-line"}`}
-          />
-        </label>
-      ))}
+      {refused ? "Replace fix" : "Save fix"}
+    </Button>
+  );
+  const said = (
+    <>
       {refused && (
         <p
           role="alert"
@@ -746,6 +904,60 @@ function FixForm({
           {problem}
         </p>
       )}
+    </>
+  );
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (changed.length > 0) save.mutate();
+  };
+  if (!close) {
+    return (
+      <form
+        aria-label={`Fix ${item.fields.test_name}`}
+        className="flex flex-wrap items-center gap-3"
+        onSubmit={submit}
+      >
+        <input
+          aria-label={`${item.fields.test_name} value`}
+          value={values.value_text}
+          onChange={(event) => {
+            setValues({ ...values, value_text: event.target.value });
+          }}
+          className="h-11 w-28 rounded-[9px] border-[1.5px] border-accent bg-surface px-3 text-[1.375rem] font-semibold tabular-nums"
+        />
+        <span className="text-[0.9375rem]">{item.fields.unit}</span>
+        {item.fields.reference_range && (
+          <span className="text-muted">
+            Lab range {item.fields.reference_range}
+          </span>
+        )}
+        <span className="ml-auto">{saveButton}</span>
+        {said}
+      </form>
+    );
+  }
+  return (
+    <form
+      aria-label={`Fix ${item.fields.test_name}`}
+      className="my-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1.5 rounded-[10px] border border-line bg-page p-3 @min-[520px]:grid-cols-4"
+      onSubmit={submit}
+    >
+      {FIELDS.map(({ id, name, wide }) => (
+        <label
+          key={id}
+          className={`flex flex-col gap-0.5 text-xs text-muted ${wide ? "col-span-2" : ""}`}
+        >
+          {name}
+          <input
+            value={values[id]}
+            onChange={(event) => {
+              setValues({ ...values, [id]: event.target.value });
+            }}
+            className={`rounded-md border bg-surface px-1.5 py-1 text-[0.8125rem] text-ink ${changed.some((c) => c.id === id) ? "border-accent" : "border-line"}`}
+          />
+        </label>
+      ))}
+      {said}
       <div className="col-span-full flex items-center gap-2">
         <span className="flex-1 text-xs text-muted">
           {item.quote === null ? "The reader read" : "Drafted as"}{" "}
@@ -756,102 +968,9 @@ function FixForm({
         <Button icon={X} onClick={close}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          look="main"
-          icon={Check}
-          disabled={changed.length === 0}
-          busy={save.isPending && "Saving…"}
-        >
-          {refused ? "Replace fix" : "Save fix"}
-        </Button>
+        {saveButton}
       </div>
     </form>
-  );
-}
-
-/** A page as the reader saw it, with a way to the pages before and after. */
-function PageView({
-  personId,
-  documentId,
-  position: asked,
-  pages,
-  place,
-  show,
-  count,
-}: {
-  personId: string;
-  documentId: string;
-  /** The page asked for, if any; the first when it isn't this document's. */
-  position: number | undefined;
-  pages: readonly Page[];
-  /** Its pages in what the person added, when it is split from it. */
-  place: DocumentSummary["place"];
-  show: (position: number) => void;
-  count: (position: number) => number;
-}) {
-  // A document split from an add keeps the add's page numbers: pages 3–4.
-  // Its labels and its image all come from the one page found here.
-  const index = Math.max(
-    0,
-    pages.findIndex((p) => p.position === asked),
-  );
-  const page = pages[index];
-  if (!page) return null;
-  const { position } = page;
-  const of = pages.length;
-  const before = pages[index - 1];
-  const after = pages[index + 1];
-  return (
-    <section
-      aria-label="Page"
-      className="flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface @max-[640px]:order-first @max-[640px]:flex-none"
-    >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
-        <IconButton
-          label="Previous page"
-          icon={ChevronLeft}
-          disabled={before === undefined}
-          onClick={() => {
-            if (before) show(before.position);
-          }}
-        />
-        <b>
-          Page {index + 1} of {of}
-        </b>
-        {place && (
-          <span className="text-xs text-muted">
-            (page {position} of {place.of} in the file)
-          </span>
-        )}
-        <IconButton
-          label="Next page"
-          icon={ChevronRight}
-          disabled={after === undefined}
-          onClick={() => {
-            if (after) show(after.position);
-          }}
-        />
-        <span className="flex-1" />
-        <span className="text-xs text-muted">
-          {pageWords(page, count(position))}
-        </span>
-      </div>
-      <div
-        tabIndex={0}
-        role="group"
-        aria-label={`Page ${String(position)}`}
-        className="flex flex-1 justify-center overflow-auto bg-side p-3.5"
-      >
-        <PageImage
-          key={position}
-          personId={personId}
-          path={pagePath(personId, documentId, position)}
-          alt={`Page ${String(index + 1)} of ${String(of)}`}
-          className="h-fit max-w-full rounded-md shadow-sm"
-        />
-      </div>
-    </section>
   );
 }
 
@@ -863,12 +982,10 @@ function PageView({
 function SaveInChat({
   personId,
   document,
-  name,
   count,
 }: {
   personId: string;
   document: DocumentSummary;
-  name: string;
   count: number;
 }) {
   const box = boxFor(personId);
@@ -899,13 +1016,7 @@ function SaveInChat({
           // when the message is sent.
           askRufi(
             personId,
-            [
-              {
-                pointer: { type: "document", id: document.id },
-                label: name,
-                detail: "",
-              },
-            ],
+            [documentChip(document)],
             `${count === 1 ? "Save this result" : `Save these ${String(count)} results`}.`,
           );
         }}

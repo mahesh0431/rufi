@@ -4,14 +4,12 @@ import {
   MONTHS_SHORT,
   WEEKDAYS_SHORT,
   pad2,
-  plural,
   parseLocalIso,
   shiftDays,
   shiftMonth,
   formatDayShort,
   formatRangeShort,
   formatMonthLong,
-  formatWorkoutLabel,
   avgOf,
 } from "./format.ts";
 
@@ -104,102 +102,48 @@ export function useSignalPeriod(
   }, [selectedMonth]);
 
   const metrics = useMemo(() => {
-    if (grain === "day") {
-      const current = dayMap.get(selectedDay);
-      const trailDates = Array.from({ length: 7 }, (_, i) =>
-        shiftDays(selectedDay, i - 6),
-      );
-      const trail = trailDates.map((d) => dayMap.get(d));
-      const label =
-        selectedDay === todayStr ? "Today" : formatDayShort(selectedDay);
-      const workoutNote =
-        current && current.workoutCount > 0
-          ? [
-              plural(current.workoutCount, "workout", "workouts"),
-              current.topWorkout && formatWorkoutLabel(current.topWorkout),
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : label;
+    const dates =
+      grain === "day"
+        ? dayStripDates
+        : grain === "week"
+          ? Array.from({ length: 7 }, (_, i) => shiftDays(activeWeek.start, i))
+          : monthDays.filter((date) => date <= todayStr);
+    const series = (
+      pick: (day: HealthHistoryDay | undefined) => number | null | undefined,
+    ) => {
+      const days = dates.map((date) => ({
+        date,
+        value: pick(dayMap.get(date)) ?? null,
+      }));
       return {
-        sleep: current?.sleepAsleepMin ?? null,
-        rhr: current?.restingHrBpm ?? null,
-        steps: current?.steps ?? null,
-        energy: current?.activeEnergyKcal ?? null,
-        sleepSeries: trail.map((d) => d?.sleepAsleepMin ?? null),
-        rhrSeries: trail.map((d) => d?.restingHrBpm ?? null),
-        stepsSeries: trail.map((d) => d?.steps ?? null),
-        energySeries: trail.map((d) => d?.activeEnergyKcal ?? null),
-        sub: label,
-        energySub: workoutNote,
-        workouts: (current?.workouts ?? []).map((w) => ({
-          ...w,
-          date: selectedDay,
-        })),
+        days,
+        value:
+          grain === "day"
+            ? (pick(dayMap.get(selectedDay)) ?? null)
+            : avgOf(days.map(({ value }) => value)),
       };
-    }
-
-    if (grain === "week") {
-      const weekDates = Array.from({ length: 7 }, (_, i) =>
-        shiftDays(activeWeek.start, i),
-      );
-      const rows = weekDates.map((d) => ({ date: d, day: dayMap.get(d) }));
-      const workouts = rows
-        .flatMap(({ date, day }) =>
-          (day?.workouts ?? []).map((w) => ({ ...w, date })),
-        )
-        .toSorted((a, b) => b.startMs - a.startMs);
-      return {
-        sleep: avgOf(rows.map((r) => r.day?.sleepAsleepMin ?? null)),
-        rhr: avgOf(rows.map((r) => r.day?.restingHrBpm ?? null)),
-        steps: avgOf(rows.map((r) => r.day?.steps ?? null)),
-        energy: avgOf(rows.map((r) => r.day?.activeEnergyKcal ?? null)),
-        sleepSeries: rows.map((r) => r.day?.sleepAsleepMin ?? null),
-        rhrSeries: rows.map((r) => r.day?.restingHrBpm ?? null),
-        stepsSeries: rows.map((r) => r.day?.steps ?? null),
-        energySeries: rows.map((r) => r.day?.activeEnergyKcal ?? null),
-        sub: "7-day avg",
-        energySub:
-          workouts.length > 0
-            ? plural(workouts.length, "workout", "workouts")
-            : "7-day avg",
-        workouts,
-      };
-    }
-
-    const rows = monthDays
-      .filter((d) => d <= todayStr)
-      .map((d) => ({ date: d, day: dayMap.get(d) }));
-    const bucketSize = Math.max(1, Math.ceil(rows.length / 7));
-    const bucketAvg = (
-      pick: (d: HealthHistoryDay | undefined) => number | null,
-    ) =>
-      Array.from({ length: 7 }, (_, idx) => {
-        const slice = rows.slice(idx * bucketSize, (idx + 1) * bucketSize);
-        return avgOf(slice.map((r) => pick(r.day)));
-      });
-    const workouts = rows
-      .flatMap(({ date, day }) =>
-        (day?.workouts ?? []).map((w) => ({ ...w, date })),
-      )
-      .toSorted((a, b) => b.startMs - a.startMs);
-    return {
-      sleep: avgOf(rows.map((r) => r.day?.sleepAsleepMin ?? null)),
-      rhr: avgOf(rows.map((r) => r.day?.restingHrBpm ?? null)),
-      steps: avgOf(rows.map((r) => r.day?.steps ?? null)),
-      energy: avgOf(rows.map((r) => r.day?.activeEnergyKcal ?? null)),
-      sleepSeries: bucketAvg((d) => d?.sleepAsleepMin ?? null),
-      rhrSeries: bucketAvg((d) => d?.restingHrBpm ?? null),
-      stepsSeries: bucketAvg((d) => d?.steps ?? null),
-      energySeries: bucketAvg((d) => d?.activeEnergyKcal ?? null),
-      sub: "Month avg",
-      energySub:
-        workouts.length > 0
-          ? plural(workouts.length, "workout", "workouts")
-          : "Month avg",
-      workouts,
     };
-  }, [grain, selectedDay, todayStr, dayMap, activeWeek, monthDays]);
+    return {
+      sleep: series((day) => day?.sleepAsleepMin),
+      restingHr: series((day) => day?.restingHrBpm),
+      steps: series((day) => day?.steps),
+      energy: series((day) => day?.activeEnergyKcal),
+      sub: grain === "day" ? "" : grain === "week" ? "7-day avg" : "Month avg",
+      workouts: (grain === "day" ? [selectedDay] : dates)
+        .flatMap((date) =>
+          (dayMap.get(date)?.workouts ?? []).map((w) => ({ ...w, date })),
+        )
+        .toSorted((a, b) => b.startMs - a.startMs),
+    };
+  }, [
+    grain,
+    selectedDay,
+    todayStr,
+    dayMap,
+    dayStripDates,
+    activeWeek,
+    monthDays,
+  ]);
 
   const isPastPeriod =
     (grain === "day" && selectedDay !== todayStr) ||

@@ -125,7 +125,7 @@ describe("visual frame chart defaults", () => {
     const lineDatasets = line.data["datasets"] as Record<string, unknown>[];
     expect(lineDatasets[0]?.["borderColor"]).toBe("#c24a32");
     expect(lineDatasets[0]?.["borderWidth"]).toBe(2);
-    expect(lineDatasets[0]?.["tension"]).toBe(0.25);
+    expect(lineDatasets[0]?.["tension"]).toBe(0);
   });
 
   it("uses 1.35 aspect ratio and at least 11px font on narrow phone viewports while preserving desktop 2:1 and explicit ratios", () => {

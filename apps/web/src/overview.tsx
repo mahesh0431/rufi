@@ -1,12 +1,14 @@
-import { upcoming, visitTitle } from "./due.ts";
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
 import type { Person } from "@rufi/contracts";
 import type { HomeBlock } from "@rufi/contracts/home";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FileUp, MessageCircle, Pencil, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { describe } from "./documents.tsx";
 import { useDoseLogs } from "./dose-log.ts";
+import { upcoming, visitTitle } from "./due.ts";
 import {
+  DosesCard,
   focusReading,
   FocusSignal,
   FocusWidget,
@@ -14,11 +16,17 @@ import {
 } from "./focus-cards.tsx";
 import { FocusGallery } from "./focus-gallery.tsx";
 import { ComingUp, NeedsYou, RecentSaves, summaryOf } from "./focus-lists.tsx";
-import { blockName, richWidget, withLook } from "./focus-look.ts";
+import { blockName, isOwnCard, richWidget, withLook } from "./focus-look.ts";
 import { blockKey, moveFocus } from "./focus-order.ts";
 import { FocusGrid } from "./focus.tsx";
 import { askRufi, chatPage, openPanel } from "./panel.ts";
-import { useDeviceOverview, useHome, useOverview, useToday } from "./reads.ts";
+import {
+  useDeviceOverview,
+  useDocuments,
+  useHome,
+  useOverview,
+  useToday,
+} from "./reads.ts";
 import { formatDayShort, localIsoDate } from "./signals.tsx";
 import { DoseTroubles } from "./today.tsx";
 import { buttonLook, ICON, Problem } from "./ui.tsx";
@@ -132,7 +140,12 @@ export function OverviewPage({ person }: { person: Person }) {
     }
   };
 
-  const pendingDocuments = data?.needsYou.documents ?? [];
+  // By their titles, as everywhere; the file's name until the list is read.
+  const documents = useDocuments(person.id).data;
+  const pendingDocuments = (data?.needsYou.documents ?? []).map((waiting) => {
+    const document = documents?.find(({ id }) => id === waiting.id);
+    return document ? { ...waiting, name: describe(document).name } : waiting;
+  });
   const allFollowUps = data?.needsYou.followUps ?? [];
   const dueFollowUps = allFollowUps.filter(
     (item) => item.state !== "coming_up",
@@ -159,7 +172,12 @@ export function OverviewPage({ person }: { person: Person }) {
     dosesDay.doses.every((dose) => dose.logged !== undefined);
 
   const state = home.data;
-  const blocks = state?.layout.blocks ?? [];
+  // Rufi's own first layout fills the Mac's row with its two signals.
+  const blocks = (state?.layout.blocks ?? []).map((block) =>
+    state?.isDefault === true && block.kind === "signal"
+      ? { size: "wide" as const, ...block }
+      : block,
+  );
   const save = (next: readonly HomeBlock[]) => {
     if (!state || edit.isPending) return;
     edit.mutate(
@@ -207,7 +225,7 @@ export function OverviewPage({ person }: { person: Person }) {
   };
   const visible = blocks.filter(shown);
   const card = (block: HomeBlock) => {
-    const widget = richWidget(block);
+    const widget = isOwnCard(block) ? undefined : richWidget(block);
     if (widget) {
       return (
         <FocusWidget
@@ -229,7 +247,7 @@ export function OverviewPage({ person }: { person: Person }) {
           <Link
             to="/people/$personId/signals/$metric"
             params={{ personId: person.id, metric: block.metric }}
-            className="block h-full rounded-3xl transition-opacity hover:opacity-90"
+            className="block rounded-xl transition-opacity hover:opacity-90"
           >
             <FocusSignal
               data={devices.data}
@@ -245,6 +263,17 @@ export function OverviewPage({ person }: { person: Person }) {
           </Link>
         );
       case "doses":
+        return (
+          dosesDay && (
+            <DosesCard
+              personId={person.id}
+              today={dosesDay}
+              pending={logs.pending}
+              held={logs.held}
+              press={logs.press}
+            />
+          )
+        );
       case "widget":
         return <NewerWidget block={block} />;
     }
@@ -252,181 +281,196 @@ export function OverviewPage({ person }: { person: Person }) {
   return (
     <div
       ref={page}
-      className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10"
+      className="mx-auto max-w-[1160px] px-gutter pt-[26px] pb-24"
     >
-      <div
-        className={`mb-4 flex min-h-[48px] items-center justify-between gap-2 @max-[1040px]/pane:pr-11 ${editing ? "sticky top-0 z-20 bg-page/90 py-1 backdrop-blur-md" : ""}`}
-      >
-        {editing ? (
-          <>
-            <button
-              ref={addButton}
-              className="flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 font-semibold text-accent-ink shadow-sm transition-colors hover:bg-side"
-              disabled={edit.isPending}
-              onClick={() => {
-                setAdding(true);
-              }}
-            >
-              <Plus size={ICON} aria-hidden /> Add
-            </button>
-            <button
-              className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent shadow-sm transition-colors hover:bg-accent-hover"
-              disabled={edit.isPending}
-              onClick={() => {
-                setAdded(undefined);
-                setEditing(false);
-                edit.reset();
-              }}
-            >
-              Done
-            </button>
-          </>
-        ) : (
-          <>
-            <div>
-              <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
-                Focus
-              </h1>
-              <p className="mt-0.5 text-xs text-muted">
-                {formatDayShort(todayStr)}
-                {synced && ` · Last synced ${synced}`}
-              </p>
-            </div>
-            {state && (
+      <div className="@container">
+        <div
+          data-page-head=""
+          className={`mb-4 flex min-h-[48px] items-center justify-between gap-2 pr-11 ${editing ? "sticky top-0 z-20 bg-page/90 py-1 backdrop-blur-md" : ""}`}
+        >
+          {editing ? (
+            <>
               <button
-                aria-label="Edit Focus"
-                className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted opacity-45 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                ref={addButton}
+                className="flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2 font-semibold text-accent-ink shadow-sm transition-colors hover:bg-side"
+                disabled={edit.isPending}
                 onClick={() => {
-                  setEditing(true);
+                  setAdding(true);
                 }}
               >
-                <Pencil size={18} aria-hidden />
+                <Plus size={ICON} aria-hidden /> Add
               </button>
-            )}
-          </>
-        )}
-      </div>
-      {adding && (
-        <FocusGallery
-          blocks={blocks}
-          data={focusData}
-          rows={{
-            needs: pendingDocuments[0]?.name ?? dueFollowUps[0]?.followUp.title,
-            upcoming:
-              first &&
-              ("followUp" in first ? first.followUp.title : visitTitle(first)),
-            recent: data?.recent[0] && summaryOf(data.recent[0].receipt),
-          }}
-          disabled={edit.isPending}
-          close={() => {
-            setAdding(false);
-          }}
-          put={(block) => {
-            const key = blockKey(block);
-            setAdding(false);
-            setAdded(key);
-            chosen.current = key;
-            save(
-              blocks.some((item) => blockKey(item) === key)
-                ? blocks.map((item) => (blockKey(item) === key ? block : item))
-                : [...blocks, block],
-            );
-          }}
-        />
-      )}
-      {!todayDoses.isPending && <DoseTroubles logs={logs.logs} />}
-      {edit.error && (
-        <p role="status" className="mb-3 text-muted">
-          {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
-        </p>
-      )}
-      {home.error && (
-        <Problem error={home.error} retry={() => void home.refetch()} />
-      )}
-      {overview.error && (
-        <Problem error={overview.error} retry={() => void overview.refetch()} />
-      )}
-      {todayDoses.error && (
-        <div className="mb-3">
-          <Problem
-            error={todayDoses.error}
-            retry={() => void todayDoses.refetch()}
-          />
-        </div>
-      )}
-      {state &&
-        (visible.length === 0 &&
-        (editing || !state.isDefault || synced || hasClinicalRecords) ? (
-          nothingWaiting && <p className="text-muted">Nothing waiting today</p>
-        ) : visible.length === 0 ? (
-          nothingWaiting && (
-            <section
-              aria-label="Get started"
-              className="rounded-[14px] border border-line bg-surface px-5 py-5"
-            >
-              <h2 className="text-[0.9375rem] font-semibold text-ink">
-                Nothing waiting today
-              </h2>
-              <p className="mt-1 max-w-md text-xs text-muted">
-                Tell Rufi something or add a document to start your health
-                record.
-              </p>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    openPanel();
-                  }}
-                  className={buttonLook({ look: "main" })}
-                >
-                  <MessageCircle size={ICON} aria-hidden />
-                  Tell Rufi something
-                </button>
-                <Link
-                  to="/people/$personId/documents"
-                  params={{ personId: person.id }}
-                  className={buttonLook({ look: "plain" })}
-                >
-                  <FileUp size={ICON} aria-hidden />
-                  Add a document
-                </Link>
-                <Link
-                  to="/people/$personId/health"
-                  params={{ personId: person.id }}
-                  className={buttonLook({ look: "quiet" })}
-                >
-                  Open My Health
-                </Link>
+              <button
+                className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent shadow-sm transition-colors hover:bg-accent-hover"
+                disabled={edit.isPending}
+                onClick={() => {
+                  setAdded(undefined);
+                  setEditing(false);
+                  edit.reset();
+                }}
+              >
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              <div>
+                <h1 className="text-2xl leading-[30px] font-bold tracking-tight">
+                  Focus
+                </h1>
+                <p className="mt-0.5 text-muted">
+                  {formatDayShort(todayStr)}
+                  {synced && ` · Last synced ${synced}`}
+                </p>
               </div>
-            </section>
-          )
-        ) : (
-          <FocusGrid
-            visible={visible}
-            added={added}
-            editing={editing}
+              {state && (
+                <button
+                  aria-label="Edit Focus"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted opacity-45 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil size={18} aria-hidden />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        {adding && (
+          <FocusGallery
+            blocks={blocks}
+            data={focusData}
+            rows={{
+              needs:
+                pendingDocuments[0]?.name ?? dueFollowUps[0]?.followUp.title,
+              upcoming:
+                first &&
+                ("followUp" in first
+                  ? first.followUp.title
+                  : visitTitle(first)),
+              recent: data?.recent[0] && summaryOf(data.recent[0].receipt),
+            }}
             disabled={edit.isPending}
-            reorder={() => {
-              setEditing(true);
+            close={() => {
+              setAdding(false);
             }}
-            ask={(block) => {
-              askToChange(`Change ${blockName(block)} on my Focus`);
+            put={(block) => {
+              const key = blockKey(block);
+              setAdding(false);
+              setAdded(key);
+              chosen.current = key;
+              save(
+                blocks.some((item) => blockKey(item) === key)
+                  ? blocks.map((item) =>
+                      blockKey(item) === key ? block : item,
+                    )
+                  : [...blocks, block],
+              );
             }}
-            remove={(block) => {
-              save(blocks.filter((item) => blockKey(item) !== blockKey(block)));
-            }}
-            change={(block, look) => {
-              const next = withLook(block, look);
-              save(blocks.map((item) => (item === block ? next : item)));
-            }}
-            move={(from, to) => {
-              const ordered = moveFocus(blocks, visible, from, to);
-              if (ordered) save(ordered);
-            }}
-          >
-            {card}
-          </FocusGrid>
-        ))}
+          />
+        )}
+        {!todayDoses.isPending && <DoseTroubles logs={logs.logs} />}
+        {edit.error && (
+          <p role="status" className="mb-3 text-muted">
+            {conflict ? "Focus updated elsewhere" : "Couldn’t update Focus"}
+          </p>
+        )}
+        {home.error && (
+          <Problem error={home.error} retry={() => void home.refetch()} />
+        )}
+        {overview.error && (
+          <Problem
+            error={overview.error}
+            retry={() => void overview.refetch()}
+          />
+        )}
+        {todayDoses.error && (
+          <div className="mb-3">
+            <Problem
+              error={todayDoses.error}
+              retry={() => void todayDoses.refetch()}
+            />
+          </div>
+        )}
+        {state &&
+          (visible.length === 0 &&
+          (editing || !state.isDefault || synced || hasClinicalRecords) ? (
+            nothingWaiting && (
+              <p className="text-muted">Nothing waiting today</p>
+            )
+          ) : visible.length === 0 ? (
+            nothingWaiting && (
+              <section
+                aria-label="Get started"
+                className="rounded-[14px] border border-line bg-surface px-5 py-5"
+              >
+                <h2 className="text-[0.9375rem] font-semibold text-ink">
+                  Nothing waiting today
+                </h2>
+                <p className="mt-1 max-w-md text-xs text-muted">
+                  Tell Rufi something or add a document to start your health
+                  record.
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openPanel();
+                    }}
+                    className={buttonLook({ look: "main" })}
+                  >
+                    <MessageCircle size={ICON} aria-hidden />
+                    Tell Rufi something
+                  </button>
+                  <Link
+                    to="/people/$personId/documents"
+                    params={{ personId: person.id }}
+                    className={buttonLook({ look: "plain" })}
+                  >
+                    <FileUp size={ICON} aria-hidden />
+                    Add a document
+                  </Link>
+                  <Link
+                    to="/people/$personId/health"
+                    params={{ personId: person.id }}
+                    className={buttonLook({ look: "quiet" })}
+                  >
+                    Open My Health
+                  </Link>
+                </div>
+              </section>
+            )
+          ) : (
+            <FocusGrid
+              visible={visible}
+              added={added}
+              editing={editing}
+              disabled={edit.isPending}
+              reorder={() => {
+                setEditing(true);
+              }}
+              ask={(block) => {
+                askToChange(`Change ${blockName(block)} on my Focus`);
+              }}
+              remove={(block) => {
+                save(
+                  blocks.filter((item) => blockKey(item) !== blockKey(block)),
+                );
+              }}
+              change={(block, look) => {
+                const next = withLook(block, look);
+                save(blocks.map((item) => (item === block ? next : item)));
+              }}
+              move={(from, to) => {
+                const ordered = moveFocus(blocks, visible, from, to);
+                if (ordered) save(ordered);
+              }}
+            >
+              {card}
+            </FocusGrid>
+          ))}
+      </div>
     </div>
   );
 }

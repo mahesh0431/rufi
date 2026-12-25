@@ -5,7 +5,8 @@
 // does what Settings chose (Steer puts the message into the reply, Queue
 // keeps it for after it), ⌘Enter or a ⌘-click the other. Chips (references
 // to documents, draft items and records) sit above the text and go with it.
-// The bar is a pill of one fixed size that opens the panel.
+// The bar is a pill that opens the panel: a small button while the box is
+// empty and nothing runs, else what is in the box.
 import {
   isSignedOutMessage,
   MAX_MESSAGE_CHARS,
@@ -43,6 +44,7 @@ import { chatPath, type Live, messageOf } from "./live.ts";
 import { ModelMenu } from "./model-menu.tsx";
 import { usePanel } from "./panel.ts";
 import { useSettings } from "./reads.ts";
+import { RufiBadge } from "./rufi-mark.tsx";
 import { workingOf } from "./transcript-state.ts";
 import { Button, IconButton } from "./ui.tsx";
 
@@ -282,8 +284,17 @@ export function Box({
       stopButton
     );
 
+  // With nothing in the box and no reply running, the bar is a small button.
+  const idle =
+    size === "bar" &&
+    text.trim() === "" &&
+    chips.length === 0 &&
+    !working &&
+    reason === null;
+
   return (
     <form
+      data-idle={idle ? "" : undefined}
       className={size === "page" ? "flex flex-col gap-2" : "flex flex-col"}
       onSubmit={(event) => {
         event.preventDefault();
@@ -292,16 +303,19 @@ export function Box({
     >
       {size !== "bar" && <AttachStatus personId={person.id} />}
       {size === "bar" ? (
-        <div className="flex h-11 items-center gap-1.5 pr-1.5">
+        <div
+          className={`flex items-center gap-1.5 ${idle ? "h-10" : "h-11 pr-1.5"}`}
+        >
           <button
             type="button"
             ref={(element) => {
               inputRef.current = element;
             }}
             onClick={onOpen}
-            className="flex h-full min-w-0 flex-1 items-center rounded-l-full pl-3 text-left"
+            className={`flex h-full min-w-0 flex-1 items-center text-left ${idle ? "gap-2 rounded-full pr-4 pl-1.5 font-semibold" : "rounded-l-full pl-3"}`}
           >
             <span className="sr-only">Open the chat: </span>
+            {idle && <RufiBadge size={28} still />}
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               {working && (
                 <LoaderCircle
@@ -315,15 +329,19 @@ export function Box({
                 <span className="truncate text-muted">{reason}</span>
               ) : (
                 <span
-                  className={`truncate ${text.trim() === "" ? "text-muted" : ""}`}
+                  className={`truncate ${text.trim() === "" && !idle ? "text-muted" : ""}`}
                 >
-                  {text.trim() === "" ? placeholder : text}
+                  {text.trim() === ""
+                    ? idle
+                      ? "Ask Rufi"
+                      : placeholder
+                    : text}
                 </span>
               )}
             </span>
           </button>
-          {choice}
-          {working ? whileWorking : sendButton}
+          {!idle && choice}
+          {working ? whileWorking : !idle && sendButton}
         </div>
       ) : (
         <div

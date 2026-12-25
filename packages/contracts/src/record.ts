@@ -328,6 +328,66 @@ export const TestPage = Schema.Struct({
   line: Schema.Array(LineValue),
 });
 export type TestPage = typeof TestPage.Type;
+/** A blood pressure or weight a device took at home. */
+export const VitalReading = Schema.Struct({
+  id: Schema.String,
+  /** When, in the local time of the reading: YYYY-MM-DDTHH:MM. */
+  at: Schema.String,
+  value: Schema.Number,
+  second: Schema.optionalKey(Schema.Number),
+  /** The device or app, as it names itself. */
+  device: Schema.optionalKey(Schema.String),
+});
+export type VitalReading = typeof VitalReading.Type;
+/**
+ * Vitals: each of the person's body measurements once, with the values in
+ * their record (as a test's page has them) and the ones taken at home, both
+ * newest first. Blood pressure and weight come first.
+ */
+export const Vitals = Schema.Struct({
+  vitals: Schema.Array(
+    Schema.Struct({
+      /** `blood_pressure`, `weight`, or its test's id. */
+      key: Schema.String,
+      name: Schema.String,
+      unit: Schema.optionalKey(Schema.String),
+      /** None when only devices took it. */
+      test: Schema.optionalKey(ShownRow),
+      values: Schema.optionalKey(Schema.Array(TestValue)),
+      line: Schema.optionalKey(Schema.Array(LineValue)),
+      home: Schema.Array(VitalReading),
+    }),
+  ),
+});
+export type Vitals = typeof Vitals.Type;
+/**
+ * A thread at a glance: its main test's latest value and line, its
+ * conditions, the medicines taken now and what comes next.
+ */
+const threadSummary = {
+  thread: ShownRow,
+  main: Schema.optionalKey(
+    Schema.Struct({
+      test: ShownRow,
+      latest: Schema.NullOr(ShownRow),
+      line: Schema.Array(LineValue),
+    }),
+  ),
+  conditions: Schema.Array(ShownRow),
+  medicines: Schema.Array(ShownRow),
+  /** The planned visit or open follow-up. */
+  next: Schema.optionalKey(ShownRow),
+};
+export const ThreadSummary = Schema.Struct(threadSummary);
+export type ThreadSummary = typeof ThreadSummary.Type;
+export const Threads = Schema.Struct({ threads: Schema.Array(ThreadSummary) });
+/** A thread's page: its tests, and every other record in it, newest first. */
+export const ThreadPage = Schema.Struct({
+  ...threadSummary,
+  tests: Schema.Array(LabTest),
+  records: Schema.Array(ShownRow),
+});
+export type ThreadPage = typeof ThreadPage.Type;
 /**
  * Lab results: each of the person's tests that has a current lab result,
  * by section in name order, no section last; a section's tests by name.

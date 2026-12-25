@@ -842,6 +842,7 @@ describe("remote door", () => {
       "briefs?include=body",
       "lab-results?include=values",
       "threads",
+      "vitals",
     ]) {
       const own = "/api/people/asha/" + route;
       const reply = await door(port, "GET", own, { key });

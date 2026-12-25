@@ -17,7 +17,7 @@ function dayOf(at: Date): string {
  * A due as people read it, at its precision, with today and tomorrow as
  * words: "Sep 2026", "today at 16:00", "tomorrow", "3 Dec 2026".
  */
-function dueDate(date: string, now: Date): string {
+export function dueDate(date: string, now: Date): string {
   const time = /T(\d{2}:\d{2})$/.exec(date)?.[1];
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);

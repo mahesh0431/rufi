@@ -434,6 +434,7 @@ function receiptOf(details: string | null): Pick<Entry, "receipt"> {
         action: action as ReceiptItem["action"],
         category,
         label,
+        ...(typeof entry.name === "string" && { name: entry.name }),
         ...(typeof entry.value === "string" && { value: entry.value }),
         ...(typeof entry.flag === "string" && { flag: entry.flag }),
         ...(typeof entry.date === "string" && { date: entry.date }),
