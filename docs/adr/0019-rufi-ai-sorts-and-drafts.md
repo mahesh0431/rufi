@@ -2,6 +2,8 @@
 
 **Date:** 18 Oct 2026, no page check and sorting in the person's reply 24 Oct 2026, drafts name their reading 29 Oct 2026 · **Status:** accepted
 
+**26 Dec 2026.** The linked sub-agent responsible for an upload now saves the page copies first, then sorts the packet and prepares drafts. Main Rufi asks the person about uncertainties and handles approved saves.
+
 A single PDF can contain two lab reports and a prescription. A date printed on the first sheet may apply to only one of them. A reader copies the pages and marks unclear text. Rufi AI reads these copies in the chat, decides which pages belong together, and can ask the person about anything uncertain. A match against the words on a page cannot establish whether a number is today's result or last year's comparison.
 
 **One call, all or nothing.** `sort_documents` takes one packet at a time. Each group of pages names an existing document or makes a new one. The original document stays. Every page belongs to one document in the packet and keeps its original position. A page cited by a saved record stays in its document. A sort can leave pages for later. A repeat of the same call returns the first answer.

@@ -237,7 +237,7 @@
     },
     {
       "name": "rufi.get_documents",
-      "description": "Reads the active person's documents (read only; Rufi chooses the person).\n- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost), sorting state, files/pages.\n- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).\n- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.\n- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading versions.\nCaps: 50 docs, 100 pages, 100 items, 20 copies; pass `next` as `after`.",
+      "description": "Reads the active person's documents (read only; Rufi chooses the person).\n- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost), sorting state, files/pages.\n- document: metadata, version, add siblings/unsorted pages, pages, result items and other extracts (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).\n- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.\n- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading versions.\nCaps: 50 docs, 100 pages, 100 items, 20 copies; pass `next` as `after`.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -3744,7 +3744,7 @@
     },
     {
       "name": "rufi.start_agent",
-      "description": "Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: \"reader\"` for document readers, `role: \"researcher\"` for read-only lookups, or omit/`\"general\"` for your full tools (never broader than yours). Give `documents` when handing off document reading. Returns its id; its result comes back automatically when its turn ends (and `agent_status` / `read_agent` inspect it when available).",
+      "description": "Starts a linked agent for this person with your tools except chat-only controls. Give its whole task, what it may do and what to return. Include documents only for pages to read. Defaults to your model and effort. Returns an id for send_agent. Its result arrives automatically.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -3760,15 +3760,6 @@
             "type": "string",
             "description": "Complete first message.",
             "minLength": 1
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "general",
-              "reader",
-              "researcher"
-            ],
-            "description": "Tool scope: \"reader\" (document reading), \"researcher\" (read-only lookup), or \"general\" (default)."
           },
           "model": {
             "type": "string",
@@ -3830,13 +3821,11 @@
       "examples": [
         {
           "title": "Checking the thyroid results",
-          "role": "researcher",
-          "task": "Read the user's thyroid results with get_records and say which are outside the lab's range."
+          "task": "Read only. Compare thyroid results and return dated values, units, ranges, flags and sources."
         },
         {
           "title": "Reading report.pdf",
-          "role": "reader",
-          "task": "Read pages 1–4 of document 01a12345-0000-7000-8000-000000000000 with the reading-documents skill.",
+          "task": "Copy pages 1–4 of document 01a12345-0000-7000-8000-000000000000, sort and draft. Return document links, dates, counts and uncertainties. Leave the record unchanged.",
           "documents": [
             {
               "id": "01a12345-0000-7000-8000-000000000000",

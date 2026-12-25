@@ -178,7 +178,7 @@ export function readings(store: Store) {
       }
       if (lines.length === 0) return undefined;
       return [
-        "Files the user sent that aren't read yet: these pages are read before they are sorted (the sorting-documents skill).",
+        "Files the user sent that aren't read yet. Follow the documents skill to hand off these pages through drafts.",
         ...lines,
       ].join("\n");
     },
