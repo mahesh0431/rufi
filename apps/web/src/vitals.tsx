@@ -7,7 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AskRufiEmpty } from "./ask.tsx";
 import type { ChartPoint } from "./chart-drawing.ts";
 import { Chart, ChartKey, MiniChart, pointsOf, rangeOf } from "./chart.tsx";
-import { printedDate } from "./dates.ts";
+import { printedDate, shortDate } from "./dates.ts";
 import { ItemHead, ListRow, PageHead, Panes, Part, Unit } from "./panes.tsx";
 import { askRufi } from "./panel.ts";
 import { useVitals } from "./reads.ts";
@@ -129,10 +129,7 @@ export function VitalsPage({
                     }}
                     chosen={vital === chosen}
                     title={vital.name}
-                    sub={[
-                      newest?.where,
-                      newest?.date && printedDate(newest.date),
-                    ]
+                    sub={[newest?.where, newest?.date && shortDate(newest.date)]
                       .filter(Boolean)
                       .join(", ")}
                     tag={newest?.flag}
@@ -270,6 +267,7 @@ function VitalItem({
                 <span className="w-36 text-sm font-semibold tabular-nums">
                   {readingText(reading)}
                 </span>
+                <span aria-hidden className="w-14 shrink-0" />
                 <span className="w-40 text-muted tabular-nums">
                   {printedDate(reading.at)}
                 </span>

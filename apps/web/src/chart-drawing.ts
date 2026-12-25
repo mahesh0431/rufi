@@ -188,6 +188,27 @@ const pathOf = (points: readonly { x: number; y: number }[]) =>
     .join(" ");
 
 /**
+ * How far a scale goes to show some of a range the values are all outside
+ * of; undefined: it meets them, or is so far off it would flatten the line.
+ */
+function beside(
+  range: ChartRange | undefined,
+  low: number,
+  high: number,
+  spread: number,
+) {
+  const under = range?.high;
+  if (under !== undefined && under < low && low - under <= spread * 3) {
+    return under - spread * 0.3;
+  }
+  const over = range?.low;
+  if (over !== undefined && over > high && over - high <= spread * 3) {
+    return over + spread * 0.3;
+  }
+  return undefined;
+}
+
+/**
  * The chart at a size, its text `scale` times its usual size. Undefined with
  * no value to draw.
  */
@@ -221,6 +242,11 @@ export function drawChart(
   }
   if (range?.high !== undefined && range.high < high + spread * 1.5) {
     high = Math.max(high, range.high);
+  }
+  const reach = beside(range, low, high, spread);
+  if (reach !== undefined) {
+    low = Math.min(low, reach);
+    high = Math.max(high, reach);
   }
   if (low === high) {
     low -= spread / 2;
@@ -521,15 +547,16 @@ export function drawMini(
   const spread = high - low || Math.abs(high) * 0.1 || 1;
   const top = 6;
   const foot = height - 6;
-  // The range only where it meets the values: it never flattens the line.
+  // The range where it meets the values or is near: it never flattens the line.
+  const reach = beside(range, low, high, spread);
+  const y0 = Math.min(low, reach ?? low) - spread * 0.2;
+  const y1 = Math.max(high, reach ?? high) + spread * 0.2;
   const near = (edge: number | undefined, side: "low" | "high") =>
     edge === undefined
       ? side === "low"
-        ? low - spread * 0.2
-        : high + spread * 0.2
-      : Math.min(high + spread * 0.2, Math.max(low - spread * 0.2, edge));
-  const y0 = low - spread * 0.2;
-  const y1 = high + spread * 0.2;
+        ? y0
+        : y1
+      : Math.min(y1, Math.max(y0, edge));
   const yOf = (value: number) =>
     top + ((y1 - value) / (y1 - y0)) * (foot - top);
   const times = points.map((point) => timeOf(point.date));

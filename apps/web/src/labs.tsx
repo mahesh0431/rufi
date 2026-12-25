@@ -20,6 +20,7 @@ import {
   RowGroup,
   Unit,
 } from "./panes.tsx";
+import { shortDate } from "./dates.ts";
 import { askRufi } from "./panel.ts";
 import { DocumentChip, SourceChip } from "./proof.tsx";
 import { useLabResults, useRecordDetail, useTestPage } from "./reads.ts";
@@ -136,7 +137,7 @@ function TestRow({
       }}
       chosen={chosen}
       title={row.name}
-      sub={dated(latest.measured) ?? "No date"}
+      sub={latest.measured ? shortDate(latest.measured.date) : "No date"}
       tag={latest.flag}
       chart={
         trend && (
@@ -188,6 +189,8 @@ function TestItem({
   }
   const latest = firstResult(values.map(({ row }) => row));
   const range = rangeOf(values.map(({ row }) => row));
+  // The chart is in the test's unit; the latest may be printed in another.
+  const converted = latest && inTestUnit(latest, test.unit);
   return (
     <>
       <ItemHead
@@ -206,11 +209,15 @@ function TestItem({
           <Unit>{latest.unit}</Unit>
           {latest.flag !== undefined && <Tag>{latest.flag}</Tag>}
           <span className="text-sm text-muted">
+            {converted !== undefined && `= ${converted} · `}
             {dated(latest.measured) ?? "No date"}
           </span>
         </p>
       )}
-      <ChartKey range={range} />
+      <ChartKey
+        range={range}
+        {...(converted !== undefined && { unit: test.unit })}
+      />
       {line.length > 1 && (
         <Chart
           title={lineTitle(test)}

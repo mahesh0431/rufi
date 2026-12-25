@@ -398,6 +398,7 @@ export function prepareChartConfig(
   legend["labels"] = {
     ...(isObject(legend["labels"]) ? legend["labels"] : {}),
     usePointStyle: true,
+    boxHeight: 7,
   };
   if (inlineIos) {
     // Keep deliberate clicks (e.g. legend toggles) and all other HTML interactions

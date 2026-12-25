@@ -420,7 +420,10 @@ function Others({
   );
 }
 
-/** A dose of today: its time, its medicine, its 14 days, and Take or Skip. */
+/**
+ * A dose of today: its time, its medicine, its 14 days, and Take or Skip.
+ * With less room the days go under the name, then the buttons too.
+ */
 function DoseRow({
   personId,
   dose: { at, past, medicine, logged },
@@ -440,13 +443,13 @@ function DoseRow({
 }) {
   return (
     <li
-      className={`relative grid min-h-[76px] grid-cols-[52px_minmax(0,1fr)_auto_176px_32px] items-center gap-x-3 py-3 pr-2 pl-5 before:absolute before:top-0 before:right-4 before:left-20 before:h-px before:bg-line/70 first:before:hidden @max-[640px]:grid-cols-[48px_minmax(0,1fr)_32px] @max-[640px]:gap-y-1.5 ${chosen ? "bg-chosen before:hidden [&+li]:before:hidden" : "hover:bg-hover"}`}
+      className={`relative grid min-h-[76px] grid-cols-[52px_minmax(0,1fr)_auto_176px_32px] items-center gap-x-3 py-3 pr-2 pl-5 before:absolute before:top-0 before:right-4 before:left-20 before:h-px before:bg-line/70 first:before:hidden @max-[820px]:grid-cols-[52px_minmax(0,1fr)_176px_32px] @max-[820px]:gap-y-1.5 @max-[640px]:grid-cols-[48px_minmax(0,1fr)_32px] ${chosen ? "bg-chosen before:hidden [&+li]:before:hidden" : "hover:bg-hover"}`}
     >
-      <span className="self-start text-sm leading-5 font-semibold tabular-nums">
+      <span className="col-start-1 row-start-1 self-start text-sm leading-5 font-semibold tabular-nums">
         {at}
         {past && <span className="sr-only">, earlier today</span>}
       </span>
-      <span className="min-w-0 self-start">
+      <span className="col-start-2 row-start-1 min-w-0 self-start">
         {/* The whole row opens it; its buttons stand over the link. */}
         <Link
           {...linkOf(personId, medicine)}
@@ -462,14 +465,14 @@ function DoseRow({
             .join(" · ")}
         </span>
       </span>
-      <span className="relative @max-[640px]:col-start-2 @max-[640px]:row-start-2">
+      <span className="relative col-start-3 row-start-1 @max-[820px]:col-start-2 @max-[820px]:row-start-2">
         <DoseDots days={days} />
       </span>
-      <span className="relative @max-[640px]:col-span-2 @max-[640px]:col-start-2 @max-[640px]:row-start-3 @max-[640px]:justify-self-start">
+      <span className="relative col-start-4 row-start-1 @max-[820px]:col-start-3 @max-[820px]:row-span-2 @max-[640px]:col-span-2 @max-[640px]:col-start-2 @max-[640px]:row-span-1 @max-[640px]:row-start-3 @max-[640px]:justify-self-start">
         <DoseLogged logged={logged} log={log} press={press} />
       </span>
       <AskRufi
-        className="size-7 @max-[640px]:col-start-3 @max-[640px]:row-start-1"
+        className="col-start-5 row-start-1 size-7 @max-[820px]:col-start-4 @max-[820px]:row-span-2 @max-[640px]:col-start-3 @max-[640px]:row-span-1"
         onClick={() => {
           onAsk(medicine);
         }}

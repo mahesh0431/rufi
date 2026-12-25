@@ -73,6 +73,14 @@ describe("the chart", () => {
     expect(drawChart({ points: TSH }, SIZE)?.band).toBeUndefined();
   });
 
+  it("reaches to a range just outside the values, not to one far off", () => {
+    const band = (high: number) =>
+      drawChart({ points: TSH, range: { high, text: "" } }, SIZE)?.band;
+    const lowest = Math.min(...TSH.map(({ value }) => value));
+    expect(band(lowest - 1)?.height).toBeGreaterThan(5);
+    expect(band(lowest - 1000)?.height ?? 0).toBeLessThan(1);
+  });
+
   it("draws both numbers of a pressure, and home readings with no dots", () => {
     const chart = drawChart(
       {

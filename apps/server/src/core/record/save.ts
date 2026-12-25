@@ -2089,11 +2089,11 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
             }
             if (kind.inLabel.includes(key)) continue;
             if (result && key === "flag") continue;
-            if (
-              kind.name === "result" &&
-              key === "in_test" &&
-              now === after["test_name"]
-            ) {
+            // The item is named by its test; what the lab called it, if
+            // that differs.
+            if (kind.name === "result" && key === "in_test") {
+              const printed = plain(String(after["test_name"]));
+              if (now !== printed) parts.push(`printed as ${printed}`);
               continue;
             }
             if (

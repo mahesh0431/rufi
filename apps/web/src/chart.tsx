@@ -322,9 +322,12 @@ export function Chart({
 /** What the band and the lines are, over a chart: only what it draws. */
 export function ChartKey({
   range,
+  unit,
   home = false,
 }: {
   range?: ChartRange | undefined;
+  /** The range's unit, where the value above it is in another. */
+  unit?: string | undefined;
   /** The chart has the clinic's readings and home ones. */
   home?: boolean;
 }) {
@@ -352,7 +355,7 @@ export function ChartKey({
             aria-hidden
             className="h-3 w-4 rounded-sm border border-line bg-band"
           />
-          Lab range {range.text}
+          Lab range {range.text} {unit}
         </span>
       )}
     </p>

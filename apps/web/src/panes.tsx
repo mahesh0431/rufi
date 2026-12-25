@@ -349,7 +349,7 @@ export function LinkedRow({
 }) {
   const parts = (
     <>
-      <span className="w-20 shrink-0 text-muted">{kind}</span>
+      <span className="w-24 shrink-0 text-muted">{kind}</span>
       <span className="min-w-0 flex-1 text-sm font-semibold">{title}</span>
       {fact !== undefined && fact !== "" && (
         <span className="shrink-0 text-muted tabular-nums">{fact}</span>

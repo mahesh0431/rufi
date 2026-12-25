@@ -1,6 +1,6 @@
 # Follow-ups
 
-A follow-up is something to come back to, such as a recheck or a question for your doctor. You save one in the chat. Rufi shows it on the **Follow-ups** page and in **Needs you** on Overview. While the Rufi app is open, it also tells you on your Mac when one comes due. This page says how to save one, when it is due, and what the notices on your Mac show.
+A follow-up is something to come back to, such as a recheck or a question for your doctor. You save one in the chat. Rufi shows it on the **Follow-ups** page and in **Needs you** on Focus. While the Rufi app is open, it also tells you on your Mac when one comes due. This page says how to save one, when it is due, and what the notices on your Mac show.
 
 ## Save a follow-up
 
@@ -8,7 +8,7 @@ Tell the AI in the chat, for example "Remind me to recheck my HbA1c in December"
 
 When a document or your words suggest one, for example a report that says "Repeat HbA1c in 3 months", the AI suggests a follow-up and its month, and asks. It saves nothing until you say yes. A plain "yes" is enough: you don't need to say the date again.
 
-A follow-up from a visit, such as "Repeat CBC after 8 weeks" on a prescription, has the visit as its source, and shows under **From this visit** on the visit's page (see [A visit](record.md#a-visit)). The next visit itself is a follow-up too, until it happens.
+A follow-up from a visit, such as "Repeat CBC after 8 weeks" on a prescription, has the visit as its source, and shows under **Linked** on the visit (see [A visit](record.md#a-visit)). The next visit itself is a follow-up too, until it happens.
 
 The date stays as you gave it:
 
@@ -51,7 +51,7 @@ In the sidebar, click **Follow-ups**. The number next to it is how many follow-u
 6. **No date.**
 7. **Done** and **Dropped**, with what came of each.
 
-A follow-up about a record shows it under its name, for example "About: HbA1c 6.8 % · 12 Aug 2026". Click it to open that record where it is now: a lab result on its test's page, a measurement on Measurements, and a visit on its own page. If the lab amended that result since, the line keeps the value the follow-up was about and adds what it was amended to ("· amended to 4.6 mIU/L"), and the link opens the current result, which shows the earlier value under **Replaces**. Click a follow-up's name to see its sources and history.
+Click a follow-up to open it beside the list: when it is due, what came of it, its proof and its history. One about a record shows that record under **About**, for example "HbA1c 6.8 % · 12 Aug 2026". Click it to open the record where it is now: a lab result on Labs, a measurement on Vitals, and a visit on Visits. If the lab amended that result since, the line keeps the value the follow-up was about and adds what it was amended to ("· amended to 4.6 mIU/L"), and the link opens the current result, which shows the earlier value under **Replaces**.
 
 The page shows the new day by itself: when it is open over midnight, it changes within a minute, and when you come back to its window, it reads again at once.
 

@@ -26,11 +26,15 @@ A brief uses only what is saved in your record. A document that Rufi read but th
 
 ## The brief's page
 
+Open **Visit briefs** in the sidebar to see each brief, newest first, and click one to open it beside the list.
+
 Under its title, the page says where the brief came from, for example:
 
 > Prepared by Rufi (AI) on 10 Oct 2026 from Asha's records up to 3 Oct 2026 · not medically validated
 
 The first date is the day the brief was made. The second is when the last change saved to your record before then was made, so anyone reading the brief knows how fresh your record was. This line is in the PDF and at the top of copied text too, so a doctor reading it knows an AI made it. If nothing was ever saved to your record before the brief, the line has no "up to" date.
+
+Beside the text are the brief's charts, each the same as on [a test](record.md#a-test): the lab's range behind the line, and the highest, lowest and latest value with their dates.
 
 Below it are the brief as the AI wrote it and **Sources**: each record the brief rests on, as it was when the brief was made, with where that record came from. For example:
 
@@ -41,7 +45,7 @@ Below it are the brief as the AI wrote it and **Sources**: each record the brief
 
 Rufi builds this list itself, from the records the AI cited. A record that Rufi had before it kept sources says **Saved before Rufi kept sources**. A page of a document you deleted says **Document deleted (Sunrise Labs August.pdf, page 2)**: the brief itself doesn't change. A record saved from a visit says the visit, such as **Visit · Dr A. Fictional · Lakeview Family Clinic · 20 Aug 2026**.
 
-Click a record to open it on its page, with its sources and history (see [Open a row](record.md#open-a-row)). When an amended result has replaced a result since, the amended one opens. A record removed from your health record since stays in the list, but doesn't open.
+Click a record to open it on its page, with its proof and history (see [Open a row](record.md#open-a-row)). When an amended result has replaced a result since, the amended one opens. A record removed from your health record since stays in the list, but doesn't open.
 
 ## Copy a brief
 

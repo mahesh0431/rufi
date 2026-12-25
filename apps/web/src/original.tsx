@@ -45,13 +45,13 @@ export function Original({
   return (
     <section
       aria-label="Page"
-      className="relative flex min-h-[320px] min-w-0 flex-1 flex-col bg-desk"
+      className="@container/page relative flex min-h-[320px] min-w-0 flex-1 flex-col bg-desk"
     >
       <div
         tabIndex={0}
         role="group"
         aria-label={`Page ${String(position)}`}
-        className="flex flex-1 overflow-auto p-6 pb-20 outline-offset-[-2px]"
+        className="flex flex-1 overflow-auto p-6 pb-20 outline-offset-[-2px] @max-[520px]/page:pb-32"
       >
         <div
           className={`relative m-auto mt-0 h-fit shrink-0 ${close ? "w-[180%]" : "w-full max-w-[720px]"}`}
@@ -66,7 +66,7 @@ export function Original({
           {x !== undefined && (
             <span
               aria-hidden
-              className="pointer-events-none absolute rounded-md border-2 border-accent bg-accent/10"
+              className="pointer-events-none absolute hidden rounded-md border-2 border-accent bg-accent/10 [img~&]:block"
               style={{
                 left: `${String(x * 100)}%`,
                 top: `${String(y * 100)}%`,
@@ -77,7 +77,8 @@ export function Original({
           )}
         </div>
       </div>
-      <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-[10px] bg-surface p-1 whitespace-nowrap shadow-float">
+      {/* In a narrow part it stands above the chat bar. */}
+      <div className="absolute bottom-5 left-1/2 @max-[520px]/page:bottom-[72px] flex -translate-x-1/2 items-center gap-1 rounded-[10px] bg-surface p-1 whitespace-nowrap shadow-float">
         {pages.length > 1 && (
           <IconButton
             label="Previous page"

@@ -66,7 +66,7 @@ function Shown({ source }: { source: OpenSource }) {
     <div className="flex h-full flex-col">
       <header
         data-page-head=""
-        className="flex min-h-[72px] shrink-0 items-center gap-2 border-b border-line bg-surface py-2 pr-3.5 pl-5"
+        className="flex min-h-[72px] shrink-0 items-center gap-2 border-b border-line bg-surface py-2 pr-14 pl-5"
       >
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[0.9375rem] font-semibold">{title}</h2>

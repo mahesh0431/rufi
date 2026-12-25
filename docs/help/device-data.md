@@ -6,7 +6,9 @@ Rufi on your iPhone sends it (see [Apple Health from your iPhone](#apple-health-
 
 ## Reading your charts
 
-Overview on your Mac, Today on your iPhone and chat use the readings synced to your Mac. Check **Last synced** for their age. A gap means there was no reading. If two phones send steps for the same day, Rufi uses the one that synced most recently.
+Focus, My Health and Signals on your Mac, Focus on your iPhone and the chat use the readings synced to your Mac. Check **Last synced** for their age. A gap means there was no reading. If two phones send steps for the same day, Rufi uses the one that synced most recently.
+
+**Signals** has a chart each for sleep, resting heart rate, steps and active energy, by day, week or month: the highest and lowest day say their date, and the day you chose is teal. Your other signals are under them, by group. Blood pressure and weight are on **Vitals**, with the clinic's own (see [A test](record.md#a-test)).
 
 **Main sleep** shows the longest sleep ending on that day. If you slept seven hours overnight and took a 40-minute nap, the chart shows seven hours and lists the nap separately.
 

@@ -275,7 +275,7 @@ function Checking({
                 select={select}
               />
             ) : (
-              <Words personId={person.id} documentId={document.id} />
+              <Words personId={person.id} document={document} />
             )}
             <Extracts extracts={extracts} saved={items.savedAs.length > 0} />
             <InTheRecord personId={person.id} visits={items.savedAs} />
@@ -356,12 +356,12 @@ function Unread({
 /** The reader's copy of each page: the words on the paper. */
 function Words({
   personId,
-  documentId,
+  document,
 }: {
   personId: string;
-  documentId: string;
+  document: DocumentSummary;
 }) {
-  const reading = useReading(personId, documentId);
+  const reading = useReading(personId, document.id);
   if (reading.error) {
     return (
       <div className="mt-5">
@@ -372,13 +372,22 @@ function Words({
   const pages = (reading.data?.pages ?? []).filter(
     (page) => page.state === "read" && page.copy !== null,
   );
-  return pages.map((page) => (
-    <Part key={page.position} title={`Page ${String(page.position)}`}>
-      <div className="reply text-sm leading-relaxed whitespace-pre-line">
-        <Marked text={page.copy ?? ""} links={false} />
-      </div>
-    </Part>
-  ));
+  return (
+    <>
+      {document.summary && pages.length > 0 && (
+        <p className="mt-5 text-base leading-6 font-medium">
+          {document.summary}
+        </p>
+      )}
+      {pages.map((page) => (
+        <Part key={page.position} title={`Page ${String(page.position)}`}>
+          <div className="reply text-sm leading-relaxed whitespace-pre-line">
+            <Marked text={page.copy ?? ""} links={false} />
+          </div>
+        </Part>
+      ))}
+    </>
+  );
 }
 
 /** What an extract says, from the fields the reader gave it. */
@@ -697,7 +706,7 @@ function Closer({
   return (
     <div className="relative mt-3 h-24 overflow-hidden rounded-lg border border-line bg-side">
       <div
-        className="absolute inset-x-0 top-1/2"
+        className="absolute inset-x-0 top-1/2 [&>p]:hidden"
         style={{
           width: `${String(100 / seen)}%`,
           transform: `translate(${String(-x * 100)}%, ${String(-(y + height / 2) * 100)}%)`,

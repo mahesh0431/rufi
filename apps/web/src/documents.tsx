@@ -595,7 +595,7 @@ function DocumentRow({
         <WayOut personId={personId} document={document} />
       </span>
       <StandingView document={document} />
-      <span className="w-[92px] text-right whitespace-nowrap text-muted tabular-nums">
+      <span className="ml-auto w-[92px] text-right whitespace-nowrap text-muted tabular-nums">
         {document.date
           ? printedDate(document.date)
           : printedDay(document.addedAt)}
