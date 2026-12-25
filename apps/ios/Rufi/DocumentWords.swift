@@ -4,10 +4,10 @@ import Foundation
 // documents.tsx, document-page.tsx, reading.tsx and delete-document.tsx.
 
 extension Words {
-    nonisolated static let kinds = ["lab_report": "Lab report", "prescription": "Prescription", "letter": "Letter", "other": "Other"]
+    nonisolated static let kinds = ["lab_report": "Lab report", "prescription": "Prescription", "letter": "Letter", "discharge_summary": "Discharge summary", "imaging": "Imaging", "referral": "Referral", "bill": "Bill", "other": "Other"]
     /// The Kind filter: its choices, in order.
     static let kindFilters = [("lab_report", "Lab reports"), ("prescription", "Prescriptions"), ("letter", "Letters"),
-                              ("other", "Other")]
+                              ("discharge_summary", "Discharge summaries"), ("imaging", "Imaging"), ("referral", "Referrals"), ("bill", "Bills"), ("other", "Other")]
 
     /// An instant's day on this iPhone: "4 Oct 2026".
     static func printedDay(_ iso: String, calendar: Calendar = .current) -> String {

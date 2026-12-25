@@ -192,7 +192,7 @@ export async function recentSaves(store: Store, personId: string) {
         .map((change) => `${change.kind}:${change.record_id}`),
     );
     const linkedItems = await store.query
-      .selectFrom("draft_items")
+      .selectFrom("document_extracts")
       .select(["record_id", "document_id", "page"])
       .where("person_id", "=", personId)
       .where("operation_id", "=", save.id)

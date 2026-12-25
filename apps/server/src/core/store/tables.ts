@@ -182,6 +182,27 @@ export interface Tables {
     device: string | null;
     details: string | null;
   };
+  document_extracts: {
+    id: string;
+    person_id: string;
+    document_id: string;
+    page: number;
+    seq: number;
+    copy_version: number;
+    kind: string;
+    version: number;
+    status: string;
+    fields: string;
+    original: string;
+    unsure: string;
+    quote: string | null;
+    bbox: string | null;
+    saved_as: string | null;
+    record_id: string | null;
+    operation_id: string | null;
+    dismissed_by: string | null;
+    created_at: string;
+  };
   document_pages: {
     person_id: string;
     document_id: string;
@@ -191,19 +212,29 @@ export interface Tables {
     file_name: string;
     state: string | null;
     state_why: string | null;
+    copy_markdown: string | null;
+    copy_version: number;
+    copied_at: string | null;
+    sorted_at: string | null;
+    reading_by: string | null;
+    reading_since: string | null;
   };
   documents: {
     id: string;
     person_id: string;
+    packet_id: string;
     added_at: string;
     added_from: string;
+    title: string | null;
+    summary: string | null;
     kind: string | null;
     date: string | null;
     issuer: string | null;
     report_number: string | null;
+    extraction_state: string;
+    reading_ended: string | null;
     version: number;
     deleted_at: string | null;
-    from_document: string | null;
     sent_at: string | null;
   };
   dose_log: {
@@ -216,27 +247,6 @@ export interface Tables {
     logged_at: string;
     received_at: string;
     logged_by: string;
-  };
-  draft_items: {
-    id: string;
-    person_id: string;
-    document_id: string;
-    page: number;
-    seq: number;
-    job_id: string;
-    kind: string;
-    version: number;
-    status: string;
-    fields: string;
-    original: string;
-    unsure: string;
-    quote: string | null;
-    saved_as: string | null;
-    record_kind: string | null;
-    record_id: string | null;
-    operation_id: string | null;
-    dismissed_by: string | null;
-    created_at: string;
   };
   drafts: {
     person_id: string;
@@ -281,23 +291,6 @@ export interface Tables {
     request_id: string;
     layout: string;
     origin: string;
-    created_at: string;
-  };
-  jobs: {
-    id: string;
-    person_id: string;
-    kind: string;
-    agent_id: string | null;
-    call_id: string | null;
-    state: string;
-    ended_why: string | null;
-    document_id: string | null;
-    targets: string | null;
-    started_at: string | null;
-    ended_at: string | null;
-    error: string | null;
-    usage: string | null;
-    reader: string | null;
     created_at: string;
   };
   medicine_uses: {
@@ -347,18 +340,6 @@ export interface Tables {
     request: string;
     receipt: string | null;
     created_at: string;
-  };
-  page_copies: {
-    person_id: string;
-    file_id: string;
-    page_in_file: number;
-    job_id: string;
-    attempt: number;
-    outcome: string;
-    copy: string;
-    why: string | null;
-    saved_at: string;
-    sorted_at: string | null;
   };
   paired_apps: {
     id: string;

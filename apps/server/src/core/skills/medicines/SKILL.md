@@ -5,6 +5,8 @@ description: When the user talks about when they take a medicine, its times, how
 
 # Medicines: when they take them
 
+Keep the label in name. When it needs a plainer name on screen, give that in display_name.
+
 A medicine keeps its directions exactly as printed or said ("1-0-1 after food × 5 days", "once daily", "SOS for fever"), and beside them the timing Rufi uses for Today on the Medicines page and for reminders: its times of day, which days, and until when. You work the timing out with the user; Rufi never reads the directions.
 
 - Keep `directions` as the paper or the user said them, whole. Work out the times with the user; never change the directions to fit the times.

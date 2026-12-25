@@ -1,3 +1,6 @@
+import { assignPages, releaseAll } from "./jobs.ts";
+import { readings } from "./reading.ts";
+import { draftItems } from "./items.ts";
 // save_reading: idempotent replay with page-text redaction in tool_calls, and
 // atomic refusal on deleted, cross-person, or out-of-range pages.
 import { mkdtemp, readFile } from "node:fs/promises";
@@ -111,7 +114,12 @@ describe("save_reading", () => {
     const again = await call("save_reading", input, "call-read");
     expect(first.ok).toBe(true);
     expect(again.result).toEqual(first.result);
-    expect(rows(rufi.store, "SELECT id FROM jobs")).toHaveLength(1);
+    expect(
+      rows(
+        rufi.store,
+        "SELECT copy_version FROM document_pages WHERE document_id='doc-asha-aug'",
+      ),
+    ).toEqual([{ copy_version: 1 }, { copy_version: 1 }]);
     const kept = rows(rufi.store, "SELECT input, answer FROM tool_calls");
     expect(JSON.stringify(kept)).not.toMatch(/HbA1c|LDL cholesterol|blurred/);
   });
@@ -121,8 +129,8 @@ describe("save_reading", () => {
       "UPDATE documents SET deleted_at = '2026-10-30T08:59:00Z' WHERE id = 'doc-asha-sep'",
     );
     const before = {
-      jobs: rows(rufi.store, "SELECT * FROM jobs"),
-      copies: rows(rufi.store, "SELECT * FROM page_copies"),
+      documents: rows(rufi.store, "SELECT * FROM documents"),
+      copies: rows(rufi.store, "SELECT * FROM document_pages"),
     };
     const refused = [
       await call(
@@ -145,8 +153,10 @@ describe("save_reading", () => {
       ),
     ];
     expect(refused.map((answer) => answer.ok)).toEqual([false, false, false]);
-    expect(rows(rufi.store, "SELECT * FROM jobs")).toEqual(before.jobs);
-    expect(rows(rufi.store, "SELECT * FROM page_copies")).toEqual(
+    expect(rows(rufi.store, "SELECT * FROM documents")).toEqual(
+      before.documents,
+    );
+    expect(rows(rufi.store, "SELECT * FROM document_pages")).toEqual(
       before.copies,
     );
   });
@@ -179,18 +189,14 @@ describe("save_reading", () => {
       "call-direct-read",
     );
     expect(read.ok).toBe(true);
-    const readingId =
-      typeof read.result?.["reading"] === "string"
-        ? read.result["reading"]
-        : "";
-    expect(readingId).not.toBe("");
-    expect(read.result?.["note"]).toContain("sort_documents");
-    const jobs = rows(
-      rufi.store,
-      "SELECT id, state FROM jobs WHERE document_id = 'doc-asha-sep'",
-    );
-    expect(jobs).toEqual([{ id: readingId, state: "done" }]);
-
+    const readingId = read.result?.["reading"];
+    expect(readingId).toBe(1);
+    expect(
+      rows(
+        rufi.store,
+        "SELECT extraction_state FROM documents WHERE id='doc-asha-sep'",
+      ),
+    ).toEqual([{ extraction_state: "read" }]);
     // 3. Sort the document in the same turn using the direct reading id.
     const sorted = await call(
       "sort_documents",
@@ -203,6 +209,15 @@ describe("save_reading", () => {
             kind: "lab_report",
             date: "2026-09-01",
             lab: "Sunrise Labs",
+          },
+        ],
+        extracts: [
+          {
+            kind: "visit",
+            page: 1,
+            reading: readingId,
+            quote: "Thyroid recheck",
+            fields: { reason: "Thyroid recheck" },
           },
         ],
         drafts: [
@@ -229,9 +244,16 @@ describe("save_reading", () => {
     expect(
       rows(
         rufi.store,
-        "SELECT status FROM draft_items WHERE document_id = 'doc-asha-sep'",
+        "SELECT status FROM document_extracts WHERE document_id = 'doc-asha-sep'",
       ),
-    ).toEqual([{ status: "pending" }]);
+    ).toEqual([{ status: "pending" }, { status: "pending" }]);
+    const view = await draftItems(rufi.store, () => undefined).view(
+      "asha",
+      "doc-asha-sep",
+    );
+    expect(view?.items).toHaveLength(1);
+    expect(view?.items[0]?.fields.test_name).toBe("Free T4");
+    expect(view?.extracts).toMatchObject([{ kind: "visit" }]);
 
     // 4. Also supports direct save_changes citing from: [{ document, page }] (e.g. prescriptions/visits).
     const saved = await call(
@@ -241,7 +263,13 @@ describe("save_reading", () => {
           {
             kind: "visit",
             action: "add",
-            from: [{ document: "doc-asha-sep", page: 1 }],
+            from: [
+              {
+                document: "doc-asha-sep",
+                page: 1,
+                extract: { id: view?.extracts?.[0]?.id, version: 1 },
+              },
+            ],
             fields: {
               setting: "clinic",
               date: { date: "2026-09-01", words: "01/09/2026" },
@@ -255,6 +283,12 @@ describe("save_reading", () => {
       "call-direct-save",
     );
     expect(saved.ok).toBe(true);
+    expect(
+      rows(
+        rufi.store,
+        "SELECT saved_as FROM document_extracts WHERE kind='visit'",
+      ),
+    ).toEqual([{ saved_as: "new" }]);
     const changes = saved.result?.["changes"] as
       | { kind: string; id: string }[]
       | undefined;
@@ -268,4 +302,53 @@ describe("save_reading", () => {
       { type: "document_page", document_id: "doc-asha-sep", page: 1 },
     ]);
   });
+});
+
+it("keeps a partial copy visible and releases the remaining pages on interruption", async () => {
+  const store = rufi.store;
+  const document = "doc-asha-aug";
+  const read = readings(store);
+  await store.query.transaction().execute(async (trx) => {
+    const handOffs = [{ documentId: document, pages: [1, 2] }];
+    await assignPages(
+      trx,
+      "asha",
+      { agent: "parent", caller: [], handOffs },
+      NOW,
+    );
+    await assignPages(
+      trx,
+      "asha",
+      { agent: "child", caller: ["parent"], handOffs },
+      NOW,
+    );
+    await saveReading(now)(
+      {
+        personId: "asha",
+        chatId: rufi.chat.id,
+        callId: "partial",
+        line: ["child", "parent"],
+      },
+      { document, pages: PAGES.slice(0, 1) },
+      trx,
+    );
+  });
+  expect(await read.view("asha", document)).toMatchObject({
+    saved: 1,
+    of: 2,
+    status: "reading",
+    pages: [{ state: "read", copy: PAGE_1 }, { state: null }],
+  });
+  await store.query
+    .transaction()
+    .execute((trx) => releaseAll(trx, "agent_lost"));
+  expect((await read.statuses("asha")).get(document)).toMatchObject({
+    status: "done",
+    ended: "agent_lost",
+    saved: 1,
+    canRetry: true,
+  });
+  expect((await read.view("asha", document))?.pages[1]?.state).toBe(
+    "not_looked_at",
+  );
 });

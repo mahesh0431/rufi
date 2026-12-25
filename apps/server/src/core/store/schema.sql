@@ -14,7 +14,11 @@
 -- removing it sets removed, and its history stays. A record's sources
 -- (record_sources) are what its values rest on: the user's messages and
 -- document pages. A date said in words keeps those words beside it
--- (*_words), counted from that message's time.
+-- (*_words), counted from that message's time. What belongs together (a
+-- thread's records, what a follow-up is about) is in record_links.
+--
+-- agents.sqlite is separate and can be lost: nothing the person sees rests
+-- on it.
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -71,137 +75,104 @@ CREATE TABLE files (
 ) STRICT;
 
 -- What the user added for a person: one PDF, or one or more photos added
--- together (an add), or a document Rufi AI split from an add (from_document
--- names the add). Its pages point to the files. Rufi AI says what it is
--- when it sorts the add: its kind, its date, and for a report its lab and
--- number. A deleted document stays as a tombstone (docs/adr/0015): its row
--- and its pages' names and positions, for the history and sources that
--- point at them; its files, reader's work, readings and draft items are
+-- together (an add), or a document Rufi AI split from an add. The documents
+-- of one add share its packet: packet_id is the add's id, its own for the
+-- add itself. Its pages point to the files. Rufi AI says what it is when it
+-- sorts the add: its title, summary, kind and date, and for a report its lab
+-- and number. A deleted document stays as a tombstone (docs/adr/0015): its
+-- row and its pages' names and positions, for the history and sources that
+-- point at them; its files, copies, extracts, title, summary and quotes are
 -- gone. An upload is unsent while it sits in the chat box: it is out of
 -- every list and tool until the person sends it, and taking its chip out
 -- removes it.
 CREATE TABLE documents (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  packet_id TEXT NOT NULL, -- the add it came in: its own id, or the add Rufi AI split it from
   added_at TEXT NOT NULL,
   added_from TEXT NOT NULL CHECK (added_from IN ('documents_page', 'chat')),
-  kind TEXT CHECK (kind IN ('lab_report', 'prescription', 'letter', 'other')), -- as Rufi AI sorted it (or an older Rufi read it); null until then
+  title TEXT,            -- the AI's short name for it: 'Thyroid and vitamin B12 report'; null until sorted
+  summary TEXT,          -- what it says, in the AI's one or two lines; null until sorted
+  kind TEXT CHECK (kind IN ('lab_report', 'prescription', 'letter', 'discharge_summary', 'imaging', 'referral', 'bill', 'other')), -- as Rufi AI sorted it; null until then
   date TEXT,             -- its date, as Rufi AI sorted it (a report's collection date), at its precision; null until then
   issuer TEXT,           -- a report's lab or clinic, as printed, as Rufi AI sorted it
   report_number TEXT,    -- a report's number, as printed
-  version INTEGER NOT NULL DEFAULT 0, -- rises whenever its draft items or pages change (a sort, a fix, a reading)
+  -- Where its reading stands, set only by settle() from its pages, in the
+  -- transaction that changed them. pending: no page copied. reading: an
+  -- agent holds a page. read: a copied page waits to be sorted. sorted:
+  -- every copied page is sorted. failed: no page could be read.
+  extraction_state TEXT NOT NULL DEFAULT 'pending' CHECK (extraction_state IN ('pending', 'reading', 'read', 'sorted', 'failed')),
+  reading_ended TEXT CHECK (reading_ended IN ('not_started', 'no_save', 'stopped', 'failed', 'agent_lost')), -- why its last reading stopped with pages not saved; null when it didn't
+  version INTEGER NOT NULL DEFAULT 0, -- rises whenever its extracts or pages change (a sort, a fix, a reading)
   deleted_at TEXT,       -- when the person deleted it: a tombstone, out of every list and action
-  from_document TEXT,    -- the add Rufi AI split it from; null for an add
   sent_at TEXT,          -- when the person sent it in a message; null while it waits unsent in the chat box (a split document has its add's)
   UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, from_document) REFERENCES documents (person_id, id)
+  FOREIGN KEY (person_id, packet_id) REFERENCES documents (person_id, id)
 ) STRICT;
 
--- A document's pages in order: a page of a PDF, or a whole photo (page 1).
--- The same content belongs to at most one live document per person. A
--- page's position is its place in the add, and a page keeps it when a split
--- moves it to another document of the add: pages 3 and 4 of an add are
--- pages 3 and 4 of the document split from it.
+-- A document's pages in order: a page of a PDF, or a whole photo (page 1),
+-- with the reader's copy of it. The same content belongs to at most one live
+-- document per person. A page's position is its place in the add, and a page
+-- keeps it when a split moves it to another document of the add: pages 3 and
+-- 4 of an add are pages 3 and 4 of the document split from it.
 CREATE TABLE document_pages (
   person_id TEXT NOT NULL,
   document_id TEXT NOT NULL,
-  position INTEGER NOT NULL,   -- 1, 2, 3... in the document
+  position INTEGER NOT NULL,   -- 1, 2, 3... in the add
   file_id TEXT REFERENCES files (id), -- null once its document is deleted
   page_in_file INTEGER NOT NULL, -- 1, 2, 3... in the file
   file_name TEXT NOT NULL,     -- the file's name as it was added
-  -- The page's outcome after reading.
+  -- What the page is, once read; not_looked_at when its reading stopped
+  -- before it; null while it waits.
   state TEXT CHECK (state IN ('read', 'nothing_here', 'unreadable', 'not_looked_at')),
   state_why TEXT,              -- why it is unreadable
+  copy_markdown TEXT,          -- the page as Markdown (HTML tables allowed), exactly as printed, with the reader's marks for what was unclear; its last reading's
+  copy_version INTEGER NOT NULL DEFAULT 0, -- how many times it was copied; an extract names the one it cites
+  copied_at TEXT,
+  sorted_at TEXT,              -- when Rufi AI sorted it from this copy; a new copy clears it
+  reading_by TEXT,             -- the agent it is given to now, in agents.sqlite; null when none
+  reading_since TEXT,
   PRIMARY KEY (person_id, document_id, position),
   UNIQUE (person_id, file_id, page_in_file),
-  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id)
-) STRICT;
-
--- A task Rufi AI handed to an agent, one row per hand-off (jobs.ts). kind
--- says what the task is; only document_read now: reading pages of a
--- document. start_agent or send_agent with documents opens one, working;
--- a save_reading from the agent or one below it saves its pages (the
--- oldest hand-off whose message the agent has taken), and it is done once
--- every page it asked for is saved; it ends, with why, when the
--- agent and everything below it have stopped with pages unsaved. A
--- save_reading with none open makes one, done. An older reader's job keeps
--- its error, usage and reader.
-CREATE TABLE jobs (
-  id TEXT PRIMARY KEY,
-  person_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('document_read')),
-  agent_id TEXT,                       -- the agent it was handed to, in agents.sqlite; null for an older reader's
-  call_id TEXT,                        -- the start_agent or send_agent call that handed it over, its message's id there; null when a save made it
-  state TEXT NOT NULL CHECK (state IN ('working', 'done', 'ended')),
-  ended_why TEXT CHECK (ended_why IN ('not_started', 'no_save', 'stopped', 'failed', 'agent_lost', 'deleted')),
-  document_id TEXT,                    -- document_read: the document
-  targets TEXT,                        -- document_read: the page positions it asked for (JSON array)
-  started_at TEXT,
-  ended_at TEXT,
-  error TEXT,                          -- an older reader's: why it failed, in words for the person
-  usage TEXT,                          -- an older reader's runs' AI use, summed (JSON)
-  reader TEXT,                         -- an older reader's version (JSON)
-  created_at TEXT NOT NULL,
-  UNIQUE (person_id, id),
   FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
-  CHECK ((state = 'ended') = (ended_why IS NOT NULL)),
-  CHECK ((kind = 'document_read') = (document_id IS NOT NULL AND targets IS NOT NULL))
+  CHECK ((copy_markdown IS NULL) = (copied_at IS NULL)),
+  CHECK (copy_markdown IS NULL OR copy_version > 0),
+  CHECK (sorted_at IS NULL OR copied_at IS NOT NULL),
+  CHECK ((reading_by IS NULL) = (reading_since IS NULL))
 ) STRICT;
 
--- What Rufi AI drafted from a page copy (or an older reader read) and the
--- person hasn't saved yet: one row per item, never part of the record (no
--- answer, Overview or trend counts it). Written by a sort, at version 1,
--- each naming its page and the reading whose copy it cites (job_id). Its
--- fields as Rufi AI gave them are kept as they came (original); a fix
--- changes fields and raises the version.
-CREATE TABLE draft_items (
+-- What Rufi AI found on a page and the person hasn't saved yet: one row per
+-- item, never part of the record (no answer, Overview or trend counts it).
+-- kind is the record it would become: a lab value, a prescribed medicine
+-- (saved only once the person says they take it), a visit, a diagnosis, a
+-- follow-up. Written by a sort, at version 1, each naming its page and which
+-- copy of it. Its fields as Rufi AI gave them are kept as they came
+-- (original); a fix changes fields and raises the version.
+CREATE TABLE document_extracts (
   id TEXT PRIMARY KEY,         -- UUIDv7
   person_id TEXT NOT NULL,
   document_id TEXT NOT NULL,
   page INTEGER NOT NULL,       -- the page's position
   seq INTEGER NOT NULL,        -- its order on the page
-  job_id TEXT NOT NULL,        -- the reading whose copy of the page it cites (an older Rufi's: the reading that made it)
-  kind TEXT NOT NULL CHECK (kind IN ('lab_result')),
+  copy_version INTEGER NOT NULL, -- the copy it cites: out of date once the page has a newer one
+  kind TEXT NOT NULL CHECK (kind IN ('result', 'medicine_use', 'symptom', 'condition', 'allergy', 'visit', 'care_event', 'follow_up')),
   version INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'dismissed')),
-  fields TEXT NOT NULL,        -- the item's fields now (JSON, as printed)
-  original TEXT NOT NULL,      -- Rufi AI's fields (an older Rufi's: the reader's), never changed (JSON)
-  unsure TEXT NOT NULL DEFAULT '[]', -- why it is worth a look: Rufi AI's reason (an older Rufi's: the reader's words and Rufi's checks) (JSON)
-  quote TEXT,                  -- the text it came from, as in the page copy, for the screen; null for an older Rufi's
-  saved_as TEXT CHECK (saved_as IN ('new', 'another_source', 'correction')),
-  record_kind TEXT,
-  record_id TEXT,
+  fields TEXT NOT NULL CHECK (json_valid(fields)), -- its fields now: a result's as printed, another kind's by the names save_changes uses
+  original TEXT NOT NULL CHECK (json_valid(original)), -- Rufi AI's fields, never changed
+  unsure TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(unsure)), -- why it is worth a look, in Rufi AI's words (JSON array)
+  quote TEXT,                  -- the words it came from, as in the page's copy
+  bbox TEXT CHECK (bbox IS NULL OR json_valid(bbox)), -- where they are on the page: [x, y, width, height], each 0 to 1 from the top left
+  saved_as TEXT CHECK (saved_as IN ('new', 'another_source', 'correction', 'update')),
+  record_id TEXT,              -- the record of its kind it was saved to
   operation_id TEXT,
   dismissed_by TEXT,           -- the AI's call that dismissed it
   created_at TEXT NOT NULL,
   UNIQUE (person_id, id),
   FOREIGN KEY (person_id, document_id, page) REFERENCES document_pages (person_id, document_id, position),
-  FOREIGN KEY (person_id, job_id) REFERENCES jobs (person_id, id),
   FOREIGN KEY (person_id, operation_id) REFERENCES operations (person_id, id),
   CHECK ((status = 'saved') = (operation_id IS NOT NULL)),
   CHECK ((status = 'dismissed') = (dismissed_by IS NOT NULL))
-) STRICT;
-
--- The reader's copy of a page: the page as Markdown, exactly as printed, with the reader's marks
--- for what was unclear. One per page of a file and reading: known by the
--- file page (person, file, page in file) and the reading's job, never by
--- the document the page is in now. A run of the reading saves it again in
--- place until the reading ends; a new reading of the page adds its own.
--- Gone with the page's document.
-CREATE TABLE page_copies (
-  person_id TEXT NOT NULL,
-  file_id TEXT NOT NULL,
-  page_in_file INTEGER NOT NULL,
-  job_id TEXT NOT NULL,        -- the reading that copied it
-  attempt INTEGER NOT NULL,    -- the run that saved it, for information only
-  outcome TEXT NOT NULL CHECK (outcome IN ('read', 'nothing_here', 'unreadable')),
-  copy TEXT NOT NULL,          -- the page as Markdown (HTML tables allowed), as the reader wrote it
-  why TEXT,                    -- why it is unreadable
-  saved_at TEXT NOT NULL,
-  sorted_at TEXT,              -- when Rufi AI sorted this page from it; null until then
-  PRIMARY KEY (person_id, file_id, page_in_file, job_id),
-  FOREIGN KEY (person_id, file_id, page_in_file) REFERENCES document_pages (person_id, file_id, page_in_file),
-  FOREIGN KEY (person_id, job_id) REFERENCES jobs (person_id, id)
 ) STRICT;
 
 -- One of a person's tests, such as Creatinine, or a measurement such as
@@ -933,10 +904,9 @@ CREATE VIEW unified_measurements AS
   WHERE d.metric IN ('blood_pressure', 'weight') AND d.value IS NOT NULL;
 
 CREATE INDEX documents_by_added ON documents (person_id, added_at);
-CREATE INDEX documents_by_add ON documents (person_id, from_document);
-CREATE INDEX jobs_by_agent ON jobs (agent_id, state);
-CREATE INDEX jobs_by_document ON jobs (person_id, document_id, created_at);
-CREATE INDEX page_copies_by_job ON page_copies (person_id, job_id);
+CREATE INDEX documents_by_packet ON documents (person_id, packet_id);
+CREATE INDEX pages_by_reader ON document_pages (reading_by) WHERE reading_by IS NOT NULL;
+CREATE INDEX extracts_by_page ON document_extracts (person_id, document_id, page, seq);
 CREATE INDEX results_by_document ON results (person_id, document_id);
 CREATE INDEX results_by_test ON results (person_id, test_id, measured_at);
 CREATE INDEX results_by_replaced ON results (person_id, replaces_id); -- current results leave out replaced ones

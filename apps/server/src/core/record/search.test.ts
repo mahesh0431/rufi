@@ -139,8 +139,8 @@ describe("person-scoped record search", () => {
     store.db.exec(`
       UPDATE medicine_uses SET removed = 1 WHERE id = 'med-a2';
       UPDATE documents SET deleted_at = '2026-10-05T00:00:00Z' WHERE id = 'doc-asha-sep';
-      INSERT INTO documents (id, person_id, added_at, added_from, sent_at)
-      VALUES ('doc-unsent', 'asha', '2026-10-06T00:00:00Z', 'chat', NULL);
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, sent_at)
+      VALUES ('doc-unsent', 'doc-unsent', 'asha', '2026-10-06T00:00:00Z', 'chat', NULL);
       INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name)
       VALUES ('asha', 'doc-unsent', 1, NULL, 1, 'Unsent Secret Scan.pdf');
     `);

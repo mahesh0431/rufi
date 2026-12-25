@@ -14,6 +14,10 @@ export const DocumentKind = Schema.Literals([
   "lab_report",
   "prescription",
   "letter",
+  "discharge_summary",
+  "imaging",
+  "referral",
+  "bill",
   "other",
 ]);
 export type DocumentKind = typeof DocumentKind.Type;
@@ -33,6 +37,9 @@ export type DocumentFile = typeof DocumentFile.Type;
 export const DocumentSummary = Schema.Struct({
   id: Schema.String,
   addedAt: Schema.String,
+  title: Schema.optionalKey(Schema.String),
+  summary: Schema.optionalKey(Schema.String),
+  packet: Schema.optionalKey(Schema.String),
   /** As Rufi AI sorted it; null until then. */
   kind: Schema.NullOr(DocumentKind),
   /** The document's date as Rufi AI sorted it, at its precision; null until then. */
@@ -198,6 +205,22 @@ export const DocumentItems = Schema.Struct({
   ),
   /** In page order, then as on the page. */
   items: Schema.Array(DraftItem),
+  extracts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        kind: Schema.String,
+        version: Schema.Int,
+        page: Schema.Int,
+        status: Schema.String,
+        fields: Schema.Record(Schema.String, Schema.Unknown),
+        original: Schema.Record(Schema.String, Schema.Unknown),
+        unsure: Schema.Array(Schema.String),
+        quote: Schema.NullOr(Schema.String),
+        outOfDate: Schema.Boolean,
+      }),
+    ),
+  ),
   /** The visits that cite one of its pages now: Saved as. */
   savedAs: Schema.Array(
     Schema.Struct({ id: Schema.String, label: Schema.String }),

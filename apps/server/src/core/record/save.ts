@@ -76,6 +76,7 @@ const DONE = { add: "added", remove: "removed", restore: "restored" } as const;
 const From = Schema.Union([
   Schema.Struct({
     document: Id,
+    extract: Schema.optionalKey(Schema.Struct({ id: Id, version: Schema.Int })),
     quote: Schema.optionalKey(Schema.String),
     bbox: Schema.optionalKey(
       Schema.Tuple([
@@ -310,6 +311,7 @@ export type MessageAt = (
 
 /** A page of a document a record rests on. */
 interface Page {
+  extract?: { id: string; version: number };
   quote?: string | null;
   bbox?: readonly number[];
   document: string;
@@ -368,6 +370,7 @@ export async function saveChanges(
   const problem = (path: string, got: unknown, fix: string) =>
     problems.push({ path, got: describe(got), fix });
   const planned: Planned[] = [];
+  const usedExtracts = new Set<string>();
   /** Records the save changes, "kind:id", and the change that does. */
   const touched = new Map<string, string>();
   const pointed = (where.refs ?? []).filter((ref) => ref.type === "record");
@@ -552,6 +555,42 @@ export async function saveChanges(
     if (change.ref !== undefined) named.set(change.ref, kind);
     if (!cites) continue;
 
+    for (const cite of cites) {
+      if (cite.type !== "document_page" || !cite.extract) continue;
+      const extract = await trx
+        .selectFrom("document_extracts as e")
+        .innerJoin("document_pages as p", (join) =>
+          join
+            .onRef("p.person_id", "=", "e.person_id")
+            .onRef("p.document_id", "=", "e.document_id")
+            .onRef("p.position", "=", "e.page")
+            .onRef("p.copy_version", "=", "e.copy_version"),
+        )
+        .select(["e.quote", "e.bbox"])
+        .where("e.person_id", "=", where.personId)
+        .where("e.document_id", "=", cite.document)
+        .where("e.page", "=", cite.page)
+        .where("e.kind", "=", kind.name)
+        .where("e.id", "=", cite.extract.id)
+        .where("e.version", "=", cite.extract.version)
+        .where("e.status", "=", "pending")
+        .executeTakeFirst();
+      if (
+        !extract ||
+        kind.name === "result" ||
+        usedExtracts.has(cite.extract.id)
+      ) {
+        problem(
+          at,
+          cite.extract,
+          "Use a current extract of this kind and page once. Save results through items.",
+        );
+        continue;
+      }
+      usedExtracts.add(cite.extract.id);
+      cite.quote = extract.quote;
+      if (extract.bbox) cite.bbox = JSON.parse(extract.bbox) as number[];
+    }
     if (change.action === "link") {
       for (const cite of cites) {
         planned.push({
@@ -761,13 +800,32 @@ export async function saveChanges(
       added.set(change.ref, String(done.after["id"]));
     }
     written.push(done);
+    for (const cite of done.cites) {
+      if (cite.type !== "document_page" || !cite.extract) continue;
+      await trx
+        .updateTable("document_extracts")
+        .set({
+          status: "saved",
+          saved_as:
+            change.action === "add"
+              ? "new"
+              : change.action === "link"
+                ? "another_source"
+                : "update",
+          record_id: String(done.after.id),
+          operation_id: id,
+        })
+        .where("person_id", "=", where.personId)
+        .where("id", "=", cite.extract.id)
+        .execute();
+    }
     if (done.item) {
       await trx
-        .updateTable("draft_items")
+        .updateTable("document_extracts")
         .set({
           status: "saved",
           saved_as: done.item.as,
-          record_kind: change.kind.name,
+
           record_id: String(done.after["id"]),
           operation_id: id,
         })

@@ -18,7 +18,7 @@ import { modelOf, type ProviderStatus, type QueueItem } from "@rufi/contracts";
 import type { chatAgents } from "../core/chat/agents.ts";
 import {
   handOffsOf,
-  openJobs,
+  assignPages,
   type HandOffInput,
 } from "../core/documents/jobs.ts";
 import type { Store } from "../core/store/database.ts";
@@ -174,13 +174,12 @@ export function subAgents(deps: {
             },
             undefined,
             (trx) =>
-              openJobs(
+              assignPages(
                 trx,
                 personId,
                 {
                   agent: callId,
                   caller: lineOf(agents, scope.agent),
-                  call: callId,
                   handOffs: given,
                 },
                 now(),
@@ -247,13 +246,12 @@ export function subAgents(deps: {
         });
         if (given.length > 0 && !again) {
           await deps.record.query.transaction().execute((trx) =>
-            openJobs(
+            assignPages(
               trx,
               personId,
               {
                 agent: target,
                 caller: lineOf(agents, scope.agent),
-                call: callId,
                 handOffs: given,
               },
               now(),
@@ -345,11 +343,6 @@ export function subAgents(deps: {
       },
 
       line: () => lineOf(agents, scope.agent),
-
-      taken: (input) => {
-        const state = agents.input(input)?.state;
-        return state === "handing_over" || state === "delivered";
-      },
 
       usage: async () => ({
         yours: agents.get(scope.agent)?.provider ?? null,

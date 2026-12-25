@@ -1,23 +1,7 @@
-// Sorting an add (docs/adr/0019): Rufi AI reads the reader's page copies,
-// splits the add into documents (one per report or paper: its kind, date,
-// pages and, for a report, its lab and number) and drafts each result with
-// its page, in one sort_documents call. Code decides none of it. It keeps
-// only what must never go wrong: whose add it is, that every page ends in
-// one document, that a page a saved result cites stays where it is, and
-// that a draft names the reading it was drafted from, one with a copy of
-// its page (jobs and page_copies, the person's own); it is kept as the
-// draft's job_id, so a draft from an older copy than its page's current one
-// shows out of date. Rufi AI sorts what its readers saved (save-reading.ts),
-// in any of its turns. A sort is written in one transaction
-// with its stored tool call, which is its trace: the same call again gets
-// its answer.
-//
-// The add is the document as the person added it, with the documents split
-// from it (documents.from_document). Every document of an add shares its
-// page positions: a page keeps its place in the add when a split moves it.
-// A page is not sorted yet while its current copy (the one from its latest
-// finished reading) isn't (page_copies.sorted_at). A sort marks the pages
-// it names; how much of an add to sort at once is Rufi AI's call.
+// Sort one packet atomically. Pages keep their original position and their
+// current copy when moved. A cited page must stay with its document.
+import { settle } from "./reading.ts";
+import { DocumentKind } from "@rufi/contracts/documents";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
@@ -67,9 +51,9 @@ const SortedDocument = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(1_000),
   ),
-  kind: Schema.optionalKey(
-    Schema.Literals(["lab_report", "prescription", "letter", "other"]),
-  ),
+  kind: Schema.optionalKey(DocumentKind),
+  title: Printed(),
+  summary: Schema.optionalKey(Text(1000)),
   date: Schema.optionalKey(PrecisionDate),
   lab: Printed(),
   report_number: Printed(),
@@ -78,7 +62,7 @@ const SortedDocument = Schema.Struct({
 /** One draft: a current result or a measurement, as printed on its page. */
 const Draft = Schema.Struct({
   page: Page,
-  reading: Id,
+  reading: Page,
   test_name: Text(200),
   value_text: Text(100),
   comparator: Schema.optionalKey(Schema.Literals(["<", "<=", ">", ">="])),
@@ -89,6 +73,29 @@ const Draft = Schema.Struct({
   context_text: Printed(),
   date: Schema.optionalKey(PrintedDate),
   quote: Text(300),
+  bbox: Schema.optionalKey(
+    Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number]),
+  ),
+  worth_a_look: Schema.optionalKey(Text(300)),
+});
+
+const Extract = Schema.Struct({
+  page: Page,
+  reading: Page,
+  kind: Schema.Literals([
+    "medicine_use",
+    "symptom",
+    "condition",
+    "allergy",
+    "visit",
+    "care_event",
+    "follow_up",
+  ]),
+  fields: Schema.Record(Schema.String, Schema.Unknown),
+  quote: Text(300),
+  bbox: Schema.optionalKey(
+    Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number]),
+  ),
   worth_a_look: Schema.optionalKey(Text(300)),
 });
 
@@ -98,6 +105,7 @@ export const SortInput = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(500),
   ),
+  extracts: Schema.optionalKey(Schema.Array(Extract)),
   drafts: Schema.Array(Draft).check(Schema.isMaxLength(5_000)),
 });
 export type SortInput = typeof SortInput.Type;
@@ -135,7 +143,7 @@ interface AddPage {
   fileName: string;
   /** Its current copy: from its latest finished reading. */
   copy:
-    | { jobId: string; outcome: string; text: string; sorted: boolean }
+    | { version: number; outcome: string; text: string; sorted: boolean }
     | undefined;
 }
 
@@ -157,7 +165,7 @@ export async function addOf(
 > {
   const document = await db
     .selectFrom("documents")
-    .select(["id", "from_document"])
+    .select(["id", "packet_id"])
     .where("person_id", "=", personId)
     .where("id", "=", documentId)
     .executeTakeFirst();
@@ -166,7 +174,7 @@ export async function addOf(
     .selectFrom("documents")
     .select(["id", "added_at", "added_from", "sent_at", "deleted_at"])
     .where("person_id", "=", personId)
-    .where("id", "=", document.from_document ?? document.id)
+    .where("id", "=", document.packet_id)
     .executeTakeFirstOrThrow();
   return {
     id: add.id,
@@ -188,14 +196,12 @@ export async function documentsOf(db: Db, personId: string, addId: string) {
       "issuer",
       "report_number",
       "version",
-      "from_document",
+      "packet_id",
     ])
     .where("person_id", "=", personId)
-    .where((eb) =>
-      eb.or([eb("id", "=", addId), eb("from_document", "=", addId)]),
-    )
+    .where("packet_id", "=", addId)
     .where("deleted_at", "is", null)
-    .orderBy("from_document")
+    .orderBy(sql`id=${addId}`, "desc")
     .orderBy("id")
     .execute();
 }
@@ -214,59 +220,39 @@ export async function pagesOf(
   if (documentIds.length === 0) return [];
   const pages = await db
     .selectFrom("document_pages")
-    .select(["document_id", "position", "file_id", "page_in_file", "file_name"])
+    .select([
+      "document_id",
+      "position",
+      "file_id",
+      "page_in_file",
+      "file_name",
+      "copy_version",
+      "state",
+      "sorted_at",
+      "copied_at",
+    ])
+    .$if(text, (q) => q.select("copy_markdown"))
     .where("person_id", "=", personId)
     .where("document_id", "in", documentIds)
     .where("file_id", "is not", null)
     .orderBy("position")
     .execute();
-  const copies = await db
-    .selectFrom("page_copies as c")
-    .innerJoin("jobs as j", (join) =>
-      join
-        .onRef("j.person_id", "=", "c.person_id")
-        .onRef("j.id", "=", "c.job_id"),
-    )
-    .innerJoin("document_pages as p", (join) =>
-      join
-        .onRef("p.person_id", "=", "c.person_id")
-        .onRef("p.file_id", "=", "c.file_id")
-        .onRef("p.page_in_file", "=", "c.page_in_file"),
-    )
-    .select([
-      "c.file_id",
-      "c.page_in_file",
-      "c.job_id",
-      "c.outcome",
-      "c.sorted_at",
-      "j.created_at",
-    ])
-    .$if(text, (q) => q.select("c.copy"))
-    .where("c.person_id", "=", personId)
-    .where("p.document_id", "in", documentIds)
-    // A finished reading's: a working one's copies wait for it.
-    .where("j.state", "!=", "working")
-    .orderBy("j.created_at")
-    .orderBy("j.id")
-    .execute();
-  const current = new Map<string, (typeof copies)[number]>();
-  for (const copy of copies) {
-    current.set(`${copy.file_id}:${String(copy.page_in_file)}`, copy);
-  }
   return pages.map((p) => {
-    const copy = current.get(`${p.file_id ?? ""}:${String(p.page_in_file)}`);
     return {
       documentId: p.document_id,
       position: p.position,
       fileId: p.file_id ?? "",
       pageInFile: p.page_in_file,
       fileName: p.file_name,
-      copy: copy && {
-        jobId: copy.job_id,
-        outcome: copy.outcome,
-        text: (copy as { copy?: string }).copy ?? "",
-        sorted: copy.sorted_at !== null,
-      },
+      copy:
+        p.copied_at === null
+          ? undefined
+          : {
+              version: p.copy_version,
+              outcome: p.state ?? "read",
+              text: p.copy_markdown ?? "",
+              sorted: p.sorted_at !== null || p.state === "unreadable",
+            },
     };
   });
 }
@@ -281,10 +267,10 @@ export async function placesOf(
 ): Promise<Map<string, { positions: number[]; of: number; words: string }>> {
   const documents = await db
     .selectFrom("documents")
-    .select(["id", "from_document", "deleted_at"])
+    .select(["id", "packet_id", "deleted_at"])
     .where("person_id", "=", personId)
     .execute();
-  const addOf = new Map(documents.map((d) => [d.id, d.from_document ?? d.id]));
+  const addOf = new Map(documents.map((d) => [d.id, d.packet_id]));
   const pages = await db
     .selectFrom("document_pages")
     .select(["document_id", "position"])
@@ -491,17 +477,8 @@ export function sorting(
 
     // Each draft on a named page that has a copy, naming a reading of the
     // person's with a copy of that page.
-    const readings = [...new Set(input.drafts.map((d) => d.reading))];
-    const copied =
-      readings.length === 0
-        ? []
-        : await trx
-            .selectFrom("page_copies")
-            .select(["job_id", "file_id", "page_in_file"])
-            .where("person_id", "=", personId)
-            .where("job_id", "in", readings)
-            .execute();
-    for (const [index, draft] of input.drafts.entries()) {
+    const all = [...input.drafts, ...(input.extracts ?? [])];
+    for (const [index, draft] of all.entries()) {
       const at = `drafts.${String(index)}`;
       const page = pages.find((p) => p.position === draft.page);
       if (!named.has(draft.page)) {
@@ -516,14 +493,7 @@ export function sorting(
           draft.page,
           `Page ${String(draft.page)} has no copy from the reader, so nothing can be drafted from it. Look at it with get_documents and tell the user.`,
         );
-      } else if (
-        !copied.some(
-          (c) =>
-            c.job_id === draft.reading &&
-            c.file_id === page.fileId &&
-            c.page_in_file === page.pageInFile,
-        )
-      ) {
+      } else if (draft.reading > page.copy.version || draft.reading < 1) {
         problem(
           `${at}.reading`,
           draft.reading,
@@ -543,6 +513,8 @@ export function sorting(
     for (const [index, group] of input.documents.entries()) {
       const id = ids[index] ?? "";
       const given = {
+        ...(group.title !== undefined && { title: group.title }),
+        ...(group.summary !== undefined && { summary: group.summary }),
         ...(group.kind !== undefined && { kind: group.kind }),
         ...(group.date !== undefined && { date: group.date }),
         ...(group.lab !== undefined && { issuer: group.lab }),
@@ -573,7 +545,8 @@ export function sorting(
             report_number: null,
             ...given,
             version: 1,
-            from_document: add.id,
+            packet_id: add.id,
+            extraction_state: "pending",
           })
           .execute();
       }
@@ -585,7 +558,7 @@ export function sorting(
       const from = holder.get(page) ?? "";
       const to = ids[index] ?? "";
       await trx
-        .deleteFrom("draft_items")
+        .deleteFrom("document_extracts")
         .where("person_id", "=", personId)
         .where("document_id", "=", from)
         .where("page", "=", page)
@@ -601,7 +574,7 @@ export function sorting(
         .where("position", "=", page)
         .execute();
       await trx
-        .updateTable("draft_items")
+        .updateTable("document_extracts")
         .set((eb) => ({ document_id: to, version: eb("version", "+", 1) }))
         .where("person_id", "=", personId)
         .where("document_id", "=", from)
@@ -636,13 +609,13 @@ export function sorting(
     }
 
     const seq = new Map<number, number>();
-    for (const draft of input.drafts) {
+    for (const draft of all) {
       const index = named.get(draft.page) ?? 0;
       const next =
         seq.get(draft.page) ??
         (
           await trx
-            .selectFrom("draft_items")
+            .selectFrom("document_extracts")
             .select((eb) => eb.fn.max<number | null>("seq").as("last"))
             .where("person_id", "=", personId)
             .where("page", "=", draft.page)
@@ -651,17 +624,26 @@ export function sorting(
         )?.last ??
         0;
       seq.set(draft.page, next + 1);
-      const { page: _page, quote, worth_a_look, ...fields } = draft;
+      const {
+        page: _page,
+        reading,
+        quote,
+        bbox,
+        worth_a_look,
+        ...rest
+      } = draft;
+      const fields = "fields" in rest ? rest.fields : rest;
       await trx
-        .insertInto("draft_items")
+        .insertInto("document_extracts")
         .values({
           id: uuid(),
           person_id: personId,
           document_id: ids[index] ?? "",
           page: draft.page,
           seq: next + 1,
-          job_id: draft.reading,
-          kind: "lab_result",
+          copy_version: reading,
+          bbox: bbox ? JSON.stringify(bbox) : null,
+          kind: "kind" in draft ? draft.kind : "result",
           version: 1,
           status: "pending",
           fields: JSON.stringify(fields),
@@ -679,14 +661,16 @@ export function sorting(
     for (const page of waiting) {
       if (!page.copy || !named.has(page.position)) continue;
       await trx
-        .updateTable("page_copies")
+        .updateTable("document_pages")
         .set({ sorted_at: at })
         .where("person_id", "=", personId)
         .where("file_id", "=", page.fileId)
         .where("page_in_file", "=", page.pageInFile)
-        .where("job_id", "=", page.copy.jobId)
+        .where("copy_version", "=", page.copy.version)
         .execute();
     }
+    for (const id of new Set([...ids, ...documents.map((d) => d.id)]))
+      await settle(trx, personId, id);
     // Each document as it is now, with all its pages.
     const after = await documentsOf(trx, personId, add.id);
     const held = await trx
@@ -695,15 +679,15 @@ export function sorting(
       .where("person_id", "=", personId)
       .where("document_id", "in", ids)
       .execute();
-    const old = (draft: SortInput["drafts"][number]) =>
-      pages.find((p) => p.position === draft.page)?.copy?.jobId !==
+    const old = (draft: (typeof all)[number]) =>
+      pages.find((p) => p.position === draft.page)?.copy?.version !==
       draft.reading;
     const answer: SortAnswer = {
       sorted: true,
       documents: input.documents.map((_, index) => {
         const id = ids[index] ?? "";
         const document = after.find((d) => d.id === id);
-        const drafts = input.drafts.filter((d) => named.get(d.page) === index);
+        const drafts = all.filter((d) => named.get(d.page) === index);
         const outOfDate = drafts.filter(old).length;
         return {
           id,
@@ -718,7 +702,7 @@ export function sorting(
           ...(outOfDate > 0 && { out_of_date: outOfDate }),
         };
       }),
-      note: `Sorted. Nothing is saved: the drafts wait for the user on each document's page.${input.drafts.some(old) ? " Drafts counted out_of_date came from an older copy of their page than its current one: they can't be saved. Read the copies again with get_documents and sort those pages again." : ""} Tell the user in a few lines what you found.`,
+      note: `Sorted. Nothing is saved: the drafts wait for the user on each document's page.${all.some(old) ? " Drafts counted out_of_date came from an older copy of their page than its current one: they can't be saved. Read the copies again with get_documents and sort those pages again." : ""} Tell the user in a few lines what you found.`,
     };
     return answer;
   };

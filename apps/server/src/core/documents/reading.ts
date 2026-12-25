@@ -1,32 +1,11 @@
-// Readings of documents: the document_read jobs that read them (jobs.ts).
-// A reading targets some pages of its document (all of them first; a
-// read-again only the pages that couldn't be read), works while its agent
-// or one below it reads, and finishes once, done or ended: page states, the
-// document's version. Rufi AI then sorts the pages (sorting.ts), which
-// makes the drafts. A reading that ended keeps the copies it saved, and its
-// other pages are read again when its document is sent again. Nothing here
-// writes the record or decides what a page means.
+// Reading state belongs to the document and its pages. Every change settles
+// the document in the transaction that made it.
 import type { Chip } from "@rufi/contracts";
 import type { Transaction } from "kysely";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
-import type { ReadingRun } from "./copies.ts";
 import type { EndedWhy } from "./jobs.ts";
 import { documentName, ranges } from "./naming.ts";
-import { pagesOf } from "./sorting.ts";
-
-export interface Job {
-  id: string;
-  personId: string;
-  documentId: string;
-  state: "working" | "done" | "ended";
-  /** Why it ended; null unless it did. */
-  endedWhy: EndedWhy | null;
-  /** The agent it was handed to; null for an older reader's. */
-  agent: string | null;
-  targets: number[];
-}
-
 /** A document's reading, as the Documents page and get_documents show it. */
 export interface ReadingStatus {
   status: "reading" | "done" | "not_read";
@@ -46,126 +25,42 @@ export interface ReadingStatus {
 
 type Trx = Transaction<Tables>;
 
-const jobOf = (row: Tables["jobs"]): Job => ({
-  id: row.id,
-  personId: row.person_id,
-  documentId: row.document_id ?? "",
-  state: row.state as Job["state"],
-  endedWhy: row.ended_why as EndedWhy | null,
-  agent: row.agent_id,
-  targets: JSON.parse(row.targets ?? "[]") as number[],
-});
-
-/** The copies a reading saved of its document's pages, by position. */
-const copiedBy = async (
-  trx: Trx | Store["query"],
-  run: Pick<ReadingRun, "jobId" | "personId" | "documentId">,
-) =>
-  new Map(
-    (
-      await trx
-        .selectFrom("page_copies as c")
-        .innerJoin("document_pages as p", (join) =>
-          join
-            .onRef("p.person_id", "=", "c.person_id")
-            .onRef("p.file_id", "=", "c.file_id")
-            .onRef("p.page_in_file", "=", "c.page_in_file"),
+export async function settle(trx: Trx, personId: string, documentId: string) {
+  const pages = await trx
+    .selectFrom("document_pages")
+    .select(["state", "reading_by", "copied_at", "sorted_at"])
+    .where("person_id", "=", personId)
+    .where("document_id", "=", documentId)
+    .execute();
+  const extraction_state = pages.some((p) => p.reading_by !== null)
+    ? "reading"
+    : pages.some(
+          (p) =>
+            p.copied_at !== null &&
+            p.sorted_at === null &&
+            p.state !== "unreadable",
         )
-        .select(["p.position", "c.outcome", "c.why"])
-        .where("c.person_id", "=", run.personId)
-        .where("c.job_id", "=", run.jobId)
-        .where("p.document_id", "=", run.documentId)
-        .execute()
-    ).map((c) => [c.position, c] as const),
-  );
-
-/**
- * In `trx`: a working reading's end, once per job: done, or ended with
- * `why`. Each target's state (its copy's outcome, or not looked at), the
- * document's version raised. A reading with nothing to sort (only
- * unreadable pages) is sorted as it ends. Draft items come from Rufi AI's
- * sort (sorting.ts), never from here. save_reading (save-reading.ts) and
- * jobs.ts end a reading through it.
- */
-export async function finishIn(
-  trx: Trx,
-  run: ReadingRun & { targets: readonly number[] },
-  at: string,
-  why?: EndedWhy,
-) {
-  const copied = await copiedBy(trx, run);
-  const sorts = [...copied.values()].some(
-    (copy) => copy.outcome !== "unreadable",
-  );
-  const ended = await trx
-    .updateTable("jobs")
-    .set({
-      state: why === undefined ? "done" : "ended",
-      ended_why: why ?? null,
-      ended_at: at,
-    })
-    .where("id", "=", run.jobId)
-    .where("state", "=", "working")
-    .executeTakeFirst();
-  if (ended.numUpdatedRows !== 1n) {
-    throw new Error("The reading isn't working any more.");
-  }
-  if (!sorts) {
-    await trx
-      .updateTable("page_copies")
-      .set({ sorted_at: at })
-      .where("person_id", "=", run.personId)
-      .where("job_id", "=", run.jobId)
-      .execute();
-  }
-  // A page another finished reading copied keeps its state when this one
-  // has no copy of it.
-  const elsewhere = new Set(
-    (
-      await trx
-        .selectFrom("page_copies as c")
-        .innerJoin("jobs as j", (join) =>
-          join
-            .onRef("j.person_id", "=", "c.person_id")
-            .onRef("j.id", "=", "c.job_id"),
-        )
-        .innerJoin("document_pages as p", (join) =>
-          join
-            .onRef("p.person_id", "=", "c.person_id")
-            .onRef("p.file_id", "=", "c.file_id")
-            .onRef("p.page_in_file", "=", "c.page_in_file"),
-        )
-        .select("p.position")
-        .where("c.person_id", "=", run.personId)
-        .where("p.document_id", "=", run.documentId)
-        .where("c.job_id", "!=", run.jobId)
-        .where("j.state", "!=", "working")
-        .execute()
-    ).map((p) => p.position),
-  );
-  for (const target of run.targets) {
-    const copy = copied.get(target);
-    if (!copy && elsewhere.has(target)) continue;
-    await trx
-      .updateTable("document_pages")
-      .set({
-        state: copy?.outcome ?? "not_looked_at",
-        state_why: copy?.outcome === "unreadable" ? copy.why : null,
-      })
-      .where("person_id", "=", run.personId)
-      .where("document_id", "=", run.documentId)
-      .where("position", "=", target)
-      .execute();
-  }
+      ? "read"
+      : pages.length > 0 && pages.every((p) => p.state === "unreadable")
+        ? "failed"
+        : !pages.some((p) => p.copied_at !== null)
+          ? "pending"
+          : "sorted";
   await trx
     .updateTable("documents")
-    .set((eb) => ({ version: eb("version", "+", 1) }))
-    .where("person_id", "=", run.personId)
-    .where("id", "=", run.documentId)
+    .set({ extraction_state })
+    .where("person_id", "=", personId)
+    .where("id", "=", documentId)
     .execute();
 }
 
-/** The pages a document sent with a message needs read. */
+function statusOf(state: string): ReadingStatus["status"] {
+  return state === "reading"
+    ? "reading"
+    : state === "pending"
+      ? "not_read"
+      : "done";
+}
 type Plan = { targets: number[] } | undefined;
 
 /** Why a reading Rufi stopped in the middle failed, for the person. */
@@ -180,85 +75,6 @@ export function readings(store: Store) {
     for (const listener of listeners.get(personId) ?? []) listener();
   };
 
-  const positions = async (
-    trx: Trx | Store["query"],
-    personId: string,
-    documentId: string,
-  ) =>
-    (
-      await trx
-        .selectFrom("document_pages")
-        .select("position")
-        .where("person_id", "=", personId)
-        .where("document_id", "=", documentId)
-        .orderBy("position")
-        .execute()
-    ).map((p) => p.position);
-
-  /**
-   * The readings of any of the document's pages, latest first: a reading
-   * of its add (a split document's pages were read with the add) or of the
-   * document itself, whose targets include one of its pages.
-   */
-  const readingsOf = async (
-    trx: Trx | Store["query"],
-    personId: string,
-    documentId: string,
-  ): Promise<Job[]> => {
-    const document = await trx
-      .selectFrom("documents")
-      .select(["id", "from_document"])
-      .where("person_id", "=", personId)
-      .where("id", "=", documentId)
-      .executeTakeFirst();
-    if (!document) return [];
-    const add = document.from_document ?? document.id;
-    const mine = new Set(await positions(trx, personId, documentId));
-    const rows = await trx
-      .selectFrom("jobs as j")
-      .innerJoin("documents as d", (join) =>
-        join
-          .onRef("d.person_id", "=", "j.person_id")
-          .onRef("d.id", "=", "j.document_id"),
-      )
-      .selectAll("j")
-      .where("j.person_id", "=", personId)
-      .where((eb) =>
-        eb.or([eb("d.id", "=", add), eb("d.from_document", "=", add)]),
-      )
-      .orderBy("j.created_at", "desc")
-      .orderBy("j.id", "desc")
-      .execute();
-    return rows
-      .map(jobOf)
-      .filter((job) => job.targets.some((t) => mine.has(t)));
-  };
-
-  /**
-   * The reading a document shows: one working, else the latest that is
-   * done or saved some of its pages, else the latest (one that ended
-   * without saving any).
-   */
-  const readingOf = async (
-    trx: Trx | Store["query"],
-    personId: string,
-    documentId: string,
-  ): Promise<Job | undefined> => {
-    const all = await readingsOf(trx, personId, documentId);
-    const working = all.find((job) => job.state === "working");
-    if (working) return working;
-    for (const job of all) {
-      if (job.state === "done") return job;
-      const copied = await copiedBy(trx, {
-        jobId: job.id,
-        personId,
-        documentId,
-      });
-      if (copied.size > 0) return job;
-    }
-    return all[0];
-  };
-
   /** What the document's reading needs when a message sends it. */
   const planOf = async (
     trx: Trx | Store["query"],
@@ -268,16 +84,19 @@ export function readings(store: Store) {
   ): Promise<Plan> => {
     const live = await trx
       .selectFrom("documents")
-      .select("id")
+      .select(["id", "extraction_state", "reading_ended"])
       .where("person_id", "=", personId)
       .where("id", "=", documentId)
       .where("deleted_at", "is", null)
       .executeTakeFirst();
     if (!live) return undefined;
-    const job = await readingOf(trx, personId, documentId);
-    if (!job) return { targets: await positions(trx, personId, documentId) };
-    if (job.state === "working") return undefined;
-    if (!again && job.state === "done") return undefined;
+    if (
+      live.extraction_state === "reading" ||
+      (!again &&
+        live.extraction_state !== "pending" &&
+        live.reading_ended === null)
+    )
+      return undefined;
     const failed = (
       await trx
         .selectFrom("document_pages")
@@ -353,206 +172,96 @@ export function readings(store: Store) {
       ].join("\n");
     },
 
-    /**
-     * Each of the person's documents' reading, for the Documents page and
-     * get_documents, with counts: reading while a reading of its pages is
-     * working (its agent with it); else its latest reading's, done, or
-     * ended with why, which shows as not read when it saved none of the
-     * document's pages and as done when it saved some (the others weren't
-     * looked at). Worked out from the document's own pages, so a document
-     * split from an add has the add's reading of its pages.
-     */
     statuses: async (personId: string) => {
-      const jobs = (
-        await db
-          .selectFrom("jobs")
-          .selectAll()
-          .where("person_id", "=", personId)
-          .orderBy("created_at", "desc")
-          .orderBy("id", "desc")
-          .execute()
-      ).map((row) => ({ job: jobOf(row) }));
-      // A deleted add's reading still read its live split documents' pages.
-      const all = await db
+      const documents = await db
         .selectFrom("documents")
-        .select(["id", "from_document", "deleted_at"])
+        .select(["id", "extraction_state", "reading_ended"])
         .where("person_id", "=", personId)
+        .where("deleted_at", "is", null)
         .execute();
-      const addOf = new Map(all.map((d) => [d.id, d.from_document ?? d.id]));
-      const documents = all.filter((d) => d.deleted_at === null);
-      const pages = await db
-        .selectFrom("document_pages")
-        .select(["document_id", "position", "state"])
-        .where("person_id", "=", personId)
-        .execute();
-      const copies = await db
-        .selectFrom("page_copies as c")
-        .innerJoin("document_pages as p", (join) =>
-          join
-            .onRef("p.person_id", "=", "c.person_id")
-            .onRef("p.file_id", "=", "c.file_id")
-            .onRef("p.page_in_file", "=", "c.page_in_file"),
-        )
-        .select(["c.job_id", "p.document_id", "p.position"])
-        .where("c.person_id", "=", personId)
-        .execute();
-      const drafts = await db
-        .selectFrom("draft_items")
-        .select(["document_id", "status", "unsure", "fields"])
-        .where("person_id", "=", personId)
-        .execute();
+      const pages = Map.groupBy(
+        await db
+          .selectFrom("document_pages")
+          .select(["document_id", "state", "reading_by", "copied_at"])
+          .where("person_id", "=", personId)
+          .execute(),
+        (p) => p.document_id,
+      );
+      const extracts = Map.groupBy(
+        await db
+          .selectFrom("document_extracts")
+          .select(["document_id", "kind", "status", "unsure"])
+          .where("person_id", "=", personId)
+          .execute(),
+        (e) => e.document_id,
+      );
       const statuses = new Map<string, ReadingStatus>();
-      for (const document of documents) {
-        const add = addOf.get(document.id);
-        const mine = pages.filter((p) => p.document_id === document.id);
-        const here = new Set(mine.map((p) => p.position));
-        const covering = jobs.filter(
-          ({ job }) =>
-            addOf.get(job.documentId) === add &&
-            job.targets.some((t) => here.has(t)),
-        );
-        // An ended reading that saved none of its pages gives way to an
-        // earlier one that did: the document was read.
-        const savedSome = ({ job }: (typeof jobs)[number]) =>
-          copies.some(
-            (c) => c.job_id === job.id && c.document_id === document.id,
-          );
-        const found =
-          covering.find(({ job }) => job.state === "working") ??
-          covering.find((one) => one.job.state === "done" || savedSome(one)) ??
-          covering[0];
-        if (!found) continue;
-        const { job } = found;
-        const targets = job.targets.filter((t) => here.has(t));
-        const copied = new Set(
-          copies
-            .filter((c) => c.job_id === job.id && c.document_id === document.id)
-            .map((c) => c.position),
-        );
-        const pending = drafts.filter(
-          (d) => d.document_id === document.id && d.status === "pending",
-        );
-        const done = (status: "saved" | "dismissed") =>
-          drafts.filter(
-            (d) => d.document_id === document.id && d.status === status,
-          ).length;
-        const saved = mine.filter(
-          (p) => targets.includes(p.position) && copied.has(p.position),
-        ).length;
-        statuses.set(document.id, {
-          status:
-            job.state === "working"
-              ? "reading"
-              : job.state === "ended" && saved === 0
-                ? "not_read"
-                : "done",
-          // The latest hand-off's end, also when an earlier reading shows.
-          ended:
-            job.state === "working"
-              ? null
-              : (covering[0]?.job.endedWhy ?? null),
-          agent: job.state === "working" ? job.agent : null,
-          saved,
-          of: targets.length,
-          results: pending.length,
+      for (const d of documents) {
+        const mine = pages.get(d.id) ?? [];
+        if (
+          d.extraction_state === "pending" &&
+          !d.reading_ended &&
+          mine.every((p) => !p.state)
+        )
+          continue;
+        const drafts = extracts.get(d.id) ?? [];
+        const pending = drafts.filter((e) => e.status === "pending");
+        const labs = pending.filter((e) => e.kind === "result");
+        statuses.set(d.id, {
+          status: statusOf(d.extraction_state),
+          ended: d.reading_ended as EndedWhy | null,
+          agent: mine.find((p) => p.reading_by)?.reading_by ?? null,
+          saved: mine.filter((p) => p.copied_at).length,
+          of: mine.length,
+          results: labs.length,
+          toCheck: labs.filter((e) => e.unsure !== "[]").length,
           hasPending: pending.length > 0,
-          toCheck: pending.filter((d) => d.unsure !== "[]").length,
-          itemsSaved: done("saved"),
-          itemsSetAside: done("dismissed"),
+          itemsSaved: drafts.filter((e) => e.status === "saved").length,
+          itemsSetAside: drafts.filter((e) => e.status === "dismissed").length,
           canRetry:
-            job.state === "ended" ||
-            (job.state === "done" &&
-              mine.some(
-                (p) => p.state === "unreadable" || p.state === "not_looked_at",
-              )),
+            d.extraction_state !== "reading" &&
+            mine.some((p) => !p.copied_at || p.state === "unreadable"),
         });
       }
       return statuses;
     },
-
-    /** One document's reading as Open shows it: each page's copy and state. */
     view: async (personId: string, documentId: string) => {
       const document = await db
         .selectFrom("documents")
-        .select("id")
+        .select("extraction_state")
         .where("person_id", "=", personId)
         .where("id", "=", documentId)
         .where("deleted_at", "is", null)
         .executeTakeFirst();
       if (!document) return undefined;
-      const job = await readingOf(db, personId, documentId);
-      const row =
-        job &&
-        (await db
-          .selectFrom("jobs")
-          .select("started_at")
-          .where("id", "=", job.id)
-          .executeTakeFirstOrThrow());
       const pages = await db
         .selectFrom("document_pages")
-        .select(["position", "file_name", "state", "state_why"])
+        .select([
+          "position",
+          "file_name",
+          "state",
+          "state_why",
+          "copy_markdown",
+          "reading_since",
+        ])
         .where("person_id", "=", personId)
         .where("document_id", "=", documentId)
         .orderBy("position")
         .execute();
-      const copies = new Map(
-        (await pagesOf(db, personId, [documentId])).map((p) => [
-          p.position,
-          p.copy,
-        ]),
-      );
-      // While it reads, the copies it saved so far.
-      const sofar = new Map(
-        job?.state === "working"
-          ? (
-              await db
-                .selectFrom("page_copies as c")
-                .innerJoin("document_pages as p", (join) =>
-                  join
-                    .onRef("p.person_id", "=", "c.person_id")
-                    .onRef("p.file_id", "=", "c.file_id")
-                    .onRef("p.page_in_file", "=", "c.page_in_file"),
-                )
-                .select(["p.position", "c.copy"])
-                .where("c.person_id", "=", personId)
-                .where("p.document_id", "=", documentId)
-                .where("c.job_id", "=", job.id)
-                .execute()
-            ).map((c) => [c.position, c.copy])
-          : [],
-      );
-      const targets =
-        job?.targets.filter((t) => pages.some((p) => p.position === t)) ?? [];
-      const copied = job
-        ? [
-            ...(
-              await copiedBy(db, { jobId: job.id, personId, documentId })
-            ).keys(),
-          ].filter((position) => targets.includes(position)).length
-        : 0;
       return {
         name: documentName(pages.map((p) => p.file_name)),
-        status:
-          job === undefined
-            ? ("not_read" as const)
-            : job.state === "working"
-              ? ("reading" as const)
-              : job.state === "ended" && copied === 0
-                ? ("not_read" as const)
-                : ("done" as const),
-        saved: copied,
-        of: job ? targets.length : pages.length,
-        runAt: job?.state === "working" ? (row?.started_at ?? null) : null,
-
+        status: statusOf(document.extraction_state),
+        saved: pages.filter((p) => p.copy_markdown !== null).length,
+        of: pages.length,
+        runAt: pages.find((p) => p.reading_since)?.reading_since ?? null,
         pages: pages.map((p) => ({
           position: p.position,
           state: p.state,
           why: p.state_why,
-          copy: sofar.get(p.position) ?? copies.get(p.position)?.text ?? null,
+          copy: p.copy_markdown,
         })),
       };
     },
   };
 }
-
 export type Readings = ReturnType<typeof readings>;

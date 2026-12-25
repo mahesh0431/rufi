@@ -55,6 +55,7 @@ beforeEach(() => {
   ] as const) {
     insert("documents", {
       id: `doc-${person}`,
+      packet_id: `doc-${person}`,
       person_id: person,
       added_at: now,
       added_from: "documents_page",
@@ -208,6 +209,7 @@ describe("schema person scope and constraints", () => {
     const attach = (person: string, id: string) => {
       insert("documents", {
         id,
+        packet_id: id,
         person_id: person,
         added_at: now,
         added_from: "documents_page",

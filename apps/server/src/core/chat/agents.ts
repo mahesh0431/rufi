@@ -6,7 +6,7 @@
 // (`agent_cursor`). A hand-over Rufi claims for an agent names it in
 // `sent_as` (sentAs). A job handed to an agent that is gone ends as lost.
 import type { Kysely, Transaction } from "kysely";
-import { endAll } from "../documents/jobs.ts";
+import { releaseAll } from "../documents/jobs.ts";
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
 
@@ -80,7 +80,7 @@ export function chatAgents(
           .executeTakeFirst();
         if (cursor && !fresh) return cursor.number;
         await trx.deleteFrom("agent_owners").execute();
-        await endAll(trx, "agent_lost", now());
+        await releaseAll(trx, "agent_lost");
         await trx
           .insertInto("agent_cursor")
           .values({ id: 1, number: 0 })
@@ -148,7 +148,7 @@ export function chatAgents(
           .deleteFrom("agent_owners")
           .where("agent_id", "=", agent)
           .execute();
-        await endAll(trx, "agent_lost", now(), [agent]);
+        await releaseAll(trx, "agent_lost", [agent]);
       }),
 
     /** Chats with no agent of their own yet; only `chatId`, when given. */

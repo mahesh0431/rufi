@@ -296,16 +296,15 @@ record, your chat, your documents and Rufi's settings, as Rufi stored it.
   with an extension for its type. \`document_pages\` says which document
   and page each file is, and the name it had when you added it. A document
   you deleted has \`deleted_at\` in \`documents\`, and its pages have no file.
-- \`draft_items\`: what Rufi's reader read from your documents, each not
+- \`document_extracts\`: what Rufi's reader read from your documents, each not
   saved yet, saved, or dismissed. Not your record: Rufi counts one nowhere
   until you save it.
-- \`page_copies\`: the reader's copy of a page of your documents, as
+- \`document_pages.copy_markdown\`: the reader's copy of a page of your documents, as
   Markdown, exactly as it wrote it, with its marks where something was
-  unclear. One for each page and reading. Not your record either.
-- \`results\`: your lab results and measurements, as printed. Its
+  unclear. One for each page. Not your record either.
+- \`results\`: your lab results and measurements, as printed. The test’s
   \`category\` column says which each one is: \`lab\` (on Lab results) or
-  \`measurement\` (on Measurements). Results saved before Rufi had
-  categories count as \`lab\`. \`test_id\` is the test it is in, and
+  \`measurement\` (on Measurements). \`test_id\` is the test it is in, and
   \`test_number\` and \`test_second_number\` its numbers in that test's
   unit, as the AI gave them; what the lab printed is in the other columns.
 - \`tests\`: your tests, such as Creatinine, each with its name, section

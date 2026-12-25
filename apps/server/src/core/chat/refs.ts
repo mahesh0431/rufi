@@ -125,7 +125,7 @@ async function chipOf(
     }
     case "draft_item": {
       const item = await db
-        .selectFrom("draft_items")
+        .selectFrom("document_extracts")
         .select(["document_id", "page", "status", "fields", "version"])
         .where("person_id", "=", personId)
         .where("id", "=", ref.id)

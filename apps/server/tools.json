@@ -237,7 +237,7 @@
     },
     {
       "name": "rufi.get_documents",
-      "description": "Reads the active person's documents (read only; Rufi chooses the person).\n- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost|deleted), sorting state, files/pages.\n- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).\n- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.\n- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading ids.\nCaps: 50 docs, 100 pages, 100 items, 20 copies; pass `next` as `after`.",
+      "description": "Reads the active person's documents (read only; Rufi chooses the person).\n- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost), sorting state, files/pages.\n- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).\n- document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.\n- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading versions.\nCaps: 50 docs, 100 pages, 100 items, 20 copies; pass `next` as `after`.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,
@@ -340,7 +340,7 @@
     },
     {
       "name": "rufi.save_changes",
-      "description": "Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.\n- changes: add, change (given fields only; null clears, status/certainty take \"unknown\"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref (\"v1\") lets later changes in this save cite {visit:{ref:\"v1\"}} or in_test:{ref:\"t1\"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from `from` — a bare yes is not a source). Tests need category (lab|measurement). Results need in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only in_test/test numbers in place; values/date change only by amendment. Tests are never removed.\n- items: draft items ({item,version} from get_documents) as new (needs in_test), another_source (record:{id,version} or {item} of a new item in this save; no in_test/fix), or correction (record:{id,version}; inherits in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.\n- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.\nDate format: {\"date\":\"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM\",\"words\":\"...\"} (local time, user precision; anchor relative dates like \"yesterday\" to the original message's read_chat.at, not the approval turn).\nmedicine_use: name, display_name, strength, amount, directions, times ([\"HH:MM\"]), days (calendar-day RFC 5545 rule: \"FREQ=WEEKLY;BYDAY=SU\", \"FREQ=MONTHLY;BYMONTHDAY=1\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day), route, purpose, status, started, until, ended, remind\nsymptom: name, status, onset, ended, severity, location, intermittent, details\ncondition: name, certainty, status, recognised, resolved, details\nallergy: substance, reaction, status, certainty, reacted\nresult: test, value, comparator, number, second_number, unit, range, flag, context, measured, replaces, in_test, test_number, test_second_number\nvisit: status, about, setting, date, ended, doctor, place, reason, as_written\ncare_event: type, name, status, date, provider, details\nnone_known: category\nprofile: name, birth_date, sex_for_ranges, blood_group, height\ntest: name, category, canonical_key, section, unit\nthread: name, main_test, members\nfollow_up: title, due, status, outcome, about",
+      "description": "Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.\n- changes: add, change (given fields only; null clears, status/certainty take \"unknown\"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref (\"v1\") lets later changes in this save cite {visit:{ref:\"v1\"}} or in_test:{ref:\"t1\"} (add target first). from cites [{document,page,quote?,extract?:{id,version}}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from `from` — a bare yes is not a source). Tests need category (lab|measurement). Results need in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only in_test/test numbers in place; values/date change only by amendment. Tests are never removed.\n- items: draft items ({item,version} from get_documents) as new (needs in_test), another_source (record:{id,version} or {item} of a new item in this save; no in_test/fix), or correction (record:{id,version}; inherits in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.\n- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.\nDate format: {\"date\":\"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM\",\"words\":\"...\"} (local time, user precision; anchor relative dates like \"yesterday\" to the original message's read_chat.at, not the approval turn).\nmedicine_use: name, display_name, strength, amount, directions, times ([\"HH:MM\"]), days (calendar-day RFC 5545 rule: \"FREQ=WEEKLY;BYDAY=SU\", \"FREQ=MONTHLY;BYMONTHDAY=1\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day), route, purpose, status, started, until, ended, remind\nsymptom: name, status, onset, ended, severity, location, intermittent, details\ncondition: name, certainty, status, recognised, resolved, details\nallergy: substance, reaction, status, certainty, reacted\nresult: test, value, comparator, number, second_number, unit, range, flag, context, measured, replaces, in_test, test_number, test_second_number\nvisit: status, about, setting, date, ended, doctor, place, reason, as_written\ncare_event: type, name, status, date, provider, details\nnone_known: category\nprofile: name, birth_date, sex_for_ranges, blood_group, height\ntest: name, category, canonical_key, section, unit\nthread: name, main_test, members\nfollow_up: title, due, status, outcome, about",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2107,6 +2107,27 @@
                     "minLength": 1,
                     "maxLength": 100
                   },
+                  "extract": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "version"
+                    ],
+                    "additionalProperties": false
+                  },
                   "quote": {
                     "type": "string"
                   },
@@ -2532,7 +2553,7 @@
     },
     {
       "name": "rufi.sort_documents",
-      "description": "Sorts an add's pages into documents and writes draft lab/measurement items from reader copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits (\"1[0?]4\"), give your reading (\"104\") and note why in worth_a_look. All or nothing, idempotent.",
+      "description": "Sorts an add's pages into documents and writes draft lab/measurement items and optional extracts from page copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits (\"1[0?]4\"), give your reading (\"104\") and note why in worth_a_look. All or nothing, idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -2573,8 +2594,22 @@
                     "lab_report",
                     "prescription",
                     "letter",
+                    "discharge_summary",
+                    "imaging",
+                    "referral",
+                    "bill",
                     "other"
                   ]
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
                 },
                 "date": {
                   "type": "string"
@@ -2598,6 +2633,124 @@
             "minItems": 1,
             "maxItems": 500
           },
+          "extracts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                },
+                "reading": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "medicine_use",
+                    "symptom",
+                    "condition",
+                    "allergy",
+                    "visit",
+                    "care_event",
+                    "follow_up"
+                  ]
+                },
+                "fields": {
+                  "type": "object"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "bbox": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "maxItems": 4,
+                  "minItems": 4
+                },
+                "worth_a_look": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "page",
+                "reading",
+                "kind",
+                "fields",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
+          },
           "drafts": {
             "type": "array",
             "items": {
@@ -2609,10 +2762,9 @@
                   "exclusiveMinimum": 0
                 },
                 "reading": {
-                  "type": "string",
-                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                  "minLength": 1,
-                  "maxLength": 100
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
                 },
                 "test_name": {
                   "type": "string",
@@ -2684,6 +2836,73 @@
                   "minLength": 1,
                   "maxLength": 300
                 },
+                "bbox": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "maxItems": 4,
+                  "minItems": 4
+                },
                 "worth_a_look": {
                   "type": "string",
                   "minLength": 1,
@@ -2735,7 +2954,7 @@
           "drafts": [
             {
               "page": 1,
-              "reading": "01a12345-0000-7000-8000-000000000009",
+              "reading": 1,
               "test_name": "Sodium",
               "value_text": "139",
               "value_number": 139,
@@ -2750,7 +2969,7 @@
             },
             {
               "page": 1,
-              "reading": "01a12345-0000-7000-8000-000000000009",
+              "reading": 1,
               "test_name": "Potassium",
               "value_text": "4.2",
               "value_number": 4.2,
@@ -2769,7 +2988,7 @@
     },
     {
       "name": "rufi.save_reading",
-      "description": "Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Counts toward the reading job shared with parent/helpers; writes nothing to the health record. All or nothing, idempotent.",
+      "description": "Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Each page gets a new reading version; writes nothing to the health record. All or nothing, idempotent.",
       "callers": "model",
       "readOnly": false,
       "destructive": false,

@@ -132,26 +132,13 @@ function copyOf(page: PageSeed): string {
 
 async function read(pages: Record<number, PageSeed> = PAGES) {
   const documentId = "doc-asha-aug";
-  const jobId = `job-${documentId}`;
   const targets = Object.keys(pages).map(Number);
-  store.db
-    .prepare(
-      "INSERT INTO jobs (id, person_id, kind, document_id, state, targets, ended_at, created_at) VALUES (?, 'asha', 'document_read', ?, 'done', ?, '2026-10-11T04:01:00Z', '2026-10-11T04:00:00Z')",
-    )
-    .run(jobId, documentId, JSON.stringify(targets));
   for (const [position, page] of Object.entries(pages)) {
     store.db
       .prepare(
-        `INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at)
-         SELECT person_id, file_id, page_in_file, ?, 1, 'read', ?, '2026-10-11T04:00:30Z'
-         FROM document_pages WHERE person_id = 'asha' AND document_id = ? AND position = ?`,
+        "UPDATE document_pages SET state='read',copy_version=1,copied_at='2026-10-11T04:00:30Z',copy_markdown=? WHERE document_id=? AND position=?",
       )
-      .run(jobId, copyOf(page), documentId, Number(position));
-    store.db
-      .prepare(
-        "UPDATE document_pages SET state = 'read' WHERE document_id = ? AND position = ?",
-      )
-      .run(documentId, Number(position));
+      .run(copyOf(page), documentId, Number(position));
   }
   const drafts = Object.entries(pages).flatMap(([position, page]) =>
     page.outcome !== "read"
@@ -160,7 +147,7 @@ async function read(pages: Record<number, PageSeed> = PAGES) {
           const when = date ?? COLLECTED;
           return {
             page: Number(position),
-            reading: jobId,
+            reading: 1,
             ...item,
             date: when,
             quote: `${item.test_name} ${item.value_text}`,
@@ -189,7 +176,7 @@ const drafts = () =>
     (
       store.db
         .prepare(
-          "SELECT id, fields FROM draft_items WHERE person_id = 'asha' ORDER BY page, seq",
+          "SELECT id, fields FROM document_extracts WHERE person_id = 'asha' ORDER BY page, seq",
         )
         .all() as { id: string; fields: string }[]
     ).map((row) => [
@@ -244,7 +231,7 @@ const written = () => ({
   operations: rows("SELECT * FROM operations"),
   results: rows("SELECT * FROM results ORDER BY rowid"),
   sources: rows("SELECT * FROM record_sources ORDER BY rowid"),
-  drafts: rows("SELECT * FROM draft_items ORDER BY rowid"),
+  drafts: rows("SELECT * FROM document_extracts ORDER BY rowid"),
 });
 
 describe("draft items save and dismiss", () => {
@@ -278,7 +265,7 @@ describe("draft items save and dismiss", () => {
       { type: "document_page", entry_id: null, page: 2 },
     ]);
     const draft = one(
-      "SELECT fields, original FROM draft_items WHERE id = ?",
+      "SELECT fields, original FROM document_extracts WHERE id = ?",
       ldl,
     ) as { fields: string; original: string };
     expect(JSON.parse(draft.original)).toMatchObject({ value_text: "142" });
@@ -288,8 +275,8 @@ describe("draft items save and dismiss", () => {
     await read();
     const { HbA1c = "", TSH = "", "LDL cholesterol": ldl = "" } = drafts();
     store.db.exec(
-      `UPDATE draft_items SET version = 2 WHERE id = '${TSH}';
-       UPDATE draft_items SET status = 'dismissed', dismissed_by = 'x' WHERE id = '${ldl}'`,
+      `UPDATE document_extracts SET version = 2 WHERE id = '${TSH}';
+       UPDATE document_extracts SET status = 'dismissed', dismissed_by = 'x' WHERE id = '${ldl}'`,
     );
     const before = written();
     await say("Save them");
@@ -416,7 +403,10 @@ describe("draft items save and dismiss", () => {
     });
     expect(done.ok).toBe(true);
     expect(
-      one("SELECT status, version FROM draft_items WHERE id = ?", vitamin),
+      one(
+        "SELECT status, version FROM document_extracts WHERE id = ?",
+        vitamin,
+      ),
     ).toEqual({ status: "dismissed", version: 2 });
     expect(
       (

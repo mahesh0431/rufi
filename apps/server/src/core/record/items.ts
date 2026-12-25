@@ -190,7 +190,8 @@ export async function planItems(
   const planned: Planned[] = [];
   const earlier: Earlier[] = [];
   const rows = await trx
-    .selectFrom("draft_items")
+    .selectFrom("document_extracts")
+    .where("kind", "=", "result")
     .selectAll()
     .where("person_id", "=", personId)
     .where(
@@ -225,7 +226,7 @@ export async function planItems(
   /** Each page's current copy's reading: a draft from another is out of date. */
   const copied = new Map(
     (await pagesOf(trx, personId, documentIds, false)).flatMap((p) =>
-      p.copy ? [[`${p.documentId}:${String(p.position)}`, p.copy.jobId]] : [],
+      p.copy ? [[`${p.documentId}:${String(p.position)}`, p.copy.version]] : [],
     ),
   );
   const named = (document: string, page: number) =>
@@ -300,7 +301,7 @@ export async function planItems(
       continue;
     }
     const copy = copied.get(`${row.document_id}:${String(row.page)}`);
-    if (row.quote !== null && copy !== undefined && copy !== row.job_id) {
+    if (copy !== undefined && copy !== row.copy_version) {
       problem(
         `${at}.item`,
         save.item,
@@ -347,6 +348,7 @@ export async function planItems(
       document: row.document_id,
       page: row.page,
       quote: row.quote,
+      ...(row.bbox && { bbox: JSON.parse(row.bbox) as number[] }),
       name: named(row.document_id, row.page),
     };
     const own = documents.get(row.document_id);
@@ -620,7 +622,7 @@ export async function dismissItems(
 ): Promise<Dismissed> {
   const problems: DismissRefused["problems"] = [];
   const rows = await trx
-    .selectFrom("draft_items as d")
+    .selectFrom("document_extracts as d")
     .innerJoin("document_pages as p", (join) =>
       join
         .onRef("p.person_id", "=", "d.person_id")
@@ -699,7 +701,7 @@ export async function dismissItems(
   }
   for (const row of now) {
     await trx
-      .updateTable("draft_items")
+      .updateTable("document_extracts")
       .set((eb) => ({
         status: "dismissed",
         version: eb("version", "+", 1),

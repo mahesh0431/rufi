@@ -104,6 +104,11 @@ async function add(personId: string, file: string, name = file) {
 
 describe("document deletion", () => {
   it("requires a choice when saved results exist; keep preserves records and remove leaves records untouched until chat yes", async () => {
+    store.db
+      .exec(`UPDATE documents SET title='Private title',summary='Private summary' WHERE id='${AUG}';
+    UPDATE document_pages SET copy_markdown='Private copy',copied_at='${NOW}',copy_version=1 WHERE document_id='${AUG}';
+    UPDATE record_sources SET quote='Private words',bbox='[0,0,1,1]' WHERE document_id='${AUG}';
+    INSERT INTO document_extracts (id,person_id,document_id,page,seq,copy_version,kind,fields,original,created_at) VALUES ('private','asha','${AUG}',1,1,1,'visit','{}','{}','${NOW}');`);
     const remover = deleting();
     const preview = await remover.preview("asha", AUG);
     expect(preview?.saved.map((r) => r.id)).toEqual([
@@ -131,6 +136,24 @@ describe("document deletion", () => {
       "result",
       "res-a1",
     );
+    expect(rows("SELECT title,summary FROM documents WHERE id=?", AUG)).toEqual(
+      [{ title: null, summary: null }],
+    );
+    expect(
+      rows(
+        "SELECT copy_markdown FROM document_pages WHERE document_id=? AND copy_markdown IS NOT NULL",
+        AUG,
+      ),
+    ).toEqual([]);
+    expect(
+      rows("SELECT id FROM document_extracts WHERE document_id=?", AUG),
+    ).toEqual([]);
+    expect(
+      rows(
+        "SELECT quote,bbox FROM record_sources WHERE document_id=? AND (quote IS NOT NULL OR bbox IS NOT NULL)",
+        AUG,
+      ),
+    ).toEqual([]);
     expect(kept?.removed).toBe(false);
     expect(kept?.sources[0]).toMatchObject({ document: AUG, deleted: true });
     expect(

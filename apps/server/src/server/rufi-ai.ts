@@ -27,8 +27,8 @@ import type {
 import { startAgents, type AgentSystem, type Apply } from "./agents.ts";
 import { atRest, lineOf } from "./sub-agents.ts";
 import {
-  endAll,
-  endJob,
+  releaseAll,
+  releasePages,
   working,
   type EndedWhy,
 } from "../core/documents/jobs.ts";
@@ -556,12 +556,11 @@ export async function startRufiAi(
           : (await working(trx, lineOf(agents, event.agent ?? ""))).filter(
               (job) => atRest(agents, job.agent),
             );
-        const at = (options.now ?? (() => new Date().toISOString()))();
         for (const job of open) {
-          await endJob(trx, job, endedWhy(agents.get(job.agent)), at);
+          await releasePages(trx, job, endedWhy(agents.get(job.agent)));
         }
         const lost = forgotten
-          ? await endAll(trx, "agent_lost", at, forgotten)
+          ? await releaseAll(trx, "agent_lost", forgotten)
           : [];
         if (open.length === 0 && !forgotten) return undefined;
         await advance(trx);

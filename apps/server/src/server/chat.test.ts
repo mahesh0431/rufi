@@ -507,8 +507,8 @@ describe("chat security, auditability, and provider isolation", () => {
     store.db.exec(`
       INSERT INTO people (id, display_name) VALUES ('ravi', 'Ravi Fictional');
       INSERT INTO files (id, size, media_type, created_at) VALUES ('f-1', 1, 'application/pdf', '2026-10-01T09:00:00Z');
-      INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at)
-        VALUES ('doc-r', 'ravi', '2026-10-01T09:00:00Z', 'chat', 1, '2026-10-01T09:00:00Z');
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, version, sent_at)
+        VALUES ('doc-r', 'doc-r', 'ravi', '2026-10-01T09:00:00Z', 'chat', 1, '2026-10-01T09:00:00Z');
       INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name)
         VALUES ('ravi', 'doc-r', 1, 'f-1', 1, 'Ravi lipid panel.pdf');
       UPDATE documents SET issuer='Lakeside Diagnostics', date='2026-06-30' WHERE id='doc-r';

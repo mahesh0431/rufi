@@ -57,10 +57,10 @@ const itemOf = (
     original: string;
     unsure: string;
     quote: string | null;
-    job_id: string;
+    copy_version: number;
   },
   /** Each page's current copy's reading: a draft from another is out of date. */
-  copied: ReadonlyMap<number, string>,
+  copied: ReadonlyMap<number, number>,
 ): DraftItem => {
   const { unsure: _reader, ...original } = JSON.parse(
     row.original,
@@ -77,9 +77,7 @@ const itemOf = (
     unsure: JSON.parse(row.unsure) as string[],
     quote: row.quote,
     outOfDate:
-      row.quote !== null &&
-      copied.has(row.page) &&
-      copied.get(row.page) !== row.job_id,
+      copied.has(row.page) && copied.get(row.page) !== row.copy_version,
   };
 };
 
@@ -91,7 +89,7 @@ const copiesOf = async (
 ) =>
   new Map(
     (await pagesOf(db, personId, [documentId], false)).flatMap((p) =>
-      p.copy ? [[p.position, p.copy.jobId] as const] : [],
+      p.copy ? [[p.position, p.copy.version] as const] : [],
     ),
   );
 
@@ -110,7 +108,8 @@ export function draftItems(
     "original",
     "unsure",
     "quote",
-    "job_id",
+    "copy_version",
+    "kind",
   ] as const;
 
   return {
@@ -135,7 +134,7 @@ export function draftItems(
       if (pages.length === 0) return undefined;
       const copied = await copiesOf(db, personId, documentId);
       const items = await db
-        .selectFrom("draft_items")
+        .selectFrom("document_extracts")
         .select(columns)
         .where("person_id", "=", personId)
         .where("document_id", "=", documentId)
@@ -149,7 +148,17 @@ export function draftItems(
           state: p.state as DocumentItems["pages"][number]["state"],
           why: p.state_why,
         })),
-        items: items.map((item) => itemOf(item, copied)),
+        items: items
+          .filter((item) => item.kind === "result")
+          .map((item) => itemOf(item, copied)),
+        extracts: items
+          .filter((item) => item.kind !== "result")
+          .map((item) => ({
+            ...itemOf(item, copied),
+            kind: item.kind,
+            fields: JSON.parse(item.fields) as Record<string, unknown>,
+            original: JSON.parse(item.original) as Record<string, unknown>,
+          })),
         // Saved as: each visit that cites one of its pages now. A list of
         // links, not a sign the paper is done.
         savedAs: (
@@ -187,11 +196,12 @@ export function draftItems(
     ): Promise<DraftItem | undefined> => {
       const done = await db.transaction().execute(async (trx) => {
         const row = await trx
-          .selectFrom("draft_items")
+          .selectFrom("document_extracts")
           .select(columns)
           .where("person_id", "=", personId)
           .where("document_id", "=", documentId)
           .where("id", "=", itemId)
+          .where("kind", "=", "result")
           .executeTakeFirst();
         if (!row) return undefined;
         const item = itemOf(row, await copiesOf(trx, personId, documentId));
@@ -249,10 +259,11 @@ export function draftItems(
           ...drafted,
         } as Fields;
         await trx
-          .updateTable("draft_items")
+          .updateTable("document_extracts")
           .set({ fields: JSON.stringify(fields), version: item.version + 1 })
           .where("person_id", "=", personId)
           .where("id", "=", itemId)
+          .where("kind", "=", "result")
           .where("version", "=", item.version)
           .execute();
         await trx

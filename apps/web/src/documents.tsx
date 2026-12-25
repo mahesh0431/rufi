@@ -37,12 +37,20 @@ const KINDS: readonly { id: DocumentKind; name: string }[] = [
   { id: "lab_report", name: "Lab reports" },
   { id: "prescription", name: "Prescriptions" },
   { id: "letter", name: "Letters" },
+  { id: "discharge_summary", name: "Discharge summaries" },
+  { id: "imaging", name: "Imaging" },
+  { id: "referral", name: "Referrals" },
+  { id: "bill", name: "Bills" },
   { id: "other", name: "Other" },
 ];
 export const KIND_NAMES: Record<DocumentKind, string> = {
   lab_report: "Lab report",
   prescription: "Prescription",
   letter: "Letter",
+  discharge_summary: "Discharge summary",
+  imaging: "Imaging",
+  referral: "Referral",
+  bill: "Bill",
   other: "Other",
 };
 

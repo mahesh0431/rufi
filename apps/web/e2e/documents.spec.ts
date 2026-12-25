@@ -102,8 +102,8 @@ test("each document of a split upload opens on its own first page, image and lab
   await rufi.family(`
     INSERT INTO files (id, size, media_type, created_at)
       VALUES ('${file}', ${String(bytes.length)}, 'application/pdf', '${at}');
-    INSERT INTO documents (id, person_id, added_at, added_from, sent_at, from_document) VALUES
-      ('part-1', 'asha', '${at}', 'documents_page', '${at}', NULL),
+    INSERT INTO documents (id, person_id, added_at, added_from, sent_at, packet_id) VALUES
+      ('part-1', 'asha', '${at}', 'documents_page', '${at}', 'part-1'),
       ('part-2', 'asha', '${at}', 'documents_page', '${at}', 'part-1');
     INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name) VALUES
       ('asha', 'part-1', 1, '${file}', 1, 'both.pdf'),

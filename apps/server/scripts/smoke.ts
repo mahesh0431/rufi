@@ -804,7 +804,7 @@ function draftsOf(home: string, documentId: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, page, status, saved_as, record_id, fields, original FROM draft_items WHERE document_id = ? ORDER BY page, seq",
+      "SELECT id, page, status, saved_as, record_id, fields, original FROM document_extracts WHERE document_id = ? ORDER BY page, seq",
     )
     .all(documentId) as {
     id: string;
@@ -1692,9 +1692,9 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     const store = openReadOnly(databasePath(home));
     const made = (store?.db
       .prepare(
-        `SELECT COALESCE(d.from_document, d.id) AS add_id, d.id, d.kind, d.date, d.issuer, d.report_number,
+        `SELECT d.packet_id AS add_id, d.id, d.kind, d.date, d.issuer, d.report_number,
            (SELECT json_group_array(position) FROM (SELECT position FROM document_pages q WHERE q.person_id = d.person_id AND q.document_id = d.id ORDER BY position)) AS pages
-         FROM documents d WHERE d.person_id = 'asha' AND d.deleted_at IS NULL AND COALESCE(d.from_document, d.id) IN (?, ?)`,
+         FROM documents d WHERE d.person_id = 'asha' AND d.deleted_at IS NULL AND d.packet_id IN (?, ?)`,
       )
       .all(mixed, photo) ?? []) as {
       add_id: string;
@@ -1706,9 +1706,9 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     }[];
     const drafted = (store?.db
       .prepare(
-        `SELECT COALESCE(d.from_document, d.id) AS add_id, i.page, i.fields, i.unsure, i.quote
-         FROM draft_items i JOIN documents d ON d.person_id = i.person_id AND d.id = i.document_id
-         WHERE i.person_id = 'asha' AND COALESCE(d.from_document, d.id) IN (?, ?)`,
+        `SELECT d.packet_id AS add_id, i.page, i.fields, i.unsure, i.quote
+         FROM document_extracts i JOIN documents d ON d.person_id = i.person_id AND d.id = i.document_id
+         WHERE i.person_id = 'asha' AND d.packet_id IN (?, ?)`,
       )
       .all(mixed, photo) ?? []) as {
       add_id: string;
@@ -2044,13 +2044,13 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     const db = new DatabaseSync(databasePath(home));
     db.exec("PRAGMA busy_timeout = 5000");
     db.prepare(
-      "DELETE FROM draft_items WHERE document_id = ? AND page = 2",
+      "DELETE FROM document_extracts WHERE document_id = ? AND page = 2",
     ).run(doc);
     db.prepare(
       "UPDATE document_pages SET state = 'unreadable', state_why = 'The photo is too blurred to read.' WHERE document_id = ? AND position = 2",
     ).run(doc);
     db.prepare(
-      "UPDATE page_copies SET outcome = 'unreadable', copy = '', why = 'The photo is too blurred to read.' WHERE (person_id, file_id, page_in_file) IN (SELECT person_id, file_id, page_in_file FROM document_pages WHERE document_id = ? AND position = 2)",
+      "UPDATE document_pages SET state = 'unreadable', copy_markdown = '', state_why = 'The photo is too blurred to read.' WHERE (person_id, file_id, page_in_file) IN (SELECT person_id, file_id, page_in_file FROM document_pages WHERE document_id = ? AND position = 2)",
     ).run(doc);
     db.close();
     const pageOne = draftsOf(home, doc);

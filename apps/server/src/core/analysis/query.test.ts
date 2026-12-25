@@ -156,8 +156,8 @@ function seedTwoPersonDatabase(dbPath: string): {
         ('ravi', 'names', 'iphone');
       INSERT INTO files (id, size, media_type, created_at) VALUES
         ('file-ravi', 123, 'application/pdf', '2025-10-01T00:00:00.000Z');
-      INSERT INTO documents (id, person_id, added_at, added_from, issuer, sent_at) VALUES
-        ('doc-ravi', 'ravi', '2025-10-01T00:00:00.000Z', 'chat', 'RAVI_SENTINEL_DOC_ISSUER', '2025-10-01T00:00:00.000Z');
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, issuer, sent_at) VALUES
+        ('doc-ravi', 'doc-ravi', 'ravi', '2025-10-01T00:00:00.000Z', 'chat', 'RAVI_SENTINEL_DOC_ISSUER', '2025-10-01T00:00:00.000Z');
       UPDATE documents SET report_number='RAVI_SENTINEL_REPORT_NUM' WHERE id='doc-ravi';
       -- Paired apps & device sources
       INSERT INTO paired_apps (id, person_id, kind, name, key_sha256, paired_at) VALUES

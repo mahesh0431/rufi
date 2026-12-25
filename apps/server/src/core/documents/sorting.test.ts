@@ -28,9 +28,7 @@ beforeEach(async () => {
     INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional'), ('ravi', 'Ravi Fictional');
     INSERT INTO chats (id, person_id, created_at) VALUES ('c-asha', 'asha', '${T0}'), ('c-ravi', 'ravi', '${T0}');
     INSERT INTO files (id, size, media_type, created_at) VALUES ('f-pile', 1, 'application/pdf', '${T0}');
-    INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at) VALUES ('pile', 'asha', '${T0}', 'documents_page', 1, '${T0}');
-    INSERT INTO jobs (id, person_id, kind, document_id, state, targets, ended_at, created_at)
-      VALUES ('job-1', 'asha', 'document_read', 'pile', 'done', '[1,2,3,4,5]', '${T0}', '${T0}');
+    INSERT INTO documents (id, packet_id, person_id, added_at, added_from, version, sent_at) VALUES ('pile', 'pile', 'asha', '${T0}', 'documents_page', 1, '${T0}');
   `);
   for (const [index, copy] of COPIES.entries()) {
     const page = index + 1;
@@ -42,10 +40,9 @@ beforeEach(async () => {
       .run(page, page);
     store.db
       .prepare(
-        `INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at)
-         VALUES ('asha', 'f-pile', ?, 'job-1', 1, 'read', ?, '${T0}')`,
+        "UPDATE document_pages SET copy_version=1,copy_markdown=?,copied_at=? WHERE document_id='pile' AND position=?",
       )
-      .run(page, copy);
+      .run(copy, T0, page);
   }
   sorts = sorting(store, () => T0);
   return () => {
@@ -75,7 +72,7 @@ const draft = (
   page,
   test_name,
   value_text,
-  reading: "job-1",
+  reading: 1,
   quote: `${test_name} | ${value_text}`,
   ...more,
 });
@@ -108,7 +105,7 @@ const THREE: SortInput = {
 
 const documents = () =>
   rows(
-    "SELECT id, kind, date, issuer, from_document, version FROM documents WHERE person_id = 'asha' ORDER BY rowid",
+    "SELECT id, kind, date, issuer, packet_id, version FROM documents WHERE person_id = 'asha' ORDER BY rowid",
   );
 const pagesOfEach = () =>
   rows(
@@ -116,7 +113,7 @@ const pagesOfEach = () =>
   );
 const drafts = () =>
   rows(
-    "SELECT document_id, page, version, json_extract(fields, '$.value_text') AS value, job_id FROM draft_items ORDER BY page, seq",
+    "SELECT document_id, page, version, json_extract(fields, '$.value_text') AS value, copy_version FROM document_extracts ORDER BY page, seq",
   );
 
 describe("sort_documents", () => {
@@ -132,20 +129,17 @@ describe("sort_documents", () => {
       { document_id: rx?.["id"], position: 5 },
     ]);
     expect(drafts()).toHaveLength(4);
-    expect(rows("SELECT DISTINCT sorted_at FROM page_copies")).toEqual([
+    expect(rows("SELECT DISTINCT sorted_at FROM document_pages")).toEqual([
       { sorted_at: T0 },
     ]);
   });
 
   it("refuses another person's add or reading and invalid inputs atomically, writing nothing", async () => {
     store.db.exec(`
-      INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at) VALUES ('pile-ravi', 'ravi', '${T0}', 'documents_page', 1, '${T0}');
-      INSERT INTO jobs (id, person_id, kind, document_id, state, targets, ended_at, created_at)
-        VALUES ('job-ravi', 'ravi', 'document_read', 'pile-ravi', 'done', '[1]', '${T0}', '${T0}');
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, version, sent_at) VALUES ('pile-ravi', 'pile-ravi', 'ravi', '${T0}', 'documents_page', 1, '${T0}');
       INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state)
         VALUES ('ravi', 'pile-ravi', 1, 'f-pile', 1, 'pile.pdf', 'read');
-      INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at)
-        VALUES ('ravi', 'f-pile', 1, 'job-ravi', 1, 'read', '| Haemoglobin | 13.2 |', '${T0}');
+      UPDATE document_pages SET copy_version=2,copy_markdown='| Haemoglobin | 13.2 |',copied_at='${T0}' WHERE document_id='pile-ravi';
     `);
     const before = { documents: documents(), pages: pagesOfEach() };
 
@@ -155,7 +149,7 @@ describe("sort_documents", () => {
     await expect(
       sorts.sort(personal(), {
         ...THREE,
-        drafts: [draft(1, "Haemoglobin", "13.2", { reading: "job-ravi" })],
+        drafts: [draft(1, "Haemoglobin", "13.2", { reading: 2 })],
       }),
     ).rejects.toMatchObject({
       issues: [expect.objectContaining({ path: "drafts.0.reading" })],
@@ -180,7 +174,7 @@ describe("sort_documents", () => {
     const [, lakeside] = documents();
     const id = String(lakeside?.["id"]);
     store.db.exec(`
-      UPDATE draft_items SET version = 2, fields = json_set(fields, '$.value_text', '42')
+      UPDATE document_extracts SET version = 2, fields = json_set(fields, '$.value_text', '42')
         WHERE json_extract(original, '$.test_name') = 'HDL cholesterol';
       INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page)
         VALUES ('asha', 'result', 'res-g', 'document_page', '${id}', 3);
@@ -217,7 +211,7 @@ describe("sort_documents", () => {
     const own = String(after[3]?.["id"]);
     expect(
       rows(
-        "SELECT document_id, page, version, json_extract(fields, '$.value_text') AS value FROM draft_items WHERE page >= 3 ORDER BY page, seq",
+        "SELECT document_id, page, version, json_extract(fields, '$.value_text') AS value FROM document_extracts WHERE page >= 3 ORDER BY page, seq",
       ).map(Object.values),
     ).toEqual([
       [id, 3, 1, "104"],

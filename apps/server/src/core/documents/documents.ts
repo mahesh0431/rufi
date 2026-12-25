@@ -212,6 +212,8 @@ export function documents(
               .insertInto("documents")
               .values({
                 id: documentId,
+                packet_id: documentId,
+                extraction_state: "pending",
                 person_id: personId,
                 added_at: at,
                 added_from: from,
@@ -228,6 +230,7 @@ export function documents(
                     person_id: personId,
                     document_id: documentId,
                     position: ++position,
+                    copy_version: 0,
                     file_id: file.id,
                     page_in_file: page,
                     file_name: file.name,
@@ -262,6 +265,9 @@ export function documents(
         .select([
           "d.id",
           "d.added_at",
+          "d.packet_id",
+          "d.title",
+          "d.summary",
           "d.kind",
           "d.date",
           "d.issuer",
@@ -273,7 +279,7 @@ export function documents(
         .where("d.deleted_at", "is", null)
         .where("d.sent_at", "is not", null)
         .orderBy("d.added_at", "desc")
-        .orderBy(sql`COALESCE(d.from_document, d.id)`, "desc")
+        .orderBy("d.packet_id", "desc")
         .orderBy(
           sql`(SELECT MIN(q.position) FROM document_pages q WHERE q.person_id = d.person_id AND q.document_id = d.id)`,
         )
@@ -313,6 +319,9 @@ export function documents(
           document = {
             id: row.id,
             addedAt: row.added_at,
+            packet: row.packet_id,
+            ...(row.title !== null && { title: row.title }),
+            ...(row.summary !== null && { summary: row.summary }),
             kind: row.kind as DocumentSummary["kind"],
             date: row.date,
             lab: row.issuer,

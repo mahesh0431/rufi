@@ -20,7 +20,7 @@ import type { Tables } from "../store/tables.ts";
 import { removeNotes } from "../store/work.ts";
 import { Refusal } from "../tools/registry.ts";
 import type { FileGate } from "./gate.ts";
-import { endDeleted } from "./jobs.ts";
+import { settle } from "./reading.ts";
 import { removeBytes, sweepBytes } from "./originals.ts";
 import { DELETED_DOCUMENT, documentName } from "./naming.ts";
 import { addOf, placesOf } from "./sorting.ts";
@@ -133,14 +133,14 @@ async function previewIn(
     else files.push({ id: page.file_id, name: page.file_name, pages: 1 });
   }
   const { readings } = await db
-    .selectFrom("jobs")
+    .selectFrom("document_pages")
     .select((eb) => eb.fn.countAll<number>().as("readings"))
     .where("person_id", "=", personId)
     .where("document_id", "=", documentId)
-    .where("state", "=", "working")
+    .where("reading_by", "is not", null)
     .executeTakeFirstOrThrow();
   const { unsaved } = await db
-    .selectFrom("draft_items")
+    .selectFrom("document_extracts")
     .select((eb) => eb.fn.countAll<number>().as("unsaved"))
     .where("person_id", "=", personId)
     .where("document_id", "=", documentId)
@@ -442,7 +442,7 @@ export function deletions(deps: {
           const at = now();
           const items = (
             await trx
-              .selectFrom("draft_items")
+              .selectFrom("document_extracts")
               .select("id")
               .where("person_id", "=", personId)
               .where("document_id", "=", documentId)
@@ -469,64 +469,42 @@ export function deletions(deps: {
             ),
           ];
           await trx
-            .deleteFrom("draft_items")
+            .deleteFrom("document_extracts")
             .where("person_id", "=", personId)
             .where("document_id", "=", documentId)
             .execute();
           // The copies of its own pages; another document's stay.
           await trx
-            .deleteFrom("page_copies")
+            .updateTable("record_sources")
+            .set({ quote: null, bbox: null })
             .where("person_id", "=", personId)
-            .where((eb) =>
-              eb.exists(
-                eb
-                  .selectFrom("document_pages as p")
-                  .select("p.position")
-                  .whereRef("p.person_id", "=", "page_copies.person_id")
-                  .whereRef("p.file_id", "=", "page_copies.file_id")
-                  .whereRef("p.page_in_file", "=", "page_copies.page_in_file")
-                  .where("p.document_id", "=", documentId),
-              ),
-            )
+            .where("document_id", "=", documentId)
             .execute();
           await trx
             .updateTable("document_pages")
             .set({
               file_id: null,
+              copy_markdown: null,
+              copied_at: null,
+              sorted_at: null,
+              reading_by: null,
+              reading_since: null,
               state: null,
               state_why: null,
             })
             .where("person_id", "=", personId)
             .where("document_id", "=", documentId)
             .execute();
-          // A reading of it under way ends: its agent's save is refused.
-          await endDeleted(trx, personId, [documentId], at);
-          // Its readings, but one whose copies or drafts another document
-          // of its add still has (a split document's pages were read with
-          // the add): it stays while they do, and goes with the last of
-          // them.
+          await settle(trx, personId, documentId);
           const root = await addOf(trx, personId, documentId);
           if (root && root.id !== documentId) notes = [documentId, root.id];
-          const gone = trx
-            .selectFrom("jobs as j")
-            .select("j.id")
-            .where("j.person_id", "=", personId)
-            .where("j.document_id", "in", [documentId, root?.id ?? documentId])
-            .where(
-              sql<boolean>`NOT EXISTS (SELECT 1 FROM page_copies c WHERE c.person_id = j.person_id AND c.job_id = j.id)`,
-            )
-            .where(
-              sql<boolean>`NOT EXISTS (SELECT 1 FROM draft_items d WHERE d.person_id = j.person_id AND d.job_id = j.id)`,
-            );
-          await trx
-            .deleteFrom("jobs")
-            .where("person_id", "=", personId)
-            .where("id", "in", gone)
-            .execute();
           await trx
             .updateTable("documents")
             .set({
               deleted_at: at,
+              title: null,
+              summary: null,
+              reading_ended: null,
               kind: null,
               date: null,
               issuer: null,
