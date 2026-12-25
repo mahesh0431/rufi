@@ -113,7 +113,7 @@ Choose how Activity opens in [Settings › AI & Chat](rufi:/settings/ai) › **M
 
 In each one, you can still fold or open a reply's Activity yourself. That holds on this page until the reply ends; after a reload, Activity follows the setting again. Another tab or window shows the same steps and folds by itself.
 
-A reply that has no steps, such as an answer to "thanks", has no Activity line once it ends. In replies from before this version of Rufi, the AI's notes show as replies, and each step keeps the words Rufi gave it then. If the AI's working state is lost, a reply from before says **Activity is gone with the AI's working state.**, and its sub-agents' Activity is gone too (see [Your data and the AI](your-data-and-the-ai.md#your-chat)).
+A reply with no steps has no Activity line once it ends. The steps of a finished reply stay in your chat after you restore a backup. A helper's own conversation opens only while Rufi still has it.
 
 ## How a reply looks
 
@@ -234,7 +234,7 @@ What Rufi does when it saves:
 - **A medicine's times and reminders.** The AI keeps a medicine's directions as the paper or you said them, works out its times, days and last dose with you, and saves them only after your yes. Reminders are set in the chat too: "remind me", "stop reminding me", "move it to 21:30". Reminders need times: the AI asks for them first. Where they ring and what they show, you choose under **Reminders** on the Medicines page (see [Reminders](record.md#reminders)).
 - **Telling the AI about a dose.** Say "I took last night's Amoxicillin at 9:15" or "I skipped my morning tablet": the AI logs it at once, as **Taken** or **Skipped** on Today does, with no yes needed, and says what it logged. When it isn't clear which dose you mean, it asks. Ask "did I miss any this week?" and it answers from what you logged: a dose you didn't log is "not logged", since only you know whether you took it. It never tells you whether to take a late dose or double one; ask your doctor or pharmacist (see [Doses](record.md#doses)).
 - **A visit's medicines become yours only when you say you take them.** The AI asks "Are you taking these?" before it saves any of them as a medicine you take. One you already have gets the visit as one more source, and its details stay. When the doctor changed a dose, the old one is stopped and the new one added, so your history shows both.
-- **A lab result or a measurement.** The AI says which each new result is, and asks when it isn't sure. To move a result to the other page, say so, for example "this weight is a measurement": its value, date and sources stay, and the receipt shows the change (see [Lab results and Measurements](record.md#lab-results-and-measurements)).
+- **A lab result or a measurement.** Each test belongs on one page. Tell Rufi whether you want to move the whole test or just one result. To move a single value, Rufi puts it in a different test.
 - **One of your tests.** Each result is in one of your tests, such as Creatinine, and the AI says which, and asks when it isn't sure. To join two tests, split one or rename one, say so, for example "these two are the same test" (see [Your tests](record.md#your-tests)).
 - **"No known allergies" has a date.** It can't stay in your health record beside an allergy that is active or whose status is unknown. When you tell the AI about such an allergy, it asks you to remove "no known allergies" in the same save.
 

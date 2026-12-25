@@ -28,24 +28,26 @@ _Avoid_: chart, file, history
 What people see for the record: the sidebar's heading, Overview and the help say "your health record". The AI says it too. Tables, tools and code keep "record".
 _Avoid_: your record (on screen), health file, chart
 
+**Health thread**:
+A group of one person's related records, such as Thyroid. Its main test can be TSH. Other links can include a condition, medicines, tests and the next visit. Linking a test brings in future values too. A chat thread is a separate conversation.
+
 **Document**:
-What the user added for a person in one go: one PDF, or photos added together, such as a lab report photographed page by page. Its pages are the PDF's pages or the photos, in order. Rufi keeps each original file exactly as it came, and the same content only once per person, until the user deletes the document. A file the user chooses goes in the chat box as a **chip** and is stored at once, but it is not yet sent: it is not listed, read or seen by the AI until a message sends it, and taking its chip out removes it from Rufi, with its pages. A file always arrives through the chat; zip files and folders are not taken yet. Once read, **Rufi AI** sorts it: each report or paper in it becomes a document of its own, with its pages of the file ("pages 1–2 of 5"), its kind, date and, for a report, its lab and report number. Each is deleted on its own.
+A paper in a packet, such as a lab report photographed page by page. A packet starts as one document. Its pages are the PDF's pages or the photos, in order. Rufi keeps each original file exactly as it came, and the same content only once per person, until the user deletes the document. A file the user chooses goes in the chat box as a **chip** and is stored at once, but it is not yet sent: it is not listed, read or seen by the AI until a message sends it, and taking its chip out removes it from Rufi, with its pages. A file always arrives through the chat; zip files and folders are not taken yet. Once read, **Rufi AI** sorts it: each report or paper in it becomes a document of its own, with its pages of the file ("pages 1–2 of 5"), its kind, date and, for a report, its lab and report number. Each is deleted on its own.
 _Avoid_: upload, attachment
 
 **Reading**:
-A **reader** copying a document's pages, for Rufi AI to sort. When a message sends files that aren't read yet, Rufi names them, with the pages to read, in its note to **Rufi AI**, which starts a reader for each file or gives a file to a reader at work, giving it the document and its pages; the message itself steers or queues like any other. Each time Rufi AI gives a document to a reader, Rufi keeps it as a **job**. The document shows **Reading** while that reader, or a helper it started, is at work and the pages aren't all saved. The reader saves its copies, and a helper its share, and the reader's result wakes Rufi AI, which sorts the file (**sorting**). A reading that ends first (the reader never started, stopped working without saving, was stopped or failed) keeps what it saved, and the document shows **Not read yet**, or its other pages as not looked at, with **Retry**; Rufi AI hears it, and may start a reader again or tell the user. Pages that could not be read are read again only when the user asks: a chip marked **read again**, or in the chat. An older Rufi read files itself, in the reply before the AI; its readings keep what they saved.
+A **reader** copying a document's pages, for Rufi AI to sort. When a message sends files that aren't read yet, Rufi names them, with the pages to read, in its note to **Rufi AI**, which starts a reader for each file or gives a file to a reader at work, giving it the document and its pages; the message itself steers or queues like any other. Rufi tracks each page as it is read. The document shows **Reading** while that reader, or a helper it started, is at work and the pages aren't all saved. The reader saves its copies, and a helper its share, and the reader's result wakes Rufi AI, which sorts the file (**sorting**). A reading that ends first (the reader never started, stopped working without saving, was stopped or failed) keeps what it saved, and the document shows **Not read yet**, or its other pages as not looked at, with **Retry**; Rufi AI hears it, and may start a reader again or tell the user. Pages that could not be read are read again only when the user asks: a chip marked **read again**, or in the chat.
 _Avoid_: import, scan, parsing, extraction
 
 **Reader**:
 A **sub-agent** Rufi AI starts to read a document, with Rufi's instructions for copying pages and the Rufi tools Rufi AI gives it (look at a page, save its copies). Rufi AI gives it the documents and pages to read as it starts it or writes to it; one reader can read several documents, several readers can share one, and a reader can share its pages with a helper of its own. It copies what is printed, and marks what is unclear; it decides nothing (not the kind, date or results), never judges your results and never saves to the record. Its saved copies get no **receipt**: they aren't the record.
 _Avoid_: parser, OCR, extractor
 
-**Job**:
-A task **Rufi AI** hands to an agent, which Rufi keeps so it knows the task is under way. Today the one kind is a **reading**: a document's pages, given to a **reader** with `start_agent` or `send_agent`. It is working while the reader, or any helper below it, is at work; done once every page it asked for is saved, by the reader or a helper; ended, with why, when they have all stopped with pages unsaved: not started, no save, stopped, failed, its agents lost, or the document deleted. Rufi only records it: it never starts, orders or refuses the AI's steps.
-_Avoid_: delegation, assignment
+**Packet**:
+One PDF or set of photos added together. A packet can contain several documents, each with its own pages, title and summary.
 
 **Page copy**:
-The reader's copy of one page of a document, as Markdown, exactly as printed, with its marks where something was unclear (a smudged digit, handwriting, a crossed-out value). One for each page and reading, kept as the reader wrote it; it decides nothing and is not your record. It is known by the file and its page, not by the document the page is in. A page's current copy is the one from its latest finished reading.
+The current text of a document page in Markdown, with marks for unclear print. Each new copy gets a new version. Drafts refer to the version they came from.
 _Avoid_: extraction, transcription, OCR text
 
 **Sorting**:
@@ -53,7 +55,7 @@ Rufi AI's work on a file once it is read, usually when its reader's result wakes
 _Avoid_: classification, grouping, parsing
 
 **Draft item**:
-One result or measurement Rufi AI drafted from a page copy, with its value as the copy prints it (for a digit the reader marked unclear, Rufi AI's reading) and the words it came from, marks included (**From the page**), waiting for you: not part of your record, so it counts in no Overview or trend until you save it; when the AI gives one in an answer, it says it isn't saved yet. The drafted values are kept beside any change. It points to its document and page, and may be **worth a look**, with Rufi AI's reason (on a reading from an older Rufi, why its reader wasn't sure). It names the reading of the page it was drafted from; one whose page was read again after that reading is out of date and can't be saved. It waits until it is saved (new, as another source of a saved result or of one the same save adds, or as a correction) or dismissed (set aside, as the document's page says); a dismissed item is never saved.
+One result or measurement Rufi AI drafted from a page copy, with its value as the copy prints it (for a digit the reader marked unclear, Rufi AI's reading) and the words it came from, marks included (**From the page**), waiting for you: not part of your record, so it counts in no Overview or trend until you save it; when the AI gives one in an answer, it says it isn't saved yet. The drafted values are kept beside any change. It points to its document and page, and may be **worth a look**, with Rufi AI's reason. It names the reading of the page it was drafted from; one whose page was read again after that reading is out of date and can't be saved. It waits until it is saved (new, as another source of a saved result or of one the same save adds, or as a correction) or dismissed (set aside, as the document's page says); a dismissed item is never saved.
 _Avoid_: pending result, unconfirmed record, extracted row
 
 **Report**:
@@ -61,15 +63,15 @@ A lab or clinic report: one document as Rufi AI sorted it, with who issued it, i
 _Avoid_: lab sheet, test report
 
 **Result**:
-One lab test or measurement, kept exactly as reported or entered: name, value, unit, reference range, the lab's own flag, method or context, and when it was measured at the precision known. Every result has a **category**: it is a lab result or a measurement. Every result is in one **test**, with its numbers in the test's unit when the AI could give them.
+One lab test or measurement, kept exactly as reported or entered: name, value, unit, reference range, the lab's own flag, method or context, and when it was measured at the precision known. Its test determines whether it is a lab result or a measurement. Every result is in one **test**, with its numbers in the test's unit when the AI could give them.
 _Avoid_: reading, lab value
 
 **Test**:
-One of a person's tests, such as Creatinine or Blood pressure: what their results are in, whatever each lab printed, so the values of one test from every lab are together. It has a name, a section (such as Kidney) and the unit its numbers are in, all in the AI's words; its chart has every value at its number in that unit. The AI chooses each result's test when it saves the result, with the user, and gives the result's numbers in the test's unit: the printed number when the units mean the same, converted when they don't, none when it can't compare; the printed value stays as it came. Joining two tests, splitting one and renaming are saves in the chat, with a receipt and undo. A test is never removed: one with no results stays, and the AI can use it again. Results saved before Rufi had tests are in one test for each printed name and unit.
+One of a person's tests, such as Creatinine or Blood pressure: what their results are in, whatever each lab printed, so the values of one test from every lab are together. It has a name, a section (such as Kidney) and the unit its numbers are in, all in the AI's words; its chart has every value at its number in that unit. The AI chooses each result's test when it saves the result, with the user, and gives the result's numbers in the test's unit: the printed number when the units mean the same, converted when they don't, none when it can't compare; the printed value stays as it came. Joining two tests, splitting one and renaming are saves in the chat, with a receipt and undo. A test is never removed: one with no results stays, and the AI can use it again.
 _Avoid_: analyte, biomarker, series, group
 
 **Category**:
-Whether a result is a lab result or a measurement, which decides the page it shows on. The AI chooses it with the user when it saves, never from the test's name or from having a report; an amended result keeps the category of the one it replaces unless the user agrees to another. The user can change it in the chat ("that's a measurement"): the same result moves, with a receipt. Results saved before Rufi had categories count as lab results.
+The page a test's results belong on, Lab results or Measurements. The person and Rufi choose the category when they add a test. Changing it moves all the test's values.
 _Avoid_: type, kind (a kind is a kind of record)
 
 **Lab result**:
@@ -109,15 +111,15 @@ What the person said happened to a dose: taken, skipped, or an earlier log taken
 _Avoid_: adherence, compliance, missed dose, intake record
 
 **Visit**:
-One care event that happened, with its kind in the person's words, such as a clinic, dental or lab visit, a phone call or a stay in hospital (admitted and discharged). It keeps the doctor's words as written, the medicines proposed included, and its paper's page as its source; the records saved from it cite it. A visit to come is a follow-up. A **prescription** is a kind of document: the paper from a visit, not a record of its own.
-_Avoid_: consultation, encounter, appointment
+A planned, completed or cancelled appointment. A completed visit can keep the doctor's words as written and cite the page they came from. The records saved from it cite the visit. A prescription is a document from a visit.
+_Avoid_: consultation, encounter
 
 **Care event**:
 A procedure or an immunisation, planned or done. A visit to a doctor is a **visit**.
 _Avoid_: event, intervention
 
 **Source**:
-Where a saved record came from: the user's own message in the chat, a document and its page, what the user entered in their profile's form, or a visit (a record saved from a visit cites the visit; the visit cites its paper's page). A message source is the user's message with the facts the record came from, never their "yes" alone and never words the AI quotes: the AI names an earlier message by its place in the chat, and with none named it is the user's message in that turn. A record can have several, such as a result the user told the AI and then added in a lab report; the same result from another copy is another source, not another result. Undo of another source takes only that source off. A date keeps the words it came from ("last Monday"), which count from when the source message was sent.
+Where a saved record came from: the user's own message in the chat, a document and its page, what the user entered in their profile's form, or a visit (a record saved from a visit cites the visit; the visit cites its paper's page). A message source is the user's message with the facts the record came from, never their "yes" alone: the AI names an earlier message by its place in the chat, and with none named it is the user's message in that turn. A source can include a short quote from the message or page. A record can have several, such as a result the user told the AI and then added in a lab report; the same result from another copy is another source, not another result. Undo of another source takes only that source off. A date keeps the words it came from ("last Monday"), which count from when the source message was sent.
 _Avoid_: origin, provenance, attachment
 
 ## Changes
@@ -127,7 +129,7 @@ One change to the record that the user agreed to in the chat, or entered themsel
 _Avoid_: change set, batch, transaction, commit
 
 **Receipt**:
-What Rufi adds to the chat for each save: "Saved", then one line for each change, written from what was saved, never from the AI's words. A change the user made in their profile's form has its receipt in Overview's Recent changes, not in the chat. A save of a document's draft items starts with where it came from ("Saved from Sunrise Labs August.pdf"), with no counts, and its lines say each one's page. A **sub-agent**'s names it by its title after "Saved".
+What Rufi adds to the chat for each save: "Saved", then one line for each change, written from what was saved, never from the AI's words. Results come first, followed by medicines and other changes, with new tests last. A change the user made in their profile's form has its receipt in Overview's Recent changes, not in the chat. A save of a document's draft items starts with where it came from ("Saved from Sunrise Labs August.pdf"), with no counts, and its lines say each one's page. A **sub-agent**'s names it by its title after "Saved".
 _Avoid_: toast, success message, confirmation
 
 **Undo**:
@@ -143,7 +145,7 @@ Bringing a removed record back into the current record, by a save in the chat, u
 _Avoid_: restore (that is for a backup), recover
 
 **Delete**:
-Taking a document out of Rufi, on its page, not in the chat: its original, the pages Rufi drew from it, the reader's work, its readings and its draft items go. Its name and page numbers stay, so the history, sources and chips that point at it say "document deleted". It can't be undone. When saved records come from the document, the user chooses: **Delete file** keeps them, and **Delete file and results** opens the chat, where the AI goes through them and removes each one on the user's yes. The delete itself never changes the record. Rufi's backups keep the document until they age out.
+Taking a document out of Rufi, on its page, not in the chat: its original, the pages Rufi drew from it, its title, summary, page copies, extracts and supporting page quotes go. Its name and page numbers stay, so the history, sources and chips that point at it say "document deleted". It can't be undone. When saved records come from the document, the user chooses: **Delete file** keeps them, and **Delete file and results** opens the chat, where the AI goes through them and removes each one on the user's yes. The delete itself never changes the record. Rufi's backups keep the document until they age out.
 _Avoid_: remove (for a document), erase, purge
 
 **Needs you**:
@@ -172,7 +174,7 @@ _Avoid_: drawer, popup, sidebar
 The chat at its own address, opened with **Chat with Rufi** in the sidebar. A small window opens the chat as a page.
 
 **Transcript**:
-Rufi's own stored copy of the chat: your messages, the AI's replies with the questions it asks, and a receipt for each save, each saved before it is shown. What the AI did for each reply (one activity line for each thing it did, with everything it sent and got back, its notes and its reasoning) is kept in the AI's working state, `agents.sqlite`, and shown with the reply; a note's or a summary's text shows as it comes and is kept once whole, or as far as it came when the reply ends. Replies from before this version keep theirs in the transcript. The notes, the reasoning's headings and the activity lines show in each reply's **Activity**; a cut step keeps what it had. The chat shows its latest page first, and older pages as the user scrolls up, with a line between days and quiet lines where a reply runs on another **model** or **effort** than the one before, and where the chat history was **compacted**; Rufi works out these lines from the transcript when it shows it.
+Rufi keeps messages, answers, question cards, receipts and events in order. Live Activity comes from the agent. The settled steps stay with each finished reply, including after a restore.
 _Avoid_: log, history
 
 **New thread**:
@@ -188,7 +190,7 @@ How much of the AI's memory of the chat its thread uses, as Codex last reported 
 _Avoid_: tokens left, memory full
 
 **Activity**:
-What the AI did for one reply, as the AI's agent reported it, in order: its **notes**, its thinking's headings, and one step for each thing it did (read the record with one of Rufi's tools, ran a command, searched the web, changed a file, worked with a sub-agent, generated a picture, which the reply shows). A **sub-agent** it started is one line, its title, status and the start of its result, which opens that agent's own Activity; its own sub-agents open there the same way. Each step shows what was reported, such as the command and its exit code, or `rufi.get_records` and what the AI asked for, never Rufi's words for it; it opens to everything the agent gave about it, such as a command's output. From the send until the AI's first step, a **Thinking** line with a timer stands in for it; then it is open and live while the AI works, with the timer; folded into one line under the answer once the reply ended ("Activity · 12 steps · 1 failed · 1m 36s"), as the Activity setting says (**Show while working**, **Always show**, **Always hide**). Plain lines in the chat, not a box.
+What the AI did for one reply, as the AI's agent reported it, in order: its **notes**, its thinking's headings, and one step for each thing it did (read the record with one of Rufi's tools, ran a command, searched the web, changed a file, worked with a sub-agent, generated a picture, which the reply shows). A **sub-agent** it started is one line, its title, status and the start of its result, which opens that agent's own Activity while it is available; its own sub-agents open there the same way. Each step shows what was reported, such as the command and its exit code, or `rufi.get_records` and what the AI asked for, never Rufi's words for it; it opens to everything the agent gave about it, such as a command's output. From the send until the AI's first step, a **Thinking** line with a timer stands in for it; then it is open and live while the AI works, with the timer; folded into one line above the answer once the reply ended ("Activity · 12 steps · 1 failed · 1m 36s"), as the Activity setting says (**Show while working**, **Always show**, **Always hide**). Plain lines in the chat, not a box.
 _Avoid_: trace, log, tool calls
 
 **Note (the AI's)**:
@@ -266,7 +268,7 @@ Something to come back to: what, for whom, when (a date, a rough date, "at the n
 _Avoid_: reminder, task, to-do
 
 **Notice**:
-The Mac notification the Rufi app shows when a person's follow-ups become due or overdue, or a medicine's dose time comes: Rufi, a count and, for medicines, the time, never a name or what it is. A follow-up's opens Follow-ups; a medicine's opens Today.
+A Mac notification for a due or overdue follow-up, a planned visit or a medicine's dose time. Click it to open Follow-ups, Visits or Today for that person. An appointment notice gives a count and leaves out names.
 _Avoid_: alert, push
 
 **Reminder**:
@@ -463,7 +465,7 @@ _Avoid_: download, dump
 ## Relationships
 
 - **You** keep the **records** of one or more **people**.
-- A **document** can hold **reports**; a **report** has **results**. A **result** can also be typed in without a report.
+- A **packet** contains one or more **documents**. A lab **report** is one document. A **result** can also be typed in.
 - A **reader** Rufi AI starts makes a **reading** of a **document**: its **page copies**. The reader's result wakes Rufi AI, whose **sorting** makes **documents** and their **draft items**; they become **results** only when you save them.
 - A **save** changes one **person**'s **records**, rests on their messages, **documents**' pages or **visits** as its **sources**, and gives one **receipt**; an **undo** is a new save.
 - A **visit** rests on its paper's page; the **records** saved from it (a **medicine use**, a condition, a **follow-up**) cite it, and one record can cite several visits.
