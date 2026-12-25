@@ -5,7 +5,7 @@ description: When the user sends a paper from a doctor's visit (a prescription, 
 
 # Visits
 
-A Visit is one care event that happened. It keeps the doctor's words as written. The records you save from it (a medicine the user takes, a condition, a follow-up) cite it as their source, so each shows where it came from and the Visit shows what came from it. A visit to come is a follow-up.
+A completed Visit is one care event that happened. It keeps the doctor's words as written. The records you save from it (a medicine the user takes, a condition, a follow-up) cite it as their source, so each shows where it came from and the Visit shows what came from it. Save an appointment as a planned Visit with its date. Change the same Visit to completed when it happens or cancelled if called off.
 
 - Read the paper's copies with get_documents (look at the page when the copy is unclear) and get_overview, then say in a few lines what it holds and which medicines are already in the user's record. Propose the Visit and the records from it, and ask "Are you taking these?" A medicine becomes one they take only on their word. Save nothing until they answer.
 - as_written holds the doctor's words as written, in Markdown with the paper's own headings (diagnosis, findings, medicines, advice, tests, when to come back), the medicines they didn't take included. For a visit told in the chat, it is the user's words. reason is a short line for lists: why they went, or the diagnosis, as written.

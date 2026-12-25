@@ -29,6 +29,9 @@ export const ResultRow = Schema.Struct({
   test: Schema.String,
   value: Schema.String,
   category: ResultCategory,
+  ref_low: Schema.optionalKey(Schema.Number),
+  ref_high: Schema.optionalKey(Schema.Number),
+  document: Text,
   comparator: Text,
   number: Schema.optionalKey(Schema.Number),
   second_number: Schema.optionalKey(Schema.Number),
@@ -52,6 +55,10 @@ export const TestRow = Schema.Struct({
   kind: Schema.Literal("test"),
   id: Id,
   name: Schema.String,
+  category: Schema.optionalKey(ResultCategory),
+  canonical_key: Schema.optionalKey(
+    Schema.Literals(["blood_pressure", "weight"]),
+  ),
   section: Text,
   unit: Text,
 });
@@ -61,6 +68,7 @@ export const MedicineUseRow = Schema.Struct({
   kind: Schema.Literal("medicine_use"),
   id: Id,
   name: Schema.String,
+  display_name: Text,
   strength: Text,
   amount: Text,
   /** How to take it, as printed or said. */
@@ -90,9 +98,12 @@ export const MedicineUseRow = Schema.Struct({
 export type MedicineUseRow = typeof MedicineUseRow.Type;
 
 /** A visit that happened, with the doctor's words as written. */
+const RecordLink = Schema.Struct({ kind: Schema.String, id: Id });
 export const VisitRow = Schema.Struct({
   kind: Schema.Literal("visit"),
   id: Id,
+  status: Schema.Literals(["planned", "completed", "cancelled"]),
+  links: Schema.optionalKey(Schema.Array(RecordLink)),
   setting: Schema.String,
   /** When it happened; a hospital stay's admission. */
   date: When,
@@ -102,7 +113,7 @@ export const VisitRow = Schema.Struct({
   place: Text,
   reason: Text,
   /** The doctor's words as written, in Markdown. */
-  as_written: Schema.String,
+  as_written: Text,
   /** On the Visits page: how many current records cite it now. */
   cited: Schema.optionalKey(Schema.Int),
 });
@@ -169,7 +180,8 @@ export const FollowUpRow = Schema.Struct({
   due: Schema.optionalKey(Schema.Union([Dated, Schema.Literal("next_visit")])),
   status: Schema.Literals(["open", "done", "dropped"]),
   outcome: Text,
-  about: Schema.optionalKey(Schema.Struct({ kind: Schema.String, id: Id })),
+  about: Schema.optionalKey(RecordLink),
+  links: Schema.optionalKey(Schema.Array(RecordLink)),
 });
 export type FollowUpRow = typeof FollowUpRow.Type;
 
@@ -193,6 +205,14 @@ export const BadRow = Schema.Struct({
 });
 export type BadRow = typeof BadRow.Type;
 
+export const ThreadRow = Schema.Struct({
+  kind: Schema.Literal("thread"),
+  id: Id,
+  name: Schema.String,
+  main_test: Text,
+  members: Schema.Array(RecordLink),
+});
+export type ThreadRow = typeof ThreadRow.Type;
 /** One stored record, as the screens show it. */
 export const RecordRow = Schema.Union([
   ResultRow,
@@ -206,6 +226,7 @@ export const RecordRow = Schema.Union([
   NoneKnownRow,
   FollowUpRow,
   ProfileRow,
+  ThreadRow,
 ]);
 export type RecordRow = typeof RecordRow.Type;
 
@@ -332,12 +353,15 @@ export const RecordSource = Schema.Union([
     type: Schema.Literal("document"),
     document: Id,
     page: Schema.Int,
+    quote: Text,
+    bbox: Schema.optionalKey(Schema.Array(Schema.Number)),
     file: Schema.String,
     /** The document was deleted: its name and page stay, nothing to open. */
     deleted: Schema.Boolean,
   }),
   Schema.Struct({
     type: Schema.Literal("message"),
+    quote: Text,
     entry: Id,
     /** The user's own words. */
     text: Schema.String,
@@ -389,6 +413,11 @@ export const RecordDetail = Schema.Struct({
   removed: Schema.Boolean,
   sources: Schema.Array(RecordSource),
   history: Schema.Array(RecordChange),
+  linked: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ kind: Schema.String, id: Id, label: Schema.String }),
+    ),
+  ),
   /** The earlier result this amended one replaces. */
   replaces: Schema.optionalKey(ShownRow),
   /** The amended result that replaces this one. */
@@ -475,6 +504,7 @@ export const Overview = Schema.Struct({
   needsYou: Schema.Struct({
     documents: Schema.Array(WaitingDocument),
     /** Overdue first, then due now, then coming up. */
+    visits: Schema.optionalKey(Schema.Array(VisitRow)),
     followUps: Schema.Array(FollowUpNeed),
   }),
   tiles: Schema.Array(Tile),
@@ -544,6 +574,7 @@ export const DoseLogRow = Schema.Struct({
   medicine: Schema.Struct({
     id: Schema.String,
     name: Schema.String,
+    display_name: Text,
     strength: Text,
   }),
   doseAt: DoseAt,

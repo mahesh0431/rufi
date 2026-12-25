@@ -1,3 +1,4 @@
+import { upcoming, visitTitle } from "./due.ts";
 // Focus follows the person’s layout. A signal only shows the reporting day’s data.
 import type { Person } from "@rufi/contracts";
 import type { HomeBlock } from "@rufi/contracts/home";
@@ -136,11 +137,10 @@ export function OverviewPage({ person }: { person: Person }) {
   const dueFollowUps = allFollowUps.filter(
     (item) => item.state !== "coming_up",
   );
-  const upcomingFollowUps = allFollowUps.filter(
-    (item) => item.state === "coming_up",
-  );
+  const coming = upcoming(data?.needsYou);
+  const first = coming[0];
   const hasNeedsYou = pendingDocuments.length > 0 || dueFollowUps.length > 0;
-  const hasComingUp = upcomingFollowUps.length > 0;
+  const hasComingUp = coming.length > 0;
   const hasRecent = (data?.recent.length ?? 0) > 0;
   const hasClinicalRecords =
     (data?.tiles.some(
@@ -183,9 +183,7 @@ export function OverviewPage({ person }: { person: Person }) {
         followUps={dueFollowUps}
       />
     ),
-    upcoming: hasComingUp && (
-      <ComingUp {...listed} followUps={upcomingFollowUps} />
-    ),
+    upcoming: hasComingUp && <ComingUp {...listed} items={coming} />,
     recent: hasRecent && data && (
       <RecentSaves changes={data.recent} now={now} />
     ),
@@ -314,7 +312,9 @@ export function OverviewPage({ person }: { person: Person }) {
           data={focusData}
           rows={{
             needs: pendingDocuments[0]?.name ?? dueFollowUps[0]?.followUp.title,
-            upcoming: upcomingFollowUps[0]?.followUp.title,
+            upcoming:
+              first &&
+              ("followUp" in first ? first.followUp.title : visitTitle(first)),
             recent: data?.recent[0] && summaryOf(data.recent[0].receipt),
           }}
           disabled={edit.isPending}

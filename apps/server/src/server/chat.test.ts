@@ -507,18 +507,17 @@ describe("chat security, auditability, and provider isolation", () => {
     store.db.exec(`
       INSERT INTO people (id, display_name) VALUES ('ravi', 'Ravi Fictional');
       INSERT INTO files (id, size, media_type, created_at) VALUES ('f-1', 1, 'application/pdf', '2026-10-01T09:00:00Z');
-      INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at)
-        VALUES ('doc-r', 'ravi', '2026-10-01T09:00:00Z', 'chat', 1, '2026-10-01T09:00:00Z');
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, version, sent_at)
+        VALUES ('doc-r', 'doc-r', 'ravi', '2026-10-01T09:00:00Z', 'chat', 1, '2026-10-01T09:00:00Z');
       INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name)
         VALUES ('ravi', 'doc-r', 1, 'f-1', 1, 'Ravi lipid panel.pdf');
-      INSERT INTO reports (id, person_id, document_id, issuer, collected)
-        VALUES ('rep-r', 'ravi', 'doc-r', 'Lakeside Diagnostics', '2026-06-30');
+      UPDATE documents SET issuer='Lakeside Diagnostics', date='2026-06-30' WHERE id='doc-r';
     `);
     await startChat();
     const c = await chatRow();
     for (const theirs of [
       { type: "document", id: "doc-r" },
-      { type: "report", id: "rep-r" },
+      { type: "report", id: "doc-r" },
     ] as const) {
       await expect(chat?.send(c, uuid(), "And this", [theirs])).rejects.toThrow(
         "Something added to this message isn't in this person's record. Take it out of the message and add it again.",

@@ -15,6 +15,7 @@ import { isComparable } from "@rufi/contracts/line";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { v7 as uuid } from "uuid";
+import { parseReferenceRange } from "../record/ranges.ts";
 import { dateProblem, localTime, shownDate } from "../record/dates.ts";
 import {
   KINDS,
@@ -597,39 +598,6 @@ function chartsMatchRequest(
   return true;
 }
 
-const RANGE_BETWEEN =
-  /^\s*(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?)\s*$/i;
-const RANGE_UPPER = /^\s*(?:<=?|≤)\s*(-?\d+(?:\.\d+)?)\s*$/;
-const RANGE_LOWER = /^\s*(?:>=?|≥)\s*(-?\d+(?:\.\d+)?)\s*$/;
-
-/** Parses simple numeric lab reference ranges while always keeping the printed label. */
-function parseReferenceRange(
-  raw: string | null,
-): BriefChartReference | undefined {
-  if (raw === null) return undefined;
-  const label = cleanPlainText(raw);
-  if (label === "") return undefined;
-  const between = RANGE_BETWEEN.exec(label);
-  if (between) {
-    const low = Number(between[1]);
-    const high = Number(between[2]);
-    if (Number.isFinite(low) && Number.isFinite(high) && low <= high) {
-      return { low, high, label };
-    }
-  }
-  const upper = RANGE_UPPER.exec(label);
-  if (upper) {
-    const high = Number(upper[1]);
-    if (Number.isFinite(high)) return { high, label };
-  }
-  const lower = RANGE_LOWER.exec(label);
-  if (lower) {
-    const low = Number(lower[1]);
-    if (Number.isFinite(low)) return { low, label };
-  }
-  return { label };
-}
-
 function normalizeReference(
   ref: BriefChartInput["reference"],
   path: string,
@@ -995,7 +963,10 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 function summary(kind: Kind, row: Row, toShare = false): string {
   const column = dateColumn(kind);
   const date = column === undefined ? undefined : row[column];
-  const state = row["status"];
+  const state =
+    kind.name === "visit" && row.status === "completed"
+      ? undefined
+      : row.status;
   const words = [
     toShare && kind.name === "visit"
       ? visitName(row)
@@ -1074,6 +1045,7 @@ async function sourceOf(
     )
     .select([
       "s.type",
+      "s.quote",
       "o.origin",
       "o.created_at as saved_at",
       "s.page",
@@ -1101,12 +1073,12 @@ async function sourceOf(
     .orderBy(sql`${order("s.operation_id")} NULLS FIRST`)
     .orderBy(sql.ref("s.rowid"))
     .execute();
-  const reportId = row["report_id"];
+  const reportId = row["document_id"];
   const report =
     typeof reportId === "string"
       ? await query
-          .selectFrom("reports")
-          .select(["issuer", "collected"])
+          .selectFrom("documents")
+          .select("date as collected")
           .where("person_id", "=", personId)
           .where("id", "=", reportId)
           .executeTakeFirst()
@@ -1123,10 +1095,9 @@ async function sourceOf(
             source.seq !== null ? ` (chat #${String(source.seq)})` : "";
           return `Your message, ${day}${ref}`;
         }
+        const text = source.quote ?? source.text;
         const said =
-          source.text.length > WORDS_MAX
-            ? `${source.text.slice(0, WORDS_MAX - 1)}…`
-            : source.text;
+          text.length > WORDS_MAX ? `${text.slice(0, WORDS_MAX - 1)}…` : text;
         return `Your message, ${day}: “${said}”`;
       }
       if (source.visit_id !== null)
@@ -1138,7 +1109,7 @@ async function sourceOf(
     });
     if (report && sources.some((source) => source.file_name !== null)) {
       parts.unshift(
-        `${report.issuer ?? "A"} report${report.collected === null ? "" : `, collected ${shownDate(report.collected)}`}`,
+        `${typeof row.lab === "string" ? row.lab : "A"} report${report.collected === null ? "" : `, collected ${shownDate(report.collected)}`}`,
       );
     }
     return parts.length > 0

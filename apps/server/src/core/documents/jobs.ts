@@ -1,23 +1,11 @@
-// A task Rufi AI hands to an agent: one `jobs` row per hand-off. Only
-// document_read now: some pages of a document, given to an agent with
-// start_agent or send_agent. The job is the hand-off's, not the agent's: a
-// save_reading from the agent or any agent below it counts for it, and an
-// agent below it given the same document opens no job of its own. Code
-// only records here, as a side effect of steps that happen anyway; a job's
-// state never starts, orders or refuses an AI step.
-//
-//   working ── every page it asked for saved ──► done
-//      └────── its agent and everything below it stopped, pages unsaved ──► ended (why)
-//
-// Every move is a guarded update from working, in the transaction of the
-// step that caused it.
+// An agent holds a page until it saves a copy or its whole branch stops.
 import { Schema } from "effect";
 import type { Kysely, Transaction } from "kysely";
-import { v7 as uuid } from "uuid";
+import { sql } from "kysely";
 import type { Tables } from "../store/tables.ts";
 import { Refusal, type Issue } from "../tools/registry.ts";
 import { DELETED_DOCUMENT, ranges } from "./naming.ts";
-import { finishIn } from "./reading.ts";
+import { settle } from "./reading.ts";
 
 type Db = Kysely<Tables> | Transaction<Tables>;
 
@@ -27,18 +15,12 @@ export type EndedWhy =
   | "no_save"
   | "stopped"
   | "failed"
-  | "agent_lost"
-  | "deleted";
+  | "agent_lost";
 
-/** A working document_read job. */
-export interface Working {
-  id: string;
+interface Holding {
   personId: string;
-  agent: string;
-  /** The call that handed it over; null when a save made it. */
-  call: string | null;
   documentId: string;
-  targets: number[];
+  agent: string;
 }
 
 /** The documents an agent is given to read, as start_agent and send_agent take them. */
@@ -139,179 +121,84 @@ export async function handOffsOf(
   return handOffs;
 }
 
-const workingOf = (row: {
-  id: string;
-  person_id: string;
-  agent_id: string | null;
-  call_id: string | null;
-  document_id: string | null;
-  targets: string | null;
-}): Working => ({
-  id: row.id,
-  personId: row.person_id,
-  agent: row.agent_id ?? "",
-  call: row.call_id,
-  documentId: row.document_id ?? "",
-  targets: JSON.parse(row.targets ?? "[]") as number[],
-});
-
-/** The working document_read jobs of these agents; of the person's document, when given. */
 export async function working(
   db: Db,
-  agents: readonly string[],
-  document?: { personId: string; documentId: string },
-): Promise<Working[]> {
-  if (agents.length === 0) return [];
-  let query = db
-    .selectFrom("jobs")
+  agents?: readonly string[],
+): Promise<Holding[]> {
+  if (agents?.length === 0) return [];
+  let q = db
+    .selectFrom("document_pages")
     .select([
-      "id",
-      "person_id",
-      "agent_id",
-      "call_id",
-      "document_id",
-      "targets",
+      "person_id as personId",
+      "document_id as documentId",
+      "reading_by as agent",
     ])
-    .where("kind", "=", "document_read")
-    .where("state", "=", "working")
-    .where("agent_id", "in", [...agents]);
-  if (document) {
-    query = query
-      .where("person_id", "=", document.personId)
-      .where("document_id", "=", document.documentId);
-  }
-  return (await query.orderBy("created_at").execute()).map(workingOf);
+    .where("reading_by", "is not", null)
+    .distinct();
+  if (agents) q = q.where("reading_by", "in", agents);
+  return q.$narrowType<{ agent: string }>().execute();
 }
 
-/**
- * In `trx`: `agent` is given these documents' pages by the call `call` of
- * the agent whose line is `caller` (the caller, then its parent, up to
- * Rufi AI): a job opens for each, one per hand-off, also a second one to
- * an agent still working on the document. A caller inside a working job on
- * a document hands on part of that job: nothing is opened.
- */
-export async function openJobs(
+export async function assignPages(
   trx: Transaction<Tables>,
   personId: string,
-  hand: {
-    agent: string;
-    caller: readonly string[];
-    call: string;
-    handOffs: HandOff[];
-  },
+  hand: { agent: string; caller: readonly string[]; handOffs: HandOff[] },
   at: string,
 ) {
   for (const { documentId, pages } of hand.handOffs) {
-    const document = { personId, documentId };
-    if ((await working(trx, hand.caller, document)).length > 0) continue;
+    // A helper can save its parent's pages. Keep their original owner.
+    const changed = await trx
+      .updateTable("document_pages")
+      .set({ reading_by: hand.agent, reading_since: at })
+      .where("person_id", "=", personId)
+      .where("document_id", "=", documentId)
+      .where("position", "in", pages)
+      .where("reading_by", "is", null)
+      .where("file_id", "is not", null)
+      .executeTakeFirst();
+    if (!changed.numUpdatedRows) continue;
     await trx
-      .insertInto("jobs")
-      .values({
-        id: uuid(),
-        person_id: personId,
-        kind: "document_read",
-        agent_id: hand.agent,
-        call_id: hand.call,
-        state: "working",
-        document_id: documentId,
-        targets: JSON.stringify(pages),
-        started_at: at,
-        created_at: at,
-      })
+      .updateTable("documents")
+      .set({ reading_ended: null })
+      .where("id", "=", documentId)
+      .where("person_id", "=", personId)
       .execute();
+    await settle(trx, personId, documentId);
   }
 }
 
-/**
- * The working job a save of the document by the agent whose line is
- * `line` (the agent, then its parent, up) counts for: the nearest agent's,
- * and of its hand-offs the oldest whose message it has taken (`taken`), so
- * a hand-off still waiting in its queue stays open; the oldest when none
- * is taken.
- */
-export async function jobFor(
-  db: Db,
-  personId: string,
-  documentId: string,
-  line: readonly string[],
-  taken: (call: string) => boolean = () => true,
-): Promise<Working | undefined> {
-  const open = await working(db, line, { personId, documentId });
-  for (const agent of line) {
-    const mine = open.filter((job) => job.agent === agent);
-    const found =
-      mine.find((job) => job.call === null || taken(job.call)) ?? mine[0];
-    if (found) return found;
-  }
-  return undefined;
-}
-
-/** In `trx`: the job ends with why; its pages as its copies say (reading.ts). */
-export async function endJob(
+export async function releasePages(
   trx: Transaction<Tables>,
-  job: Working,
+  { personId, documentId, agent }: Holding,
   why: EndedWhy,
-  at: string,
 ) {
-  await finishIn(
-    trx,
-    {
-      jobId: job.id,
-      personId: job.personId,
-      documentId: job.documentId,
-      targets: job.targets,
-    },
-    at,
-    why,
-  );
-}
-
-/**
- * In `trx`: every working job of these agents ends with why, all of them
- * when none are given. Answers the people whose documents changed.
- */
-export async function endAll(
-  trx: Transaction<Tables>,
-  why: EndedWhy,
-  at: string,
-  agents?: readonly string[],
-): Promise<string[]> {
-  let query = trx
-    .selectFrom("jobs")
-    .select([
-      "id",
-      "person_id",
-      "agent_id",
-      "call_id",
-      "document_id",
-      "targets",
-    ])
-    .where("kind", "=", "document_read")
-    .where("state", "=", "working");
-  if (agents) {
-    if (agents.length === 0) return [];
-    query = query.where("agent_id", "in", [...agents]);
-  }
-  const jobs = (await query.execute()).map(workingOf);
-  for (const job of jobs) await endJob(trx, job, why, at);
-  return [...new Set(jobs.map((job) => job.personId))];
-}
-
-/**
- * In `trx`: the working jobs on these documents of the person's end as
- * deleted, as the documents go (delete.ts). Their pages go with them.
- */
-export async function endDeleted(
-  trx: Transaction<Tables>,
-  personId: string,
-  documentIds: readonly string[],
-  at: string,
-) {
-  await trx
-    .updateTable("jobs")
-    .set({ state: "ended", ended_why: "deleted", ended_at: at })
+  const result = await trx
+    .updateTable("document_pages")
+    .set({
+      reading_by: null,
+      reading_since: null,
+      state: sql`CASE WHEN copied_at IS NULL THEN 'not_looked_at' ELSE state END`,
+    })
     .where("person_id", "=", personId)
-    .where("document_id", "in", [...documentIds])
-    .where("state", "=", "working")
+    .where("document_id", "=", documentId)
+    .where("reading_by", "=", agent)
+    .executeTakeFirst();
+  if (!result.numUpdatedRows) return;
+  await trx
+    .updateTable("documents")
+    .set((eb) => ({ reading_ended: why, version: eb("version", "+", 1) }))
+    .where("person_id", "=", personId)
+    .where("id", "=", documentId)
     .execute();
+  await settle(trx, personId, documentId);
+}
+
+export async function releaseAll(
+  trx: Transaction<Tables>,
+  why: EndedWhy,
+  agents?: readonly string[],
+) {
+  const held = await working(trx, agents);
+  for (const pages of held) await releasePages(trx, pages, why);
+  return held.map((p) => p.personId);
 }

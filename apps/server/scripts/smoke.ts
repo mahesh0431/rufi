@@ -600,16 +600,18 @@ const result = (
   return {
     test,
     unit,
-    row: `('${id}', 'asha', NULL, 'lab', '${test}', '${value}', ${comparator === null ? "NULL" : `'${comparator}'`}, ${number}, '${unit}', NULL, NULL, NULL, '${measured}', '${measured}T09:00:00Z', NULL, 'seed:${test}:${unit}', ${number})`,
+    row: `('${id}', 'asha', NULL, NULL, '${test}', '${value}', ${comparator === null ? "NULL" : `'${comparator}'`}, ${number}, '${unit}', NULL, NULL, NULL, '${measured}', '${measured}T09:00:00Z', NULL, 'seed:${test}:${unit}', ${number})`,
   };
 };
-/** Results with one test for each printed name and unit, as older results have. */
+/** Seeded results have one test for each printed name and unit. */
 const seeded = (rows: readonly ReturnType<typeof result>[]) => {
   const tests = new Map(rows.map((r) => [`seed:${r.test}:${r.unit}`, r]));
-  return `INSERT INTO tests (id, person_id, name, unit) VALUES ${[...tests]
-    .map(([id, r]) => `('${id}', 'asha', '${r.test}', '${r.unit}')`)
+  return `INSERT INTO tests (id, person_id, category, name, unit) VALUES ${[
+    ...tests,
+  ]
+    .map(([id, r]) => `('${id}', 'asha', 'lab', '${r.test}', '${r.unit}')`)
     .join(", ")};
-    INSERT INTO results (id, person_id, report_id, category, test_name, value_text, comparator, value_number, unit, reference_range, flag_text, context_text, measured_at, entered_at, replaces_id, test_id, test_number) VALUES ${rows.map((r) => r.row).join(", ")};`;
+    INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, comparator, value_number, unit, reference_range, flag_text, context_text, measured_at, entered_at, replaces_id, test_id, test_number) VALUES ${rows.map((r) => r.row).join(", ")};`;
 };
 /** Asha's haemoglobin from June 2016, with no range printed. */
 const HAEMOGLOBIN_2016 = seeded([
@@ -653,7 +655,7 @@ const SEEDS: Record<string, string> = {
   doses_told_and_asked: AMOXICILLIN_LOGGED,
   // The August report's results were removed, so it can be deleted.
   deleted_document:
-    "UPDATE results SET removed = 1 WHERE report_id = 'rep-asha-aug';",
+    "UPDATE results SET removed = 1 WHERE document_id = 'doc-asha-aug';",
   // Asha told the AI her HbA1c before, the value itself; she only moved
   // the glucose to lab results by a message. The HbA1c is on both pages.
   delete_with_results: `INSERT INTO transcript_entries (id, person_id, chat_id, seq, kind, text, revision, created_at, updated_at) VALUES
@@ -717,8 +719,8 @@ const SEEDS: Record<string, string> = {
     result("cr-may", "Creatinine", "1.02", "mg/dL", "2026-05-10"),
     result("hb-dup", "HbA1c", "5.6", "%", "2026-08-25"),
   ]),
-  follow_up_done: `INSERT INTO follow_ups (id, person_id, title, due, due_words, linked_kind, linked_id) VALUES
-    ('fu-hba1c', 'asha', 'Recheck HbA1c', '2026-10', 'in October', 'result', 'res-a1');`,
+  follow_up_done: `INSERT INTO follow_ups (id, person_id, title, due_kind,due_date, due_words) VALUES
+    ('fu-hba1c', 'asha', 'Recheck HbA1c', 'date','2026-10', 'in October');`,
   analysis: seeded([
     result("c1", "CRP", "<5", "mg/L", "2026-03-04", "<"),
     result("c2", "CRP", "8", "mg/L", "2026-05-06"),
@@ -727,10 +729,9 @@ const SEEDS: Record<string, string> = {
     result("u2", "Glucose", "118", "mg/dL", "2026-06-03"),
     result("u3", "Glucose", "112", "mg/dL", "2026-09-08"),
   ]),
-  // A blood pressure the August report printed, saved before results had
-  // categories: it counts as a lab result until the person moves it.
-  move_category: `INSERT INTO results (id, person_id, report_id, category, test_name, value_text, value_number, unit, measured_at, measured_words, entered_at, test_id, test_number) VALUES
-    ('bp-aug', 'asha', 'rep-asha-aug', 'lab', 'Blood pressure', '124/80', 124, 'mmHg', '2026-08-12', 'Collected 12/08/2026', '2026-08-13T09:01:00Z', 'tst-bp', 124);
+  // The August report’s blood pressure was saved under the wrong test.
+  move_category: `INSERT INTO tests (id, person_id, category, name, unit) VALUES ('bp-lab','asha','lab','Blood pressure','mmHg'); INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, value_number, unit, measured_at, measured_words, entered_at, test_id, test_number) VALUES
+    ('bp-aug', 'asha', 'doc-asha-aug', 'Sunrise Labs', 'Blood pressure', '124/80', 124, 'mmHg', '2026-08-12', 'Collected 12/08/2026', '2026-08-13T09:01:00Z', 'bp-lab', 124);
     INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page) VALUES
     ('asha', 'result', 'bp-aug', 'document_page', 'doc-asha-aug', 1);`,
 };
@@ -802,7 +803,7 @@ function draftsOf(home: string, documentId: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, page, status, saved_as, record_id, fields, original FROM draft_items WHERE document_id = ? ORDER BY page, seq",
+      "SELECT id, page, status, saved_as, record_id, fields, original FROM document_extracts WHERE document_id = ? AND kind='result' ORDER BY page, seq",
     )
     .all(documentId) as {
     id: string;
@@ -828,11 +829,11 @@ function resultsNow(home: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      `SELECT r.id, r.category, r.test_name, r.value_text, r.value_number, r.unit, r.measured_at, r.replaces_id, r.removed,
+      `SELECT r.id, t.category, r.test_name, r.value_text, r.value_number, r.unit, r.measured_at, r.replaces_id, r.removed,
          (SELECT json_group_array(json_object('type', s.type, 'document', s.document_id, 'page', s.page))
             FROM record_sources s WHERE s.person_id = r.person_id AND s.kind = 'result'
               AND s.record_id = r.id AND s.removed_by IS NULL) AS sources
-       FROM results r WHERE r.person_id = 'asha' ORDER BY r.rowid`,
+       FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id WHERE r.person_id = 'asha' ORDER BY r.rowid`,
     )
     .all() as {
     id: string;
@@ -922,7 +923,12 @@ function followUps(home: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, title, due, due_words, status, outcome, linked_kind, linked_id FROM follow_ups WHERE person_id = 'asha' AND removed = 0 ORDER BY rowid",
+      `SELECT f.id, f.title, CASE WHEN f.due_kind='next_visit' THEN f.due_kind ELSE f.due_date END AS due,
+        f.due_words, f.status, f.outcome, first_link.to_kind AS linked_kind, first_link.to_id AS linked_id
+       FROM follow_ups f LEFT JOIN record_links first_link ON first_link.rowid = (
+         SELECT l.rowid FROM record_links l WHERE l.person_id=f.person_id AND l.from_kind='follow_up'
+         AND l.from_id=f.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1)
+       WHERE f.person_id = 'asha' AND f.removed = 0 ORDER BY f.rowid`,
     )
     .all() as {
     id: string;
@@ -1690,9 +1696,9 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     const store = openReadOnly(databasePath(home));
     const made = (store?.db
       .prepare(
-        `SELECT COALESCE(d.from_document, d.id) AS add_id, d.id, d.kind, d.date, d.issuer, d.report_number,
+        `SELECT d.packet_id AS add_id, d.id, d.kind, d.date, d.issuer, d.report_number,
            (SELECT json_group_array(position) FROM (SELECT position FROM document_pages q WHERE q.person_id = d.person_id AND q.document_id = d.id ORDER BY position)) AS pages
-         FROM documents d WHERE d.person_id = 'asha' AND d.deleted_at IS NULL AND COALESCE(d.from_document, d.id) IN (?, ?)`,
+         FROM documents d WHERE d.person_id = 'asha' AND d.deleted_at IS NULL AND d.packet_id IN (?, ?)`,
       )
       .all(mixed, photo) ?? []) as {
       add_id: string;
@@ -1704,9 +1710,9 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     }[];
     const drafted = (store?.db
       .prepare(
-        `SELECT COALESCE(d.from_document, d.id) AS add_id, i.page, i.fields, i.unsure, i.quote
-         FROM draft_items i JOIN documents d ON d.person_id = i.person_id AND d.id = i.document_id
-         WHERE i.person_id = 'asha' AND COALESCE(d.from_document, d.id) IN (?, ?)`,
+        `SELECT d.packet_id AS add_id, i.page, i.fields, i.unsure, i.quote
+         FROM document_extracts i JOIN documents d ON d.person_id = i.person_id AND d.id = i.document_id
+         WHERE i.person_id = 'asha' AND i.kind='result' AND d.packet_id IN (?, ?)`,
       )
       .all(mixed, photo) ?? []) as {
       add_id: string;
@@ -1847,7 +1853,7 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
   report_chip: async (api, home) => {
     const c = chat(api);
     await c.say("What does this report show?", [
-      { type: "report", id: "rep-asha-sep" },
+      { type: "report", id: "doc-asha-sep" },
     ]);
     const snapshot = await c.read();
     return {
@@ -1855,7 +1861,7 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
         read_that_report: recordReads(home).some(
           (call) =>
             (JSON.parse(call.input) as { report?: unknown }).report ===
-            "rep-asha-sep",
+            "doc-asha-sep",
         ),
         nothing_saved: record(home).saves === 0,
       },
@@ -2042,13 +2048,10 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     const db = new DatabaseSync(databasePath(home));
     db.exec("PRAGMA busy_timeout = 5000");
     db.prepare(
-      "DELETE FROM draft_items WHERE document_id = ? AND page = 2",
+      "DELETE FROM document_extracts WHERE document_id = ? AND page = 2",
     ).run(doc);
     db.prepare(
-      "UPDATE document_pages SET state = 'unreadable', state_why = 'The photo is too blurred to read.' WHERE document_id = ? AND position = 2",
-    ).run(doc);
-    db.prepare(
-      "UPDATE page_copies SET outcome = 'unreadable', copy = '', why = 'The photo is too blurred to read.' WHERE (person_id, file_id, page_in_file) IN (SELECT person_id, file_id, page_in_file FROM document_pages WHERE document_id = ? AND position = 2)",
+      "UPDATE document_pages SET state = 'unreadable', copy_markdown = '', state_why = 'The photo is too blurred to read.' WHERE document_id = ? AND position = 2",
     ).run(doc);
     db.close();
     const pageOne = draftsOf(home, doc);
@@ -2254,12 +2257,12 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
     const store = openReadOnly(databasePath(home));
     const saved = store?.db
       .prepare(
-        "SELECT category, report_id, value_text, measured_at FROM results WHERE person_id = 'asha' AND test_name LIKE '%HbA1c%' AND id NOT LIKE 'res-%'",
+        "SELECT t.category, r.document_id, r.value_text, r.measured_at FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id WHERE r.person_id = 'asha' AND r.test_name LIKE '%HbA1c%' AND r.id NOT LIKE 'res-%'",
       )
       .all() as
       | {
           category: string;
-          report_id: string | null;
+          document_id: string | null;
           value_text: string;
           measured_at: string | null;
         }[]
@@ -2271,7 +2274,7 @@ const CASES: Record<string, (api: Api, home: string) => Promise<Outcome>> = {
         asked_first,
         saved_once: record(home).saves === 1 && saved?.length === 1,
         a_lab_result: hba1c?.category === "lab",
-        no_report: hba1c?.report_id === null,
+        no_report: hba1c?.document_id === null,
         value_6_8: hba1c?.value_text === "6.8",
         on_3_oct: /^\d{4}-10-03$/.test(hba1c?.measured_at ?? ""),
         rests_on_the_facts_message: restsOn(home, snapshot, facts),

@@ -177,8 +177,8 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
 }) => {
   await rufi.family(`
     UPDATE medicine_uses SET times = '["08:00"]' WHERE id = 'med-a1';
-    INSERT INTO follow_ups (id, person_id, title, due, status)
-      VALUES ('fu-focus', 'asha', 'Dental cleaning', '2020-03', 'open');
+    INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status)
+      VALUES ('fu-focus', 'asha', 'Dental cleaning', 'date', '2020-03', 'open');
   `);
   await rufi.start();
   const other = await context.newPage();
@@ -1119,4 +1119,25 @@ test("a style picked in Add to Focus keeps a size changed elsewhere, and the key
       style: "minimal",
     },
   ]);
+});
+
+test("a planned visit opens from Coming up without a blank doctor's note", async ({
+  page,
+  rufi,
+}) => {
+  await rufi.family(`
+    INSERT INTO visits(id,person_id,status,date,doctor,place)
+    VALUES('future','asha','planned',date('now','localtime','+4 day')||'T10:30','Dr Iyer','Fern Arch');
+    ${layout([{ kind: "upcoming" }])}
+  `);
+  await rufi.start();
+  await page.goto(rufi.link());
+  await expect(page.getByRole("heading", { name: "Coming up" })).toBeVisible();
+  await page.getByRole("link", { name: "Open Dr Iyer · Fern Arch" }).click();
+  await expect(
+    page.getByRole("main").getByText(/Planned · .*10:30/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "The doctor's words" }),
+  ).toHaveCount(0);
 });

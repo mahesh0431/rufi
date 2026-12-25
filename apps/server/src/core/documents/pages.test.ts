@@ -123,7 +123,7 @@ describe("document pages", () => {
       bytes: pdfWithPages(lines),
     });
     store.db.exec(`
-      INSERT INTO documents (id, person_id, added_at, added_from, sent_at, from_document)
+      INSERT INTO documents (id, person_id, added_at, added_from, sent_at, packet_id)
         SELECT 'second', person_id, added_at, added_from, sent_at, id FROM documents WHERE id = '${first}';
       UPDATE document_pages SET document_id = 'second' WHERE position > 2;`);
     const service = pages(store, home);

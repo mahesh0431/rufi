@@ -462,7 +462,6 @@ struct ReadingSheet: View {
         return List {
             Section {
                 Text(Words.status(of: reading, document: document)).fontWeight(.semibold)
-                if reading.status == "failed" { Text(reading.error ?? "it stopped") }
                 Text(Words.settled(items) ?? "What the reader read, not saved: these become part of your health record only when you save them in the chat.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if canRetry { Button("Retry", systemImage: "arrow.clockwise") { again(document) } }

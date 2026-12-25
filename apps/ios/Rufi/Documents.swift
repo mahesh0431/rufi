@@ -36,7 +36,6 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
         let itemsSaved: Int
         let itemsSetAside: Int
         let canRetry: Bool
-        let error: String?
     }
 
     let id: String
@@ -135,8 +134,6 @@ nonisolated struct DraftItem: Decodable, Equatable, Identifiable, Sendable {
         let reference_range: String?
         let flag_text: String?
         let context_text: String?
-        /// current or earlier.
-        let column: String?
     }
 
     let id: String
@@ -171,7 +168,6 @@ nonisolated struct ReadingView: Decodable, Equatable, Sendable {
     let saved: Int
     let of: Int
     let runAt: String?
-    let error: String?
     let pages: [Page]
 }
 

@@ -215,3 +215,98 @@ export function copy(k: Paper, p: Page) {
     .filter(Boolean)
     .join("\n");
 }
+
+export function description(key: Paper, page: number) {
+  const [title, summary] =
+    key === "A"
+      ? page === 3
+        ? ["Prescription, Dr Mehra", "Start oral B12 and continue metformin."]
+        : page === 4
+          ? [
+              "Clinic letter, Dr Mehra",
+              "Fatigue, tingling and vitamin B12 deficiency.",
+            ]
+          : [
+              "Diabetes, kidney and B12 labs",
+              "Blood and urine results from the April checkup.",
+            ]
+      : {
+          B: [
+            "Thyroid and blood sugar",
+            "TSH, free T4 and HbA1c from Fern Arch.",
+          ],
+          C: ["Amended thyroid report", "The lab corrected TSH to 6.3 mIU/L."],
+          D: [
+            "Prescription, Dr Iyer",
+            "Thyroxine before breakfast and calcium with dinner.",
+          ],
+          E: ["December review", "B12, thyroid, kidney and HbA1c results."],
+          F: ["Lipid panel", "Check the last digit of LDL."],
+          G: ["Referral", "Glare obscures the writing."],
+          H: ["Lipid panel", "LDL, HDL and triglycerides from Paperboat Lab."],
+        }[key];
+  return { title, summary };
+}
+
+export function extracts(key: Paper, reading: number) {
+  const medicine = (
+    page: number,
+    name: string,
+    quote: string,
+    directions: string,
+  ) => ({
+    kind: "medicine_use",
+    page,
+    reading,
+    quote,
+    fields: { name, directions },
+  });
+  if (key === "D")
+    return [
+      medicine(
+        1,
+        "Thyroxine",
+        "Tab. Thyroxine 75 mcg, 6 am, empty stomach.",
+        "At 6 am on an empty stomach",
+      ),
+      medicine(
+        1,
+        "Calcium + D3",
+        "Calcium + D3: NOT with b’fast → after dinner",
+        "With dinner",
+      ),
+    ];
+  if (key !== "A") return [];
+  return [
+    medicine(
+      3,
+      "Cyanocobalamin",
+      "Cyanocobalamin 1,000 mcg orally once daily at 8 am.",
+      "Once daily at 8 am",
+    ),
+    medicine(
+      3,
+      "Metformin",
+      "Continue metformin extended release 1,000 mg with dinner.",
+      "With dinner",
+    ),
+    {
+      kind: "visit",
+      page: 4,
+      reading,
+      quote: "Fatigue since mid-March.",
+      fields: {
+        doctor: "Dr Mehra",
+        reason: "Fatigue and tingling",
+        as_written: letter,
+      },
+    },
+    {
+      kind: "condition",
+      page: 4,
+      reading,
+      quote: "Vitamin B12 deficiency (158 pg/mL on 10 April).",
+      fields: { name: "Vitamin B12 deficiency" },
+    },
+  ];
+}

@@ -17,7 +17,7 @@ nonisolated enum Words {
     static let status: [String: String] = [
         "current": "Taking now", "paused": "Paused", "stopped": "Stopped", "completed": "Completed",
         "ongoing": "Ongoing", "resolved": "Resolved", "active": "Active", "inactive": "Inactive",
-        "planned": "Planned", "done": "Done", "not_done": "Not done", "open": "Open", "dropped": "Dropped",
+        "planned": "Planned", "cancelled": "Cancelled", "done": "Done", "not_done": "Not done", "open": "Open", "dropped": "Dropped",
     ]
 
     static let actions: [String: String] = [
@@ -261,7 +261,7 @@ nonisolated enum Words {
         case "test":
             return Cells(title: row.name ?? "", detail: joined([row.section, row.unit]))
         case "medicine_use":
-            return Cells(title: [row.name, row.strength].compactMap { $0 }.joined(separator: " "),
+            return Cells(title: [row.display_name ?? row.name, row.strength].compactMap { $0 }.joined(separator: " "),
                          detail: joined([row.amount, row.directions, row.times?.joined(separator: ", ")]),
                          status: state, date: span(row.started, row.ended) ?? "")
         case "visit":
@@ -269,7 +269,7 @@ nonisolated enum Words {
             let date = row.ended.map { "\(printed(row.date) ?? "?") to \(printed($0.date))" } ?? printed(row.date) ?? ""
             return Cells(title: title.isEmpty ? row.reason ?? "Visit" : title,
                          detail: joined([row.reason, row.cited.map { plural($0, "record", "records") + " from it" }]),
-                         status: row.setting ?? "", date: date)
+                         status: row.status == "planned" || row.status == "cancelled" ? state : row.setting ?? "", date: date)
         default:
             return Cells(title: row.name ?? row.title ?? "")
         }
@@ -558,7 +558,7 @@ nonisolated enum Words {
 
     /// A visit's setting and date: "clinic · 5 Oct 2026".
     static func visitWhen(_ row: RecordRow) -> String {
-        joined([row.setting, cells(row).date])
+        joined([cells(row).status, cells(row).date])
     }
 
     /// What a record is, by its kind: "Lab result", "Medicine".

@@ -6,14 +6,16 @@ Rufi shows your whole health record: Overview at a glance, and a page for each k
 
 Overview is the first page you see. It has two parts, in this order:
 
-1. **Needs you:** documents that wait for you, then follow-ups that are overdue, due now or coming up in the next 30 days:
+1. **Needs you** shows documents that wait for you and follow-ups that are due or overdue.
    - a document that was read, with results not saved yet, says how many it has and how many to check;
    - a document with pages that couldn't be read says "couldn't be read · try a clearer scan". Add a clearer scan or photo, or click **Retry** on its page;
    - a follow-up says when it is due, for example "overdue, was due Sep 2026" (see [Follow-ups](follow-ups.md)).
 
    Click **Open** to go to the document's page (see [Documents](documents.md)), or to that follow-up on Follow-ups. Click **Ask Rufi** to put it in the chat's box and ask about it (see [Adding to a message](chat.md#adding-to-a-message)). A document read with nothing to save isn't here. When nothing waits, this part isn't shown.
 
-2. **Recent changes:** your last 5 saves and undos, newest first, also the changes you made to your profile in Settings. Click one to see its receipt, the same as in the chat.
+2. **Coming up** shows upcoming follow-ups and planned visits in date order. Click an appointment to open that visit.
+
+3. **Recent changes:** your last 5 saves and undos, newest first, also the changes you made to your profile in Settings. Click one to see its receipt, the same as in the chat.
 
 ## My Health
 
@@ -43,11 +45,9 @@ Under **Overview**, **Health record** lists its pages with their counts (on Lab 
 
 Each result is a lab result or a measurement. A **lab result** is a test of a sample, such as blood or urine. A **measurement** is a reading of the body, such as blood pressure, pulse, weight, height, temperature or SpO2. The AI chooses which with you when it saves a result, from a document or from what you typed; Rufi doesn't work it out from the test's name. A result that the lab amended keeps the page of the result it replaces, unless you say otherwise.
 
-To move a result to the other page, tell the AI, for example "this weight is a measurement". As for every change, it asks first, and the chat shows a receipt. The move is in the result's history, and "undo that" moves it back. A result read from a document can move too: only its page changes, not what the document printed.
+A test puts all its results on the same page. To move just one result, ask Rufi to put it in another test. You can also move the whole test. The chat shows a receipt and you can undo the change.
 
-Each test has one chart over time, with its values from every lab, whichever page each is on (see [A test](#a-test)).
-
-Results saved before Rufi had the two pages are on Lab results. Move any measurement among them in the chat.
+Each test has one chart over time, with its values from every lab (see [A test](#a-test)).
 
 ### Your tests
 
@@ -57,7 +57,7 @@ Each result is in one of your tests, such as Creatinine, Blood count items like 
 - **The AI chooses the test** when it saves a result, and tells you which test a result joins when the lab named it differently, and which tests are new. It asks when it isn't sure. Each test has a name and a section, such as Kidney, in the AI's words.
 - **Each test has a unit**, such as mg/dL. The AI also saves each result's number in that unit: the printed number when the units mean the same (mg/dl and mg/dL), or converted, for example 97 µmol/L as 1.1 mg/dL. When it can't compare, it saves none. The test's chart uses these numbers, so values from different labs and units are drawn together. What the lab printed always stays as it came.
 - **To fix a test, tell the AI**, for example "these two are the same test", "the urine one isn't creatinine" or "call it Serum creatinine". As for every change, it asks first, and the chat shows a receipt. "Undo that" puts it back.
-- A test you no longer have results in isn't on Lab results. It stays, and the AI can use it again. Results saved before Rufi had tests are in one test for each name and unit the lab printed: ask the AI to join any that are the same.
+- A test you no longer have results in isn't on Lab results. It stays, and the AI can use it again.
 
 An old link to a result opens it on its page now.
 
@@ -93,13 +93,15 @@ Each page shows the records that are current, newest first. As you scroll to the
 - A result's row shows its value and unit (in one column, so values line up), a small chart of its test's latest values, the lab's range, the lab's note and context, as printed, and its date. The small chart shows only when there are two or more values with a date and a number, and it ends at that row's value. A date shows at the precision known, with its time when there is one. "Amended" means that the lab corrected the result.
 - **Other kinds** show one row for each record, newest first by its date: when a medicine started, when a symptom began. Records with no date come last.
 - **Allergies** also show "No known allergies" when you said so, with the day you said it.
-- **Visits** show each visit to a doctor: its doctor and place, why you went, how many records came from it, the kind of visit in your words (for example, Clinic, Dental or Lab visit) and its date; a hospital stay shows from admission to discharge. Click a visit's name to open its page (see [A visit](#a-visit)).
+- **Visits** include planned, completed and cancelled visits. A completed visit can show its doctor and place, why you went, how many records came from it, the kind of visit in your words (for example, Clinic, Dental or Lab visit) and its date; a hospital stay shows from admission to discharge. Click a visit's name to open its page (see [A visit](#a-visit)).
 
 A removed record isn't shown, and neither is a result that an amended result replaced. Both stay in the history.
 
 If Rufi can't show a stored record, its row says **Can't show this row**. The rest of the page still shows.
 
 ## Medicines
+
+If a medicine has a short display name, Rufi uses that name as the title. The full name from the label stays in your record.
 
 A medicine keeps its **directions** exactly as the paper or you said them, such as "1-0-1 after food × 5 days" or "once daily". Beside them, Rufi keeps when you take it: its **times** of day, which **days** (every day unless you said otherwise, such as every Sunday), and **until** when, the last dose of a course. Rufi AI works these out with you in the chat: it says what it understood, such as "a morning and a night dose, 08:00 and 21:00; the last dose on the morning of 6 Nov", and saves them only after your yes. A medicine you take only when needed ("SOS") keeps its directions with no times.
 
@@ -144,7 +146,9 @@ After a course's last dose, its reminders stop by themselves. The medicine stays
 
 ## A visit
 
-A visit is one time you saw a doctor: at a clinic, online (a video or phone call), at home, or a stay in hospital. It keeps what the doctor wrote or said, as written, also the medicines you didn't take. You save one in the chat: send its prescription or discharge summary, or tell the AI about the visit (see [A visit's paper](documents.md#a-visits-paper)).
+Save an appointment by telling Rufi the doctor and date. The planned visit can have a reason and no note. After the appointment, ask Rufi to mark that visit as completed and add what the doctor said. If you cancel it, tell Rufi to mark it as cancelled. Only completed visits count towards your latest visit.
+
+A completed visit is one time you saw a doctor: at a clinic, online (a video or phone call), at home, or a stay in hospital. It keeps what the doctor wrote or said, as written, also the medicines you didn't take. You save one in the chat: send its prescription or discharge summary, or tell the AI about the visit (see [A visit's paper](documents.md#a-visits-paper)).
 
 A visit's page shows:
 
@@ -173,8 +177,8 @@ Click a value's date to open it in place: its sources, its history and, for an a
 
 Click a record's name to open it in place. Click again to close it.
 
-- **Sources:** where it came from. For a document page, click **Open** to go to the document. For a visit, such as **Visit · Dr A. Fictional · Lakeview Family Clinic · 20 Aug 2026**, click **Open** to go to the visit's page; a visit you removed says **Visit removed**. A page of a document you deleted says **Document deleted (Sunrise Labs August.pdf, page 2)**, with nothing to open. A result you kept when you deleted its document stays as it was: only its file is gone. For something you said in the chat, your words are shown.
-- **History:** each save that changed it, oldest first, with its date and time. A change shows what changed, before and after, such as "value 22 → 24". A removal has its own line, and so has **Put back**, when a removed record came back. A record saved before Rufi kept its history has none.
+- **Sources:** where it came from. For a document page, click **Open** to go to the document. For a visit, such as **Visit · Dr A. Fictional · Lakeview Family Clinic · 20 Aug 2026**, click **Open** to go to the visit's page; a visit you removed says **Visit removed**. A page of a document you deleted says **Document deleted (Sunrise Labs August.pdf, page 2)**, with nothing to open. The saved result stays. Rufi clears the quote and its location on the deleted page. For something you said in the chat, your words are shown.
+- **History:** each save that changed it, oldest first, with its date and time. A change shows what changed, before and after, such as "value 22 → 24". A removal has its own line, and so has **Put back**, when a removed record came back.
 - **Replaces** or **Replaced by:** for an amended result, the earlier version it replaces, which is kept. For a replaced result, the result that replaced it.
 - For a result, when it was measured and when it entered Rufi. These are two different dates.
 - For a measurement, **over time:** its test's chart, as on the test's page (see [A test](#a-test)). Click **Open** to go to the test's page, with every value. A corrected or removed value isn't drawn a second time: it is in that row's history.

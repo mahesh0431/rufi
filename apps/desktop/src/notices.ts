@@ -39,7 +39,13 @@ export function noticeTimer({
     claim()
       .then((people) => {
         for (const person of people) {
-          if (person.due + person.overdue + person.medicines > 0) {
+          if (
+            person.due +
+              person.overdue +
+              person.medicines +
+              (person.visits ?? 0) >
+            0
+          ) {
             tell(person);
           }
         }

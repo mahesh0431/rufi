@@ -49,7 +49,7 @@ export interface Field {
   /**
    * How it is stored: as given; a yes/no as 1/0; a date with its words in
    * `<column>_words`; a due date or 'next_visit'; a link to another record
-   * in linked_kind and linked_id; a number with its unit in
+   * in record_links; a number with its unit in
    * `<column>_unit`; one of the person's tests, by its id or the ref of a
    * test the same save adds, in its column; times of day as a JSON array,
    * sorted and each once.
@@ -59,7 +59,7 @@ export interface Field {
     | "boolean"
     | "date"
     | "due"
-    | "link"
+    | "links"
     | "amount"
     | "test"
     | "times";
@@ -186,6 +186,28 @@ export function visitWords(row: Row, toShare = false): string {
     .join(" · ");
 }
 
+const Link = Schema.Struct({
+  kind: Schema.Literals([
+    "test",
+    "result",
+    "medicine_use",
+    "symptom",
+    "condition",
+    "allergy",
+    "visit",
+    "care_event",
+    "follow_up",
+  ]),
+  id: Short,
+});
+export type RecordLink = typeof Link.Type;
+const links = (shown: string): Field => ({
+  column: "links",
+  shown,
+  input: Schema.Array(Link),
+  type: "links",
+});
+
 export const KINDS: readonly Kind[] = [
   {
     name: "medicine_use",
@@ -193,6 +215,7 @@ export const KINDS: readonly Kind[] = [
     noun: "medicine use",
     fields: {
       name: required(text("name")),
+      display_name: text("display_name", "display name"),
       strength: text("strength"),
       amount: text("amount"),
       // As printed or said, whole; the timing beside it is Rufi AI's
@@ -297,12 +320,6 @@ export const KINDS: readonly Kind[] = [
     fields: {
       test: required(text("test_name", "test")),
       value: required(text("value_text", "value")),
-      // A lab result or a measurement: the AI's choice with the person,
-      // never worked out from the test's name (docs/adr/0013).
-      category: {
-        ...required(choice("category", ["lab", "measurement"])),
-        inheritsVia: "replaces",
-      },
       comparator: choice("comparator", ["<", "<=", ">", ">="]),
       number: number("value_number", "number"),
       second_number: number("second_number", "second number"),
@@ -344,6 +361,8 @@ export const KINDS: readonly Kind[] = [
     table: "visits",
     noun: "visit",
     fields: {
+      status: state("status", ["planned", "completed", "cancelled"]),
+      about: links("about"),
       setting: {
         ...text("setting"),
         notNull: true,
@@ -353,12 +372,12 @@ export const KINDS: readonly Kind[] = [
       doctor: text("doctor"),
       place: text("place"),
       reason: text("reason"),
-      as_written: required({
+      as_written: {
         column: "as_written",
         shown: "as written",
         input: Text(AS_WRITTEN_MAX),
         type: "value",
-      }),
+      },
     },
     label: visitLabel,
     inLabel: ["doctor", "place"],
@@ -447,6 +466,12 @@ export const KINDS: readonly Kind[] = [
     noun: "test",
     fields: {
       name: required(text("name")),
+      category: required(choice("category", ["lab", "measurement"])),
+      canonical_key: choice(
+        "canonical_key",
+        ["blood_pressure", "weight"],
+        "device measure",
+      ),
       section: text("section"),
       unit: text("unit"),
     },
@@ -455,36 +480,38 @@ export const KINDS: readonly Kind[] = [
     kept: true,
   },
   {
+    name: "thread",
+    table: "threads",
+    noun: "health thread",
+    fields: {
+      name: required(text("name")),
+      main_test: {
+        column: "main_test_id",
+        shown: "main test",
+        input: TestRef,
+        type: "test",
+      },
+      members: links("members"),
+    },
+    label: (row) => join(row.name),
+    inLabel: ["name"],
+  },
+  {
     name: "follow_up",
     table: "follow_ups",
     noun: "follow-up",
     fields: {
       title: required(text("title")),
       due: {
-        column: "due",
+        column: "due_date",
+        wordsColumn: "due_words",
         shown: "due",
         input: Schema.Union([DateSaid, Schema.Literal("next_visit")]),
         type: "due",
       },
       status: state("status", ["open", "done", "dropped"]),
       outcome: long("outcome"),
-      about: {
-        column: "linked_id",
-        shown: "about",
-        input: Schema.Struct({
-          kind: Schema.Literals([
-            "medicine_use",
-            "visit",
-            "symptom",
-            "condition",
-            "allergy",
-            "result",
-            "care_event",
-          ]),
-          id: Short,
-        }),
-        type: "link",
-      },
+      about: links("about"),
     },
     label: (row) => join(row["title"]),
     inLabel: ["title"],
@@ -515,22 +542,24 @@ export function columnsOf(field: Field, value: unknown): Row {
       return { [field.column]: value };
     case "boolean":
       return { [field.column]: value === null ? null : value ? 1 : 0 };
-    case "due":
+    case "due": {
+      const due = value as
+        | { date: string; words: string }
+        | "next_visit"
+        | null;
+      return due && due !== "next_visit"
+        ? { due_kind: "date", due_date: due.date, due_words: due.words }
+        : { due_kind: due ?? "none", due_date: null, due_words: null };
+    }
     case "date": {
-      // A due date is a date, or the next visit.
-      if (value === "next_visit") {
-        return { [field.column]: value, [wordsColumn(field)]: null };
-      }
       const said = value as { date: string; words: string } | null;
       return {
         [field.column]: said?.date ?? null,
         [wordsColumn(field)]: said?.words ?? null,
       };
     }
-    case "link": {
-      const link = value as { kind: string; id: string } | null;
-      return { linked_kind: link?.kind ?? null, linked_id: link?.id ?? null };
-    }
+    case "links":
+      return { links: value ?? [] };
     case "amount": {
       const amount = value as { value: number; unit: string } | null;
       return {

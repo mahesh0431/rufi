@@ -27,6 +27,18 @@ afterEach(async () => {
 });
 
 describe("person-scoped record search", () => {
+  it("finds the medicine by its display name and its full label", async () => {
+    store.db.exec(
+      "UPDATE medicine_uses SET name='Shelcal 500',display_name='Calcium' WHERE id='med-a1'",
+    );
+    for (const query of ["Calcium", "Shelcal"]) {
+      const found = await searchRecord(store.query, "asha", query);
+      expect(found.items).toContainEqual(
+        expect.objectContaining({ id: "med-a1", title: "Calcium" }),
+      );
+    }
+  });
+
   it("returns an empty list for empty or whitespace queries", async () => {
     expect(await searchRecord(store.query, "asha", undefined)).toEqual({
       items: [],
@@ -139,8 +151,8 @@ describe("person-scoped record search", () => {
     store.db.exec(`
       UPDATE medicine_uses SET removed = 1 WHERE id = 'med-a2';
       UPDATE documents SET deleted_at = '2026-10-05T00:00:00Z' WHERE id = 'doc-asha-sep';
-      INSERT INTO documents (id, person_id, added_at, added_from, sent_at)
-      VALUES ('doc-unsent', 'asha', '2026-10-06T00:00:00Z', 'chat', NULL);
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, sent_at)
+      VALUES ('doc-unsent', 'doc-unsent', 'asha', '2026-10-06T00:00:00Z', 'chat', NULL);
       INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name)
       VALUES ('asha', 'doc-unsent', 1, NULL, 1, 'Unsent Secret Scan.pdf');
     `);
@@ -168,14 +180,14 @@ describe("person-scoped record search", () => {
 
   it("excludes matched test IDs before SQL LIMIT so dense lab history never hides another test's result", async () => {
     store.db.exec(`
-      INSERT INTO tests (id, person_id, name, section, unit, removed) VALUES
-        ('tst-winter', 'asha', 'Fictional Winter Panel', 'Seasonal', 'U/L', 0),
-        ('tst-autumn', 'asha', 'Fictional Autumn Marker', 'Seasonal', 'mg/L', 0);
+      INSERT INTO tests (id, person_id, category, name, section, unit, removed) VALUES
+        ('tst-winter', 'asha', 'lab', 'Fictional Winter Panel', 'Seasonal', 'U/L', 0),
+        ('tst-autumn', 'asha', 'lab', 'Fictional Autumn Marker', 'Seasonal', 'mg/L', 0);
     `);
     const insertResult = store.db.prepare(`
       INSERT INTO results (
-        id, person_id, category, test_name, test_id, value_text, unit, context_text, measured_at, entered_at, removed
-      ) VALUES (?, 'asha', 'lab', ?, ?, ?, ?, ?, ?, ?, 0)
+        id, person_id, test_name, test_id, value_text, unit, context_text, measured_at, entered_at, removed
+      ) VALUES (?, 'asha', ?, ?, ?, ?, ?, ?, ?, 0)
     `);
     for (let i = 1; i <= 25; i++) {
       const day = String(i).padStart(2, "0");

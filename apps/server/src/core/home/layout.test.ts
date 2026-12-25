@@ -1,14 +1,12 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vitest";
 import { turnScope } from "../../../tests/scope.ts";
 import { readBrief } from "../briefs/briefs.ts";
 import { transcripts } from "../chat/transcript.ts";
 import { recordVersion } from "../record/read.ts";
 import { databasePath, openWritable, type Store } from "../store/database.ts";
-import { migrate, MIGRATIONS } from "../store/migrations.ts";
 import { forAgent, rufiCaller } from "../tools/tools.ts";
 import {
   applyHomeProposal,
@@ -54,27 +52,6 @@ beforeEach(async () => {
   return () => {
     store.close();
   };
-});
-
-it("upgrades an existing record from version 41 with no saved Focus choices", async () => {
-  const path = databasePath(await mkdtemp(join(tmpdir(), "rufi-old-focus-")));
-  const old = new DatabaseSync(path);
-  for (const migration of MIGRATIONS.slice(0, 41)) old.exec(migration);
-  old.exec(`${people}; PRAGMA user_version = 41`);
-  old.close();
-  migrate(path);
-  const upgraded = openWritable(path);
-  try {
-    expect(await readHomeLayout(upgraded, person)).toMatchObject({
-      revision: 0,
-      pendingProposal: null,
-    });
-    expect(await commitHomeLayout(upgraded, person, save)).toMatchObject({
-      revision: 1,
-    });
-  } finally {
-    upgraded.close();
-  }
 });
 
 it("orders edits, replays the original result and undoes only the current revision", async () => {

@@ -85,6 +85,28 @@ describe("generated contract drift guards", () => {
 });
 
 describe("person scope and boundaries", () => {
+  it("lists upcoming appointments separately from completed visits in get_overview", async () => {
+    const store = makeDatabase(
+      family,
+      `INSERT INTO visits(id,person_id,status,date,doctor) VALUES
+      ('v1','asha','completed','2020-01-01','Dr Rao'),
+      ('v2','asha','planned','2099-12-29T10:30','Dr Iyer'),
+      ('v3','asha','planned','2020-12-01','Past'),
+      ('v4','asha','cancelled','2099-12-30','Cancelled'),
+      ('v5','ravi','planned','2099-12-01','Other person')`,
+    );
+    const answer = await call({ store, personId: "asha" }, "get_overview");
+    expect(answer.body).toMatchObject({
+      result: {
+        record: {
+          visit: { items: [{ doctor: "Dr Rao" }] },
+          planned_visits: { items: [{ doctor: "Dr Iyer", status: "planned" }] },
+        },
+      },
+    });
+    store.close();
+  });
+
   it("keeps get_overview, get_records, and read_chat within the chosen person and rejects AI-supplied person", async () => {
     const store = makeDatabase(
       family,
@@ -132,7 +154,7 @@ describe("person scope and boundaries", () => {
       (
         await call({ store, personId: "asha" }, "get_records", {
           kind: "result",
-          report: "rep-ravi-jul",
+          report: "doc-ravi-jul",
         })
       ).ok,
     ).toBe(false);

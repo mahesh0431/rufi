@@ -1,3 +1,4 @@
+import { threadViews } from "../src/core/record/threads.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,6 +103,122 @@ describe("Asha and Ravi’s demo", () => {
     ).toEqual({ value_number: 162 });
   });
 
+  it("groups the April packet, preserves its extracts and keeps the printed ranges", () => {
+    const { db } = store;
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) n,count(DISTINCT packet_id) packets,count(title) titles,count(summary) summaries FROM documents",
+        )
+        .get(),
+    ).toEqual({ n: 10, packets: 8, titles: 10, summaries: 10 });
+    expect(
+      db
+        .prepare(
+          "SELECT title FROM documents WHERE packet_id IN (SELECT packet_id FROM documents GROUP BY packet_id HAVING count(*)=3) ORDER BY title",
+        )
+        .all()
+        .map((d) => d.title),
+    ).toEqual([
+      "Clinic letter, Dr Mehra",
+      "Diabetes, kidney and B12 labs",
+      "Prescription, Dr Mehra",
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT kind,saved_as FROM document_extracts WHERE kind!='result' AND status='saved' ORDER BY kind,saved_as",
+        )
+        .all(),
+    ).toEqual([
+      { kind: "condition", saved_as: "new" },
+      { kind: "medicine_use", saved_as: "another_source" },
+      { kind: "medicine_use", saved_as: "new" },
+      { kind: "medicine_use", saved_as: "update" },
+      { kind: "medicine_use", saved_as: "update" },
+      { kind: "visit", saved_as: "new" },
+    ]);
+    const range = db.prepare(
+      "SELECT DISTINCT r.ref_low,r.ref_high FROM results r JOIN tests t ON t.id=r.test_id WHERE t.name=? AND r.document_id IS NOT NULL",
+    );
+    expect(range.all("TSH")).toEqual([{ ref_low: 0.4, ref_high: 4 }]);
+    expect(range.all("LDL")).toEqual([{ ref_low: null, ref_high: 100 }]);
+    expect(range.all("Urine glucose")).toEqual([
+      { ref_low: null, ref_high: null },
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT id FROM medicine_uses WHERE display_name='Calcium + vitamin D3'",
+        )
+        .get(),
+    ).toBeDefined();
+    expect(
+      db
+        .prepare(
+          "SELECT quote FROM record_sources WHERE type='document_page' AND kind='result' AND quote IS NULL",
+        )
+        .all(),
+    ).toEqual([]);
+    expect(
+      db
+        .prepare(
+          "SELECT id FROM results r JOIN record_sources s ON s.record_id=r.id WHERE s.quote='Seated BP 148/90, 76.2 kg'",
+        )
+        .all(),
+    ).toHaveLength(2);
+  });
+
+  it("combines clinic and cuff readings without adding them to another person's chart", () => {
+    const rows = store.db
+      .prepare(
+        "SELECT origin,measured_at,value,value2 FROM unified_measurements WHERE person_id=? AND metric=?",
+      )
+      .all("asha", "blood_pressure");
+    expect(rows).toContainEqual({
+      origin: "record",
+      measured_at: "2026-12-11",
+      value: 134,
+      value2: 84,
+    });
+    expect(rows.some((r) => r.origin === "device")).toBe(true);
+    expect(
+      store.db
+        .prepare(
+          "SELECT canonical_key FROM tests WHERE person_id='asha' AND category='measurement' ORDER BY canonical_key",
+        )
+        .all(),
+    ).toEqual([
+      { canonical_key: "blood_pressure" },
+      { canonical_key: "weight" },
+    ]);
+  });
+
+  it("opens four threads with their main tests and keeps the unexplained symptom separate", async () => {
+    const read = threadViews(store);
+    const { threads } = await read.threads("asha");
+    const mainName = (summary: (typeof threads)[number]) => {
+      const test = summary.main?.test;
+      return test && "name" in test ? test.name : "";
+    };
+    expect(threads.map(mainName).sort((a, b) => a.localeCompare(b))).toEqual([
+      "HbA1c",
+      "LDL",
+      "TSH",
+      "Vitamin B12",
+    ]);
+    for (const summary of threads) {
+      const page = await read.thread("asha", summary.thread.id);
+      expect(
+        page?.records.some((r) => "name" in r && r.name === "Calf tightness"),
+      ).toBe(false);
+      if (mainName(summary) === "TSH") {
+        expect(page?.next).toMatchObject({ kind: "visit", doctor: "Dr Iyer" });
+        expect(page?.tests).toHaveLength(2);
+      }
+    }
+  });
+
   it("shows only the amended September TSH and links it to the original", async () => {
     const old = await store.query
       .selectFrom("results")
@@ -149,6 +266,13 @@ describe("Asha and Ravi’s demo", () => {
         )
         .get(),
     ).toBeDefined();
+    expect(
+      store.db
+        .prepare(
+          "SELECT quote FROM record_sources WHERE type='message' AND quote LIKE '%fight with my sister%'",
+        )
+        .get(),
+    ).toBeDefined();
     const [latest] = await listBriefs(store.query, "asha");
     assert(latest);
     const brief = await readBrief(store.query, "asha", latest.id);
@@ -186,9 +310,9 @@ describe("Asha and Ravi’s demo", () => {
       expect(
         store.db
           .prepare(
-            `SELECT 1 FROM reports WHERE document_id=?
+            `SELECT 1 FROM results WHERE document_id=?
              UNION ALL SELECT 1 FROM record_sources WHERE document_id=?
-             UNION ALL SELECT 1 FROM draft_items WHERE document_id=? AND status='saved'`,
+             UNION ALL SELECT 1 FROM document_extracts WHERE document_id=? AND status='saved'`,
           )
           .all(id, id, id),
       ).toEqual([]);
@@ -200,8 +324,15 @@ describe("Asha and Ravi’s demo", () => {
     expect(doses).toHaveLength(5);
     expect(doses.filter((d) => d.logged?.state === "taken")).toHaveLength(2);
     const overview = await views().overview("asha");
+    expect(overview?.needsYou.visits?.[0]?.links).toHaveLength(3);
+    expect(overview?.needsYou.visits).toMatchObject([
+      {
+        doctor: "Dr Iyer",
+        status: "planned",
+        date: { date: "2026-12-29T10:30" },
+      },
+    ]);
     expect(overview?.needsYou.followUps.map((f) => f.state).sort()).toEqual([
-      "coming_up",
       "due",
       "overdue",
     ]);
@@ -269,7 +400,17 @@ describe("Asha and Ravi’s demo", () => {
       const chat = await chats.chat(person);
       assert(chat);
       const { entries, turns } = await chats.page(chat);
-      expect(turns.some((turn) => turn.stepsGone)).toBe(false);
+      expect(turns.length).toBeGreaterThan(0);
+      expect(
+        entries.some((e) => e.kind === "activity" && e.activity === "tool"),
+      ).toBe(true);
+      expect(
+        store.db
+          .prepare(
+            "SELECT t.id FROM turns t JOIN tool_calls c ON t.id=c.turn_id WHERE t.person_id=? AND coalesce(json_array_length(t.activity_summary),0)=0",
+          )
+          .all(person),
+      ).toEqual([]);
       expect(
         store.db
           .prepare(
@@ -282,6 +423,13 @@ describe("Asha and Ravi’s demo", () => {
       const reply = entries.findLast((entry) => entry.kind === "reply");
       const receipt = entries.findLast((entry) => entry.kind === "receipt");
       assert(reply && receipt);
+      if (person === "ravi")
+        expect(receipt.receipt?.items[0]).toMatchObject({
+          label: "LDL 162 mg/dL · High",
+          value: "162 mg/dL",
+          flag: "High",
+          category: "Lab result",
+        });
       expect(recent).toContainEqual({ from: "ai", text: reply.text });
       expect(recent).toContainEqual({ from: "rufi", text: receipt.text });
 
@@ -307,7 +455,9 @@ describe("Asha and Ravi’s demo", () => {
   it("uses human dates in messages and follow-ups", () => {
     const { db } = store;
     expect(
-      db.prepare("SELECT due_words FROM follow_ups WHERE due='2027-02'").get(),
+      db
+        .prepare("SELECT due_words FROM follow_ups WHERE due_date='2027-02'")
+        .get(),
     ).toEqual({ due_words: "February 2027" });
     expect(
       db

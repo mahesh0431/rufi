@@ -770,7 +770,6 @@ struct ChatView: View {
         showDuration: Bool = true
     ) -> ChatCollectionRow {
         let key = activityKey ?? turn.id
-        let isFirstSegment = Transcript.activitySegmentIndex(for: key) == 0
         let line = Transcript.Line.activity(key)
         var hasher = Hasher()
         hasher.combine(line)
@@ -778,7 +777,6 @@ struct ChatView: View {
         hasher.combine(running)
         hasher.combine(turn.status)
         hasher.combine(turn.endedAt)
-        hasher.combine(isFirstSegment ? turn.stepsGone : nil)
         hasher.combine(live)
         hasher.combine(clockActive)
         hasher.combine(showDuration)
@@ -1007,7 +1005,6 @@ struct LineView: View {
                              running: running,
                              since: (running && chat.clock?.key == turnId) ? chat.clock?.since : nil,
                              unfolded: unfolded,
-                             showStepsGone: Transcript.activitySegmentIndex(for: activityKey) == 0,
                              showDuration: showDuration,
                              onToggle: { onToggleActivity(activityKey, running, !unfolded) },
                              open: open)
@@ -1516,8 +1513,6 @@ struct ActivityView: View {
     /// Whether the step list is expanded, lifted to `ChatView` so offscreen
     /// measurement and mounted cells always agree.
     let unfolded: Bool
-    /// Only segment 0 of a turn shows the pruned-steps message.
-    var showStepsGone: Bool = true
     /// Multi-segment turns omit total-turn duration on individual sub-segments.
     var showDuration: Bool = true
     let onToggle: () -> Void
@@ -1543,11 +1538,7 @@ struct ActivityView: View {
     var body: some View {
         if running, steps.isEmpty {
             ThinkingLine(since: since ?? Words.instant(turn.startedAt) ?? .now)
-        } else if steps.isEmpty {
-            if showStepsGone, turn.stepsGone == true {
-                Text("Activity is gone with the AI's working state.").font(.subheadline).foregroundStyle(.secondary)
-            }
-        } else {
+        } else if !steps.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     onToggle()

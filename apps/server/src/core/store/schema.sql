@@ -14,7 +14,11 @@
 -- removing it sets removed, and its history stays. A record's sources
 -- (record_sources) are what its values rest on: the user's messages and
 -- document pages. A date said in words keeps those words beside it
--- (*_words), counted from that message's time.
+-- (*_words), counted from that message's time. What belongs together (a
+-- thread's records, what a follow-up is about) is in record_links.
+--
+-- agents.sqlite is separate and can be lost: nothing the person sees rests
+-- on it.
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -71,207 +75,156 @@ CREATE TABLE files (
 ) STRICT;
 
 -- What the user added for a person: one PDF, or one or more photos added
--- together (an add), or a document Rufi AI split from an add (from_document
--- names the add). Its pages point to the files. Rufi AI says what it is
--- when it sorts the add: its kind, its date, and for a report its lab and
--- number. A deleted document stays as a tombstone (docs/adr/0015): its row
--- and its pages' names and positions, for the history and sources that
--- point at them; its files, reader's work, readings and draft items are
+-- together (an add), or a document Rufi AI split from an add. The documents
+-- of one add share its packet: packet_id is the add's id, its own for the
+-- add itself. Its pages point to the files. Rufi AI says what it is when it
+-- sorts the add: its title, summary, kind and date, and for a report its lab
+-- and number. A deleted document stays as a tombstone (docs/adr/0015): its
+-- row and its pages' names and positions, for the history and sources that
+-- point at them; its files, copies, extracts, title, summary and quotes are
 -- gone. An upload is unsent while it sits in the chat box: it is out of
 -- every list and tool until the person sends it, and taking its chip out
 -- removes it.
 CREATE TABLE documents (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  packet_id TEXT NOT NULL, -- the add it came in: its own id, or the add Rufi AI split it from
   added_at TEXT NOT NULL,
   added_from TEXT NOT NULL CHECK (added_from IN ('documents_page', 'chat')),
-  kind TEXT CHECK (kind IN ('lab_report', 'prescription', 'letter', 'other')), -- as Rufi AI sorted it (or an older Rufi read it); null until then
+  title TEXT,            -- the AI's short name for it: 'Thyroid and vitamin B12 report'; null until sorted
+  summary TEXT,          -- what it says, in the AI's one or two lines; null until sorted
+  kind TEXT CHECK (kind IN ('lab_report', 'prescription', 'letter', 'discharge_summary', 'imaging', 'referral', 'bill', 'other')), -- as Rufi AI sorted it; null until then
   date TEXT,             -- its date, as Rufi AI sorted it (a report's collection date), at its precision; null until then
   issuer TEXT,           -- a report's lab or clinic, as printed, as Rufi AI sorted it
   report_number TEXT,    -- a report's number, as printed
-  reader_note TEXT,      -- an older reader's one note for the whole document
-  version INTEGER NOT NULL DEFAULT 0, -- rises whenever its draft items or pages change (a sort, a fix, a reading)
+  -- Where its reading stands, set only by settle() from its pages, in the
+  -- transaction that changed them. pending: no page copied. reading: an
+  -- agent holds a page. read: a copied page waits to be sorted. sorted:
+  -- every copied page is sorted. failed: no page could be read.
+  extraction_state TEXT NOT NULL DEFAULT 'pending' CHECK (extraction_state IN ('pending', 'reading', 'read', 'sorted', 'failed')),
+  reading_ended TEXT CHECK (reading_ended IN ('not_started', 'no_save', 'stopped', 'failed', 'agent_lost')), -- why its last reading stopped with pages not saved; null when it didn't
+  version INTEGER NOT NULL DEFAULT 0, -- rises whenever its extracts or pages change (a sort, a fix, a reading)
   deleted_at TEXT,       -- when the person deleted it: a tombstone, out of every list and action
-  from_document TEXT,    -- the add Rufi AI split it from; null for an add
   sent_at TEXT,          -- when the person sent it in a message; null while it waits unsent in the chat box (a split document has its add's)
   UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, from_document) REFERENCES documents (person_id, id)
+  FOREIGN KEY (person_id, packet_id) REFERENCES documents (person_id, id)
 ) STRICT;
 
--- A document's pages in order: a page of a PDF, or a whole photo (page 1).
--- The same content belongs to at most one live document per person. A
--- page's position is its place in the add, and a page keeps it when a split
--- moves it to another document of the add: pages 3 and 4 of an add are
--- pages 3 and 4 of the document split from it.
+-- A document's pages in order: a page of a PDF, or a whole photo (page 1),
+-- with the reader's copy of it. The same content belongs to at most one live
+-- document per person. A page's position is its place in the add, and a page
+-- keeps it when a split moves it to another document of the add: pages 3 and
+-- 4 of an add are pages 3 and 4 of the document split from it.
 CREATE TABLE document_pages (
   person_id TEXT NOT NULL,
   document_id TEXT NOT NULL,
-  position INTEGER NOT NULL,   -- 1, 2, 3... in the document
+  position INTEGER NOT NULL,   -- 1, 2, 3... in the add
   file_id TEXT REFERENCES files (id), -- null once its document is deleted
   page_in_file INTEGER NOT NULL, -- 1, 2, 3... in the file
   file_name TEXT NOT NULL,     -- the file's name as it was added
-  -- An older reader's notebook: this page's entry (JSON, as its save_page
-  -- checked it) and the job that saved it. A reading saved now keeps its
-  -- copy in page_copies and sets only the job, attempt and time here, with
-  -- no entry.
-  entry TEXT,
-  entry_job_id TEXT,
-  entry_attempt INTEGER,      -- run that saved it; 0 if that run failed
-  entry_at TEXT,
-  entry_checks TEXT,           -- Rufi's checks of the entry (JSON): they flag, never change it
-  -- What the page is once a reading that targeted it finished: its entry's
-  -- outcome, or not_looked_at when it had none; null while it waits.
+  -- What the page is, once read; not_looked_at when its reading stopped
+  -- before it; null while it waits.
   state TEXT CHECK (state IN ('read', 'nothing_here', 'unreadable', 'not_looked_at')),
   state_why TEXT,              -- why it is unreadable
+  copy_markdown TEXT,          -- the page as Markdown (HTML tables allowed), exactly as printed, with the reader's marks for what was unclear; its last reading's
+  copy_version INTEGER NOT NULL DEFAULT 0, -- how many times it was copied; an extract names the one it cites
+  copied_at TEXT,
+  sorted_at TEXT,              -- when Rufi AI sorted it from this copy; a new copy clears it
+  reading_by TEXT,             -- the agent it is given to now, in agents.sqlite; null when none
+  reading_since TEXT,
   PRIMARY KEY (person_id, document_id, position),
   UNIQUE (person_id, file_id, page_in_file),
   FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
-  FOREIGN KEY (person_id, entry_job_id) REFERENCES jobs (person_id, id)
+  CHECK ((copy_markdown IS NULL) = (copied_at IS NULL)),
+  CHECK (copy_markdown IS NULL OR copy_version > 0),
+  CHECK (sorted_at IS NULL OR copied_at IS NOT NULL),
+  CHECK ((reading_by IS NULL) = (reading_since IS NULL))
 ) STRICT;
 
--- A task Rufi AI handed to an agent, one row per hand-off (jobs.ts). kind
--- says what the task is; only document_read now: reading pages of a
--- document. start_agent or send_agent with documents opens one, working;
--- a save_reading from the agent or one below it saves its pages (the
--- oldest hand-off whose message the agent has taken), and it is done once
--- every page it asked for is saved; it ends, with why, when the
--- agent and everything below it have stopped with pages unsaved. A
--- save_reading with none open makes one, done. An older reader's job keeps
--- its error, usage and reader.
-CREATE TABLE jobs (
-  id TEXT PRIMARY KEY,
-  person_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('document_read')),
-  agent_id TEXT,                       -- the agent it was handed to, in agents.sqlite; null for an older reader's
-  call_id TEXT,                        -- the start_agent or send_agent call that handed it over, its message's id there; null when a save made it
-  state TEXT NOT NULL CHECK (state IN ('working', 'done', 'ended')),
-  ended_why TEXT CHECK (ended_why IN ('not_started', 'no_save', 'stopped', 'failed', 'agent_lost', 'deleted')),
-  document_id TEXT,                    -- document_read: the document
-  targets TEXT,                        -- document_read: the page positions it asked for (JSON array)
-  started_at TEXT,
-  ended_at TEXT,
-  error TEXT,                          -- an older reader's: why it failed, in words for the person
-  usage TEXT,                          -- an older reader's runs' AI use, summed (JSON)
-  reader TEXT,                         -- an older reader's version (JSON)
-  created_at TEXT NOT NULL,
-  UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
-  CHECK ((state = 'ended') = (ended_why IS NOT NULL)),
-  CHECK ((kind = 'document_read') = (document_id IS NOT NULL AND targets IS NOT NULL))
-) STRICT;
-
--- What Rufi AI drafted from a page copy (or an older reader read) and the
--- person hasn't saved yet: one row per item, never part of the record (no
--- answer, Overview or trend counts it). Written by a sort, at version 1,
--- each naming its page and the reading whose copy it cites (job_id). Its
--- fields as Rufi AI gave them are kept as they came (original); a fix
--- changes fields and raises the version.
-CREATE TABLE draft_items (
+-- What Rufi AI found on a page and the person hasn't saved yet: one row per
+-- item, never part of the record (no answer, Overview or trend counts it).
+-- kind is the record it would become: a lab value, a prescribed medicine
+-- (saved only once the person says they take it), a visit, a diagnosis, a
+-- follow-up. Written by a sort, at version 1, each naming its page and which
+-- copy of it. Its fields as Rufi AI gave them are kept as they came
+-- (original); a fix changes fields and raises the version.
+CREATE TABLE document_extracts (
   id TEXT PRIMARY KEY,         -- UUIDv7
   person_id TEXT NOT NULL,
   document_id TEXT NOT NULL,
   page INTEGER NOT NULL,       -- the page's position
   seq INTEGER NOT NULL,        -- its order on the page
-  job_id TEXT NOT NULL,        -- the reading whose copy of the page it cites (an older Rufi's: the reading that made it)
-  kind TEXT NOT NULL CHECK (kind IN ('lab_result')),
+  copy_version INTEGER NOT NULL, -- the copy it cites: out of date once the page has a newer one
+  kind TEXT NOT NULL CHECK (kind IN ('result', 'medicine_use', 'symptom', 'condition', 'allergy', 'visit', 'care_event', 'follow_up')),
   version INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'dismissed')),
-  fields TEXT NOT NULL,        -- the item's fields now (JSON, as printed)
-  original TEXT NOT NULL,      -- Rufi AI's fields (an older Rufi's: the reader's), never changed (JSON)
-  unsure TEXT NOT NULL DEFAULT '[]', -- why it is worth a look: Rufi AI's reason (an older Rufi's: the reader's words and Rufi's checks) (JSON)
-  quote TEXT,                  -- the text it came from, as in the page copy, for the screen; null for an older Rufi's
-  saved_as TEXT CHECK (saved_as IN ('new', 'another_source', 'correction')),
-  record_kind TEXT,
-  record_id TEXT,
+  fields TEXT NOT NULL CHECK (json_valid(fields)), -- its fields now: a result's as printed, another kind's by the names save_changes uses
+  original TEXT NOT NULL CHECK (json_valid(original)), -- Rufi AI's fields, never changed
+  unsure TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(unsure)), -- why it is worth a look, in Rufi AI's words (JSON array)
+  quote TEXT,                  -- the words it came from, as in the page's copy
+  bbox TEXT CHECK (bbox IS NULL OR json_valid(bbox)), -- where they are on the page: [x, y, width, height], each 0 to 1 from the top left
+  saved_as TEXT CHECK (saved_as IN ('new', 'another_source', 'correction', 'update')),
+  record_id TEXT,              -- the record of its kind it was saved to
   operation_id TEXT,
   dismissed_by TEXT,           -- the AI's call that dismissed it
   created_at TEXT NOT NULL,
   UNIQUE (person_id, id),
   FOREIGN KEY (person_id, document_id, page) REFERENCES document_pages (person_id, document_id, position),
-  FOREIGN KEY (person_id, job_id) REFERENCES jobs (person_id, id),
   FOREIGN KEY (person_id, operation_id) REFERENCES operations (person_id, id),
   CHECK ((status = 'saved') = (operation_id IS NOT NULL)),
   CHECK ((status = 'dismissed') = (dismissed_by IS NOT NULL))
 ) STRICT;
 
--- The reader's copy of a page: the page as Markdown, exactly as printed, with the reader's marks
--- for what was unclear. One per page of a file and reading: known by the
--- file page (person, file, page in file) and the reading's job, never by
--- the document the page is in now. A run of the reading saves it again in
--- place until the reading ends; a new reading of the page adds its own.
--- Gone with the page's document.
-CREATE TABLE page_copies (
-  person_id TEXT NOT NULL,
-  file_id TEXT NOT NULL,
-  page_in_file INTEGER NOT NULL,
-  job_id TEXT NOT NULL,        -- the reading that copied it
-  attempt INTEGER NOT NULL,    -- the run that saved it, for information only
-  outcome TEXT NOT NULL CHECK (outcome IN ('read', 'nothing_here', 'unreadable')),
-  copy TEXT NOT NULL,          -- the page as Markdown (HTML tables allowed), as the reader wrote it
-  why TEXT,                    -- why it is unreadable
-  saved_at TEXT NOT NULL,
-  sorted_at TEXT,              -- when Rufi AI sorted this page from it; null until then
-  PRIMARY KEY (person_id, file_id, page_in_file, job_id),
-  FOREIGN KEY (person_id, file_id, page_in_file) REFERENCES document_pages (person_id, file_id, page_in_file),
-  FOREIGN KEY (person_id, job_id) REFERENCES jobs (person_id, id)
-) STRICT;
-
--- A report as printed, made when its results are saved. A draft's report
--- is its document: every save from that document uses one report (an
--- older Rufi's reports may span documents). document_id is its first
--- document; each result's actual page is kept in record_sources.
-CREATE TABLE reports (
-  id TEXT PRIMARY KEY,
-  person_id TEXT NOT NULL,
-  document_id TEXT NOT NULL,
-  issuer TEXT,           -- lab or clinic, as printed
-  report_number TEXT,    -- as printed
-  collected TEXT,        -- precision date
-  UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id)
-) STRICT;
-
--- One of a person's tests, such as Creatinine: what their results are
--- shown under, whatever each lab printed. The AI chooses each result's test
--- when it saves it, and the test's name and section, in its own words
--- (docs/adr/0028). Never removed: a test with no current results isn't
--- shown.
+-- One of a person's tests, such as Creatinine, or a measurement such as
+-- Blood pressure: what their results are shown under, whatever each lab
+-- printed. The AI chooses each result's test when it saves it, and the
+-- test's name and section, in its own words (docs/adr/0028). Never removed:
+-- a test with no current results isn't shown.
 CREATE TABLE tests (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  category TEXT NOT NULL CHECK (category IN ('lab', 'measurement')), -- which page its results are on: the AI's choice with the person
   name TEXT NOT NULL,          -- the AI's plain name for it, e.g. 'Creatinine'
   section TEXT,                -- the AI's words, e.g. 'Kidney'; none shows last
   unit TEXT,                   -- the unit its results' test_number is in, as the AI gave it; none for a test with no unit
+  -- The device type it is the same as ('blood_pressure', 'weight'), so a
+  -- clinic's values and a watch's or cuff's share one chart
+  -- (unified_measurements). Its unit is then mmHg or kg, set by Rufi.
+  canonical_key TEXT,
   removed INTEGER NOT NULL DEFAULT 0, -- always 0: a test is never removed
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  UNIQUE (person_id, canonical_key)
 ) STRICT;
 
 CREATE TABLE results (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
-  report_id TEXT,        -- null when typed in rather than read from a report
-  category TEXT NOT NULL CHECK (category IN ('lab', 'measurement')), -- the AI's choice with the person; the pages filter by it
-  test_name TEXT NOT NULL,     -- as printed
   test_id TEXT NOT NULL,       -- the person's test it belongs to, the AI's choice
+  document_id TEXT,            -- the report it was read from: its results show together; null when typed in
+  lab TEXT,                    -- that report's lab or clinic, as printed; stays when the document is deleted
+  test_name TEXT NOT NULL,     -- as printed
   test_number REAL,            -- the AI's number for it in its test's unit; none: not on the test's line
   test_second_number REAL,     -- the same for its second number
   value_text TEXT NOT NULL,    -- as printed, e.g. '<5', '6.8', 'Negative'
   comparator TEXT,             -- '<', '<=', '>' or '>=' when printed; '<5' is not 5
   value_number REAL,           -- the plain number, when there is one
+  second_number REAL,          -- a two-value result's second number: a blood pressure '128/84' is 128 and 84
   unit TEXT,                   -- as printed
   reference_range TEXT,        -- as printed
+  ref_low REAL,                -- the printed range's lower end, in the printed unit; null when it has none or isn't a plain range
+  ref_high REAL,               -- its upper end, the same
   flag_text TEXT,              -- 'High' / 'Low' only as printed; Rufi adds none
   context_text TEXT,           -- method or context as printed, e.g. 'Calculated', 'Fasting'
   measured_at TEXT,            -- when the sample was taken, or the measurement made (precision date or time)
+  measured_words TEXT,         -- the words for measured_at: the user's, or the date as printed with its label
   entered_at TEXT NOT NULL,    -- when it entered Rufi
   replaces_id TEXT,            -- an amended result points at the one it replaces
-  second_number REAL,          -- a two-value result's second number: a blood pressure '128/84' is 128 and 84
-  measured_words TEXT,         -- the words for measured_at: the user's, or the date as printed with its label
   removed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, report_id) REFERENCES reports (person_id, id),
+  FOREIGN KEY (person_id, test_id) REFERENCES tests (person_id, id),
+  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
   FOREIGN KEY (person_id, replaces_id) REFERENCES results (person_id, id),
-  FOREIGN KEY (person_id, test_id) REFERENCES tests (person_id, id)
+  CHECK (ref_low IS NULL OR ref_high IS NULL OR ref_low <= ref_high)
 ) STRICT;
 
 -- One use of a medicine or supplement. Several uses of one medicine can
@@ -279,7 +232,8 @@ CREATE TABLE results (
 CREATE TABLE medicine_uses (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
-  name TEXT NOT NULL,
+  name TEXT NOT NULL,          -- as the label or the person says it: 'Shelcal 500'
+  display_name TEXT,           -- what the screens call it, when the label isn't plain: 'Calcium + vitamin D3'
   strength TEXT,               -- '500 mg'
   amount TEXT,                 -- how much is taken: '1 tablet'
   directions TEXT,             -- how to take it, as printed or said, whole: '1-0-1 after food × 5 days'
@@ -350,26 +304,29 @@ CREATE TABLE allergies (
   UNIQUE (person_id, id)
 ) STRICT;
 
--- A care event that happened (docs/adr/0021), its kind in the person's
--- words; a stay is admitted on date, discharged on ended.
--- It keeps the doctor's words as written, in Markdown with the
--- paper's own headings; for a visit told in the chat, the person's words.
--- The records saved from it cite it in record_sources. A visit to come is
--- a follow-up.
+-- A visit (docs/adr/0021), its kind in the person's words: one that
+-- happened, or an appointment to come (planned). A stay is admitted on date,
+-- discharged on ended. One that happened keeps the doctor's words as
+-- written, in Markdown with the paper's own headings; for a visit told in
+-- the chat, the person's words. The records saved from it cite it in
+-- record_sources. An appointment that happened becomes completed, the same
+-- row. What an appointment is about is in record_links.
 CREATE TABLE visits (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('planned', 'completed', 'cancelled')),
   setting TEXT NOT NULL DEFAULT 'unknown',
-  date TEXT,                   -- when it happened; a hospital stay's admission
+  date TEXT,                   -- when it happened, or is planned; a hospital stay's admission
   date_words TEXT,
   ended TEXT,                  -- a hospital stay's discharge
   ended_words TEXT,
   doctor TEXT,                 -- as written: 'Dr A. Fictional, MBBS'
   place TEXT,                  -- as written: 'Lakeview Family Clinic'
   reason TEXT,                 -- a short line for lists: why they went, or the diagnosis, as written
-  as_written TEXT,             -- the doctor's words as written (Markdown)
+  as_written TEXT,             -- the doctor's words as written (Markdown); none before it happened
   removed INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  CHECK (status != 'planned' OR date IS NOT NULL)
 ) STRICT;
 
 -- A procedure or an immunisation. Planned care is not done care.
@@ -398,43 +355,102 @@ CREATE TABLE none_known (
   UNIQUE (person_id, id)
 ) STRICT;
 
--- Something to come back to (PLAN.md §2.2).
+-- Something to come back to that isn't an appointment: a question to ask, a
+-- test to repeat. What it is about is in record_links.
 CREATE TABLE follow_ups (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
   title TEXT NOT NULL,
-  due TEXT,                    -- a date at its precision, 'next_visit', or null: none
+  due_kind TEXT NOT NULL DEFAULT 'none' CHECK (due_kind IN ('date', 'next_visit', 'none')),
+  due_date TEXT,               -- at its precision; only with due_kind 'date'
   due_words TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
   outcome TEXT,
-  linked_kind TEXT,            -- the record it is about, when there is one
-  linked_id TEXT,
   removed INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  CHECK ((due_kind = 'date') = (due_date IS NOT NULL))
 ) STRICT;
 
--- The notices Rufi gave for follow-ups (docs/adr/0012): for each one, the
--- due it was for and the last state told (due, then overdue). Operational
--- state, not the record: no save writes it and no history keeps it. Only
--- the notice claim (core/record/notices.ts) writes it.
-CREATE TABLE follow_up_notices (
-  person_id TEXT NOT NULL,
-  follow_up_id TEXT NOT NULL,
-  due TEXT NOT NULL,           -- the follow-up's due when the notice was given
-  state TEXT NOT NULL CHECK (state IN ('due', 'overdue')),
-  PRIMARY KEY (person_id, follow_up_id),
-  FOREIGN KEY (person_id, follow_up_id) REFERENCES follow_ups (person_id, id)
+-- A health thread: one name for what belongs together, such as Thyroid, and
+-- the test its chart shows. A record like any other: only a save changes it.
+-- Its other records are in record_links; its latest value, medicine and next
+-- step are read from them, never stored here.
+CREATE TABLE threads (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  name TEXT NOT NULL,          -- 'Thyroid', in the person's or the AI's plain words
+  main_test_id TEXT,           -- the test it leads with; none for a thread without one
+  removed INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (person_id, id),
+  FOREIGN KEY (person_id, main_test_id) REFERENCES tests (person_id, id)
 ) STRICT;
 
--- The reminders Rufi handled for medicines (docs/adr/0012, 0031): for each,
--- the latest dose the notice claim told or passed over. Operational state,
--- like follow_up_notices: no save writes it and no history keeps it.
-CREATE TABLE medicine_notices (
+-- Which records belong together: what a thread holds, what a follow-up or an
+-- appointment is about. A thread links tests, not each value, so a new value
+-- needs no new link. Each is added by a save and may be taken off by a later
+-- one (removed_by); it is never deleted.
+--
+-- The generated columns are only for SQLite: each holds the id when the end
+-- is of that kind, so a real (person_id, id) foreign key checks it. Code
+-- reads and writes from_kind, from_id, to_kind and to_id.
+CREATE TABLE record_links (
   person_id TEXT NOT NULL,
-  medicine_use_id TEXT NOT NULL,
-  told TEXT NOT NULL,          -- the latest dose handled, local 'YYYY-MM-DDTHH:MM'
-  PRIMARY KEY (person_id, medicine_use_id),
-  FOREIGN KEY (person_id, medicine_use_id) REFERENCES medicine_uses (person_id, id)
+  from_kind TEXT NOT NULL CHECK (from_kind IN ('thread', 'follow_up', 'visit')),
+  from_id TEXT NOT NULL,
+  to_kind TEXT NOT NULL CHECK (to_kind IN ('test', 'result', 'medicine_use', 'symptom', 'condition', 'allergy', 'visit', 'care_event', 'follow_up')),
+  to_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,  -- the save that added it
+  removed_by TEXT,             -- the save that took it off
+  from_thread TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'thread' THEN from_id END) VIRTUAL,
+  from_follow_up TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'follow_up' THEN from_id END) VIRTUAL,
+  from_visit TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'visit' THEN from_id END) VIRTUAL,
+  to_test TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'test' THEN to_id END) VIRTUAL,
+  to_result TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'result' THEN to_id END) VIRTUAL,
+  to_medicine_use TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'medicine_use' THEN to_id END) VIRTUAL,
+  to_symptom TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'symptom' THEN to_id END) VIRTUAL,
+  to_condition TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'condition' THEN to_id END) VIRTUAL,
+  to_allergy TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'allergy' THEN to_id END) VIRTUAL,
+  to_visit TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'visit' THEN to_id END) VIRTUAL,
+  to_care_event TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'care_event' THEN to_id END) VIRTUAL,
+  to_follow_up TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'follow_up' THEN to_id END) VIRTUAL,
+  FOREIGN KEY (person_id, operation_id) REFERENCES operations (person_id, id),
+  FOREIGN KEY (person_id, removed_by) REFERENCES operations (person_id, id),
+  FOREIGN KEY (person_id, from_thread) REFERENCES threads (person_id, id),
+  FOREIGN KEY (person_id, from_follow_up) REFERENCES follow_ups (person_id, id),
+  FOREIGN KEY (person_id, from_visit) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, to_test) REFERENCES tests (person_id, id),
+  FOREIGN KEY (person_id, to_result) REFERENCES results (person_id, id),
+  FOREIGN KEY (person_id, to_medicine_use) REFERENCES medicine_uses (person_id, id),
+  FOREIGN KEY (person_id, to_symptom) REFERENCES symptoms (person_id, id),
+  FOREIGN KEY (person_id, to_condition) REFERENCES conditions (person_id, id),
+  FOREIGN KEY (person_id, to_allergy) REFERENCES allergies (person_id, id),
+  FOREIGN KEY (person_id, to_visit) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, to_care_event) REFERENCES care_events (person_id, id),
+  FOREIGN KEY (person_id, to_follow_up) REFERENCES follow_ups (person_id, id),
+  CHECK (NOT (from_kind = to_kind AND from_id = to_id))
+) STRICT;
+
+-- The notices Rufi gave (docs/adr/0012, 0031): for a follow-up or an
+-- appointment, the due it was for and the last state told; for a medicine,
+-- the latest dose told or passed over. Operational state, not the record: no
+-- save writes it and no history keeps it. Only the notice claim
+-- (core/record/notices.ts) writes it.
+CREATE TABLE notices (
+  person_id TEXT NOT NULL,
+  follow_up_id TEXT,
+  visit_id TEXT,
+  medicine_use_id TEXT,
+  told TEXT NOT NULL,          -- the due or the dose, as it was when told: 'YYYY-MM-DDTHH:MM', or a due at its precision
+  state TEXT CHECK (state IN ('due', 'overdue')), -- a medicine has none; an appointment is never overdue
+  UNIQUE (person_id, follow_up_id),
+  UNIQUE (person_id, visit_id),
+  UNIQUE (person_id, medicine_use_id),
+  FOREIGN KEY (person_id, follow_up_id) REFERENCES follow_ups (person_id, id),
+  FOREIGN KEY (person_id, visit_id) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, medicine_use_id) REFERENCES medicine_uses (person_id, id),
+  CHECK ((follow_up_id IS NOT NULL) + (visit_id IS NOT NULL) + (medicine_use_id IS NOT NULL) = 1),
+  CHECK ((medicine_use_id IS NOT NULL) = (state IS NULL)),
+  CHECK (visit_id IS NULL OR state = 'due')
 ) STRICT;
 
 -- The dose log (docs/adr/0033): what the person said happened to a dose of
@@ -487,7 +503,6 @@ CREATE TABLE chats (
   thread_provider TEXT,        -- whose thread it is, so another agent never reuses it
   thread_model TEXT,           -- the model the thread started with
   thread_tools TEXT,           -- the tool set it started with (a thread keeps its tools)
-  paused TEXT CHECK (paused IN ('stopped', 'restarted')), -- no longer used (0020): a chat once paused after a Stop or a restart
   revision INTEGER NOT NULL DEFAULT 0, -- grows with every change to the transcript
   context_tokens INTEGER,      -- the tokens of the thread's last request to the model, as the agent last reported them
   context_window INTEGER,      -- the model's context window then; null: the agent didn't say
@@ -515,7 +530,11 @@ CREATE TABLE turns (
   resets_at TEXT,              -- a usage limit's reset time, when the provider gave one
   started_at TEXT NOT NULL,
   ended_at TEXT,
-  effort TEXT,                 -- the effort it ran with, as Rufi passed it; null: from before replies kept it
+  effort TEXT,                 -- the effort it ran with, as Rufi passed it
+  -- What Rufi AI did in it, as its Activity shows it (JSON), written as it
+  -- ends: agents.sqlite can go and the Activity stays. Null while it runs, or
+  -- when there was none.
+  activity_summary TEXT CHECK (activity_summary IS NULL OR json_valid(activity_summary)),
   UNIQUE (person_id, id),
   UNIQUE (chat_id, agent_turn_id),
   FOREIGN KEY (person_id, chat_id) REFERENCES chats (person_id, id)
@@ -538,7 +557,7 @@ CREATE TABLE transcript_entries (
   text TEXT NOT NULL,          -- the message or the reply as it came; an activity's text as the agent reported it (the command, the tool, a note's words); the reasoning's summary; a receipt's, an event's or a brief's line; an agent's message in its own words, as it sent it (empty when it stopped)
   activity TEXT CHECK (activity IN ('tool', 'command', 'web_search', 'file_change', 'sub_agent', 'compaction', 'picture', 'note', 'reading', 'other')), -- reading: Rufi's reader copying one document, in Rufi's part of a reply
   detail TEXT,                 -- an activity's second reported part: a tool's arguments, a command's exit code; a picture's path, whole; a reading's progress
-  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's job and document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); a receipt's structured payload (JSON); null: none
+  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); null: none
   refs TEXT,                   -- a message's references, its chips (JSON); null: none
   status TEXT CHECK (status IN ('running', 'done', 'failed', 'stopped')),
   agent_item_id TEXT,          -- the agent's id for a reply or an activity, to update it
@@ -554,12 +573,12 @@ CREATE TABLE transcript_entries (
   FOREIGN KEY (person_id, turn_id) REFERENCES turns (person_id, id),
   -- An activity line has its kind and status. A reply has a status from
   -- Codex 0.163 on: running until the agent gave it whole, then done; one
-  -- cut when its turn ended (a message sent into it cuts the answer) is stopped. An
-  -- older reply has none. Nothing else has either.
+  -- cut when its turn ended (a message sent into it cuts the answer) is stopped.
+  -- Nothing else has either.
   CHECK ((kind = 'activity') = (activity IS NOT NULL)),
   CHECK (kind != 'activity' OR status IS NOT NULL),
   CHECK (status IS NULL OR kind IN ('activity', 'reply')),
-  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent', 'receipt')),
+  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent')),
   CHECK (kind != 'agent' OR details IS NOT NULL),
   CHECK (refs IS NULL OR kind IN ('message', 'steer')),
   CHECK ((kind = 'question') = (card IS NOT NULL)),
@@ -574,9 +593,9 @@ CREATE TABLE tool_calls (
   person_id TEXT NOT NULL,
   chat_id TEXT NOT NULL,
   turn_id TEXT,                -- the reply it belongs to: a root turn's call
-  agent_id TEXT,               -- the agent that made it, in agents.sqlite; none for a call kept before
+  agent_id TEXT,               -- the agent that made it, in agents.sqlite
   agent_turn_id TEXT,          -- that agent's turn, in agents.sqlite
-  call_id TEXT NOT NULL,       -- Rufi's id for the call: <agent>/<conversation>/<provider call id>; the agent's own for a call kept before
+  call_id TEXT NOT NULL,       -- Rufi's id for the call: <agent>/<conversation>/<provider call id>
   tool TEXT NOT NULL,          -- 'get_overview', 'get_records'...
   input TEXT NOT NULL,         -- what the AI sent (JSON)
   answer TEXT NOT NULL,        -- exactly what the AI got back (JSON)
@@ -638,8 +657,9 @@ CREATE TABLE chat_queue (
 
 -- One save to the record: made by the AI's call to save_changes in a chat,
 -- or by what the person entered in the welcome, on the profile page or in
--- Settings (origin). A chat save's receipt is the transcript entry with the
--- same id; a form's is kept here, and isn't in the chat. seq is the order
+-- Settings (origin). A chat save's receipt line is the transcript entry with
+-- the same id; a form's is kept here, and isn't in the chat. What changed,
+-- as the receipt card shows it, is receipt_data for both. seq is the order
 -- of saves, across people: history is read in that order, never by time
 -- (the Mac's clock can move back) or rowid (VACUUM may renumber it).
 CREATE TABLE operations (
@@ -650,7 +670,8 @@ CREATE TABLE operations (
   chat_id TEXT,                -- the chat it was made in; null for a form's
   call_id TEXT NOT NULL,       -- the agent's id for the call, or the form's id for one sending: the same again is the same save
   request TEXT NOT NULL,       -- the changes as sent (JSON)
-  receipt TEXT,                -- a form's receipt
+  receipt TEXT,                -- a form's receipt line
+  receipt_data TEXT CHECK (receipt_data IS NULL OR json_valid(receipt_data)), -- the receipt card (JSON): its title, who saved it, and its items, values first
   created_at TEXT NOT NULL,
   UNIQUE (person_id, id),
   UNIQUE (person_id, call_id),
@@ -682,6 +703,10 @@ CREATE TABLE record_changes (
 -- entered in a form (the save that added it says which). Each is added by a save, and a later
 -- save may take it off (removed_by); it is never deleted. Saying "save it"
 -- isn't a source: it only says yes.
+--
+-- quote is the exact words it rests on. A message's quote is the person's
+-- own words, private to them: it never goes into a brief to share, a PDF or
+-- a copy. Deleting a document clears its pages' quotes and boxes.
 CREATE TABLE record_sources (
   person_id TEXT NOT NULL,
   kind TEXT NOT NULL,          -- the record's kind: 'result', 'symptom'...
@@ -691,7 +716,9 @@ CREATE TABLE record_sources (
   document_id TEXT,            -- document_page: the document and its page
   page INTEGER,
   visit_id TEXT,               -- visit: the Visit
-  operation_id TEXT,           -- the save that added it; null for one from before Rufi kept saves
+  quote TEXT,                  -- the words it rests on, from the message or the page's copy
+  bbox TEXT CHECK (bbox IS NULL OR json_valid(bbox)), -- document_page: where they are, as in document_extracts
+  operation_id TEXT,           -- the save that added it
   removed_by TEXT,             -- the save that took it off
   FOREIGN KEY (person_id, entry_id) REFERENCES transcript_entries (person_id, id),
   FOREIGN KEY (person_id, document_id, page) REFERENCES document_pages (person_id, document_id, position),
@@ -701,7 +728,9 @@ CREATE TABLE record_sources (
   CHECK ((type = 'message') = (entry_id IS NOT NULL)),
   CHECK ((type = 'document_page') = (document_id IS NOT NULL AND page IS NOT NULL)),
   CHECK ((type = 'visit') = (visit_id IS NOT NULL)),
-  CHECK (type != 'form' OR operation_id IS NOT NULL)
+  CHECK (type != 'form' OR operation_id IS NOT NULL),
+  CHECK (quote IS NULL OR type IN ('message', 'document_page')),
+  CHECK (bbox IS NULL OR type = 'document_page')
 ) STRICT;
 
 -- A visit brief the AI wrote from the saved record, in a chat. Its line in
@@ -860,13 +889,31 @@ CREATE TABLE device_workouts (
   CHECK (end_ms >= start_ms)
 ) STRICT, WITHOUT ROWID;
 
+-- Blood pressure and weight from both places, for one chart: the record's
+-- current results in a test with that canonical_key, and what the person's
+-- devices sent. Read only; the device tables and their sync know nothing of
+-- it. Times are local, as a result's are.
+CREATE VIEW unified_measurements AS
+  SELECT r.person_id, t.canonical_key AS metric, 'record' AS origin, r.id AS origin_id,
+    r.measured_at, r.test_number AS value, r.test_second_number AS value2,
+    r.value_text, CASE t.canonical_key WHEN 'blood_pressure' THEN 'mmHg' ELSE 'kg' END AS unit,
+    coalesce(r.lab, r.context_text) AS place
+  FROM results r JOIN tests t ON t.person_id = r.person_id AND t.id = r.test_id
+  WHERE t.canonical_key IN ('blood_pressure', 'weight')
+    AND r.removed = 0 AND r.test_number IS NOT NULL AND r.measured_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM results n WHERE n.person_id = r.person_id AND n.replaces_id = r.id AND n.removed = 0)
+  UNION ALL
+  SELECT d.person_id, d.metric, 'device', d.external_id,
+    strftime('%Y-%m-%dT%H:%M', d.start_ms / 1000 + coalesce(d.utc_offset, 0) * 60, 'unixepoch'),
+    d.value, d.value2, NULL, CASE d.metric WHEN 'blood_pressure' THEN 'mmHg' ELSE 'kg' END, d.producer_name
+  FROM device_readings d INDEXED BY device_readings_by_metric -- else SQLite reads all the person's readings
+  WHERE d.metric IN ('blood_pressure', 'weight') AND d.value IS NOT NULL;
+
 CREATE INDEX documents_by_added ON documents (person_id, added_at);
-CREATE INDEX documents_by_add ON documents (person_id, from_document);
-CREATE INDEX jobs_by_agent ON jobs (agent_id, state);
-CREATE INDEX jobs_by_document ON jobs (person_id, document_id, created_at);
-CREATE INDEX page_copies_by_job ON page_copies (person_id, job_id);
-CREATE INDEX reports_by_document ON reports (person_id, document_id);
-CREATE INDEX results_by_report ON results (person_id, report_id);
+CREATE INDEX documents_by_packet ON documents (person_id, packet_id);
+CREATE INDEX pages_by_reader ON document_pages (reading_by) WHERE reading_by IS NOT NULL;
+CREATE INDEX extracts_by_page ON document_extracts (person_id, document_id, page, seq);
+CREATE INDEX results_by_document ON results (person_id, document_id);
 CREATE INDEX results_by_test ON results (person_id, test_id, measured_at);
 CREATE INDEX results_by_replaced ON results (person_id, replaces_id); -- current results leave out replaced ones
 CREATE INDEX turns_by_chat ON turns (person_id, chat_id, started_at);
@@ -878,7 +925,8 @@ CREATE INDEX operations_by_person ON operations (person_id, seq);
 CREATE INDEX changes_by_record ON record_changes (person_id, record_id);
 CREATE INDEX sources_by_record ON record_sources (person_id, record_id);
 CREATE INDEX sources_by_visit ON record_sources (person_id, visit_id);
-CREATE INDEX drafts_by_document ON draft_items (person_id, document_id, page, seq);
+CREATE UNIQUE INDEX links_live ON record_links (person_id, from_kind, from_id, to_kind, to_id) WHERE removed_by IS NULL; -- a link once at a time
+CREATE INDEX links_to ON record_links (person_id, to_kind, to_id); -- a record's threads and follow-ups
 CREATE UNIQUE INDEX device_sources_by_app ON device_sources (person_id, paired_app_id) WHERE paired_app_id IS NOT NULL;
 CREATE INDEX device_summaries_by_day ON device_summaries (person_id, metric, local_date) WHERE grain = 'day';
 CREATE INDEX device_summaries_by_time ON device_summaries (person_id, grain, start_ms);
@@ -958,4 +1006,4 @@ CREATE TABLE home_layout_proposals (
 CREATE UNIQUE INDEX home_layout_pending ON home_layout_proposals (person_id) WHERE state = 'pending';
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 42;
+PRAGMA user_version = 1;

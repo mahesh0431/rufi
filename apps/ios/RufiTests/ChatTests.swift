@@ -801,7 +801,7 @@ struct ChatTests {
             status: "failed", endReason: "sign_in",
             endText: "You're signed out. Sign in with ChatGPT to chat.",
             resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
-            endedAt: "2026-10-10T09:00:05Z", stepsGone: nil
+            endedAt: "2026-10-10T09:00:05Z"
         )
         chat.take(.update(
             revision: 2, entries: [], turns: [expiredTurn],
@@ -2541,27 +2541,7 @@ struct ChatTests {
         transcript.apply(.update(revision: 3, entries: [replyDone], turns: [Self.turn(id: "t-1", status: "completed")], chat: nil))
         #expect(transcript.lines() == [.day("u-1"), .entry("u-1"), .activity("t-1"), .entry("r-1")])
 
-        // 4) Pruned steps (`stepsGone == true`) also stay pinned above the reply.
-        var pruned = Transcript()
-        let goneTurn = Turn(
-            id: "t-gone", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
-            endReason: nil, endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
-            endedAt: "2026-10-10T09:00:05Z", stepsGone: true
-        )
-        let goneUser = Entry(
-            id: "u-g", seq: 1, turnId: "t-gone", kind: "message", text: "Older check",
-            activity: nil, detail: nil, status: nil,
-            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        let goneReply = Entry(
-            id: "r-g", seq: 2, turnId: "t-gone", kind: "reply", text: "Done.",
-            activity: nil, detail: nil, status: "done",
-            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:05Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        pruned.apply(.snapshot(Self.page(entries: [goneUser, goneReply], turns: [goneTurn], before: nil)))
-        #expect(pruned.lines() == [.day("u-g"), .entry("u-g"), .activity("t-gone"), .entry("r-g")])
+
     }
 
     @Test func intermediateRepliesFoldIntoActivityWhileSingleShotAndFinalStayOutside() {
@@ -3414,12 +3394,12 @@ struct ChatTests {
         let t1 = Turn(
             id: "t-1", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
             endReason: nil, endText: nil, resetsAt: nil,
-            startedAt: "2026-12-01T20:00:00.000Z", endedAt: "2026-12-01T20:01:00.000Z", stepsGone: nil
+            startedAt: "2026-12-01T20:00:00.000Z", endedAt: "2026-12-01T20:01:00.000Z"
         )
         let t2 = Turn(
             id: "t-2", model: "gpt-6-astra", effort: "medium", before: nil, status: "running",
             endReason: nil, endText: nil, resetsAt: nil,
-            startedAt: "2026-12-02T00:05:00.000Z", endedAt: nil, stepsGone: nil
+            startedAt: "2026-12-02T00:05:00.000Z", endedAt: nil
         )
         chat.take(.snapshot(Self.page(entries: [m1, r1, m2, r2], turns: [t1, t2], before: 1)), first: true)
         verifyMatchesUncached(calendar: utc, canLoadOlder: true)
@@ -3480,7 +3460,7 @@ struct ChatTests {
         let t2Done = Turn(
             id: "t-2", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
             endReason: nil, endText: nil, resetsAt: nil,
-            startedAt: "2026-12-02T00:05:00.000Z", endedAt: "2026-12-02T00:06:15.000Z", stepsGone: nil
+            startedAt: "2026-12-02T00:05:00.000Z", endedAt: "2026-12-02T00:06:15.000Z"
         )
         chat.take(.update(revision: 9, entries: [], turns: [t2Done], chat: nil), first: false)
         #expect(chat.transcript.structureVersion > structBeforeDelta)
@@ -5219,39 +5199,7 @@ struct ChatTests {
         #expect(settled0.payload.cellKind == .collapsedActivity)
         #expect(settled1.payload.cellKind == .collapsedActivity)
 
-        // 6) Pruned steps (`stepsGone == true`) show only on segment 0, never duplicated on segment 1.
-        var prunedSteered = Transcript()
-        let goneTurn = Turn(
-            id: "t-gone", model: "gpt-6-astra", effort: "medium", before: nil, status: "completed",
-            endReason: nil, endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
-            endedAt: "2026-10-10T09:00:05Z", stepsGone: true
-        )
-        let gUser = Entry(
-            id: "gu-1", seq: 1, turnId: "t-gone", kind: "message", text: "Check labs",
-            activity: nil, detail: nil, status: "done",
-            createdAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        let gReply1 = Entry(
-            id: "gr-1", seq: 2, turnId: "t-gone", kind: "reply", text: "Include thyroid?",
-            activity: nil, detail: nil, status: "done",
-            createdAt: "2026-10-10T09:00:01Z", updatedAt: "2026-10-10T09:00:01Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        let gSteer = Entry(
-            id: "gu-2", seq: 3, turnId: "t-gone", kind: "steer", text: "Yes",
-            activity: nil, detail: nil, status: "done",
-            createdAt: "2026-10-10T09:00:02Z", updatedAt: "2026-10-10T09:00:02Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        let gReply2 = Entry(
-            id: "gr-2", seq: 4, turnId: "t-gone", kind: "reply", text: "TSH is 4.6 mIU/L.",
-            activity: nil, detail: nil, status: "done",
-            createdAt: "2026-10-10T09:00:03Z", updatedAt: "2026-10-10T09:00:03Z",
-            refs: nil, link: nil, agent: nil, from: nil, card: nil, answer: nil
-        )
-        prunedSteered.apply(.snapshot(Self.page(entries: [gUser, gReply1, gSteer, gReply2], turns: [goneTurn], before: nil)))
-        #expect(prunedSteered.lines() == [.day("gu-1"), .entry("gu-1"), .activity("t-gone"), .entry("gr-1"), .entry("gu-2"), .entry("gr-2")])
+
     }
 
     @Test func hostedRowCellStaysTopAlignedWhenOversizedAndCachesLiveFlushedHeight() throws {
@@ -5644,7 +5592,7 @@ struct ChatTests {
     static func turn(id: String, status: String) -> Turn {
         Turn(id: id, model: "gpt-6-astra", effort: "medium", before: nil, status: status, endReason: nil,
              endText: nil, resetsAt: nil, startedAt: "2026-10-10T09:00:00Z",
-             endedAt: status == "running" ? nil : "2026-10-10T09:00:05Z", stepsGone: nil)
+             endedAt: status == "running" ? nil : "2026-10-10T09:00:05Z")
     }
 
     /// A question entry with `card`, as the Mac's stream gives it.

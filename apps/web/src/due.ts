@@ -1,5 +1,10 @@
 // When a follow-up is due, in plain words.
-import type { FollowUpRow, FollowUps } from "@rufi/contracts/record";
+import type {
+  FollowUpRow,
+  FollowUps,
+  Overview,
+  VisitRow,
+} from "@rufi/contracts/record";
 import { printedDate } from "./dates.ts";
 
 /** The local day of `at`, as stored dates write it: "2026-10-11". */
@@ -56,4 +61,22 @@ export function whenDue(
     case "no_date":
       return date.length === 4 ? `Due in ${date}` : `Due ${dueDate(date, now)}`;
   }
+}
+
+export const visitTitle = (row: VisitRow) =>
+  [row.doctor, row.place].filter(Boolean).join(" · ") || row.reason || "Visit";
+
+/** The same chronological list for Today and its morning widget. */
+export function upcoming(needs: Overview["needsYou"] | undefined) {
+  const rows = [
+    ...(needs?.visits ?? []),
+    ...(needs?.followUps ?? []).filter((need) => need.state === "coming_up"),
+  ];
+  const date = (row: (typeof rows)[number]) =>
+    "followUp" in row
+      ? typeof row.followUp.due === "object"
+        ? row.followUp.due.date
+        : ""
+      : (row.date?.date ?? "");
+  return rows.sort((a, b) => date(a).localeCompare(date(b)));
 }

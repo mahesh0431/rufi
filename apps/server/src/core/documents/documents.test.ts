@@ -158,7 +158,7 @@ describe("documentStatus", () => {
     itemsSaved: 0,
     itemsSetAside: 0,
     canRetry: false,
-    error: null,
+
     ...over,
   });
 
@@ -214,7 +214,7 @@ describe("documentStatus", () => {
       { statusLabel: "Not saved · 1 result", canRetry: false },
     ],
     [
-      "pending earlier-only results",
+      "pending items without results",
       {
         status: "done" as const,
         reader: null,

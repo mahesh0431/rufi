@@ -172,21 +172,14 @@ function Checking({
   const pending = items.items.filter(
     (i) => i.status === "pending" && !i.outOfDate,
   );
-  // Results are current values only, as the Documents page and the chat's
-  // line count them; an earlier column's values stay rows of their own.
-  const results = pending.filter((i) => i.fields.column !== "earlier");
-  const earlier = pending.length - results.length;
-  const look = results.filter((i) => i.unsure.length > 0);
+  const look = pending.filter((i) => i.unsure.length > 0);
   const fixed = pending.filter((i) => fixesOf(i).length > 0);
   /** A page's items, also those the filter hides. */
   const count = (position: number) =>
     items.items.filter((i) => i.page === position).length;
   const marked = items.items.filter((i) => i.unsure.length > 0);
   const listed = lookOnly ? marked : items.items;
-  const left = [
-    plural(results.length, "result"),
-    ...(earlier > 0 ? [`${String(earlier)} earlier`] : []),
-  ].join(" · ");
+  const left = plural(pending.length, "result");
   const settled = settledLine(items);
   const saved = items.items.filter((i) => i.status === "saved").length;
   const setAside = items.items.filter((i) => i.status === "dismissed").length;
@@ -342,7 +335,7 @@ function Checking({
             personId={person.id}
             document={document}
             name={name}
-            count={results.length}
+            count={pending.length}
           />
         )}
       </div>
@@ -592,7 +585,7 @@ function Row({
           className={`${cell} text-right whitespace-nowrap @max-[640px]:mt-1 @max-[640px]:flex @max-[640px]:basis-full @max-[640px]:flex-wrap @max-[640px]:items-center @max-[640px]:gap-1.5 @max-[640px]:text-left @max-[640px]:whitespace-normal`}
         >
           {fields.flag_text && <Tag>{fields.flag_text}</Tag>}
-          {fields.column === "earlier" && <Tag>earlier</Tag>}
+
           {fixes.length > 0 && <Tag strong>fixed by you</Tag>}
           {done && <Tag>{item.status === "saved" ? "saved" : "set aside"}</Tag>}
           {selected && !done && !fixing && !item.outOfDate && (

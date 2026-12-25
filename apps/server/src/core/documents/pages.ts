@@ -157,12 +157,12 @@ export function pages(store: Store, home: string, gate: FileGate = fileGate()) {
     ): Promise<{ document: string } | { deleted: true } | undefined> => {
       const document = await db
         .selectFrom("documents")
-        .select(["id", "from_document", "deleted_at"])
+        .select(["id", "packet_id", "deleted_at"])
         .where("person_id", "=", personId)
         .where("id", "=", documentId)
         .executeTakeFirst();
       if (!document) return undefined;
-      const add = document.from_document ?? document.id;
+      const add = document.packet_id;
       const rows = await db
         .selectFrom("document_pages as p")
         .innerJoin("documents as d", (join) =>
@@ -173,9 +173,7 @@ export function pages(store: Store, home: string, gate: FileGate = fileGate()) {
         .select(["p.document_id", "p.file_id", "d.deleted_at"])
         .where("p.person_id", "=", personId)
         .where("p.position", "=", position)
-        .where((eb) =>
-          eb.or([eb("d.id", "=", add), eb("d.from_document", "=", add)]),
-        )
+        .where((eb) => eb("d.packet_id", "=", add))
         .execute();
       const live = rows.find(
         (row) => row.file_id !== null && row.deleted_at === null,

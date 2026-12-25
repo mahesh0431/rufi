@@ -57,7 +57,9 @@ The page shows the new day by itself: when it is open over midnight, it changes 
 
 ## Needs you
 
-Overview's **Needs you** shows the follow-ups that are overdue, due now, or coming up in the next 30 days, after any documents that wait for you. **Open** opens that follow-up on the Follow-ups page. **Ask Rufi** puts it in the chat's box, the same as on the Follow-ups page. Needs you is always right, also when a notice didn't show.
+**Needs you** shows follow-ups that are due or overdue. **Coming up** puts follow-ups and planned visits in date order for the next 30 days. Open a visit to see the appointment. A question to ask at the next visit stays a follow-up, even if you have no appointment yet.
+
+For a visit with a specific day, the Mac shows a notice the first time it checks that day, even if the appointment is later. A month or year alone gives no notice. Open the notice to go to Visits. If the date changes, Rufi can remind you again on the new date. Visits never become overdue.
 
 ## Notices on your Mac
 

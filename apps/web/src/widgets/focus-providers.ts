@@ -7,7 +7,7 @@
 import type { DeviceOverviewSchema } from "@rufi/contracts/devices";
 import type { Overview, Today } from "@rufi/contracts/record";
 import type { JsonObject, Providers } from "@rufi/widgets";
-import { whenDue } from "../due.ts";
+import { whenDue, upcoming, visitTitle } from "../due.ts";
 import type { RichWidget } from "../focus-look.ts";
 
 type DoseShown = "open" | "taken" | "skipped" | "pending";
@@ -158,16 +158,18 @@ function dosesToday(
   };
 }
 
-/** The first follow-up ahead; one whose day has come since is due today. */
+/** The first follow-up or visit ahead; one whose day has come since is due today. */
 function comingUp(overview: Overview, day: string, now: Date): JsonObject {
-  const [next] = overview.needsYou.followUps.flatMap(({ state, followUp }) => {
-    if (state !== "coming_up") return [];
-    const { title, due } = followUp;
+  const [next] = upcoming(overview.needsYou).flatMap((item) => {
+    const { title, due } =
+      "followUp" in item
+        ? item.followUp
+        : { title: visitTitle(item), due: item.date };
     const date = typeof due === "object" ? due.date.slice(0, 10) : "";
     // A month or a year alone has no day to have passed.
     const known = date.length === 10;
     if (known && date < day) return [];
-    const stands = known && date === day ? "due" : state;
+    const stands = known && date === day ? "due" : "coming_up";
     return [{ title, dueLabel: whenDue(stands, due, now) }];
   });
   return { hasNext: next !== undefined, ...next };
@@ -210,7 +212,7 @@ export function focusProviders(data: FocusData): Providers {
         today.doses.map(({ at, past, medicine, logged }) => ({
           medicineId: medicine.id,
           time: at,
-          name: medicine.name,
+          name: medicine.display_name ?? medicine.name,
           strength: medicine.strength ?? null,
           amount: medicine.amount ?? null,
           past,
@@ -270,10 +272,7 @@ export function previewProviders(
     sleep: reading("sleep"),
     signals,
     "morning-brief":
-      doses ||
-      signals ||
-      (overview?.needsYou.followUps.some((f) => f.state === "coming_up") ??
-        false),
+      doses || signals || upcoming(overview?.needsYou).length > 0,
   }[widget];
   return { example: !own, providers: own ? focusProviders(data) : EXAMPLE };
 }

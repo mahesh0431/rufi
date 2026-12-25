@@ -96,7 +96,7 @@ final class WidgetSnapshotPublisher {
             case .pending: .pending
             case .logged(let log): log.state == "taken" ? .taken : .skipped
             }
-            return WidgetDose(medicineId: dose.medicine.id, time: dose.at, name: dose.medicine.name ?? "Medicine",
+            return WidgetDose(medicineId: dose.medicine.id, time: dose.at, name: dose.medicine.display_name ?? dose.medicine.name ?? "Medicine",
                               strength: dose.medicine.strength, amount: dose.medicine.amount,
                               state: state, scheduled: scheduled)
         }
@@ -109,15 +109,16 @@ final class WidgetSnapshotPublisher {
         guard let overview = shell.overview, let read = shell.pages[.overview]?.at,
               let since = calendar.date(byAdding: .day, value: -1, to: start), read >= since else { return nil }
         let day = HealthDates.localDate(of: date, in: calendar.timeZone)
-        let items: [WidgetValue] = overview.needsYou.followUps.compactMap { need in
-            guard need.state == "coming_up" else { return nil }
-            var state = need.state
-            if case .date(let when) = need.followUp.due, when.date.count >= 10 {
+        let items: [WidgetValue] = overview.needsYou.upcoming.compactMap { row in
+            let due = row.kind == "visit" ? row.date.map(Due.date) : row.due
+            let title = row.kind == "visit" ? Words.cells(row).title : row.title ?? "Follow-up"
+            var state = "coming_up"
+            if case .date(let when) = due, when.date.count >= 10 {
                 guard when.date.prefix(10) >= day else { return nil }
                 if when.date.prefix(10) == day { state = "due" }
             }
-            return .object(["title": .string(need.followUp.title ?? "Follow-up"),
-                            "dueLabel": .string(Words.whenDue(state, need.followUp.due, now: date, calendar: calendar))])
+            return .object(["title": .string(title),
+                            "dueLabel": .string(Words.whenDue(state, due, now: date, calendar: calendar))])
         }
         guard case .object(var next) = items.first ?? .object([:]) else { return nil }
         next["hasNext"] = .bool(!items.isEmpty)
@@ -191,7 +192,7 @@ final class WidgetSnapshotPublisher {
               let today = shell.today?.on(now), today.day == intent.day, today.zone == intent.zone,
               WidgetSpecLibrary.design(intent.widgetId, owner: intent.owner, in: storage)?.offersDoseActions == true else { return false }
         let matches = today.doses.filter { $0.medicine.id == intent.medicineId && $0.at == intent.time }
-        guard matches.count == 1, let dose = matches.first, let name = dose.medicine.name, !name.isEmpty,
+        guard matches.count == 1, let dose = matches.first, let name = dose.medicine.display_name ?? dose.medicine.name, !name.isEmpty,
               intent.name == name, intent.strength == dose.medicine.strength,
               intent.amount == dose.medicine.amount else { return false }
         let state: UnsentLog.State

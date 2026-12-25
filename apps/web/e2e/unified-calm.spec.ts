@@ -393,8 +393,8 @@ test("clean top bar hides empty header on pages with own heading, floats notific
   rufi,
 }) => {
   await rufi.family(`
-    INSERT INTO follow_ups (id, person_id, title, due, status)
-      VALUES ('fu-check-1', 'asha', 'Repeat thyroid panel', '2026-12-20', 'open');
+    INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status)
+      VALUES ('fu-check-1', 'asha', 'Repeat thyroid panel', 'date', '2026-12-20', 'open');
   `);
   await rufi.start();
   await page.goto(rufi.link());
@@ -697,8 +697,8 @@ test("single-source SignalDetailPage hides redundant Sources button, filter pill
   const todayEndMs = todayStartMs + 86_400_000;
 
   await rufi.family(`
-    INSERT INTO follow_ups (id, person_id, title, due, status)
-      VALUES ('fu-bell-800', 'asha', 'Check iron levels', '2026-12-25', 'open');
+    INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status)
+      VALUES ('fu-bell-800', 'asha', 'Check iron levels', 'date', '2026-12-25', 'open');
     INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
       VALUES ('src-only', 'asha', 'apple_health', 'Asha''s iPhone', '2026-10-01T00:00:00.000Z', '${now.toISOString()}', '${zone}');
     INSERT INTO device_summaries (person_id, source_id, metric, grain, start_ms, end_ms, local_date, sum, avg)

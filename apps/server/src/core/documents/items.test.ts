@@ -24,15 +24,13 @@ beforeEach(async () => {
   store.db.exec(`
     INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional'), ('ravi', 'Ravi Fictional');
     INSERT INTO files (id, size, media_type, created_at) VALUES ('f1', 10, 'application/pdf', '${NOW}');
-    INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at) VALUES ('d1', 'asha', '${NOW}', 'documents_page', 1, '${NOW}');
-    INSERT INTO jobs (id, person_id, kind, document_id, state, targets, created_at)
-      VALUES ('j1', 'asha', 'document_read', 'd1', 'done', '[1]', '${NOW}');
+    INSERT INTO documents (id, packet_id, person_id, added_at, added_from, version, sent_at) VALUES ('d1', 'd1', 'asha', '${NOW}', 'documents_page', 1, '${NOW}');
     INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state)
       VALUES ('asha', 'd1', 1, 'f1', 1, 'northfield.pdf', 'read');
   `);
   const insert = store.db.prepare(
-    `INSERT INTO draft_items (id, person_id, document_id, page, seq, job_id, kind, status, fields, original, unsure, created_at)
-     VALUES (?, 'asha', 'd1', 1, ?, 'j1', 'lab_result', ?, ?, ?, '[]', '${NOW}')`,
+    `INSERT INTO document_extracts (id, person_id, document_id, page, seq, copy_version, kind, status, fields, original, unsure, created_at)
+     VALUES (?, 'asha', 'd1', 1, ?, 1, 'result', ?, ?, ?, '[]', '${NOW}')`,
   );
   insert.run("i1", 1, "pending", JSON.stringify(HBA1C), JSON.stringify(HBA1C));
   insert.run(
@@ -46,7 +44,7 @@ beforeEach(async () => {
     INSERT INTO chats (id, person_id, created_at) VALUES ('c1', 'asha', '${NOW}');
     INSERT INTO operations (id, seq, person_id, chat_id, call_id, request, created_at)
       VALUES ('op1', 1, 'asha', 'c1', 'call-1', '{}', '${NOW}');
-    UPDATE draft_items SET status = 'saved', saved_as = 'new', record_kind = 'result', record_id = 'r1', operation_id = 'op1'
+    UPDATE document_extracts SET status = 'saved', saved_as = 'new', record_id = 'r1', operation_id = 'op1'
       WHERE id = 'i2';
   `);
   items = draftItems(store, () => undefined);

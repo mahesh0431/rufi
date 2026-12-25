@@ -32,17 +32,17 @@ Sometimes a new Rufi stores your record in a new way. Then, when it starts, it u
 1. It makes a backup of your record as it was, with your documents, and checks it. This backup goes in `backups/before-upgrade`, and Rufi never removes it: delete old ones yourself when you no longer need them.
 2. It upgrades your record in one step. If anything goes wrong, your record stays as it was, and Rufi says that it couldn't upgrade it.
 
-The upgrade that brought Lab results and Measurements puts every result you saved before on Lab results: Rufi doesn't guess which were measurements. To move one, tell Rufi in the chat.
-
 If the backup fails (for example, the disk is full), Rufi doesn't upgrade your record and doesn't start. Make space, and start Rufi again.
 
 If your record was made by a newer Rufi (for example, you went back to an older Rufi), Rufi doesn't open it and doesn't change it. Update Rufi to open it.
+
+Folders and backups from the retired pre-1.0 record format cannot be opened or upgraded. Rufi leaves them unchanged.
 
 > **Note:** Backups protect you from a mistake or a damaged database. They are in your data folder, on the same disk as your record, so they don't protect you if you lose the Mac or that disk. To keep a copy somewhere else, copy a backup's folder to another disk or to the cloud. Never put the data folder itself in the cloud (see [Your data and the AI](your-data-and-the-ai.md#where-your-data-lives)).
 
 ### Deleted documents in backups
 
-When you delete a document (see [Documents](documents.md#delete-a-document)), Rufi removes it from your data folder at once. The backups made before that keep it: a backup never changes after Rufi made it. The document goes from Rufi's backups as they age out, in about 5 weeks. Backups made before an upgrade keep it until you delete them yourself. A backup made after the delete doesn't have the document. Restoring an older backup brings the document back, as it was then.
+When you delete a document (see [Documents](documents.md#delete-a-document)), Rufi removes it from your data folder at once. The backups made before that keep it: a backup never changes after Rufi made it. The document goes from Rufi's backups as they age out, in about 5 weeks. Backups made before an upgrade keep it until you delete them yourself. Later backups and exports can still contain text from that document in your chat or in the history of what Rufi read and saved. Restoring an older backup brings the document back, as it was then.
 
 An export you saved before the delete keeps the document too.
 
@@ -87,7 +87,6 @@ The copy is a Rufi of its own: it can run next to the Rufi of your current data 
 What the restored copy has:
 
 - Everything that was in your record when the backup was made, with its documents. Anything you added or changed after that isn't there. Anything you removed after that is back.
-- In a backup from before Rufi had Lab results and Measurements, every result counts as a lab result: Rufi can't tell which were measurements. To move one, tell Rufi in the chat, for example "my blood pressure from August is a measurement".
 - Your chat and drafts. A reply that was running when the backup was made shows as interrupted. Nothing is sent by itself.
 - Messages that were waiting for the AI come back held, among the waiting messages above the box, marked **From a backup: it waited when the backup was made.** Nothing goes to the AI by itself: **Send** each one again, or **Remove** it. A message Rufi was giving the AI when the backup was made counts as sent: it shows in the chat, and its reply shows as stopped (see [Waiting messages](chat.md#waiting-messages)).
 - A file that wasn't sorted when the backup was made shows **Not sorted yet** on the Documents page. It isn't sorted by itself: click **Ask Rufi** (see [Documents](documents.md#when-a-file-isnt-sorted)).
@@ -129,7 +128,9 @@ Settings says **Exported your data as a zip**. The file is named for the day, fo
 
 Rufi checks the export against your record and your documents before it gives it to you. With years of device data this takes longer: about a minute for five years of heart rate. If a document's file is missing or changed, Rufi doesn't make the export, and says so. An export never holds your ChatGPT sign-in, the AI's own files or Rufi's log.
 
-The `results` table holds your lab results and measurements; its `category` column says which each one is, `lab` or `measurement`.
+The `results` table holds lab results and measurements. Look up each result's `test_id` in `tests` for its category. The printed range stays with the result, even when only one numeric limit is known.
+
+The export is private. It can include message quotes, text copied from documents, Activity from finished replies and receipts. The `record_links` files include the seven stored columns. The database uses extra columns to check links and leaves those out of the files. A visit brief's Copy and PDF leave out the private quotes and page coordinates.
 
 What you logged for your [doses](record.md#doses) is in `dose_log`, each log as you made it: `taken`, `skipped` or `cleared` (an undo). A dose's state is its log with the latest `logged_at`.
 

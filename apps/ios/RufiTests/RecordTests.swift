@@ -53,6 +53,19 @@ struct RecordTests {
         return try JSONDecoder().decode(Answer.self, from: Data(contentsOf: file))
     }
 
+    @Test func upcomingIncludesPlannedVisitsWithoutVisitNotes() throws {
+        let json = #"""
+        {"documents":[],"followUps":[{"state":"coming_up","followUp":{"kind":"follow_up","id":"f","due":{"date":"2027-01-02"}}}],
+         "visits":[{"kind":"visit","id":"v","doctor":"Dr Iyer","place":"Fern Arch","status":"planned",
+                    "date":{"date":"2026-12-29T10:30"},"links":[{"kind":"condition","id":"c"}]}]}
+        """#
+        let needs = try JSONDecoder().decode(Overview.NeedsYou.self, from: Data(json.utf8))
+        #expect(needs.upcoming.map(\.id) == ["v", "f"])
+        let visit = try #require(needs.upcoming.first)
+        #expect(Words.visitWhen(visit) == "Planned · 29 Dec 2026 10:30")
+        #expect(visit.as_written == nil)
+    }
+
     @Test func everyMacFixtureDecodesCleanly() throws {
         struct OverviewRead: Decodable { let overview: Overview }
         _ = try read("overview", as: OverviewRead.self)

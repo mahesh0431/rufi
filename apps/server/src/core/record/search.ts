@@ -60,6 +60,7 @@ export async function searchRecord(
       .select([
         "r.id",
         "r.name",
+        "r.display_name",
         "r.strength",
         "r.amount",
         "r.directions",
@@ -70,6 +71,7 @@ export async function searchRecord(
       .where((eb) =>
         eb.or([
           like("r.name"),
+          like("r.display_name"),
           like("r.strength"),
           like("r.purpose"),
           like("r.directions"),
@@ -80,7 +82,8 @@ export async function searchRecord(
       .limit(remaining())
       .execute();
     for (const m of meds) {
-      const title = [m.name, m.strength].filter(Boolean).join(" ");
+      const title =
+        m.display_name ?? [m.name, m.strength].filter(Boolean).join(" ");
       const subtitle = joinParts([
         m.directions ?? m.amount,
         m.status !== "unknown" ? m.status : null,
@@ -109,7 +112,7 @@ export async function searchRecord(
       .where("t.person_id", "=", personId)
       .where("t.removed", "=", 0)
       .where(
-        sql<boolean>`EXISTS (SELECT 1 FROM results r WHERE r.person_id = t.person_id AND r.test_id = t.id AND r.category = 'lab' AND ${isCurrent(resultKind, "r")})`,
+        sql<boolean>`EXISTS (SELECT 1 FROM results r WHERE r.person_id = t.person_id AND r.test_id = t.id AND t.category = 'lab' AND ${isCurrent(resultKind, "r")})`,
       )
       .where((eb) => eb.or([like("t.name"), like("t.section")]))
       .orderBy("t.name")
@@ -135,6 +138,11 @@ export async function searchRecord(
   if (remaining() > 0) {
     let labQuery = db
       .selectFrom("results as r")
+      .innerJoin("tests as t", (join) =>
+        join
+          .onRef("t.id", "=", "r.test_id")
+          .onRef("t.person_id", "=", "r.person_id"),
+      )
       .select([
         "r.id",
         "r.test_id",
@@ -144,7 +152,7 @@ export async function searchRecord(
         "r.measured_at",
       ])
       .where("r.person_id", "=", personId)
-      .where("r.category", "=", "lab")
+      .where("t.category", "=", "lab")
       .where(isCurrent(resultKind, "r"))
       .where((eb) =>
         eb.or([
@@ -180,6 +188,11 @@ export async function searchRecord(
   if (remaining() > 0) {
     const measurements = await db
       .selectFrom("results as r")
+      .innerJoin("tests as t", (join) =>
+        join
+          .onRef("t.id", "=", "r.test_id")
+          .onRef("t.person_id", "=", "r.person_id"),
+      )
       .select([
         "r.id",
         "r.test_name",
@@ -188,7 +201,7 @@ export async function searchRecord(
         "r.measured_at",
       ])
       .where("r.person_id", "=", personId)
-      .where("r.category", "=", "measurement")
+      .where("t.category", "=", "measurement")
       .where(isCurrent(resultKind, "r"))
       .where((eb) =>
         eb.or([
@@ -377,12 +390,12 @@ export async function searchRecord(
   if (remaining() > 0) {
     const followUps = await db
       .selectFrom("follow_ups as r")
-      .select(["r.id", "r.title", "r.due", "r.status"])
+      .select(["r.id", "r.title", "r.due_date as due", "r.status"])
       .where("r.person_id", "=", personId)
       .where(isCurrent(kindOf("follow_up"), "r"))
       .where((eb) => eb.or([like("r.title"), like("r.outcome")]))
       .orderBy(sql`CASE WHEN r.status = 'open' THEN 0 ELSE 1 END`)
-      .orderBy("r.due")
+      .orderBy("r.due_date")
       .limit(remaining())
       .execute();
     for (const f of followUps) {

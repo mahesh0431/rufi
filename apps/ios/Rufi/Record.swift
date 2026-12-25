@@ -52,6 +52,7 @@ nonisolated struct RecordRow: Codable, Equatable, Identifiable, Sendable {
 
     // Conditions, symptoms, care events.
     var name: String?
+    var display_name: String?
     var status: String?
     var certainty: String?
     var recognised: Dated?
@@ -347,6 +348,16 @@ nonisolated struct Overview: Decodable, Equatable, Sendable {
     struct NeedsYou: Decodable, Equatable, Sendable {
         let documents: [Waiting]
         let followUps: [Need]
+        var visits: [RecordRow]? = nil
+
+        var upcoming: [RecordRow] {
+            let ahead = followUps.filter { $0.state == "coming_up" }.map(\.followUp)
+            func date(_ row: RecordRow) -> String {
+                if case .date(let when) = row.due { return when.date }
+                return row.date?.date ?? ""
+            }
+            return (ahead + (visits ?? [])).sorted { date($0) < date($1) }
+        }
     }
 
     struct Change: Decodable, Equatable, Identifiable, Sendable {

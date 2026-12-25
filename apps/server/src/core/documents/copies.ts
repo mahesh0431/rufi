@@ -1,9 +1,4 @@
-// A reader's page copies. A copy is the page as printed, the reader's marks
-// for what was unclear included, stored as it came: code never reads its
-// words. It is known by its file page (the person, the file, the page in
-// the file) and its reading's job, not by the document the page is in now.
-// save_reading writes a whole reading's at once (save-reading.ts); in the
-// same transaction document_pages records which reading saved it last.
+// A fresh copy replaces the previous text and invalidates its extracts.
 import { Schema } from "effect";
 import type { Transaction } from "kysely";
 import type { Tables } from "../store/tables.ts";
@@ -30,68 +25,33 @@ export interface SavedCopy {
   why?: string;
 }
 
-/** The reading a copy is saved for: whose, which document, its job. */
-export interface ReadingRun {
-  personId: string;
-  documentId: string;
-  jobId: string;
-}
-
-/**
- * In `trx`: a reading's copy of page `position`, replacing any earlier save
- * of it, and the page's reading provenance (`entry_job_id`, `entry_attempt`,
- * `entry_at`). Refused when the document has no such page.
- */
 export async function writeCopy(
   trx: Transaction<Tables>,
-  run: ReadingRun,
+  personId: string,
+  documentId: string,
   position: number,
   saved: SavedCopy,
   at: string,
 ) {
   const page = await trx
-    .selectFrom("document_pages")
-    .select(["file_id", "page_in_file"])
-    .where("person_id", "=", run.personId)
-    .where("document_id", "=", run.documentId)
-    .where("position", "=", position)
-    .executeTakeFirst();
-  if (!page?.file_id) {
-    throw new Refusal(`This document has no page ${String(position)}.`);
-  }
-  const values = {
-    attempt: 1,
-    outcome: saved.outcome,
-    copy: saved.copy,
-    why: saved.why ?? null,
-    saved_at: at,
-  };
-  await trx
-    .insertInto("page_copies")
-    .values({
-      person_id: run.personId,
-      file_id: page.file_id,
-      page_in_file: page.page_in_file,
-      job_id: run.jobId,
-      ...values,
-    })
-    .onConflict((oc) =>
-      oc
-        .columns(["person_id", "file_id", "page_in_file", "job_id"])
-        .doUpdateSet(values),
-    )
-    .execute();
-  await trx
     .updateTable("document_pages")
-    .set({
-      entry: null,
-      entry_job_id: run.jobId,
-      entry_attempt: 1,
-      entry_at: at,
-      entry_checks: null,
-    })
-    .where("person_id", "=", run.personId)
-    .where("document_id", "=", run.documentId)
+    .set((eb) => ({
+      state: saved.outcome,
+      state_why: saved.why ?? null,
+      copy_markdown: saved.copy,
+      copy_version: eb("copy_version", "+", 1),
+      copied_at: at,
+      sorted_at: null,
+      reading_by: null,
+      reading_since: null,
+    }))
+    .where("person_id", "=", personId)
+    .where("document_id", "=", documentId)
     .where("position", "=", position)
-    .execute();
+    .where("file_id", "is not", null)
+    .returning("copy_version")
+    .executeTakeFirst();
+  if (!page)
+    throw new Refusal(`This document has no page ${String(position)}.`);
+  return page.copy_version;
 }

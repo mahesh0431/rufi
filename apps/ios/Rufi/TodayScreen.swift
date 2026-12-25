@@ -325,7 +325,7 @@ struct TodayScreen: View {
         case "widget": true
         case "doses": !(shell.currentToday?.doses.isEmpty ?? true)
         case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
-        case "upcoming": shown.needsYou.followUps.contains { $0.state == "coming_up" }
+        case "upcoming": !shown.needsYou.upcoming.isEmpty
         case "recent": !shown.recent.isEmpty
         case "signal": block.when != "available" || signals?.sample(block.id) != nil || bento(block) != nil
         default: false
@@ -607,7 +607,7 @@ struct TodayScreen: View {
             needsYouCard(block: block, documents: shown.needsYou.documents,
                          followUps: shown.needsYou.followUps.filter { $0.state != "coming_up" })
         case "upcoming":
-            comingUpCard(block: block, followUps: shown.needsYou.followUps.filter { $0.state == "coming_up" })
+            comingUpCard(block: block, items: shown.needsYou.upcoming)
         case "recent": recentCard(shown.recent)
         case "signal": signalCard(block)
         default: EmptyView()
@@ -820,7 +820,7 @@ struct TodayScreen: View {
 
     // MARK: - Coming Up Card
 
-    private func comingUpCard(block: HomeBlock, followUps: [Overview.Need]) -> some View {
+    private func comingUpCard(block: HomeBlock, items: [RecordRow]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Coming up")
@@ -831,16 +831,19 @@ struct TodayScreen: View {
                     .font(.subheadline.weight(.medium))
             }
             VStack(spacing: 0) {
-                ForEach(Array(followUps.enumerated()), id: \.element.followUp.id) { index, need in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
+                    let visit = row.kind == "visit"
+                    let title = visit ? Words.cells(row).title : row.title ?? ""
+                    let path = visit ? "/people/\(person)/visits/\(row.id)" : "/people/\(person)/follow-ups?open=\(row.id)"
                     if index > 0 { Divider().padding(.vertical, 8) }
-                    Opens { go("/people/\(person)/follow-ups?open=\(need.followUp.id)") } label: {
+                    Opens { go(path) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(need.followUp.title ?? "").fontWeight(.semibold).foregroundStyle(theme.ink)
-                            Text(Words.need(need, now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
+                            Text(title).fontWeight(.semibold).foregroundStyle(theme.ink)
+                            Text(visit ? Words.visitWhen(row) : Words.need(.init(state: "coming_up", followUp: row), now: overviewAt)).font(.subheadline).foregroundStyle(theme.muted)
                         }
                     }
                     .contextMenu {
-                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: "follow_up", id: need.followUp.id, label: need.followUp.title ?? "")]) } }
+                        Button("Ask Rufi", systemImage: "message") { Task { await shell.ask([Chip(record: row.kind, id: row.id, label: title)]) } }
                         focusActions(block)
                     }
                 }
@@ -1017,7 +1020,7 @@ private struct TodayDoseRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(dose.at).monospacedDigit().fontWeight(.semibold)
-                Text([medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "))
+                Text([medicine.display_name ?? medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " "))
                     .fontWeight(.semibold)
             }
             .foregroundStyle(dose.past ? shell.theme.muted : shell.theme.ink)
@@ -1157,7 +1160,7 @@ extension Shell {
               let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }) else { return nil }
         let matches = today.doses.filter { $0.medicine.id == shown.medicineId && $0.at == shown.time }
         guard matches.count == 1, let dose = matches.first,
-              dose.medicine.name == shown.name, dose.medicine.strength == shown.strength,
+              (dose.medicine.display_name ?? dose.medicine.name) == shown.name, dose.medicine.strength == shown.strength,
               dose.medicine.amount == shown.amount else { return nil }
         let state: UnsentLog.State
         switch (action.value, dose.shown(day: today.day, pairing: pairing, outbox: outbox).0) {

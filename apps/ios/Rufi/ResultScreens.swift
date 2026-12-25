@@ -264,10 +264,10 @@ struct VisitView: View {
                         if detail?.removed == true { Text("Removed from your health record.") }
                     }
                     .listRowBackground(shell.theme.surface)
-                    Section("The doctor's words") {
-                        Text(Words.markdown(row.as_written ?? ""))
+                    if let written = row.as_written {
+                        Section("The doctor's words") { Text(Words.markdown(written)) }
+                            .listRowBackground(shell.theme.surface)
                     }
-                    .listRowBackground(shell.theme.surface)
                     if let detail {
                         Section("From this visit") {
                             let saved = detail.fromVisit?.rows ?? []

@@ -577,21 +577,16 @@ export function lines(state: Transcript): string[] {
       const isFirst = segment.index === 0;
       const isLatest = segment.index === lastSegmentIndex;
       const segRunning = turn.status === "running" && isLatest;
-      const segStepsGone = isFirst && turn.stepsGone === true;
-      if (segment.steps.length === 0 && !segRunning && !segStepsGone) {
+      if (segment.steps.length === 0 && !segRunning) {
         continue;
       }
       if (isFirst) {
         const anchor = firstSeg0Anchor.get(turn.id);
         if (anchor !== undefined) {
-          // Keep segment 0 Activity pinned above its reply while running, when
-          // finished, and when its steps went with the agent database.
+          // Keep segment 0 Activity pinned above its reply while running, and when finished.
           add(before, anchor, `s:${segment.key}`);
         } else if (segRunning) {
           add(after, closes, `s:${segment.key}`);
-        } else if (segStepsGone) {
-          const fallback = segment.entries.at(-1)?.id ?? opens;
-          add(after, fallback, `s:${segment.key}`);
         }
       } else if (segment.splitEntryId !== null) {
         // Anchor post-steer segment Activity strictly below its steer bubble

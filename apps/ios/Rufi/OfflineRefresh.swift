@@ -15,7 +15,7 @@ extension Shell {
         let followUps = overview.needsYou.followUps
         return overview.needsYou.documents.isEmpty
             && followUps.allSatisfy { $0.state == "coming_up" }
-            && (followUps.isEmpty || HealthDay.name(of: read, zone: today.zone) == today.day)
+            && ((followUps.isEmpty && overview.needsYou.visits?.isEmpty != false) || HealthDay.name(of: read, zone: today.zone) == today.day)
             && today.doses.allSatisfy {
             if case .logged = $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 { true } else { false }
         }

@@ -8,7 +8,12 @@
 import { Schema } from "effect";
 import { sql } from "kysely";
 import { dateProblem } from "../record/dates.ts";
-import { fieldsOf, isCurrent, recordVersions } from "../record/read.ts";
+import {
+  linkColumns,
+  fieldsOf,
+  isCurrent,
+  recordVersions,
+} from "../record/read.ts";
 import {
   KINDS,
   dateColumn,
@@ -146,8 +151,8 @@ export const getRecords = defineTool({
     const narrowed = sql`${
       input.category === undefined
         ? sql``
-        : sql`AND r.category = ${input.category}`
-    } ${input.report === undefined ? sql`` : sql`AND r.report_id = ${input.report}`} ${input.test === undefined ? sql`` : sql`AND r.test_id = ${input.test}`}`;
+        : sql`AND r.test_id IN (SELECT id FROM tests WHERE person_id=r.person_id AND category=${input.category})`
+    } ${input.report === undefined ? sql`` : sql`AND r.document_id = ${input.report}`} ${input.test === undefined ? sql`` : sql`AND r.test_id = ${input.test}`}`;
     let after = sql``;
     if (input.after !== undefined) {
       const { rows: last } = await sql<{
@@ -171,10 +176,10 @@ export const getRecords = defineTool({
     }
     if (input.report !== undefined) {
       const report = await store.query
-        .selectFrom("reports")
+        .selectFrom("results")
         .select("id")
         .where("person_id", "=", personId)
-        .where("id", "=", input.report)
+        .where("document_id", "=", input.report)
         .executeTakeFirst();
       if (!report) {
         throw new Refusal(
@@ -203,9 +208,9 @@ export const getRecords = defineTool({
         ? sql``
         : sql`AND r.id IN (${sql.join(input.ids)})`;
     const { rows } = await sql<Row>`
-      SELECT r.*${
+      SELECT r.*${linkColumns(kind)}${
         kind.name === "result"
-          ? sql`, (SELECT n.id FROM results n WHERE n.person_id = r.person_id AND n.replaces_id = r.id AND n.removed = 0 ORDER BY n.rowid DESC LIMIT 1) AS replaced_by`
+          ? sql`, (SELECT category FROM tests t WHERE t.person_id=r.person_id AND t.id=r.test_id) AS category,(SELECT n.id FROM results n WHERE n.person_id = r.person_id AND n.replaces_id = r.id AND n.removed = 0 ORDER BY n.rowid DESC LIMIT 1) AS replaced_by`
           : kind.name === "test"
             ? sql`, (SELECT count(*) ${inTest}) AS in_test_results,
                 (SELECT max(x.measured_at) ${inTest} AND x.measured_at GLOB '[0-9][0-9][0-9][0-9]*') AS in_test_latest,

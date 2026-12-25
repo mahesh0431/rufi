@@ -1,3 +1,5 @@
+import { linkColumns, linksIn } from "./read.ts";
+import { parseReferenceRange } from "./ranges.ts";
 // A save to the record (docs/adr/0005): the AI's save_changes call, after
 // the user said yes in the chat, or what the person entered in a form (the
 // welcome, the profile page, Settings), which says where it came from in
@@ -74,6 +76,16 @@ const DONE = { add: "added", remove: "removed", restore: "restored" } as const;
 const From = Schema.Union([
   Schema.Struct({
     document: Id,
+    extract: Schema.optionalKey(Schema.Struct({ id: Id, version: Schema.Int })),
+    quote: Schema.optionalKey(Schema.String),
+    bbox: Schema.optionalKey(
+      Schema.Tuple([
+        Schema.Number,
+        Schema.Number,
+        Schema.Number,
+        Schema.Number,
+      ]),
+    ),
     page: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
   Schema.Struct({
@@ -100,6 +112,7 @@ function changeOf(kind: Kind) {
     id: Schema.optionalKey(Id),
     ref: Schema.optionalKey(Id),
     source: Schema.optionalKey(Position),
+    quote: Schema.optionalKey(Schema.String),
     from: Schema.optionalKey(Schema.Array(From).check(Schema.isMinLength(1))),
     fields: Schema.optionalKey(Schema.Struct(fields)),
   }).check(
@@ -267,6 +280,7 @@ export type FormOrigin = "welcome" | "profile" | "settings";
 
 /** Where a save is made: in a chat, by the AI's call, or in a form. */
 type Where = {
+  by?: string;
   personId: string;
   /** The agent's id for the call, or the form's id for one sending. */
   callId: string;
@@ -285,6 +299,7 @@ type Where = {
 
 /** A message of the user's a change rests on. */
 export interface Source {
+  quote?: string;
   id: string;
   /** When it was sent, in the Mac's local time. */
   local: string;
@@ -297,6 +312,9 @@ export type MessageAt = (
 
 /** A page of a document a record rests on. */
 interface Page {
+  extract?: { id: string; version: number };
+  quote?: string | null;
+  bbox?: readonly number[];
   document: string;
   page: number;
   /** Its file's name. */
@@ -353,6 +371,7 @@ export async function saveChanges(
   const problem = (path: string, got: unknown, fix: string) =>
     problems.push({ path, got: describe(got), fix });
   const planned: Planned[] = [];
+  const usedExtracts = new Set<string>();
   /** Records the save changes, "kind:id", and the change that does. */
   const touched = new Map<string, string>();
   const pointed = (where.refs ?? []).filter((ref) => ref.type === "record");
@@ -452,15 +471,19 @@ export async function saveChanges(
       change.from !== undefined &&
       change.source === undefined &&
       change.action !== "remove_source";
-    const source =
+    const message =
       fromAlone || where.form !== undefined
         ? undefined
         : await messageAt(change.source);
-    if (typeof source === "string") {
-      problem(`${at}.source`, change.source, source);
+    if (typeof message === "string") {
+      problem(`${at}.source`, change.source, message);
       continue;
     }
 
+    const source =
+      message && change.quote !== undefined
+        ? { ...message, quote: change.quote }
+        : message;
     let before: Row | undefined;
     if (change.action !== "add") {
       const id = change.id ?? "";
@@ -536,6 +559,42 @@ export async function saveChanges(
     if (change.ref !== undefined) named.set(change.ref, kind);
     if (!cites) continue;
 
+    for (const cite of cites) {
+      if (cite.type !== "document_page" || !cite.extract) continue;
+      const extract = await trx
+        .selectFrom("document_extracts as e")
+        .innerJoin("document_pages as p", (join) =>
+          join
+            .onRef("p.person_id", "=", "e.person_id")
+            .onRef("p.document_id", "=", "e.document_id")
+            .onRef("p.position", "=", "e.page")
+            .onRef("p.copy_version", "=", "e.copy_version"),
+        )
+        .select(["e.quote", "e.bbox"])
+        .where("e.person_id", "=", where.personId)
+        .where("e.document_id", "=", cite.document)
+        .where("e.page", "=", cite.page)
+        .where("e.kind", "=", kind.name)
+        .where("e.id", "=", cite.extract.id)
+        .where("e.version", "=", cite.extract.version)
+        .where("e.status", "=", "pending")
+        .executeTakeFirst();
+      if (
+        !extract ||
+        kind.name === "result" ||
+        usedExtracts.has(cite.extract.id)
+      ) {
+        problem(
+          at,
+          cite.extract,
+          "Use a current extract of this kind and page once. Save results through items.",
+        );
+        continue;
+      }
+      usedExtracts.add(cite.extract.id);
+      cite.quote = extract.quote;
+      if (extract.bbox) cite.bbox = JSON.parse(extract.bbox) as number[];
+    }
     if (change.action === "link") {
       for (const cite of cites) {
         planned.push({
@@ -558,18 +617,29 @@ export async function saveChanges(
     for (const [name, value] of Object.entries(given)) {
       const field = kind.fields[name] as Field;
       const path = `${at}.fields.${name}`;
-      if (field.type === "link" && value !== null) {
-        const link = value as { kind: string; id: string };
-        const linked = kindNamed(link.kind) as Kind;
-        if (!(await recordOf(trx, linked, where.personId, link.id))) {
-          problem(
-            path,
-            value,
-            `No ${linked.noun} with this id is in this person's record.`,
-          );
+      if (field.type === "links") {
+        const links = linksIn({ links: value });
+        const seen = new Set<string>();
+        for (const link of links) {
+          const target = kindNamed(link.kind) as Kind;
+          const key = linkKey(link.kind, link.id);
+          if (
+            seen.has(key) ||
+            (kind.name === link.kind && change.id === link.id)
+          )
+            problem(path, link, "Give each other record once.");
+          else if (kind.name === "thread" && link.kind === "result")
+            problem(path, link, "Link the test so future values join it.");
+          else if (!(await recordOf(trx, target, where.personId, link.id)))
+            problem(
+              path,
+              link,
+              `No ${target.noun} with this id is in this person's record.`,
+            );
+          seen.add(key);
         }
       }
-      if (field.type === "test") {
+      if (field.type === "test" && value !== null) {
         const wrong = await testProblem(
           trx,
           where.personId,
@@ -597,7 +667,7 @@ export async function saveChanges(
     }
 
     if (change.action === "add") {
-      // An amended result keeps the category of the one it replaces,
+      // An amended result keeps the test of the one it replaces,
       // unless the change gives one.
       for (const [name, field] of Object.entries(kind.fields)) {
         if (field.inheritsVia === undefined || name in given) continue;
@@ -617,6 +687,40 @@ export async function saveChanges(
             `Give ${name} when adding a ${kind.noun}.`,
           );
         }
+      }
+    }
+    if (
+      kind.name === "visit" &&
+      { ...before, ...columns }.status === "planned" &&
+      !{ ...before, ...columns }.date
+    )
+      problem(at, given, "Give a date for a planned visit.");
+    if (kind.name === "test") {
+      const key = { ...before, ...columns }.canonical_key;
+      if (typeof key === "string") {
+        const unit = key === "blood_pressure" ? "mmHg" : "kg";
+        if (before && change.id && before.unit !== unit) {
+          // Removed and amended results can come back through undo.
+          const numbered = await trx
+            .selectFrom("results")
+            .select("id")
+            .where("person_id", "=", where.personId)
+            .where("test_id", "=", change.id)
+            .where((eb) =>
+              eb.or([
+                eb("test_number", "is not", null),
+                eb("test_second_number", "is not", null),
+              ]),
+            )
+            .executeTakeFirst();
+          if (numbered)
+            problem(
+              `${at}.fields.canonical_key`,
+              key,
+              `This test already has numbers in ${typeof before.unit === "string" ? before.unit : "an unspecified unit"}. Use a test in ${unit} for ${key}.`,
+            );
+        }
+        columns.unit = unit;
       }
     }
     if (change.action === "add" && kind.asserted) {
@@ -719,18 +823,55 @@ export async function saveChanges(
         ]),
       ),
     };
+    // Check in write order so two tests added together cannot claim the same key.
+    const key = change.columns.canonical_key;
+    if (change.kind.name === "test" && typeof key === "string") {
+      const owner = await trx
+        .selectFrom("tests")
+        .select(["id", "name"])
+        .where("person_id", "=", where.personId)
+        .where("canonical_key", "=", key)
+        .executeTakeFirst();
+      if (owner && owner.id !== change.id) {
+        throw new SaveRefused("Nothing was saved. Fix these and save again.", [
+          {
+            path: `${change.at ?? "changes"}.fields.canonical_key`,
+            got: key,
+            fix: `${owner.name} (${owner.id}) already uses ${key}. Use that test or leave the key off this one.`,
+          },
+        ]);
+      }
+    }
     const done = await write(trx, where, id, change);
     if (change.ref !== undefined) {
       added.set(change.ref, String(done.after["id"]));
     }
     written.push(done);
+    for (const cite of done.cites) {
+      if (cite.type !== "document_page" || !cite.extract) continue;
+      await trx
+        .updateTable("document_extracts")
+        .set({
+          status: "saved",
+          saved_as:
+            change.action === "add"
+              ? "new"
+              : change.action === "link"
+                ? "another_source"
+                : "update",
+          record_id: String(done.after.id),
+          operation_id: id,
+        })
+        .where("person_id", "=", where.personId)
+        .where("id", "=", cite.extract.id)
+        .execute();
+    }
     if (done.item) {
       await trx
-        .updateTable("draft_items")
+        .updateTable("document_extracts")
         .set({
           status: "saved",
           saved_as: done.item.as,
-          record_kind: change.kind.name,
           record_id: String(done.after["id"]),
           operation_id: id,
         })
@@ -766,16 +907,19 @@ export async function saveChanges(
   }
   const links = await linksOf(trx, where.personId, written);
   const receipt = receiptText(written, links);
-  const receiptData = receiptDataOf(written, links);
-  // A chat's receipt goes in its transcript; a form's stays with the save.
-  if (where.form !== undefined) {
-    await trx
-      .updateTable("operations")
-      .set({ receipt })
-      .where("person_id", "=", where.personId)
-      .where("id", "=", id)
-      .execute();
-  }
+  const receiptData = {
+    ...receiptDataOf(written, links),
+    ...(where.by !== undefined && { by: where.by }),
+  };
+  await trx
+    .updateTable("operations")
+    .set({
+      receipt_data: JSON.stringify(receiptData),
+      ...(where.form !== undefined && { receipt }),
+    })
+    .where("person_id", "=", where.personId)
+    .where("id", "=", id)
+    .execute();
   return {
     id,
     receipt,
@@ -875,8 +1019,6 @@ export interface Planned {
   report?: {
     document: string;
     issuer: string | null;
-    number: string | null;
-    collected: string | null;
   };
 }
 
@@ -901,10 +1043,12 @@ async function recordOf(
   id: string,
 ): Promise<Row | undefined> {
   const { rows } =
-    await sql<Row>`SELECT * FROM ${sql.table(kind.table)} WHERE person_id = ${personId} AND id = ${id}`.execute(
+    await sql<Row>`SELECT r.*${linkColumns(kind)} ${kind.name === "result" ? sql`, (SELECT category FROM tests t WHERE t.person_id=r.person_id AND t.id=r.test_id) AS category` : sql``} FROM ${sql.table(kind.table)} r WHERE r.person_id = ${personId} AND r.id = ${id}`.execute(
       trx,
     );
-  return rows[0];
+  const row = rows[0];
+  if (row && "links" in row) row.links = linksIn(row);
+  return row;
 }
 
 /** A result a save adds that is already in the record, and what the AI can do. */
@@ -1027,12 +1171,11 @@ async function sourcesNamed(
 }
 
 /**
- * What a change may set on a result read from a report: its category, and
+ * What a change may set on a result read from a report:
  * its test with its numbers in the test's unit. What it prints and its date
  * change only by amendment.
  */
 const UNPRINTED: readonly string[] = [
-  "category",
   "in_test",
   "test_number",
   "test_second_number",
@@ -1047,11 +1190,11 @@ function stateProblem(
 ): string | undefined {
   if (
     kind.name === "result" &&
-    row["report_id"] !== null &&
+    row["document_id"] !== null &&
     action === "change" &&
     Object.keys(given).some((name) => !UNPRINTED.includes(name))
   ) {
-    return "This result was read from a document, so what it prints and its date change only by amendment: add a new result with replaces set to this id. Only its category, its test and its numbers in the test's unit change in place, in a change of their own.";
+    return "This result was read from a document, so what it prints and its date change only by amendment: add a new result with replaces set to this id. Only its test and its numbers in the test's unit change in place, in a change of their own.";
   }
   const removed = row["removed"] === 1;
   if (action === "change" && removed) {
@@ -1175,6 +1318,18 @@ async function write(
 ): Promise<Written> {
   const table = sql.table(change.kind.table);
   const columns: Row = { ...change.columns };
+  const previous = linksIn(change.before ?? {});
+  const requested = "links" in columns ? linksIn(columns) : previous;
+  const main = { ...change.before, ...columns }.main_test_id;
+  const next = requested.filter(
+    (link) => link.kind !== "test" || link.id !== main,
+  );
+  delete columns.links;
+  if (change.kind.name === "result" && "reference_range" in columns) {
+    const range = parseReferenceRange(columns.reference_range as string | null);
+    columns.ref_low = range?.low ?? null;
+    columns.ref_high = range?.high ?? null;
+  }
   let id = change.id ?? "";
   // A draft item's page, then the pages and Visits the change named.
   const cites: Cite[] = [
@@ -1189,6 +1344,7 @@ async function write(
       ? change.source && {
           type: "message" as const,
           entry_id: change.source.id,
+          quote: change.source.quote ?? null,
           document_id: null,
           page: null,
           visit_id: null,
@@ -1209,6 +1365,12 @@ async function write(
         ? source
         : {
             type: source.type,
+            quote:
+              source.type === "document_page" ? (source.quote ?? null) : null,
+            bbox:
+              source.type === "document_page" && source.bbox
+                ? JSON.stringify(source.bbox)
+                : null,
             entry_id: null,
             document_id:
               source.type === "document_page" ? source.document : null,
@@ -1242,11 +1404,8 @@ async function write(
       Object.assign(columns, { id, person_id: where.personId });
       if (change.kind.name === "result") columns["entered_at"] = where.now;
       if (change.report) {
-        columns["report_id"] = await reportFor(
-          trx,
-          where.personId,
-          change.report,
-        );
+        columns.document_id = change.report.document;
+        columns.lab = change.report.issuer;
       }
       const names = Object.keys(columns);
       await sql`INSERT INTO ${table} (${sql.join(names.map((name) => sql.ref(name)))}) VALUES (${sql.join(names.map((name) => columns[name]))})`.execute(
@@ -1281,9 +1440,45 @@ async function write(
       const sets = Object.entries(columns).map(
         ([name, value]) => sql`${sql.ref(name)} = ${value}`,
       );
-      await sql`UPDATE ${table} SET ${sql.join(sets)} WHERE person_id = ${where.personId} AND id = ${id}`.execute(
-        trx,
-      );
+      if (sets.length)
+        await sql`UPDATE ${table} SET ${sql.join(sets)} WHERE person_id = ${where.personId} AND id = ${id}`.execute(
+          trx,
+        );
+    }
+  }
+  if (JSON.stringify(previous) !== JSON.stringify(next)) {
+    // Insertion order determines the first link. Keep the unchanged prefix.
+    let keep = 0;
+    while (
+      keep < previous.length &&
+      previous[keep]?.kind === next[keep]?.kind &&
+      previous[keep]?.id === next[keep]?.id
+    )
+      keep++;
+    for (const link of previous.slice(keep)) {
+      await trx
+        .updateTable("record_links")
+        .set({ removed_by: operation })
+        .where("person_id", "=", where.personId)
+        .where("from_kind", "=", change.kind.name)
+        .where("from_id", "=", id)
+        .where("to_kind", "=", link.kind)
+        .where("to_id", "=", link.id)
+        .where("removed_by", "is", null)
+        .execute();
+    }
+    for (const link of next.slice(keep)) {
+      await trx
+        .insertInto("record_links")
+        .values({
+          person_id: where.personId,
+          from_kind: change.kind.name,
+          from_id: id,
+          to_kind: link.kind,
+          to_id: link.id,
+          operation_id: operation,
+        })
+        .execute();
     }
   }
   // What the values now rest on: the user's message, the pages and Visits.
@@ -1365,7 +1560,14 @@ async function currentSource(
       .where("s.page", "=", from.page)
       .where("s.removed_by", "is", null)
       .executeTakeFirst();
-    return linked && { type: "document_page", ...from, name: linked.file_name };
+    return (
+      linked && {
+        type: "document_page",
+        document: from.document,
+        page: from.page,
+        name: linked.file_name,
+      }
+    );
   }
   if (typeof from.visit !== "string") return undefined;
   const linked = await currentRow(trx, personId, kind, id, {
@@ -1376,37 +1578,6 @@ async function currentSource(
     visit_id: from.visit,
   });
   return linked && { type: "visit", id: from.visit };
-}
-
-/** The report a result goes in: its document's, reused within it. */
-async function reportFor(
-  trx: Transaction<Tables>,
-  personId: string,
-  key: NonNullable<Planned["report"]>,
-): Promise<string> {
-  const found = await trx
-    .selectFrom("reports")
-    .select("id")
-    .where("person_id", "=", personId)
-    .where("document_id", "=", key.document)
-    .where("issuer", "is", key.issuer)
-    .where("report_number", "is", key.number)
-    .where("collected", "is", key.collected)
-    .executeTakeFirst();
-  if (found) return found.id;
-  const id = uuid();
-  await trx
-    .insertInto("reports")
-    .values({
-      id,
-      person_id: personId,
-      document_id: key.document,
-      issuer: key.issuer,
-      report_number: key.number,
-      collected: key.collected,
-    })
-    .execute();
-  return id;
 }
 
 /**
@@ -1511,7 +1682,12 @@ async function linksOf(
     const ids =
       kind.name === "test"
         ? [after["id"]]
-        : [before?.["test_id"], after["test_id"]];
+        : [
+            before?.["test_id"],
+            after["test_id"],
+            before?.main_test_id,
+            after.main_test_id,
+          ];
     for (const id of ids) {
       if (typeof id !== "string" || links.has(linkKey("test", id))) continue;
       const row = await recordOf(trx, test, personId, id);
@@ -1527,19 +1703,15 @@ async function linksOf(
       if (old) links.set(linkKey("replaces", replaced), result.label(old));
     }
     for (const row of [before, after]) {
-      const kind = row && kindNamed(String(row["linked_kind"]));
-      if (!row || !kind) continue;
-      const linked = await recordOf(
-        trx,
-        kind,
-        personId,
-        String(row["linked_id"]),
-      );
-      if (linked) {
-        links.set(
-          linkKey(row["linked_kind"], row["linked_id"]),
-          `${kind.noun} ${kind.label(linked)}`,
-        );
+      if (!row) continue;
+      for (const link of linksIn(row)) {
+        const kind = kindNamed(link.kind) as Kind;
+        const linked = await recordOf(trx, kind, personId, link.id);
+        if (linked)
+          links.set(
+            linkKey("member:" + link.kind, link.id),
+            `${kind.noun} ${kind.label(linked)}`,
+          );
       }
     }
   }
@@ -1549,18 +1721,19 @@ async function linksOf(
 /** A field's stored columns, to tell whether a change changed it. */
 const storedOf = (field: Field, row: Row) =>
   JSON.stringify(
-    field.type === "link"
-      ? [row["linked_kind"], row["linked_id"]]
-      : field.type === "date" || field.type === "due"
-        ? [row[field.column], row[wordsColumn(field)]]
-        : field.type === "amount"
-          ? [row[field.column], row[unitColumn(field)]]
-          : [row[field.column]],
+    field.type === "date" || field.type === "due"
+      ? [row[field.column], row[wordsColumn(field)], row["due_kind"]]
+      : field.type === "amount"
+        ? [row[field.column], row[unitColumn(field)]]
+        : [row[field.column]],
   );
 
 /** A field of a stored record, in full, as a receipt says it; undefined when unknown. */
 function shownField(field: Field, row: Row, links: Links): string | undefined {
-  const value = row[field.column];
+  const value =
+    field.type === "due" && row["due_kind"] === "next_visit"
+      ? "next_visit"
+      : row[field.column];
   if (value === null || value === undefined) return undefined;
   if (field.said) return field.said(value);
   switch (field.type) {
@@ -1576,10 +1749,14 @@ function shownField(field: Field, row: Row, links: Links): string | undefined {
       const words = row[wordsColumn(field)];
       return `${shownDate(value as string)}${typeof words === "string" ? ` ("${words}")` : ""}`;
     }
-    case "link":
+    case "links":
       return (
-        links.get(linkKey(row["linked_kind"], value)) ??
-        `${kindNamed(String(row["linked_kind"]))?.noun ?? "record"} ${value as string}`
+        linksIn(row)
+          .map(
+            (link) =>
+              links.get(linkKey("member:" + link.kind, link.id)) ?? link.id,
+          )
+          .join(", ") || undefined
       );
     case "amount":
       return `${String(Number(value))} ${String(row[unitColumn(field)])}`;
@@ -1708,8 +1885,8 @@ function receiptText(written: readonly Written[], links: Links): string {
       let now = shownField(field, after, links) ?? "Not set";
       // Two linked records or tests of the same name are told apart by
       // their ids: a join of two Creatinine tests says which.
-      if (then === now && (field.type === "link" || field.type === "test")) {
-        const id = field.type === "link" ? "linked_id" : field.column;
+      if (then === now && field.type === "test") {
+        const id = field.column;
         then = `${then} (${String(before?.[id])})`;
         now = `${now} (${String(after[id])})`;
       }
@@ -1775,6 +1952,8 @@ function receiptPath(w: Written): string | undefined {
   if (typeof rawId !== "string" || rawId === "") return undefined;
   const id = encodeURIComponent(rawId);
   switch (w.kind.name) {
+    case "thread":
+      return undefined;
     case "result": {
       if (w.after["category"] === "measurement") {
         return `/record/measurement?open=${id}`;
@@ -1812,114 +1991,147 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
       ? `Visit ${links.get(linkKey("visit", cite.id)) ?? String(cite.id)}`
       : `${cite.name}, p. ${String(cite.page)}`;
 
-  const items: ReceiptItem[] = written.map((w) => {
-    const { kind, action, before, after } = w;
-    const rawLabel = plain(kind.label(after));
-    const label =
-      kind.name === "none_known" || kind.single
-        ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
-        : rawLabel;
-    const category = receiptCategory(kind, after);
-    const path = receiptPath(w);
-
-    let detail: string | undefined;
-    let source: string | undefined;
-
-    if (action === "link" || action === "unlink") {
-      const cite = w.cites[0];
-      const target = plain(
-        cite
-          ? cited(cite)
-          : `${w.page?.name ?? "a document"}, p. ${String(w.page?.page ?? "")}`,
+  const rank = (w: Written) =>
+    w.kind.name === "result"
+      ? 0
+      : w.kind.name === "medicine_use"
+        ? 1
+        : w.kind.name === "test" && w.action === "add"
+          ? 3
+          : 2;
+  const items: ReceiptItem[] = written
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((w) => {
+      const { kind, action, before, after } = w;
+      const result = kind.name === "result" && action === "add";
+      const rawLabel = plain(
+        result
+          ? [
+              kind.label({
+                ...after,
+                test_name:
+                  links.get(linkKey("test", after.test_id)) ?? after.test_name,
+              }),
+              after.flag_text,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : kind.label(after),
       );
-      if (w.already) {
-        detail = `Already linked to ${target}`;
-      } else {
-        detail =
-          action === "link" ? `Source: ${target}` : `Removed source: ${target}`;
-      }
-    } else if (action === "add" || action === "change") {
-      const parts: string[] = [];
-      for (const [key, field] of Object.entries(kind.fields)) {
-        if (action === "add") {
-          const now = shownField(field, after, links);
-          if (now === undefined || now === "unknown") continue;
-          if (
-            field.type === "boolean" &&
-            field.notNull &&
-            after[field.column] === 0
-          ) {
-            continue;
-          }
-          if (kind.inLabel.includes(key)) continue;
-          if (kind.name === "result" && key === "category") continue;
-          if (
-            kind.name === "result" &&
-            key === "in_test" &&
-            now === after["test_name"]
-          ) {
-            continue;
-          }
-          if (
-            kind.name === "care_event" &&
-            key === "type" &&
-            (now === "immunisation" || now === "procedure")
-          ) {
-            continue;
-          }
-          const printedAs = {
-            test_number: "value_number",
-            test_second_number: "second_number",
-          }[key];
-          if (printedAs !== undefined && after[key] === after[printedAs]) {
-            continue;
-          }
-          parts.push(
-            field.shown === "status"
-              ? plain(cut(now))
-              : `${field.shown} ${plain(cut(now))}`,
-          );
-          continue;
-        }
-        if (before && storedOf(field, before) === storedOf(field, after)) {
-          continue;
-        }
-        let then = (before && shownField(field, before, links)) ?? "Not set";
-        let now = shownField(field, after, links) ?? "Not set";
-        if (then === now && (field.type === "link" || field.type === "test")) {
-          const col = field.type === "link" ? "linked_id" : field.column;
-          then = `${then} (${String(before?.[col])})`;
-          now = `${now} (${String(after[col])})`;
-        }
-        [then, now] = apart(then, now);
-        parts.push(`${field.shown} ${plain(then)} → ${plain(now)}`);
-      }
-      if (parts.length > 0) detail = parts.join(" · ");
+      const label =
+        kind.name === "none_known" || kind.single
+          ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
+          : rawLabel;
+      const category = receiptCategory(kind, after);
+      const path = receiptPath(w);
 
-      if (w.cites.length > 0) {
-        const sources = w.cites.map((cite) => plain(cited(cite)));
-        if (w.source) sources.push("Your message");
-        source = sources.join(" · ");
-      } else if (w.page && w.item) {
-        const where =
-          documents.length === 1
-            ? `p. ${String(w.page.page)}`
-            : `${plain(w.page.name)}, p. ${String(w.page.page)}`;
-        source = w.source ? `${where} · Your message` : where;
-      } else if (w.source) {
-        source = "Your message";
-      }
-    }
+      let detail: string | undefined;
+      let source: string | undefined;
 
-    return {
-      action,
-      category,
-      label,
-      ...(detail !== undefined && detail !== "" && { detail }),
-      ...(source !== undefined && source !== "" && { source }),
-      ...(path !== undefined && { path }),
-    };
-  });
+      if (action === "link" || action === "unlink") {
+        const cite = w.cites[0];
+        const target = plain(
+          cite
+            ? cited(cite)
+            : `${w.page?.name ?? "a document"}, p. ${String(w.page?.page ?? "")}`,
+        );
+        if (w.already) {
+          detail = `Already linked to ${target}`;
+        } else {
+          detail =
+            action === "link"
+              ? `Source: ${target}`
+              : `Removed source: ${target}`;
+        }
+      } else if (action === "add" || action === "change") {
+        const parts: string[] = [];
+        for (const [key, field] of Object.entries(kind.fields)) {
+          if (action === "add") {
+            const now = shownField(field, after, links);
+            if (now === undefined || now === "unknown") continue;
+            if (
+              field.type === "boolean" &&
+              field.notNull &&
+              after[field.column] === 0
+            ) {
+              continue;
+            }
+            if (kind.inLabel.includes(key)) continue;
+            if (result && key === "flag") continue;
+            if (
+              kind.name === "result" &&
+              key === "in_test" &&
+              now === after["test_name"]
+            ) {
+              continue;
+            }
+            if (
+              kind.name === "care_event" &&
+              key === "type" &&
+              (now === "immunisation" || now === "procedure")
+            ) {
+              continue;
+            }
+            const printedAs = {
+              test_number: "value_number",
+              test_second_number: "second_number",
+            }[key];
+            if (printedAs !== undefined && after[key] === after[printedAs]) {
+              continue;
+            }
+            parts.push(
+              field.shown === "status"
+                ? plain(cut(now))
+                : `${field.shown} ${plain(cut(now))}`,
+            );
+            continue;
+          }
+          if (before && storedOf(field, before) === storedOf(field, after)) {
+            continue;
+          }
+          let then = (before && shownField(field, before, links)) ?? "Not set";
+          let now = shownField(field, after, links) ?? "Not set";
+          if (then === now && field.type === "test") {
+            const col = field.column;
+            then = `${then} (${String(before?.[col])})`;
+            now = `${now} (${String(after[col])})`;
+          }
+          [then, now] = apart(then, now);
+          parts.push(`${field.shown} ${plain(then)} → ${plain(now)}`);
+        }
+        if (parts.length > 0) detail = parts.join(" · ");
+
+        if (w.cites.length > 0) {
+          const sources = w.cites.map((cite) => plain(cited(cite)));
+          if (w.source) sources.push("Your message");
+          source = sources.join(" · ");
+        } else if (w.page && w.item) {
+          const where =
+            documents.length === 1
+              ? `p. ${String(w.page.page)}`
+              : `${plain(w.page.name)}, p. ${String(w.page.page)}`;
+          source = w.source ? `${where} · Your message` : where;
+        } else if (w.source) {
+          source = "Your message";
+        }
+      }
+
+      return {
+        action,
+        category,
+        label,
+        ...(kind.name === "result" && {
+          value: [after.value_text, after.unit].filter(Boolean).join(" "),
+          ...(typeof after.flag_text === "string" && { flag: after.flag_text }),
+          ...(typeof after.measured_at === "string" && {
+            date: after.measured_at,
+          }),
+        }),
+        ...(detail !== undefined && detail !== "" && { detail }),
+        ...(source !== undefined && source !== "" && { source }),
+        ...(path !== undefined && { path }),
+      };
+    });
 
   const title = !written.some((w) => w.item)
     ? "Saved"

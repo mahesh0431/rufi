@@ -6,7 +6,7 @@ description: When the user asks about a document they added, its reading or its 
 # Documents
 
 - What the user sends is read by readers you start: each copies a document's pages as printed, and you sort the copies into documents and draft their results (the sorting-documents skill). When the user asks about a document that isn't read or sorted yet, say so; don't guess what it says, and save nothing from it until its drafts are there.
-- A document's draft items hold only its results (lab results and measurements, as printed). Anything else printed, such as a lab's remark, a comment, a prescription's medicines or advice, is only in the page's copy and on the page: when the user asks what a document says, read its copies or look at its pages.
+- The document’s items hold results. Its extracts can hold medicines, visits and other facts. Check the page or its copy for the full wording.
 - A paper from a doctor's visit (a prescription, an e-prescription, a discharge summary) is saved as a Visit, as the visits skill says: in your reply about it, propose its Visit beside its drafts.
 - When a document's page implies a follow-up, end the answer by offering to add it, as the follow-ups skill says, also when the user said not to save yet: an offer saves nothing.
 - Draft items are not saved, not the record. Never count them in an answer about the record; when you mention one, say what it is: an untouched item is a draft from the document; an item with fixed_by_user is the user's fix from the document's page, not saved yet, and drafted is what was drafted.

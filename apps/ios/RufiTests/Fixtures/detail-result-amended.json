@@ -5,6 +5,7 @@
     "test": "TSH",
     "value": "2.1",
     "category": "lab",
+    "document": "doc-asha-aug",
     "number": 2.1,
     "unit": "mIU/L",
     "range": "0.4 - 4.0",
@@ -22,6 +23,7 @@
       "deleted": false
     }
   ],
+  "linked": [{ "kind": "follow_up", "id": "fu-a5", "label": "Recheck TSH" }],
   "history": [],
   "entered": "2026-08-13T09:01:00Z",
   "replacedBy": {
@@ -30,6 +32,7 @@
     "test": "TSH",
     "value": "4.6",
     "category": "lab",
+    "document": "doc-asha-sep",
     "number": 4.6,
     "unit": "mIU/L",
     "range": "0.4 - 4.0",

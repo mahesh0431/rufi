@@ -63,10 +63,10 @@ const Input = Schema.Struct({
 export const getDocuments = defineTool({
   name: "get_documents",
   description: `Reads the active person's documents (read only; Rufi chooses the person).
-- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost|deleted), sorting state, files/pages.
+- No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost), sorting state, files/pages.
 - document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).
 - document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.
-- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading ids.
+- document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading versions.
 Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART.items)} items, ${String(PART.copies)} copies; pass \`next\` as \`after\`.`,
   input: Input,
   callers: "model",
@@ -211,7 +211,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
         file: view.fileName,
         ...(copy && {
           copy: copy.text,
-          reading: copy.jobId,
+          reading: copy.version,
           ...(copy.outcome !== "read" && { copied_as: copy.outcome }),
         }),
       };
@@ -258,7 +258,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
             ? {
                 outcome: p.copy.outcome,
                 sorted: p.copy.sorted,
-                reading: p.copy.jobId,
+                reading: p.copy.version,
                 copy: p.copy.text,
               }
             : { copy: null, note: "The reader has no copy of this page." }),
@@ -279,7 +279,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
     const from = Number(at);
     const status = (await readings(store).statuses(personId)).get(document.id);
     const counted = await db
-      .selectFrom("draft_items")
+      .selectFrom("document_extracts")
       .select((eb) => eb.fn.countAll<number>().as("items"))
       .where("person_id", "=", personId)
       .where("document_id", "=", document.id)
@@ -312,7 +312,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
     };
     const itemsPart = async (offset: number) => {
       const rows = await db
-        .selectFrom("draft_items")
+        .selectFrom("document_extracts")
         .select([
           "id",
           "version",
@@ -322,7 +322,8 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
           "original",
           "unsure",
           "quote",
-          "job_id",
+          "copy_version",
+          "kind",
           "saved_as",
           "record_id",
         ])
@@ -336,35 +337,55 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
         .execute();
       const shown = rows.slice(0, PART.items);
       return {
-        items: shown.map((d) => {
-          const unsure = JSON.parse(d.unsure) as string[];
-          const fields = JSON.parse(d.fields) as Fields;
-          const drafted = readerValues(
-            fields,
-            JSON.parse(d.original) as Fields,
-          );
-          const copy = addPages.find((p) => p.position === d.page)?.copy;
-          return {
+        items: shown
+          .filter((d) => d.kind === "result")
+          .map((d) => {
+            const unsure = JSON.parse(d.unsure) as string[];
+            const fields = JSON.parse(d.fields) as Fields;
+            const drafted = readerValues(
+              fields,
+              JSON.parse(d.original) as Fields,
+            );
+            const copy = addPages.find((p) => p.position === d.page)?.copy;
+            return {
+              id: d.id,
+              kind: d.kind,
+              version: d.version,
+              page: d.page,
+              status: d.status === "pending" ? "not saved" : d.status,
+              ...(d.status === "saved" && {
+                saved_as: d.saved_as,
+                record: d.record_id,
+              }),
+              ...fields,
+              ...(d.quote !== null && { quote: d.quote }),
+              ...(Object.keys(drafted).length > 0 && {
+                fixed_by_user: true,
+                drafted,
+              }),
+              ...(unsure.length > 0 && { worth_a_look: unsure }),
+              ...(d.quote !== null &&
+                copy !== undefined &&
+                copy.version !== d.copy_version && { out_of_date: true }),
+            };
+          }),
+        extracts: shown
+          .filter((d) => d.kind !== "result")
+          .map((d) => ({
             id: d.id,
+            kind: d.kind,
             version: d.version,
             page: d.page,
-            status: d.status === "pending" ? "not saved" : d.status,
-            ...(d.status === "saved" && {
-              saved_as: d.saved_as,
-              record: d.record_id,
-            }),
-            ...fields,
-            ...(d.quote !== null && { quote: d.quote }),
-            ...(Object.keys(drafted).length > 0 && {
-              fixed_by_user: true,
-              drafted,
-            }),
-            ...(unsure.length > 0 && { worth_a_look: unsure }),
-            ...(d.quote !== null &&
-              copy !== undefined &&
-              copy.jobId !== d.job_id && { out_of_date: true }),
-          };
-        }),
+            status: d.status,
+            fields: JSON.parse(d.fields) as Record<string, unknown>,
+            quote: d.quote,
+            worth_a_look: JSON.parse(d.unsure) as string[],
+            saved_as: d.saved_as,
+            record: d.record_id,
+            out_of_date:
+              addPages.find((p) => p.position === d.page)?.copy?.version !==
+              d.copy_version,
+          })),
         more: rows.length > PART.items ? offset + PART.items : undefined,
       };
     };
@@ -403,7 +424,6 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
             }),
           },
         }),
-      ...(status?.error && { failed: status.error }),
       draft_items: counted.items,
     };
     if (part === "items") {
@@ -411,6 +431,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
       return {
         document: about,
         items: items.items,
+        ...(items.extracts.length > 0 && { extracts: items.extracts }),
         ...(items.more !== undefined && {
           next: `items:${String(items.more)}`,
         }),
@@ -440,6 +461,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
       document: about,
       pages: listed.pages,
       items: items.items,
+      ...(items.extracts.length > 0 && { extracts: items.extracts }),
       ...(items.items.length > 0 && {
         note: "These draft items are not saved: they are not the user's record yet.",
       }),
@@ -450,7 +472,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
 
 export const sortDocuments = defineTool({
   name: "sort_documents",
-  description: `Sorts an add's pages into documents and writes draft lab/measurement items from reader copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits ("1[0?]4"), give your reading ("104") and note why in worth_a_look. All or nothing, idempotent.`,
+  description: `Sorts an add's pages into documents and writes draft lab/measurement items and optional extracts from page copies (see sorting-documents skill). First sort uses the add's id for its first document; omit id to split a new document; omitted pages stay put; pages cited by saved results stay in their document. Replaces untouched drafts on named pages; writes nothing to the health record. For unclear digits ("1[0?]4"), give your reading ("104") and note why in worth_a_look. All or nothing, idempotent.`,
   input: SortInput,
   callers: "model",
   readOnly: false,
@@ -472,7 +494,7 @@ export const sortDocuments = defineTool({
       drafts: [
         {
           page: 1,
-          reading: "01a12345-0000-7000-8000-000000000009",
+          reading: 1,
           test_name: "Sodium",
           value_text: "139",
           value_number: 139,
@@ -483,7 +505,7 @@ export const sortDocuments = defineTool({
         },
         {
           page: 1,
-          reading: "01a12345-0000-7000-8000-000000000009",
+          reading: 1,
           test_name: "Potassium",
           value_text: "4.2",
           value_number: 4.2,
@@ -505,7 +527,7 @@ export const sortDocuments = defineTool({
 
 export const saveReading = defineTool({
   name: "save_reading",
-  description: `Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Counts toward the reading job shared with parent/helpers; writes nothing to the health record. All or nothing, idempotent.`,
+  description: `Saves page copies for a document reading (see reading-documents skill): Markdown as printed with unclear marks, each page once with outcome read, nothing_here (blank), or unreadable (with why + partial copy). Each page gets a new reading version; writes nothing to the health record. All or nothing, idempotent.`,
   input: SaveReadingInput,
   callers: "model",
   readOnly: false,

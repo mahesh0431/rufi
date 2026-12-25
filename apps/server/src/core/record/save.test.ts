@@ -1,3 +1,5 @@
+import { recentSaves } from "./read.ts";
+import { threadViews } from "./threads.ts";
 // Saving to the record (ADR 0005 / ADR 0006): atomic multi-record save +
 // receipt + undo, rollback on error, replay idempotency, person scope,
 // chat-only write boundary, clinical health safety rules, document-result
@@ -129,6 +131,80 @@ const written = () => ({
 });
 
 describe("save_changes", () => {
+  it("refuses to turn a recorded 168 lb into 168 kg by assigning the weight key", async () => {
+    store.db.exec(`UPDATE tests SET unit='lb' WHERE id='tst-weight';
+      UPDATE results SET unit='lb',value_text='168',value_number=168,test_number=168 WHERE test_id='tst-weight'`);
+    await say("Link my weight to the scale");
+    const result = await save([
+      {
+        action: "change",
+        kind: "test",
+        id: "tst-weight",
+        fields: { canonical_key: "weight" },
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.body.issues[0]?.fix).toMatch(/lb.*kg/);
+    expect(row("tests", "tst-weight")).toMatchObject({
+      unit: "lb",
+      canonical_key: null,
+    });
+    expect(
+      rows(
+        "SELECT value FROM unified_measurements WHERE person_id='asha' AND metric='weight'",
+      ),
+    ).toEqual([]);
+  });
+
+  it("names the test holding the key and rolls back both changes", async () => {
+    await say("Use Weight for my scale");
+    const key = { canonical_key: "weight" };
+    const result = await save([
+      { kind: "test", action: "change", id: "tst-weight", fields: key },
+      {
+        kind: "test",
+        action: "add",
+        fields: {
+          name: "Home weight",
+          category: "measurement",
+          unit: "kg",
+          ...key,
+        },
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.body.issues[0]?.fix).toContain("Weight (tst-weight)");
+    expect(row("tests", "tst-weight").canonical_key).toBeNull();
+    expect(rows("SELECT id FROM tests WHERE name='Home weight'")).toEqual([]);
+  });
+
+  it("removing a source cannot mark an unrelated extract saved", async () => {
+    store.db.exec(
+      `INSERT INTO document_extracts (id,person_id,document_id,page,seq,copy_version,kind,fields,original,created_at) VALUES ('pending','asha','doc-asha-aug',2,1,1,'visit','{}','{}','${SUNDAY_10AM}')`,
+    );
+    await say("Take the first page off this result");
+    const result = await save([
+      {
+        kind: "result",
+        action: "remove_source",
+        id: "res-a1",
+        from: [
+          {
+            document: "doc-asha-aug",
+            page: 1,
+            extract: { id: "pending", version: 1 },
+          },
+        ],
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(row("document_extracts", "pending")).toMatchObject({
+      status: "pending",
+      operation_id: null,
+      record_id: null,
+    });
+  });
+
   it("writes multi-record save, operation, record_changes, and receipt in one tx; reverse restores prior state", async () => {
     await say("I stopped creatine because of a stomach upset");
     const before = row("medicine_uses", "med-a2");
@@ -235,7 +311,6 @@ describe("save_changes", () => {
               kind: "result",
               action: "add",
               fields: {
-                category: "lab",
                 test: "LDL",
                 value: "120",
                 in_test: "tst-ldl",
@@ -644,7 +719,6 @@ describe("save_changes", () => {
             test: "HbA1c",
             value: "6.4",
             unit: "%",
-            category: "lab",
             in_test: "tst-hba1c",
             measured: { date: "2026-10-03", words: "yesterday" },
           },
@@ -656,7 +730,6 @@ describe("save_changes", () => {
             test: "Weight",
             value: "61.2",
             unit: "kg",
-            category: "measurement",
             in_test: "tst-weight",
             measured: { date: "2026-10-04", words: "today" },
           },
@@ -664,7 +737,12 @@ describe("save_changes", () => {
         {
           kind: "test",
           action: "add",
-          fields: { name: "Ferritin", section: "Iron", unit: "ng/mL" },
+          fields: {
+            category: "lab",
+            name: "Ferritin",
+            section: "Iron",
+            unit: "ng/mL",
+          },
         },
         {
           kind: "visit",
@@ -715,16 +793,10 @@ describe("save_changes", () => {
       items: [
         {
           action: "add",
-          category: "Medicine",
-          label: "Vitamin D3_Plus* 10,000 IU",
-          detail: 'directions daily · current · start 3 Oct 2026 ("yesterday")',
-          source: "Your message",
-          path: `/record/medicine_use?open=${String(medId)}`,
-        },
-        {
-          action: "add",
           category: "Lab result",
           label: "HbA1c 6.4 %",
+          value: "6.4 %",
+          date: "2026-10-03",
           detail: 'measured 3 Oct 2026 ("yesterday")',
           source: "Your message",
           path: `/tests/tst-hba1c?open=${String(labId)}`,
@@ -733,23 +805,33 @@ describe("save_changes", () => {
           action: "add",
           category: "Measurement",
           label: "Weight 61.2 kg",
+          value: "61.2 kg",
+          date: "2026-10-04",
           detail: 'measured 4 Oct 2026 ("today")',
           source: "Your message",
           path: `/record/measurement?open=${String(measId)}`,
         },
         {
           action: "add",
-          category: "Test",
-          label: "Ferritin",
-          detail: "section Iron · unit ng/mL",
+          category: "Medicine",
+          label: "Vitamin D3_Plus* 10,000 IU",
+          detail: 'directions daily · current · start 3 Oct 2026 ("yesterday")',
           source: "Your message",
-          path: `/tests/${String(testId)}`,
+          path: `/record/medicine_use?open=${String(medId)}`,
+        },
+        {
+          action: "change",
+          category: "Medicine",
+          label: "Creatine 5 g",
+          detail: "status current → paused",
+          source: "Your message",
+          path: "/record/medicine_use?open=med-a2",
         },
         {
           action: "add",
           category: "Visit",
           label: "Dr. Rao · City Clinic",
-          detail: "setting clinic · as written Routine check-in.",
+          detail: "completed · setting clinic · as written Routine check-in.",
           source: "Your message",
           path: `/visits/${String(visitId)}`,
         },
@@ -777,12 +859,12 @@ describe("save_changes", () => {
           path: "/settings/profile",
         },
         {
-          action: "change",
-          category: "Medicine",
-          label: "Creatine 5 g",
-          detail: "status current → paused",
+          action: "add",
+          category: "Test",
+          label: "Ferritin",
+          detail: "category lab · section Iron · unit ng/mL",
           source: "Your message",
-          path: "/record/medicine_use?open=med-a2",
+          path: `/tests/${String(testId)}`,
         },
       ],
     });
@@ -823,16 +905,19 @@ describe("save_changes", () => {
       title: "Saved",
       items: [
         {
-          action: "remove",
-          category: "Medicine",
-          label: "Vitamin D3_Plus* 10,000 IU",
-        },
-        {
           action: "link",
           category: "Lab result",
           label: "Vitamin D 22 ng/mL",
+          value: "22 ng/mL",
+          date: "2026-05",
+          flag: "Low",
           detail: "Source: Sunrise Labs August.pdf, p. 2",
           path: "/tests/tst-vitd?open=res-a7",
+        },
+        {
+          action: "remove",
+          category: "Medicine",
+          label: "Vitamin D3_Plus* 10,000 IU",
         },
       ],
     });
@@ -840,19 +925,62 @@ describe("save_changes", () => {
       title: "Saved",
       items: [
         {
+          action: "unlink",
+          category: "Lab result",
+          label: "Vitamin D 22 ng/mL",
+          value: "22 ng/mL",
+          date: "2026-05",
+          flag: "Low",
+          detail: "Removed source: Sunrise Labs August.pdf, p. 2",
+          path: "/tests/tst-vitd?open=res-a7",
+        },
+        {
           action: "restore",
           category: "Medicine",
           label: "Vitamin D3_Plus* 10,000 IU",
           path: `/record/medicine_use?open=${String(medId)}`,
         },
-        {
-          action: "unlink",
-          category: "Lab result",
-          label: "Vitamin D 22 ng/mL",
-          detail: "Removed source: Sunrise Labs August.pdf, p. 2",
-          path: "/tests/tst-vitd?open=res-a7",
-        },
       ],
     });
   });
+});
+
+it("refuses cross-person links and restores ordered membership from the previous save", async () => {
+  await say("Keep thyroid results together");
+  const members = [{ kind: "test", id: "tst-ft4" }];
+  const add = await save([
+    {
+      kind: "thread",
+      action: "add",
+      fields: { name: "Thyroid", main_test: "tst-tsh", members },
+    },
+  ]);
+  expect(add.ok).toBe(true);
+  const id = add.body.result.changes[0]?.id ?? "";
+  const change = { kind: "thread", action: "change", id };
+  const foreign = await save(
+    [{ ...change, fields: { members: [{ kind: "test", id: "tst-ldl" }] } }],
+    "wrong",
+  );
+  expect(foreign.ok).toBe(false);
+  expect(() => {
+    store.db
+      .prepare("UPDATE record_links SET to_id='tst-ldl' WHERE from_id=?")
+      .run(id);
+  }).toThrow("FOREIGN KEY");
+  expect(
+    (await save([{ ...change, fields: { members: [] } }], "clear")).ok,
+  ).toBe(true);
+  const last = (await recentSaves(store, "asha"))[0]?.changes[0];
+  expect(last).toMatchObject({ before: { members }, after: { members: [] } });
+  if (!last || !("before" in last)) throw new Error("missing previous fields");
+  expect((await save([{ ...change, fields: last.before }], "undo")).ok).toBe(
+    true,
+  );
+  const views = threadViews(store);
+  expect(await views.thread("asha", id)).toMatchObject({
+    thread: { members },
+    main: { latest: { id: "res-a5" } },
+  });
+  expect(await views.thread("ravi", id)).toBeUndefined();
 });

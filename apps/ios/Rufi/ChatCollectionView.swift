@@ -3861,7 +3861,6 @@ private struct HostedRowRootView: View {
                 running: running,
                 since: since,
                 unfolded: unfolded,
-                showStepsGone: Transcript.activitySegmentIndex(for: activityKey) == 0,
                 showDuration: latestKey == turn.id,
                 onToggle: { onToggleActivity(activityKey, running, !unfolded) },
                 open: onOpenStep

@@ -119,7 +119,7 @@ const follow = (
   add("follow_up", {
     title,
     due: due === "next_visit" ? due : date(due),
-    about,
+    about: [about],
     status,
     outcome,
   });
@@ -154,9 +154,16 @@ function diary(day: string, values: Panel) {
     const [number, second] = String(v).split("/").map(Number);
     return {
       key,
+      quote:
+        day === "2025-01-13"
+          ? "Seated BP 148/90, 76.2 kg"
+          : bp
+            ? `Clinic BP seated ${String(v)}`
+            : key === "wt"
+              ? `weight ${String(v)} kg`
+              : `${sgpt ? "SGPT" : name} ${String(v)}`,
       fields: {
         test: sgpt ? "SGPT" : name,
-        category: bp || key === "wt" ? "measurement" : "lab",
         value: String(v),
         number,
         test_number: si ? 116 : number,
@@ -240,6 +247,7 @@ export async function story(store: Store, home: string, now: Date) {
       medicine,
       ref,
       rxPage,
+      evidence,
       members,
       readingFinished,
       savedTest,
@@ -329,6 +337,8 @@ Amoxicillin allergy confirmed in 2016, severe hives and lip swelling, went to ur
           "06:30",
           "With breakfast at 6:30 am",
           "Knees",
+          {},
+          { display_name: "Calcium + vitamin D3" },
         ),
       ],
       [
@@ -407,13 +417,13 @@ When should I repeat my thyroid tests?`,
           "medicine_use",
           ca,
           { directions: "With dinner at 7 pm", times: ["19:00"] },
-          atVisit("v3"),
+          { from: [{ visit: { ref: "v3" } }, evidence("D", 1, 2)] },
         ),
         change(
           "medicine_use",
           thy,
           { directions: "At 6 am with water, breakfast one hour later" },
-          atVisit("v3"),
+          { from: [{ visit: { ref: "v3" } }, evidence("D", 1, 1)] },
         ),
       ],
       vitals("2025-09-19", "144/88", "74.8"),
@@ -444,9 +454,11 @@ Retinal screening at Paperboat Eye Room on 18 Dec 2025, no retinopathy.`,
           "Clinic",
           "Fatigue and tingling",
           letter + "\n\n## Prescription\n" + prescription,
-          [rxPage(3), rxPage(4)],
+          [rxPage(3), evidence("A", 4, 1)],
         ),
-        condition("Vitamin B12 deficiency", "2026-04-11", atVisit("v4")),
+        condition("Vitamin B12 deficiency", "2026-04-11", {
+          from: [{ visit: { ref: "v4" } }, evidence("A", 4, 2)],
+        }),
         med(
           "Cyanocobalamin",
           "1,000 mcg",
@@ -454,8 +466,14 @@ Retinal screening at Paperboat Eye Room on 18 Dec 2025, no retinopathy.`,
           "08:00",
           "Once daily at 8 am",
           "Vitamin B12 deficiency",
-          { from: [{ visit: { ref: "v4" } }, rxPage(3)] },
+          { from: [{ visit: { ref: "v4" } }, evidence("A", 3, 1)] },
         ),
+        {
+          kind: "medicine_use",
+          action: "link",
+          id: medicine("Metformin hydrochloride extended release"),
+          from: [evidence("A", 3, 2)],
+        },
         symptom("Fatigue", "2026-03-15", "General", undefined, {
           severity: "Limits evening walks",
         }),
@@ -572,7 +590,8 @@ ${diaryLine("2026-07-10", july)}`,
     const q = await tool("ask", {
       key: "Calf and follow-ups",
       details: `- Right calf tightness since ${shown(onset)}\n- Eye screening and home BP readings\n- Dr Iyer on ${booking} at 10:30, ask about the calf\n- Repeat HbA1c in ${later.words}`,
-      question: "Save the symptom and these five follow-ups?",
+      question:
+        "Save the symptom and these four follow-ups and the appointment?",
       answers: [
         {
           label: "Save all",
@@ -608,11 +627,18 @@ ${diaryLine("2026-07-10", july)}`,
           day(0),
           ref("result", result("bp", "2026-12-11")),
         ),
-        follow(
-          "Endocrinology with Dr Iyer, Fern Arch",
-          day(4) + "T10:30",
-          ref("condition", id("conditions", "name='Hypothyroidism'")),
-        ),
+        add("visit", {
+          status: "planned",
+          date: date(day(4) + "T10:30"),
+          doctor: "Dr Iyer",
+          place: fern,
+          reason: "Endocrinology",
+          about: [
+            ref("condition", id("conditions", "name='Hypothyroidism'")),
+            ref("condition", id("conditions", "name='Type 2 diabetes'")),
+            ref("symptom", calf),
+          ],
+        }),
         follow("Repeat HbA1c", later.date, ref("result", a1)),
         follow(
           "Ask about the new calf tightness",
@@ -639,6 +665,68 @@ ${diaryLine("2026-07-10", july)}`,
       day(-1) + "T18:16",
       `Show my TSH before and after moving calcium to dinner. Please make a short brief for Dr Iyer on ${booking}.\n\n${privateNote}`,
     );
+    const appointment = ref("visit", id("visits", "status='planned'"));
+    const test = (key: TestKey) => ref("test", savedTest(key));
+    const diagnosis = (name: string) =>
+      ref("condition", id("conditions", "name=?", name));
+    const drug = (name: string) => ref("medicine_use", medicine(name));
+    const symptomLink = (name: string) =>
+      ref("symptom", id("symptoms", "name=?", name));
+    const thread = (
+      name: string,
+      key: TestKey,
+      links: Link[],
+      quote?: string,
+    ) =>
+      add(
+        "thread",
+        { name, main_test: savedTest(key), members: links },
+        { quote },
+      );
+    await save([
+      thread(
+        "Thyroid",
+        "tsh",
+        [
+          diagnosis("Hypothyroidism"),
+          test("ft"),
+          drug("Levothyroxine sodium"),
+          drug(calcium),
+          ref("visit", v3),
+          ref("follow_up", id("follow_ups", "title LIKE 'Repeat thyroid%'")),
+          appointment,
+        ],
+        privateNote,
+      ),
+      thread("Diabetes", "a1", [
+        diagnosis("Type 2 diabetes"),
+        test("glu"),
+        test("gfr"),
+        test("acr"),
+        drug("Metformin hydrochloride extended release"),
+        ref("care_event", id("care_events", "name='Retinal screening'")),
+        ...members(
+          "follow_ups",
+          "follow_up",
+          "title IN ('Repeat HbA1c','Book annual retinal screening')",
+        ),
+      ]),
+      thread("Vitamin B12", "b12", [
+        diagnosis("Vitamin B12 deficiency"),
+        drug("Cyanocobalamin"),
+        ref("visit", v4),
+        symptomLink("Fatigue"),
+        symptomLink("Tingling"),
+      ]),
+      thread("Cholesterol", "ldl", [
+        diagnosis("Dyslipidaemia"),
+        test("hdl"),
+        test("tg"),
+        ...members("medicine_uses", "medicine_use", "name='Atorvastatin'"),
+        ...members("visits", "visit", "date IN ('2025-01-13','2025-03-15')"),
+        symptomLink("Thigh aches"),
+      ]),
+    ]);
     await brief(
       `# Endocrinology Visit — ${booking}
 
@@ -667,7 +755,7 @@ Atorvastatin 10 mg at 9 pm. Confirmed amoxicillin allergy with severe hives and 
         ref("visit", v3),
         ref("visit", v4),
         ref("symptom", calf),
-        ref("follow_up", id("follow_ups", "title LIKE 'Endocrinology%'")),
+        appointment,
       ],
     );
     const points = db
@@ -715,7 +803,9 @@ Atorvastatin 10 mg at 9 pm. Confirmed amoxicillin allergy with severe hives and 
     reader.close();
   }
   // The scripted turns have no activity in the agent database.
-  db.exec("UPDATE turns SET agent_turn_id = NULL");
+  db.exec(
+    "UPDATE turns SET agent_turn_id = NULL; DELETE FROM agent_owners WHERE agent_id IN ('demo-asha','demo-ravi')",
+  );
 
   let clock = now;
   const doses = doseLog(store, () => clock);

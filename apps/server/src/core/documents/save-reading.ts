@@ -1,24 +1,15 @@
-// A reading saved: a reading agent copies each page into its working
-// folder, splits its notes by page itself and calls save_reading. In the
-// call's transaction (the chat's, which keeps the call) Rufi writes its copy
-// of each page with the page's bookkeeping (copies.ts) for the job the save
-// counts for (jobs.ts): the working one handed to this agent or the
-// nearest above it. Once every page that job asked for is saved, it is done
-// (reading.ts), and its pages wait to be sorted. A save with no working job
-// makes one, done at once. Code reads none of the words. It keeps only what must never go wrong: whose document it is, that
-// it wasn't deleted first, and that each page is the document's, once. What
-// Rufi keeps of the call holds no page text: deleting the document takes its
-// words with it. The same call again gets its kept answer.
+// A save replaces each page's copy in one transaction. Keep text out of
+// the call log, and replay the kept answer on a retry.
 import { Schema } from "effect";
 import type { Transaction } from "kysely";
-import { v7 as uuid } from "uuid";
+
 import type { Store } from "../store/database.ts";
 import type { Tables } from "../store/tables.ts";
 import { Refusal, type Issue } from "../tools/registry.ts";
 import { PageCopy, writeCopy } from "./copies.ts";
 import { DELETED_DOCUMENT, ranges } from "./naming.ts";
-import { jobFor } from "./jobs.ts";
-import { finishIn } from "./reading.ts";
+
+import { settle } from "./reading.ts";
 
 type Trx = Transaction<Tables>;
 
@@ -48,14 +39,13 @@ export interface SaveReadingScope {
   callId: string;
   /** The saving agent, then the agent that started it, up to Rufi AI. */
   line: readonly string[];
-  /** Whether a hand-off's message, by its call, has gone to its agent. */
-  taken?: (call: string) => boolean;
 }
 
 export interface SaveReadingAnswer {
   saved: true;
-  /** The reading's id: its copies name it in get_documents. */
-  reading: string;
+  /** A common copy version when every saved page has the same one. */
+  reading?: number;
+  readings: Record<number, number>;
   pages: string;
   unreadable?: string;
   /** The document's pages no reading has copied yet. */
@@ -203,27 +193,7 @@ export function saveReading(
     }
     const rows = await trx
       .selectFrom("document_pages as p")
-      .select([
-        "p.position",
-        (eb) =>
-          eb
-            .exists(
-              eb
-                .selectFrom("page_copies as c")
-                .innerJoin("jobs as j", (join) =>
-                  join
-                    .onRef("j.person_id", "=", "c.person_id")
-                    .onRef("j.id", "=", "c.job_id"),
-                )
-                .select("c.job_id")
-                .whereRef("c.person_id", "=", "p.person_id")
-                .whereRef("c.file_id", "=", "p.file_id")
-                .whereRef("c.page_in_file", "=", "p.page_in_file")
-                // A finished reading's copy, as sorting counts it.
-                .where("j.state", "!=", "working"),
-            )
-            .as("copied"),
-      ])
+      .select(["p.position", "p.reading_by", "p.copied_at"])
       .where("p.person_id", "=", personId)
       .where("p.document_id", "=", document.id)
       .where("p.file_id", "is not", null)
@@ -257,83 +227,47 @@ export function saveReading(
 
     const at = now();
     const saved = input.pages.map((p) => p.page);
-    const sorted = (pages: Iterable<number>) =>
-      [...new Set(pages)].sort((a, b) => a - b);
-    const found = await jobFor(
-      trx,
-      personId,
-      document.id,
-      scope.line,
-      scope.taken,
-    );
-    // No job working on it here: one is made for this save, its targets
-    // also the document's pages no finished reading has copied, so they
-    // show as not looked at, never as read, until a reading saves them.
-    const missing = found
-      ? []
-      : rows
-          .filter((p) => !p.copied && !saved.includes(p.position))
-          .map((p) => p.position);
-    const job = found ?? {
-      id: uuid(),
-      targets: [] as number[],
-    };
-    const targets = sorted([...job.targets, ...saved, ...missing]);
-    if (found) {
-      await trx
-        .updateTable("jobs")
-        .set({ targets: JSON.stringify(targets) })
-        .where("id", "=", job.id)
-        .execute();
-    } else {
-      await trx
-        .insertInto("jobs")
-        .values({
-          id: job.id,
-          person_id: personId,
-          kind: "document_read",
-          agent_id: scope.line[0] ?? null,
-          state: "working",
-          document_id: document.id,
-          targets: JSON.stringify(targets),
-          started_at: at,
-          created_at: at,
-        })
-        .execute();
-    }
-    const run = {
-      jobId: job.id,
-      personId,
-      documentId: document.id,
-      targets,
-    };
+    const waiting = rows
+      .filter(
+        (p) =>
+          p.reading_by !== null &&
+          scope.line.includes(p.reading_by) &&
+          !seen.has(p.position),
+      )
+      .map((p) => p.position);
+    const missing = rows
+      .filter((p) => !p.reading_by && !p.copied_at && !seen.has(p.position))
+      .map((p) => p.position);
+    const readings: Record<number, number> = {};
     for (const { page, ...copy } of input.pages) {
-      await writeCopy(trx, run, page, copy, at);
+      const owner = rows.find((p) => p.position === page)?.reading_by;
+      if (owner && !scope.line.includes(owner))
+        throw new Refusal("Another agent is reading this page.");
+      readings[page] = await writeCopy(
+        trx,
+        personId,
+        document.id,
+        page,
+        copy,
+        at,
+      );
     }
-    // Done once every page it asked for has its copy: a helper's save and
-    // its parent's count together.
-    const copied = new Set(
-      (
-        await trx
-          .selectFrom("page_copies as c")
-          .innerJoin("document_pages as p", (join) =>
-            join
-              .onRef("p.person_id", "=", "c.person_id")
-              .onRef("p.file_id", "=", "c.file_id")
-              .onRef("p.page_in_file", "=", "c.page_in_file"),
-          )
-          .select("p.position")
-          .where("c.person_id", "=", personId)
-          .where("c.job_id", "=", job.id)
-          .where("p.document_id", "=", document.id)
-          .execute()
-      ).map((c) => c.position),
-    );
-    const waiting = targets.filter(
-      (page) => !copied.has(page) && !missing.includes(page),
-    );
-    if (waiting.length === 0) await finishIn(trx, run, at);
-
+    if (missing.length)
+      await trx
+        .updateTable("document_pages")
+        .set({ state: "not_looked_at" })
+        .where("person_id", "=", personId)
+        .where("document_id", "=", document.id)
+        .where("position", "in", missing)
+        .execute();
+    await trx
+      .updateTable("documents")
+      .set((eb) => ({ version: eb("version", "+", 1), reading_ended: null }))
+      .where("person_id", "=", personId)
+      .where("id", "=", document.id)
+      .execute();
+    await settle(trx, personId, document.id);
+    const versions = [...new Set(Object.values(readings))];
     const unreadable = input.pages
       .filter((p) => p.outcome === "unreadable")
       .map((p) => p.page);
@@ -342,7 +276,8 @@ export function saveReading(
     const direct = scope.line.length <= 1;
     return {
       saved: true,
-      reading: run.jobId,
+      readings,
+      ...(versions.length === 1 && { reading: versions[0] as number }),
       pages: ranges(saved),
       ...(unreadable.length > 0 && { unreadable: ranges(unreadable) }),
       ...(missing.length > 0 && { not_read: ranges(missing) }),

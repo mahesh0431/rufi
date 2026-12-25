@@ -3,9 +3,10 @@
     {
       "id": "doc-asha-sep",
       "addedAt": "2026-09-02T18:30:00Z",
+      "packet": "doc-asha-sep",
       "kind": null,
-      "date": null,
-      "lab": null,
+      "date": "2026-09-01",
+      "lab": "Sunrise Labs",
       "place": null,
       "notSorted": false,
       "reader": null,
@@ -25,6 +26,7 @@
     {
       "id": "doc-asha-aug",
       "addedAt": "2026-08-13T09:00:00Z",
+      "packet": "doc-asha-aug",
       "kind": "lab_report",
       "date": "2026-08-12",
       "lab": "Sunrise Labs",
@@ -32,18 +34,17 @@
       "notSorted": false,
       "reader": null,
       "status": "done",
-      "statusLabel": "Not saved · 2 results",
+      "statusLabel": "Not saved · 3 results",
       "canRetry": false,
       "reading": {
         "saved": 2,
         "of": 2,
-        "results": 2,
+        "results": 3,
         "hasPending": true,
         "toCheck": 1,
         "itemsSaved": 0,
         "itemsSetAside": 0,
-        "canRetry": false,
-        "error": null
+        "canRetry": false
       },
       "files": [
         {

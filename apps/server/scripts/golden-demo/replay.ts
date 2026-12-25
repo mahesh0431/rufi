@@ -7,7 +7,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Store } from "../../src/core/store/database.ts";
 import { DEFAULT_MODEL } from "../../src/core/chat/models.ts";
-import { transcripts, type ChatRow } from "../../src/core/chat/transcript.ts";
+import {
+  transcripts,
+  type Step,
+  type ChatRow,
+} from "../../src/core/chat/transcript.ts";
 import { addRow, sendDocuments } from "../../src/core/chat/queue.ts";
 import { chipsOf } from "../../src/core/chat/refs.ts";
 import { rufiCaller } from "../../src/core/tools/tools.ts";
@@ -20,6 +24,8 @@ import { recordVersion, recordVersions } from "../../src/core/record/read.ts";
 import { shownDate as shown } from "../../src/core/record/dates.ts";
 import {
   papers,
+  description,
+  extracts,
   type Paper,
   type TestKey,
   rows,
@@ -57,6 +63,12 @@ export function replay(
     all = (sql: string, ...params: SQLInputValue[]) =>
       db.prepare(sql).all(...params);
   const chats = transcripts(store, iso);
+  const activity = new Map<string, Step[]>();
+  chats.readSteps({
+    of: (_agent, turns) =>
+      new Map(turns.map((id) => [id, activity.get(id) ?? []])),
+    details: () => undefined,
+  });
   const docs = documents(store, home, iso),
     sort = sorting(store, iso),
     draft = draftItems(store, () => undefined);
@@ -108,10 +120,25 @@ export function replay(
   async function tool(name: string, input: unknown) {
     tick();
     // As on the wire, omit optional fields that were left undefined.
-    const answer = await call(name, JSON.parse(JSON.stringify(input)), uuid());
+    const id = uuid();
+    const answer = await call(name, JSON.parse(JSON.stringify(input)), id);
+    const steps = activity.get(agentTurn) ?? [];
+    steps.push({
+      id,
+      position: steps.length + 1,
+      type: "step",
+      kind: "tool",
+      title: name,
+      detail: null,
+      status: answer.ok ? "done" : "failed",
+      text: null,
+      createdAt: iso(),
+      updatedAt: iso(),
+    });
+    activity.set(agentTurn, steps);
     if (!answer.ok) throw Error(name + " " + answer.text);
     const { result } = JSON.parse(answer.text) as {
-      result: { reading?: string; id?: string };
+      result: { reading?: number; id?: string };
     };
     return result;
   }
@@ -156,6 +183,10 @@ export function replay(
       );
       await sendDocuments(trx, person, ids, iso());
     });
+    if (!activity.size)
+      db.prepare(
+        "INSERT OR IGNORE INTO agent_owners(agent_id,person_id,chat_id,root,created_at) VALUES (?,?,?,1,?)",
+      ).run("demo-" + person, person, chat.id, iso());
     agentTurn = uuid();
     await chats.startTurn(
       chat,
@@ -163,7 +194,7 @@ export function replay(
       { id: "demo-" + person, model: DEFAULT_MODEL },
       [message],
     );
-    call = tools(turnScope(chat, agentTurn));
+    call = tools({ ...turnScope(chat, agentTurn), agent: "demo-" + person });
     for (const key of uploads) await read(key);
     const { seq } = await query
       .selectFrom("transcript_entries")
@@ -216,6 +247,7 @@ export function replay(
       return {
         kind,
         pages: positions,
+        ...description(key, positions[0]),
         ...(key !== "G" && {
           date: p.date,
           lab: p.issuer,
@@ -256,7 +288,12 @@ export function replay(
       drafts[0].value_text = "56B";
       drafts[0].value_number = undefined;
     }
-    await tool("sort_documents", { document, documents: groups, drafts });
+    await tool("sort_documents", {
+      document,
+      documents: groups,
+      drafts,
+      extracts: extracts(key, reading),
+    });
     if (key === "E") {
       const view = await draft.view(person, document);
       const item = view?.items[0];
@@ -269,7 +306,7 @@ export function replay(
   }
   async function save(
     changes: Change[],
-    entries: { key: TestKey; fields: object }[] = [],
+    entries: { key: TestKey; fields: object; quote?: string }[] = [],
     paper?: Paper,
   ) {
     const added = new Map<TestKey, Change>();
@@ -280,12 +317,27 @@ export function replay(
       if (!added.has(k))
         added.set(
           k,
-          add("test", { name, section, ...(unit && { unit }) }, { ref: k }),
+          add(
+            "test",
+            {
+              name,
+              section,
+              category: k === "bp" || k === "wt" ? "measurement" : "lab",
+              canonical_key:
+                k === "bp"
+                  ? "blood_pressure"
+                  : k === "wt"
+                    ? "weight"
+                    : undefined,
+              ...(unit && { unit }),
+            },
+            { ref: k },
+          ),
         );
       return { ref: k };
     }
-    const typed: Change[] = entries.map(({ key, fields }) =>
-      add("result", { ...fields, in_test: test(key) }),
+    const typed: Change[] = entries.map(({ key, fields, quote }) =>
+      add("result", { ...fields, in_test: test(key) }, { quote }),
     );
     const items = [];
     if (paper) {
@@ -317,7 +369,6 @@ export function replay(
             item: item.id,
             version: item.version,
             as: "new",
-            category: "lab",
             in_test: test(key),
             ...nums,
             ...(item.version > 1 && { value_number: r.value_number }),
@@ -359,6 +410,23 @@ export function replay(
     assert(row);
     return { document: row.document_id, page };
   };
+  const evidence = (key: "A" | "D", page: number, seq: number) => {
+    const packet = doc[key];
+    assert(packet);
+    const row = one(
+      `SELECT e.document_id,e.id,e.version FROM document_extracts e JOIN documents d ON e.person_id=d.person_id AND e.document_id=d.id WHERE e.person_id=? AND d.packet_id=? AND e.page=? AND e.seq=?`,
+      person,
+      packet,
+      page,
+      seq,
+    );
+    assert(row);
+    return {
+      document: row.document_id,
+      page,
+      extract: { id: row.id, version: row.version },
+    };
+  };
   const members = (table: string, kind: string, where = "1") =>
     all(`SELECT id FROM ${table} WHERE person_id=? AND ${where}`, person).map(
       (r) => ref(kind, r.id),
@@ -377,6 +445,7 @@ export function replay(
     medicine,
     ref,
     rxPage,
+    evidence,
     members,
     readingFinished,
     savedTest,

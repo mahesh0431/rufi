@@ -3,6 +3,7 @@
     "kind": "test",
     "id": "tst-tsh",
     "name": "TSH",
+    "category": "lab",
     "section": "Thyroid",
     "unit": "mIU/L"
   },
@@ -14,6 +15,7 @@
         "test": "TSH",
         "value": "4.6",
         "category": "lab",
+        "document": "doc-asha-sep",
         "number": 4.6,
         "unit": "mIU/L",
         "range": "0.4 - 4.0",

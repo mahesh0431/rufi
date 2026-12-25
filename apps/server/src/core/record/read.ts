@@ -13,6 +13,7 @@ import {
   type Field,
   type Kind,
   type Row,
+  type RecordLink,
 } from "./kinds.ts";
 
 /** Records of one kind shown at most; the tool's description says the same. */
@@ -20,8 +21,21 @@ export const RECORDS_SHOWN = 50;
 /** Latest saves shown. */
 export const SAVES_SHOWN = 5;
 
+/** Ordered membership for a record aliased r, including in history snapshots. */
+export const linkColumns = (kind: Kind) =>
+  kind.fields.members || kind.fields.about
+    ? sql`,(SELECT json_group_array(json_object('kind',l.to_kind,'id',l.to_id) ORDER BY l.rowid) FROM record_links l WHERE l.person_id=r.person_id AND l.from_kind=${kind.name} AND l.from_id=r.id AND l.removed_by IS NULL) AS links`
+    : sql``;
+export function linksIn(row: Row): RecordLink[] {
+  return (
+    typeof row.links === "string" ? JSON.parse(row.links) : (row.links ?? [])
+  ) as RecordLink[];
+}
+
 /** A field of a stored record in the shape save_changes takes it. */
 function given(field: Field, row: Row): unknown {
+  if (field.type === "due" && row["due_kind"] === "next_visit")
+    return "next_visit";
   const value = row[field.column];
   if (value === null || value === undefined) return undefined;
   switch (field.type) {
@@ -34,8 +48,8 @@ function given(field: Field, row: Row): unknown {
       // A due date is a date, or the next visit.
       if (value === "next_visit") return value;
       return { date: value, words: row[wordsColumn(field)] ?? undefined };
-    case "link":
-      return { kind: row["linked_kind"], id: value };
+    case "links":
+      return linksIn(row);
     case "amount":
       return { value, unit: row[unitColumn(field)] ?? undefined };
     case "test":
@@ -84,6 +98,8 @@ export function fieldsOf(
     const value = given(field, row);
     if (value !== undefined) fields[name] = value;
   }
+  if (kind.name === "result" && row["category"])
+    fields.category = row["category"];
   return fields;
 }
 
@@ -92,29 +108,49 @@ export function fieldsOf(
  * overview's latest_results, the profile in its own part, and tests only
  * counted.
  */
-export async function currentRecords(store: Store, personId: string) {
+export async function currentRecords(
+  store: Store,
+  personId: string,
+  today: string,
+) {
   const record: Record<string, unknown> = {};
   for (const kind of KINDS) {
     // Results are in latest_results, the tests in get_records.
     if (kind.name === "result" || kind.name === "test" || kind.single) {
       continue;
     }
-    const { rows } =
-      await sql<Row>`SELECT * FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
-        store.query,
-      );
-    if (rows.length === 0) continue;
-    record[kind.name] = {
-      items: rows.slice(0, RECORDS_SHOWN).map((row) => ({
-        id: row["id"],
-        // A visit's words can be pages long: get_records gives them.
-        ...fieldsOf(kind, row, (name) => name !== "as_written"),
-        ...(typeof row["asserted"] === "string" && {
-          asserted: row["asserted"],
-        }),
-      })),
-      ...(rows.length > RECORDS_SHOWN && { more: true }),
-    };
+    const groups =
+      kind.name === "visit"
+        ? [
+            {
+              name: "visit",
+              order: sql`AND r.status='completed' ORDER BY r.rowid DESC`,
+            },
+            // Compare at the precision given, so a visit this month stays visible.
+            {
+              name: "planned_visits",
+              order: sql`AND r.status='planned' AND r.date >= substr(${today},1,length(r.date)) ORDER BY r.date, r.rowid`,
+            },
+          ]
+        : [{ name: kind.name, order: sql`ORDER BY r.rowid DESC` }];
+    for (const { name, order } of groups) {
+      const { rows } =
+        await sql<Row>`SELECT r.*${linkColumns(kind)} FROM ${sql.table(kind.table)} r WHERE r.person_id=${personId} AND ${isCurrent(kind, "r")} ${order} LIMIT ${RECORDS_SHOWN + 1}`.execute(
+          store.query,
+        );
+      if (!rows.length) continue;
+      record[name] = {
+        items: rows.slice(0, RECORDS_SHOWN).map((row) => ({
+          id: row["id"],
+          // A visit's words can be pages long: get_records gives them.
+          ...fieldsOf(kind, row, (name) => name !== "as_written"),
+          ...(typeof row["asserted"] === "string" && {
+            asserted: row["asserted"],
+          }),
+        })),
+        ...(rows.length > RECORDS_SHOWN && { more: true }),
+      };
+    }
   }
   return record;
 }
@@ -176,7 +212,7 @@ export async function recentSaves(store: Store, personId: string) {
         .map((change) => `${change.kind}:${change.record_id}`),
     );
     const linkedItems = await store.query
-      .selectFrom("draft_items")
+      .selectFrom("document_extracts")
       .select(["record_id", "document_id", "page"])
       .where("person_id", "=", personId)
       .where("operation_id", "=", save.id)

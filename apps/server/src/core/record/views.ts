@@ -1,3 +1,5 @@
+import { linkColumns, linksIn } from "./read.ts";
+
 // The record as its screens show it: Overview's tiles and latest saves, a
 // page per kind in groups (a day of measurements, or one row; a result row
 // with its small trend), Lab results by test and a test's page, and a row
@@ -104,24 +106,24 @@ function grouped(kind: Kind, personId: string, category?: ResultCategory) {
   if (kind.name === "result") {
     const measured = sql`r.measured_at`;
     const day = sql`substr(r.measured_at, 1, 10)`;
-    const mine = sql`r.person_id = ${personId} AND r.category = ${category} AND ${isCurrent(kind, "r")}`;
+    const mine = sql`r.person_id = ${personId} AND t.category = ${category} AND ${isCurrent(kind, "r")}`;
     if (category === "measurement") {
       const gid = sql<string>`'day:' || CASE WHEN ${calendar(measured)} THEN ${day} ELSE '' END`;
       return {
         gid,
         mine,
-        keys: sql`SELECT ${gid} AS gid, ${day} AS d FROM results r WHERE ${mine}`,
+        keys: sql`SELECT ${gid} AS gid, ${day} AS d FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id WHERE ${mine}`,
       };
     }
-    const gid = sql<string>`CASE WHEN r.report_id IS NOT NULL THEN 'report:' || r.report_id WHEN ${calendar(measured)} THEN 'chat:' || ${day} ELSE 'chat:' END`;
+    const gid = sql<string>`CASE WHEN r.document_id IS NOT NULL THEN 'report:' || r.document_id WHEN ${calendar(measured)} THEN 'chat:' || ${day} ELSE 'chat:' END`;
     // A report with no printed date takes its current lab results' latest
     // date, at its precision; undated only when none of them has one.
-    const latest = sql`(SELECT max(substr(m.measured_at, 1, 10)) FROM results m WHERE m.person_id = r.person_id AND m.report_id = r.report_id AND m.category = r.category AND ${calendar(sql`m.measured_at`)} AND ${isCurrent(kind, "m")})`;
-    const date = sql`CASE WHEN r.report_id IS NOT NULL THEN coalesce(p.collected, ${latest}) ELSE ${day} END`;
+    const latest = sql`(SELECT max(substr(m.measured_at, 1, 10)) FROM results m WHERE m.person_id = r.person_id AND m.document_id = r.document_id AND m.test_id IN (SELECT id FROM tests WHERE person_id=m.person_id AND category=t.category) AND ${calendar(sql`m.measured_at`)} AND ${isCurrent(kind, "m")})`;
+    const date = sql`CASE WHEN r.document_id IS NOT NULL THEN coalesce(p.date, ${latest}) ELSE ${day} END`;
     return {
       gid,
       mine,
-      keys: sql`SELECT ${gid} AS gid, ${date} AS d FROM results r LEFT JOIN reports p ON p.person_id = r.person_id AND p.id = r.report_id WHERE ${mine}`,
+      keys: sql`SELECT ${gid} AS gid, ${date} AS d FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id LEFT JOIN documents p ON p.person_id = r.person_id AND p.id = r.document_id WHERE ${mine}`,
     };
   }
   // Every page's kind has a date.
@@ -204,12 +206,21 @@ async function groupKeys(
 }
 
 /** A stored row as the screens show it, or why it can't be shown. */
-function shown(kind: Kind, row: Row): ShownRow {
+export function shown(kind: Kind, row: Row): ShownRow {
   const id = String(row["id"]);
   const record = {
     kind: kind.name,
     id,
-    ...fieldsOf(kind, row),
+    ...fieldsOf(kind, row, (name) => name !== "about"),
+    ...(kind.name === "follow_up" && { about: linksIn(row)[0] }),
+    ...((kind.name === "visit" || kind.name === "follow_up") && {
+      links: linksIn(row),
+    }),
+    ...(kind.name === "result" && {
+      document: row.document_id ?? undefined,
+      ref_low: row.ref_low ?? undefined,
+      ref_high: row.ref_high ?? undefined,
+    }),
     ...(typeof row["asserted"] === "string" && { asserted: row["asserted"] }),
     ...(typeof row["cited"] === "number" && { cited: row["cited"] }),
     // A medicine's days in plain words, beside the rule as saved.
@@ -243,12 +254,12 @@ async function members(
   const { gid, mine } = grouped(kind, personId, category);
   const report =
     kind.name === "result"
-      ? sql`, p.issuer AS report_issuer FROM results r LEFT JOIN reports p ON p.person_id = r.person_id AND p.id = r.report_id`
+      ? sql`, r.lab AS report_issuer,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id LEFT JOIN documents p ON p.person_id = r.person_id AND p.id = r.document_id`
       : kind.name === "visit"
         ? sql`, (SELECT count(*) FROM (${citing(personId, sql`r.id`)})) AS cited FROM visits r`
         : sql` FROM ${sql.table(kind.table)} r`;
   const { rows } = await sql<Row>`
-    SELECT r.*, ${gid} AS gid${report}
+    SELECT r.*${linkColumns(kind)}, ${gid} AS gid${report}
     WHERE ${mine} AND ${gid} IN (${sql.join(gids)})
     ORDER BY r.rowid`.execute(db);
   return rows;
@@ -336,9 +347,9 @@ async function page(
 }
 
 /** A record of the person's by kind and id, whether current or not. */
-async function stored(db: Db, personId: string, kind: Kind, id: string) {
+export async function stored(db: Db, personId: string, kind: Kind, id: string) {
   const { rows } =
-    await sql<Row>`SELECT * FROM ${sql.table(kind.table)} WHERE person_id = ${personId} AND id = ${id}`.execute(
+    await sql<Row>`SELECT r.*${linkColumns(kind)} ${kind.name === "result" ? sql`, t.category` : sql``} FROM ${sql.table(kind.table)} r ${kind.name === "result" ? sql` JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id` : sql``} WHERE r.person_id = ${personId} AND r.id = ${id}`.execute(
       db,
     );
   return rows[0];
@@ -376,6 +387,8 @@ async function sourcesOf(
     .select([
       "s.type",
       "s.entry_id",
+      "s.quote",
+      "s.bbox",
       "s.document_id",
       "s.page",
       "p.file_name",
@@ -400,6 +413,7 @@ async function sourcesOf(
     source.type === "message"
       ? {
           type: "message",
+          ...(source.quote !== null && { quote: source.quote }),
           entry: source.entry_id ?? "",
           text: source.text ?? "",
           at: source.created_at ?? "",
@@ -413,6 +427,10 @@ async function sourcesOf(
           }
         : {
             type: "document",
+            ...(source.quote !== null && { quote: source.quote }),
+            ...(source.bbox !== null && {
+              bbox: JSON.parse(source.bbox) as number[],
+            }),
             document: source.document_id ?? "",
             page: source.page ?? 0,
             file: source.file_name ?? "",
@@ -520,6 +538,49 @@ async function historyOf(
 }
 
 /** A row opened: undefined when the person has no such record. */
+type Target = { kind: string; id: string };
+
+async function threadsOf(db: Db, person: string, kind: string, id: string) {
+  const { rows } =
+    await sql<Target>`SELECT 'thread' AS kind,t.id FROM threads t WHERE t.person_id=${person} AND t.removed=0 AND (
+    (${kind}='test' AND t.main_test_id=${id}) OR EXISTS (SELECT 1 FROM record_links l WHERE l.person_id=t.person_id AND l.from_kind='thread' AND l.from_id=t.id AND l.to_kind=${kind} AND l.to_id=${id} AND l.removed_by IS NULL))`.execute(
+      db,
+    );
+  return rows;
+}
+
+async function linkedRecords(db: Db, person: string, kind: Kind, row: Row) {
+  const id = String(row.id);
+  const incoming = await db
+    .selectFrom("record_links")
+    .select(["from_kind as kind", "from_id as id"])
+    .where("person_id", "=", person)
+    .where("to_kind", "=", kind.name)
+    .where("to_id", "=", id)
+    .where("from_kind", "!=", "thread")
+    .where("removed_by", "is", null)
+    .execute();
+  const targets: Target[] = [
+    ...linksIn(row),
+    ...incoming,
+    ...(await threadsOf(db, person, kind.name, id)),
+  ];
+  if (typeof row.main_test_id === "string")
+    targets.unshift({ kind: "test", id: row.main_test_id });
+  if (typeof row.test_id === "string")
+    targets.push(...(await threadsOf(db, person, "test", row.test_id)));
+  const linked = [];
+  for (const target of new Map(
+    targets.map((t) => [t.kind + ":" + t.id, t]),
+  ).values()) {
+    const other = kindNamed(target.kind) as Kind;
+    const value = await stored(db, person, other, target.id);
+    if (value && !value.removed)
+      linked.push({ ...target, label: other.label(value) });
+  }
+  return linked;
+}
+
 async function detail(
   db: Db,
   personId: string,
@@ -534,6 +595,7 @@ async function detail(
     row: shown(kind, row),
     removed: row["removed"] === 1,
     sources: await sourcesOf(db, personId, kind, id),
+    linked: await linkedRecords(db, personId, kind, row),
     history: await historyOf(db, personId, kind, id),
   };
   if (kind.name === "visit") {
@@ -545,7 +607,7 @@ async function detail(
       ? await stored(db, personId, kind, row["replaces_id"])
       : undefined;
   const { rows: successors } =
-    await sql<Row>`SELECT * FROM results WHERE person_id = ${personId} AND replaces_id = ${id} AND removed = 0 ORDER BY rowid DESC LIMIT 1`.execute(
+    await sql<Row>`SELECT r.*,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id WHERE r.person_id = ${personId} AND r.replaces_id = ${id} AND r.removed = 0 ORDER BY r.rowid DESC LIMIT 1`.execute(
       db,
     );
   const replacedBy = successors[0];
@@ -587,7 +649,7 @@ async function trends(
   // Where each shown row is on its line, found as the line is built.
   const at = new Map<string, number>();
   const { rows: found } = await sql<Row>`
-    SELECT r.* FROM results r
+    SELECT r.*,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id
     WHERE r.person_id = ${personId} AND r.test_id IN (${sql.join(tests)})
       AND ${isCurrent(kindOf("result"), "r")}
     ORDER BY ${calendar(sql`r.measured_at`)} DESC, r.measured_at, r.entered_at, r.rowid`.execute(
@@ -635,8 +697,8 @@ async function labResults(
 ): Promise<LabResults> {
   const result = kindOf("result");
   const { rows: results } = await sql<Row>`
-    SELECT r.* FROM results r
-    WHERE r.person_id = ${personId} AND r.category = 'lab' AND ${isCurrent(result, "r")}
+    SELECT r.*,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id
+    WHERE r.person_id = ${personId} AND t.category = 'lab' AND ${isCurrent(result, "r")}
     ORDER BY ${NEWEST}`.execute(db);
   const found = new Map<string, { latest: Row; count: number }>();
   for (const row of results) {
@@ -700,7 +762,7 @@ async function testPage(
   return (await testPages(db, personId, [shown(kindOf("test"), test)]))[0];
 }
 
-async function testPages(
+export async function testPages(
   db: Db,
   personId: string,
   tests: readonly ShownRow[],
@@ -708,8 +770,7 @@ async function testPages(
   if (!tests.length) return [];
   const result = kindOf("result");
   const { rows } = await sql<Row>`
-    SELECT r.*, p.issuer AS report_issuer FROM results r
-    LEFT JOIN reports p ON p.person_id = r.person_id AND p.id = r.report_id
+    SELECT r.*, r.lab AS report_issuer,t.category FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id
     WHERE r.person_id = ${personId} AND r.test_id IN (${sql.join(tests.map((t) => t.id))}) AND ${isCurrent(result, "r")}
     ORDER BY ${NEWEST}`.execute(db);
   const groups = Map.groupBy(rows, (row) => String(row["test_id"]));
@@ -717,7 +778,7 @@ async function testPages(
     const values = (groups.get(test.id) ?? []).map((row) => ({
       row: shown(result, row),
       report:
-        row["report_id"] === null
+        row["document_id"] === null
           ? null
           : typeof row["report_issuer"] === "string"
             ? { issuer: row["report_issuer"] }
@@ -735,7 +796,7 @@ async function tile(
 ): Promise<Tile> {
   const { kinds, category } = PAGES[pageKind];
   const kind = kindOf(kinds[0] ?? "");
-  const current = sql`FROM ${sql.table(kind.table)} r WHERE ${grouped(kind, personId, category).mine}`;
+  const current = sql`FROM ${sql.table(kind.table)} r ${kind.name === "result" ? sql` JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id` : sql``} WHERE ${grouped(kind, personId, category).mine} ${kind.name === "visit" ? sql`AND r.status='completed'` : sql``}`;
   // Lab results lists tests.
   const { rows: counted } = await sql<{
     n: number;
@@ -773,6 +834,22 @@ async function tile(
     return said ? { ...tiled, noneKnown: said.asserted ?? "" } : tiled;
   }
   if (count === 0) return base;
+  if (kind.name === "visit") {
+    const { rows } =
+      await sql<Row>`SELECT r.* ${current} ORDER BY r.date DESC, r.rowid DESC LIMIT 1`.execute(
+        db,
+      );
+    const visit = rows[0];
+    return visit
+      ? {
+          ...base,
+          latest: {
+            label: kind.label(visit),
+            ...(typeof visit.date === "string" && { date: visit.date }),
+          },
+        }
+      : base;
+  }
   // The newest group, as the kind's page starts.
   const first = (await page(db, personId, pageKind, undefined)).groups[0];
   const row = first?.rows[0];
@@ -856,11 +933,17 @@ async function followUps(
   now: Date,
 ): Promise<{ group: FollowUpGroup; row: ShownRow; due: string | null }[]> {
   const kind = kindOf("follow_up");
-  const { rows } = await sql<Row>`SELECT r.* FROM follow_ups r
+  const { rows } =
+    await sql<Row>`SELECT r.*${linkColumns(kind)} FROM follow_ups r
     WHERE r.person_id = ${personId} AND ${isCurrent(kind, "r")}
     ORDER BY r.rowid`.execute(db);
   const placed = rows.map((row) => {
-    const due = typeof row["due"] === "string" ? row["due"] : null;
+    const due =
+      row.due_kind === "next_visit"
+        ? "next_visit"
+        : typeof row.due_date === "string"
+          ? row.due_date
+          : null;
     const shownRow = shown(kind, row);
     const group: FollowUpGroup =
       "problem" in shownRow
@@ -1013,7 +1096,7 @@ export function recordViews(store: Store, now: () => Date = () => new Date()) {
           db,
         ): Promise<
           | (Omit<Overview, "needsYou"> & {
-              needsYou: Pick<Overview["needsYou"], "followUps">;
+              needsYou: Pick<Overview["needsYou"], "followUps" | "visits">;
             })
           | undefined
         > => {
@@ -1027,10 +1110,25 @@ export function recordViews(store: Store, now: () => Date = () => new Date()) {
           for (const kind of Object.keys(PAGES) as PageKind[]) {
             tiles.push(await tile(db, personId, kind));
           }
-          const placed = await followUps(db, personId, now());
+          const at = now();
+          const placed = await followUps(db, personId, at);
+          const visits = (
+            await sql<Row>`SELECT r.*${linkColumns(kindOf("visit"))} FROM visits r WHERE r.person_id=${personId} AND r.status='planned' AND r.removed=0 ORDER BY r.date`.execute(
+              db,
+            )
+          ).rows.flatMap((visit) => {
+            const state = classify(visit.date as string, at);
+            const row = shown(kindOf("visit"), visit);
+            return (state === "due" || state === "coming_up") &&
+              !("problem" in row) &&
+              row.kind === "visit"
+              ? [row]
+              : [];
+          });
           return {
             person: person.display_name,
             needsYou: {
+              ...(visits.length && { visits }),
               followUps: placed.flatMap(({ group, row }): FollowUpNeed[] =>
                 isNeed(group) && !("problem" in row) && row.kind === "follow_up"
                   ? [{ state: group, followUp: row }]

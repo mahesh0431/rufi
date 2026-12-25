@@ -24,13 +24,13 @@ INSERT INTO symptoms (id, person_id, name, status, onset, severity, location, in
 INSERT INTO care_events (id, person_id, type, name, status, date, provider) VALUES
   ('care-a1', 'asha', 'immunisation', 'Flu vaccine', 'done', '2026-10-05', 'Lakeview Family Clinic');
 
-INSERT INTO follow_ups (id, person_id, title, due, status, outcome, linked_kind, linked_id) VALUES
-  ('fu-a1', 'asha', 'Repeat HbA1c', '2020-02', 'open', NULL, 'result', 'res-a1'),
-  ('fu-a2', 'asha', 'Ask about the headaches', 'next_visit', 'open', NULL, 'symptom', 'sym-a1'),
-  ('fu-a3', 'asha', 'Dental cleaning', '2099-03', 'open', NULL, NULL, NULL),
-  ('fu-a4', 'asha', 'Vitamin D recheck', '2026-10-01', 'done', 'Done at Sunrise Labs', 'result', 'res-a7'),
+INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status, outcome) VALUES
+  ('fu-a1', 'asha', 'Repeat HbA1c', 'date', '2020-02', 'open', NULL),
+  ('fu-a2', 'asha', 'Ask about the headaches', 'next_visit', NULL, 'open', NULL),
+  ('fu-a3', 'asha', 'Dental cleaning', 'date', '2099-03', 'open', NULL),
+  ('fu-a4', 'asha', 'Vitamin D recheck', 'date', '2026-10-01', 'done', 'Done at Sunrise Labs'),
   -- About the TSH the lab amended since (res-a4, replaced by res-a5).
-  ('fu-a5', 'asha', 'Recheck TSH', '2099-06', 'open', NULL, 'result', 'res-a4');
+  ('fu-a5', 'asha', 'Recheck TSH', 'date', '2099-06', 'open', NULL);
 
 -- Two saves: the diabetes added, then its status changed.
 INSERT INTO operations (id, seq, person_id, origin, chat_id, call_id, request, receipt, created_at) VALUES
@@ -77,39 +77,35 @@ INSERT INTO record_sources (person_id, kind, record_id, type, visit_id) VALUES
 
 -- A reading of Asha's August report, done and sorted: page 1 read, with
 -- its copy and three draft items not saved yet (one fixed by her, one
--- worth a look, one an earlier value); page 2 has nothing to read.
-INSERT INTO jobs (id, person_id, kind, document_id, state, targets, started_at, ended_at, created_at) VALUES
-  ('job-aug', 'asha', 'document_read', 'doc-asha-aug', 'done', '[1,2]', '2026-10-01T09:00:00Z', '2026-10-01T09:02:00Z', '2026-10-01T09:00:00Z');
-UPDATE document_pages SET state = 'read', entry_job_id = 'job-aug', entry_attempt = 1, entry_at = '2026-10-01T09:01:00Z'
+-- worth a look); page 2 has nothing to read.
+UPDATE document_pages SET state = 'read'
   WHERE person_id = 'asha' AND document_id = 'doc-asha-aug' AND position = 1;
-UPDATE document_pages SET state = 'nothing_here', entry_job_id = 'job-aug', entry_attempt = 1, entry_at = '2026-10-01T09:02:00Z'
+UPDATE document_pages SET state = 'nothing_here'
   WHERE person_id = 'asha' AND document_id = 'doc-asha-aug' AND position = 2;
-UPDATE documents SET version = 2, kind = 'lab_report', issuer = 'Sunrise Labs', date = '2026-08-12'
+UPDATE documents SET version = 2,extraction_state='sorted', kind = 'lab_report', issuer = 'Sunrise Labs', date = '2026-08-12'
   WHERE person_id = 'asha' AND id = 'doc-asha-aug';
-INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at, sorted_at) VALUES
-  ('asha', '7f4a70ccb858d23ee1cce44693bc2c009abb14604f0f3dbd48470639d6928b54', 1, 'job-aug', 1, 'read',
-   'Sunrise Labs · Collected 12 Aug 2026
+UPDATE document_pages SET copy_markdown = CASE position WHEN 1 THEN    'Sunrise Labs · Collected 12 Aug 2026
 
 | Test | Result | Unit | Range |
 | --- | --- | --- | --- |
 | Haemoglobin | 13.2 | g/dL | 12.0–15.5 |
 | LDL cholesterol | 3.4 H | mmol/L | < 3.0 |
-| HbA1c (previous) | 7.1 | % | |', '2026-10-01T09:01:00Z', '2026-10-01T09:03:00Z'),
-  ('asha', '7f4a70ccb858d23ee1cce44693bc2c009abb14604f0f3dbd48470639d6928b54', 2, 'job-aug', 1, 'nothing_here',
-   '', '2026-10-01T09:02:00Z', '2026-10-01T09:03:00Z');
-INSERT INTO draft_items (id, person_id, document_id, page, seq, job_id, kind, version, fields, original, unsure, quote, created_at) VALUES
-  ('drf-a1', 'asha', 'doc-asha-aug', 1, 1, 'job-aug', 'lab_result', 2,
-   '{"test_name":"Haemoglobin","value_text":"13.4","value_number":13.4,"unit":"g/dL","reference_range":"12.0–15.5","column":"current"}',
-   '{"test_name":"Haemoglobin","value_text":"13.2","value_number":13.2,"unit":"g/dL","reference_range":"12.0–15.5","column":"current"}',
+| HbA1c | 7.1 | % | |' ELSE '' END,
+  copy_version=1, copied_at='2026-10-01T09:01:00Z',sorted_at='2026-10-01T09:03:00Z'
+  WHERE person_id='asha' AND document_id='doc-asha-aug';
+INSERT INTO document_extracts (id, person_id, document_id, page, seq, copy_version, kind, version, fields, original, unsure, quote, created_at) VALUES
+  ('drf-a1', 'asha', 'doc-asha-aug', 1, 1, 1, 'result', 2,
+   '{"test_name":"Haemoglobin","value_text":"13.4","value_number":13.4,"unit":"g/dL","reference_range":"12.0–15.5"}',
+   '{"test_name":"Haemoglobin","value_text":"13.2","value_number":13.2,"unit":"g/dL","reference_range":"12.0–15.5"}',
    '[]', 'Haemoglobin | 13.2 | g/dL | 12.0–15.5', '2026-10-01T09:03:00Z'),
-  ('drf-a2', 'asha', 'doc-asha-aug', 1, 2, 'job-aug', 'lab_result', 1,
-   '{"test_name":"LDL cholesterol","value_text":"3.4","value_number":3.4,"unit":"mmol/L","reference_range":"< 3.0","flag_text":"H","column":"current"}',
-   '{"test_name":"LDL cholesterol","value_text":"3.4","value_number":3.4,"unit":"mmol/L","reference_range":"< 3.0","flag_text":"H","column":"current"}',
+  ('drf-a2', 'asha', 'doc-asha-aug', 1, 2, 1, 'result', 1,
+   '{"test_name":"LDL cholesterol","value_text":"3.4","value_number":3.4,"unit":"mmol/L","reference_range":"< 3.0","flag_text":"H"}',
+   '{"test_name":"LDL cholesterol","value_text":"3.4","value_number":3.4,"unit":"mmol/L","reference_range":"< 3.0","flag_text":"H"}',
    '["The flag is faint on the page."]', 'LDL cholesterol | 3.4 H | mmol/L | < 3.0', '2026-10-01T09:03:00Z'),
-  ('drf-a3', 'asha', 'doc-asha-aug', 1, 3, 'job-aug', 'lab_result', 1,
-   '{"test_name":"HbA1c","value_text":"7.1","value_number":7.1,"unit":"%","column":"earlier"}',
-   '{"test_name":"HbA1c","value_text":"7.1","value_number":7.1,"unit":"%","column":"earlier"}',
-   '[]', 'HbA1c (previous) | 7.1 | %', '2026-10-01T09:03:00Z');
+  ('drf-a3', 'asha', 'doc-asha-aug', 1, 3, 1, 'result', 1,
+   '{"test_name":"HbA1c","value_text":"7.1","value_number":7.1,"unit":"%"}',
+   '{"test_name":"HbA1c","value_text":"7.1","value_number":7.1,"unit":"%"}',
+   '[]', 'HbA1c | 7.1 | %', '2026-10-01T09:03:00Z');
 
 -- A reply in Asha's chat, as the chat stores one: her question, the AI's
 -- thought and one step, and its answer with a visual (ADR 0034).
@@ -168,3 +164,9 @@ INSERT INTO briefs (id, person_id, chat_id, turn_id, call_id, markdown, record_v
 - Should we repeat HbA1c at this visit?', 1,
    '[{"kind":"condition","id":"cond-a1","version":"op-a1"},{"kind":"medicine_use","id":"med-a1","version":null},{"kind":"result","id":"res-a1","version":null},{"kind":"follow_up","id":"fu-a1","version":null},{"kind":"visit","id":"vis-a1","version":null},{"kind":"none_known","id":"nk-a1","version":null},{"kind":"profile","id":"asha","version":null}]',
    '2026-10-02T12:00:00Z');
+
+INSERT INTO record_links (person_id,from_kind,from_id,to_kind,to_id,operation_id) VALUES
+  ('asha','follow_up','fu-a1','result','res-a1','op-a1'),
+  ('asha','follow_up','fu-a2','symptom','sym-a1','op-a1'),
+  ('asha','follow_up','fu-a4','result','res-a7','op-a1'),
+  ('asha','follow_up','fu-a5','result','res-a4','op-a1');

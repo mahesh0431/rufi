@@ -804,6 +804,7 @@ describe("remote door", () => {
   it("refuses another person's routes, briefs, and streams with 404 by key, writing nothing", async () => {
     const store = openWritable(databasePath(home));
     store.db.exec(`
+      INSERT INTO threads(id,person_id,name) VALUES ('th-a','asha','A'),('th-r','ravi','R');
       INSERT INTO medicine_uses (id, person_id, name, status, times, remind)
         VALUES ('med-r1', 'ravi', 'Atorvastatin', 'current', '["21:00"]', 1);
       INSERT INTO device_sources (id, person_id, system, name, created_at, last_sync_at, reporting_zone)
@@ -829,7 +830,19 @@ describe("remote door", () => {
       key,
     });
     expect(ownBriefs.status).toBe(200);
-    for (const route of ["briefs?include=body", "lab-results?include=values"]) {
+    expect(
+      (await door(port, "GET", "/api/people/asha/threads/th-a", { key }))
+        .status,
+    ).toBe(200);
+    for (const path of ["asha/threads/th-r", "ravi/threads/th-r"])
+      expect(
+        (await door(port, "GET", "/api/people/" + path, { key })).status,
+      ).toBe(404);
+    for (const route of [
+      "briefs?include=body",
+      "lab-results?include=values",
+      "threads",
+    ]) {
       const own = "/api/people/asha/" + route;
       const reply = await door(port, "GET", own, { key });
       expect(reply.status).toBe(200);

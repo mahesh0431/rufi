@@ -1,3 +1,4 @@
+import { visitTitle } from "./due.ts";
 // A page of the person's health record: newest first, in groups (on
 // Measurements, the day they were taken; one row each for the other
 // kinds), more as the person scrolls. Lab results lists tests instead
@@ -48,6 +49,7 @@ export { pageOf } from "./record-kinds.ts";
 
 const NOUNS: Record<RecordRow["kind"], string> = {
   result: "Result",
+  thread: "Health thread",
   test: "Test",
   medicine_use: "Medicine",
   visit: "Visit",
@@ -90,19 +92,18 @@ const STATUS: Record<string, string> = {
   active: "Active",
   inactive: "Inactive",
   planned: "Planned",
+  cancelled: "Cancelled",
   done: "Done",
   not_done: "Not done",
   open: "Open",
   dropped: "Dropped",
 };
 
-/** A visit's name: its doctor and place, or why they went. */
-export const visitTitle = (row: VisitRow) =>
-  [row.doctor, row.place].filter(Boolean).join(" · ") || row.reason || "Visit";
+export { visitTitle } from "./due.ts";
 
 /** A visit's setting and date, as its page's heading says them. */
 export const visitWhen = (row: VisitRow) =>
-  [row.setting, cellsOf(row).date].filter(Boolean).join(" · ");
+  [cellsOf(row).status, cellsOf(row).date].filter(Boolean).join(" · ");
 
 interface Cells {
   /** What the row is, as its chip names it. */
@@ -140,6 +141,8 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
           }),
       };
     }
+    case "thread":
+      return { title: row.name, detail: "" };
     case "test":
       return {
         title: row.name,
@@ -147,7 +150,7 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
       };
     case "medicine_use":
       return {
-        title: join(row.name, row.strength),
+        title: join(row.display_name ?? row.name, row.strength),
         detail: [row.amount, row.directions, row.times?.join(", ")]
           .filter(Boolean)
           .join(" · "),
@@ -164,7 +167,8 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
         ]
           .filter(Boolean)
           .join(" · "),
-        status: row.setting,
+        status:
+          row.status === "completed" ? row.setting : (STATUS[row.status] ?? ""),
         date: row.ended
           ? `${dated(row.date) ?? "?"} to ${dated(row.ended) ?? ""}`
           : (dated(row.date) ?? ""),

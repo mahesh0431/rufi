@@ -156,11 +156,9 @@ function seedTwoPersonDatabase(dbPath: string): {
         ('ravi', 'names', 'iphone');
       INSERT INTO files (id, size, media_type, created_at) VALUES
         ('file-ravi', 123, 'application/pdf', '2025-10-01T00:00:00.000Z');
-      INSERT INTO documents (id, person_id, added_at, added_from, issuer, sent_at) VALUES
-        ('doc-ravi', 'ravi', '2025-10-01T00:00:00.000Z', 'chat', 'RAVI_SENTINEL_DOC_ISSUER', '2025-10-01T00:00:00.000Z');
-      INSERT INTO reports (id, person_id, document_id, issuer, report_number, collected) VALUES
-        ('rep-ravi', 'ravi', 'doc-ravi', 'RAVI_SENTINEL_DOC_ISSUER', 'RAVI_SENTINEL_REPORT_NUM', '2025-10-01');
-
+      INSERT INTO documents (id, packet_id, person_id, added_at, added_from, issuer, sent_at) VALUES
+        ('doc-ravi', 'doc-ravi', 'ravi', '2025-10-01T00:00:00.000Z', 'chat', 'RAVI_SENTINEL_DOC_ISSUER', '2025-10-01T00:00:00.000Z');
+      UPDATE documents SET report_number='RAVI_SENTINEL_REPORT_NUM' WHERE id='doc-ravi';
       -- Paired apps & device sources
       INSERT INTO paired_apps (id, person_id, kind, name, key_sha256, paired_at) VALUES
         ('app-asha-secret-id', 'asha', 'iphone', 'Asha iPhone', 'ASHA_PAIRED_KEY_HASH_992', '2025-10-01T00:00:00.000Z'),
@@ -170,23 +168,23 @@ function seedTwoPersonDatabase(dbPath: string): {
         ('RAVI_SENTINEL_DEVICE_SRC', 'ravi', 'apple_health', 'Ravi Watch', '2025-10-01T00:00:00.000Z', '2026-09-30T10:00:00.000Z', '${IST}', 'app-ravi-secret-id');
 
       -- Tests & Results
-      INSERT INTO tests (id, person_id, name, section, unit) VALUES
-        ('tst-ferritin', 'asha', 'Ferritin', 'Iron Studies', 'ng/mL'),
-        ('tst-hba1c', 'asha', 'HbA1c', 'Diabetes', '%'),
-        ('tst-bp', 'asha', 'Blood pressure', 'Vitals', 'mmHg'),
-        ('tst-ravi-ldl', 'ravi', 'RAVI_SENTINEL_TEST_LDL', 'Lipids', 'mg/dL');
+      INSERT INTO tests (id, person_id, category, name, section, unit) VALUES
+        ('tst-ferritin', 'asha', 'lab', 'Ferritin', 'Iron Studies', 'ng/mL'),
+        ('tst-hba1c', 'asha', 'lab', 'HbA1c', 'Diabetes', '%'),
+        ('tst-bp', 'asha', 'measurement', 'Blood pressure', 'Vitals', 'mmHg'),
+        ('tst-ravi-ldl', 'ravi', 'lab', 'RAVI_SENTINEL_TEST_LDL', 'Lipids', 'mg/dL');
 
       -- Asha Ferritin progression (crosses >50 on ferritinCrossDate, plus superseded, removed, and 1 measurement)
-      INSERT INTO results (id, person_id, category, test_name, test_id, test_number, value_text, value_number, second_number, test_second_number, unit, reference_range, flag_text, measured_at, entered_at, replaces_id, removed) VALUES
-        ('res-fer-1', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 18, '18', 18, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 10)}', '2025-10-12T08:00:00Z', NULL, 0),
-        ('res-fer-2-old', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 32, '32', 32, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 90)}', '2025-12-30T08:00:00Z', NULL, 0),
-        ('res-fer-2-new', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 34, '34', 34, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 90)}', '2025-12-31T08:00:00Z', 'res-fer-2-old', 0),
-        ('res-fer-3', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 56, '56', 56, NULL, NULL, 'ng/mL', '15-150', NULL, '${ferritinCrossDate}', '2026-03-31T08:00:00Z', NULL, 0),
-        ('res-fer-4', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 74, '74', 74, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 300)}', '2026-07-29T08:00:00Z', NULL, 0),
-        ('res-fer-removed', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 999, '999', 999, NULL, NULL, 'ng/mL', '15-150', 'High', '${addDays(BASE_DAY, 50)}', '2025-11-21T08:00:00Z', NULL, 1),
-        ('res-hba1c', 'asha', 'lab', 'HbA1c', 'tst-hba1c', 5.4, '5.4', 5.4, NULL, NULL, '%', '4.0-5.6', NULL, '${addDays(BASE_DAY, 200)}', '2026-04-20T08:00:00Z', NULL, 0),
-        ('res-bp-home', 'asha', 'measurement', 'Blood pressure', 'tst-bp', 124, '124/80', 124, 80, 80, 'mmHg', NULL, NULL, '${addDays(BASE_DAY, 205)}', '2026-04-25T08:00:00Z', NULL, 0),
-        ('res-ravi-ldl', 'ravi', 'lab', 'LDL', 'tst-ravi-ldl', 188, 'RAVI_SENTINEL_RESULT_188', 188, NULL, NULL, 'mg/dL', '<100', 'High', '2026-01-15', '2026-01-16T08:00:00Z', NULL, 0);
+      INSERT INTO results (id, person_id, test_name, test_id, test_number, value_text, value_number, second_number, test_second_number, unit, reference_range, flag_text, measured_at, entered_at, replaces_id, removed) VALUES
+        ('res-fer-1', 'asha', 'Serum Ferritin', 'tst-ferritin', 18, '18', 18, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 10)}', '2025-10-12T08:00:00Z', NULL, 0),
+        ('res-fer-2-old', 'asha', 'Serum Ferritin', 'tst-ferritin', 32, '32', 32, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 90)}', '2025-12-30T08:00:00Z', NULL, 0),
+        ('res-fer-2-new', 'asha', 'Serum Ferritin', 'tst-ferritin', 34, '34', 34, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 90)}', '2025-12-31T08:00:00Z', 'res-fer-2-old', 0),
+        ('res-fer-3', 'asha', 'Serum Ferritin', 'tst-ferritin', 56, '56', 56, NULL, NULL, 'ng/mL', '15-150', NULL, '${ferritinCrossDate}', '2026-03-31T08:00:00Z', NULL, 0),
+        ('res-fer-4', 'asha', 'Serum Ferritin', 'tst-ferritin', 74, '74', 74, NULL, NULL, 'ng/mL', '15-150', NULL, '${addDays(BASE_DAY, 300)}', '2026-07-29T08:00:00Z', NULL, 0),
+        ('res-fer-removed', 'asha', 'Serum Ferritin', 'tst-ferritin', 999, '999', 999, NULL, NULL, 'ng/mL', '15-150', 'High', '${addDays(BASE_DAY, 50)}', '2025-11-21T08:00:00Z', NULL, 1),
+        ('res-hba1c', 'asha', 'HbA1c', 'tst-hba1c', 5.4, '5.4', 5.4, NULL, NULL, '%', '4.0-5.6', NULL, '${addDays(BASE_DAY, 200)}', '2026-04-20T08:00:00Z', NULL, 0),
+        ('res-bp-home', 'asha', 'Blood pressure', 'tst-bp', 124, '124/80', 124, 80, 80, 'mmHg', NULL, NULL, '${addDays(BASE_DAY, 205)}', '2026-04-25T08:00:00Z', NULL, 0),
+        ('res-ravi-ldl', 'ravi', 'LDL', 'tst-ravi-ldl', 188, 'RAVI_SENTINEL_RESULT_188', 188, NULL, NULL, 'mg/dL', '<100', 'High', '2026-01-15', '2026-01-16T08:00:00Z', NULL, 0);
 
       -- Medicines & Doses
       INSERT INTO medicine_uses (id, person_id, name, strength, directions, status, started, times, remind, removed) VALUES
@@ -214,9 +212,9 @@ function seedTwoPersonDatabase(dbPath: string): {
       INSERT INTO symptoms (id, person_id, name, status, onset, severity, removed) VALUES
         ('sym-asha', 'asha', 'Fatigue', 'resolved', '2025-09-20', 'mild', 0),
         ('sym-ravi', 'ravi', 'RAVI_SENTINEL_SYMPTOM_DIZZY', 'ongoing', '2025-09-20', 'moderate', 0);
-      INSERT INTO follow_ups (id, person_id, title, due, status, removed) VALUES
-        ('fu-asha', 'asha', 'Recheck ferritin', '2026-10-15', 'open', 0),
-        ('fu-ravi', 'ravi', 'RAVI_SENTINEL_FOLLOWUP_ECHO', '2026-10-15', 'open', 0);
+      INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status, removed) VALUES
+        ('fu-asha', 'asha', 'Recheck ferritin', 'date', '2026-10-15', 'open', 0),
+        ('fu-ravi', 'ravi', 'RAVI_SENTINEL_FOLLOWUP_ECHO', 'date', '2026-10-15', 'open', 0);
       INSERT INTO care_events (id, person_id, type, name, status, date, removed) VALUES
         ('ce-asha', 'asha', 'immunisation', 'Influenza vaccine', 'done', '2025-11-01', 0),
         ('ce-ravi', 'ravi', 'immunisation', 'RAVI_SENTINEL_CARE_FLU', 'done', '2025-11-01', 0);
@@ -951,12 +949,12 @@ describe("query_health_data & in-memory analytical SQL engine", () => {
       writer.db.exec("BEGIN");
       writer.db.exec(`
         INSERT INTO people (id, display_name) VALUES ('asha', 'Asha Fictional');
-        INSERT INTO tests (id, person_id, name, section, unit) VALUES
-          ('tst-ferritin', 'asha', 'Ferritin', 'Iron Studies', 'ng/mL'),
-          ('tst-bp', 'asha', 'Blood pressure', 'Vitals', 'mmHg');
-        INSERT INTO results (id, person_id, category, test_name, test_id, test_number, value_text, value_number, second_number, test_second_number, unit, measured_at, entered_at, removed) VALUES
-          ('res-lab-1', 'asha', 'lab', 'Serum Ferritin', 'tst-ferritin', 42, '42', 42, NULL, NULL, 'ng/mL', '2026-02-01', '2026-02-02T08:00:00Z', 0),
-          ('res-meas-1', 'asha', 'measurement', 'Blood pressure', 'tst-bp', 122, '122/78', 122, 78, 78, 'mmHg', '2026-02-05', '2026-02-05T08:00:00Z', 0);
+        INSERT INTO tests (id, person_id, category, name, section, unit) VALUES
+          ('tst-ferritin', 'asha', 'lab', 'Ferritin', 'Iron Studies', 'ng/mL'),
+          ('tst-bp', 'asha', 'measurement', 'Blood pressure', 'Vitals', 'mmHg');
+        INSERT INTO results (id, person_id, test_name, test_id, test_number, value_text, value_number, second_number, test_second_number, unit, measured_at, entered_at, removed) VALUES
+          ('res-lab-1', 'asha', 'Serum Ferritin', 'tst-ferritin', 42, '42', 42, NULL, NULL, 'ng/mL', '2026-02-01', '2026-02-02T08:00:00Z', 0),
+          ('res-meas-1', 'asha', 'Blood pressure', 'tst-bp', 122, '122/78', 122, 78, 78, 'mmHg', '2026-02-05', '2026-02-05T08:00:00Z', 0);
       `);
       writer.db.exec("COMMIT");
     } finally {

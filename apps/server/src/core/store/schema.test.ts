@@ -55,24 +55,25 @@ beforeEach(() => {
   ] as const) {
     insert("documents", {
       id: `doc-${person}`,
+      packet_id: `doc-${person}`,
       person_id: person,
       added_at: now,
       added_from: "documents_page",
     });
     insert("document_pages", page(person, `doc-${person}`, 1, file));
   }
-  insert("reports", {
-    id: "rep-amma",
+  insert("tests", {
+    category: "lab",
+    id: "tst-amma",
     person_id: "amma",
-    document_id: "doc-amma",
+    name: "Creatinine",
   });
-  insert("reports", {
-    id: "rep-nanna",
+  insert("tests", {
+    category: "lab",
+    id: "tst-nanna",
     person_id: "nanna",
-    document_id: "doc-nanna",
+    name: "Ferritin",
   });
-  insert("tests", { id: "tst-amma", person_id: "amma", name: "Creatinine" });
-  insert("tests", { id: "tst-nanna", person_id: "nanna", name: "Ferritin" });
   insert("chats", { id: "c-amma", person_id: "amma", created_at: now });
   insert("chats", { id: "c-nanna", person_id: "nanna", created_at: now });
 });
@@ -164,8 +165,7 @@ describe("schema person scope and constraints", () => {
     insert("results", {
       id: "res-nanna",
       person_id: "nanna",
-      report_id: "rep-nanna",
-      category: "lab",
+      document_id: "doc-nanna",
       test_name: "Ferritin",
       test_id: "tst-nanna",
       value_text: "22",
@@ -173,7 +173,6 @@ describe("schema person scope and constraints", () => {
     });
     const baseResult = {
       person_id: "amma",
-      category: "lab",
       test_name: "HbA1c",
       test_id: "tst-amma",
       value_text: "6.8",
@@ -181,14 +180,11 @@ describe("schema person scope and constraints", () => {
     };
     const cross = [
       () => {
-        insert("reports", {
-          id: "rep-x",
-          person_id: "amma",
+        insert("results", {
+          ...baseResult,
+          id: "r-1",
           document_id: "doc-nanna",
         });
-      },
-      () => {
-        insert("results", { ...baseResult, id: "r-1", report_id: "rep-nanna" });
       },
       () => {
         insert("results", { ...baseResult, id: "r-2", person_id: "nobody" });
@@ -213,6 +209,7 @@ describe("schema person scope and constraints", () => {
     const attach = (person: string, id: string) => {
       insert("documents", {
         id,
+        packet_id: id,
         person_id: person,
         added_at: now,
         added_from: "documents_page",
@@ -361,24 +358,14 @@ describe("schema person scope and constraints", () => {
     }).toThrow("CHECK constraint failed");
   });
 
-  it("requires results.category to be lab or measurement", () => {
-    const crp = {
-      id: "res-crp",
-      person_id: "amma",
-      report_id: "rep-amma",
-      category: "lab",
-      test_name: "CRP",
-      test_id: "tst-amma",
-      value_text: "<5",
-      entered_at: now,
-    };
-    const { category: _, ...none } = crp;
+  it("requires each test to have one category", () => {
+    const test = { id: "crp", person_id: "amma", name: "CRP" };
     expect(() => {
-      insert("results", none);
-    }).toThrow("NOT NULL constraint failed: results.category");
+      insert("tests", test);
+    }).toThrow("NOT NULL constraint failed: tests.category");
     expect(() => {
-      insert("results", { ...crp, category: "vital" });
+      insert("tests", { ...test, category: "vital" });
     }).toThrow("CHECK constraint failed");
-    insert("results", { ...crp, id: "res-bp", category: "measurement" });
+    insert("tests", { ...test, category: "measurement" });
   });
 });

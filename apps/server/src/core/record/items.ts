@@ -80,7 +80,7 @@ export const ItemSave = Schema.Struct({
       }),
     ]),
   ),
-  category: Schema.optionalKey(Schema.Literals(["lab", "measurement"])),
+
   in_test: Schema.optionalKey(TestRef),
   test_number: Schema.optionalKey(Schema.Finite),
   test_second_number: Schema.optionalKey(Schema.Finite),
@@ -190,7 +190,8 @@ export async function planItems(
   const planned: Planned[] = [];
   const earlier: Earlier[] = [];
   const rows = await trx
-    .selectFrom("draft_items")
+    .selectFrom("document_extracts")
+    .where("kind", "=", "result")
     .selectAll()
     .where("person_id", "=", personId)
     .where(
@@ -205,7 +206,7 @@ export async function planItems(
       ? []
       : await trx
           .selectFrom("documents")
-          .select(["id", "version", "issuer", "report_number", "date"])
+          .select(["id", "version", "issuer"])
           .where("person_id", "=", personId)
           .where("id", "in", documentIds)
           .execute()
@@ -225,7 +226,7 @@ export async function planItems(
   /** Each page's current copy's reading: a draft from another is out of date. */
   const copied = new Map(
     (await pagesOf(trx, personId, documentIds, false)).flatMap((p) =>
-      p.copy ? [[`${p.documentId}:${String(p.position)}`, p.copy.jobId]] : [],
+      p.copy ? [[`${p.documentId}:${String(p.position)}`, p.copy.version]] : [],
     ),
   );
   const named = (document: string, page: number) =>
@@ -300,7 +301,7 @@ export async function planItems(
       continue;
     }
     const copy = copied.get(`${row.document_id}:${String(row.page)}`);
-    if (row.quote !== null && copy !== undefined && copy !== row.job_id) {
+    if (copy !== undefined && copy !== row.copy_version) {
       problem(
         `${at}.item`,
         save.item,
@@ -346,20 +347,14 @@ export async function planItems(
     const page = {
       document: row.document_id,
       page: row.page,
+      quote: row.quote,
+      ...(row.bbox && { bbox: JSON.parse(row.bbox) as number[] }),
       name: named(row.document_id, row.page),
     };
     const own = documents.get(row.document_id);
 
     let before: Row | undefined;
     if (save.as === "new") {
-      if (save.category === undefined) {
-        problem(
-          `${at}.category`,
-          undefined,
-          "Give the new result's category, lab or measurement, as you and the user chose it.",
-        );
-        continue;
-      }
       if (save.in_test === undefined) {
         problem(
           `${at}.in_test`,
@@ -390,11 +385,9 @@ export async function planItems(
         const wrong =
           save.as !== "another_source"
             ? "Only another_source can name an item of this save. A correction names the saved result it corrects, with its id and version from get_records."
-            : save.category !== undefined
-              ? "Another source keeps the result as it is, its category too: leave category out."
-              : save.fix !== undefined
-                ? "Another source keeps the result's values. If the user corrected a value, save the item as new or as a correction instead."
-                : undefined;
+            : save.fix !== undefined
+              ? "Another source keeps the result's values. If the user corrected a value, save the item as new or as a correction instead."
+              : undefined;
         if (wrong) {
           problem(`${at}.record`, save.record, wrong);
           continue;
@@ -450,14 +443,6 @@ export async function planItems(
           );
           continue;
         }
-        if (save.category !== undefined) {
-          problem(
-            `${at}.category`,
-            save.category,
-            "Another source keeps the saved result as it is, its category too: leave category out. To move the result to the other page, change its category in a save of its own after this one.",
-          );
-          continue;
-        }
         if (save.fix !== undefined) {
           problem(
             `${at}.fix`,
@@ -480,11 +465,6 @@ export async function planItems(
       }
     }
 
-    // A new result, or one that replaces the corrected one: the item's
-    // values, then the user's fix. A correction keeps the corrected
-    // result's category unless the AI gives one.
-    const category = save.category ?? before?.["category"];
-    const measurement = category === "measurement";
     // Its test: the AI's, or the corrected result's.
     if (save.in_test !== undefined) {
       const wrong = await testProblem(
@@ -500,7 +480,6 @@ export async function planItems(
     }
     let source: Source | undefined;
     const columns: Row = {
-      category,
       test_id: save.in_test ?? before?.["test_id"],
       test_number: save.test_number ?? null,
       test_second_number: save.test_second_number ?? null,
@@ -542,9 +521,7 @@ export async function planItems(
       problem(
         `${at}.item`,
         save.item,
-        measurement
-          ? `This measurement has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it, and a report's collection date isn't when it was measured"}). Ask the user when it was measured; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`
-          : `This item has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it"}). Ask the user when the sample was taken; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`,
+        `This item has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it"}). Ask the user when the sample was taken or the measurement made; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`,
       );
       continue;
     }
@@ -563,8 +540,6 @@ export async function planItems(
       report: {
         document: row.document_id,
         issuer: own?.issuer ?? null,
-        number: own?.report_number ?? null,
-        collected: own?.date ?? null,
       },
     });
   }
@@ -645,7 +620,7 @@ export async function dismissItems(
 ): Promise<Dismissed> {
   const problems: DismissRefused["problems"] = [];
   const rows = await trx
-    .selectFrom("draft_items as d")
+    .selectFrom("document_extracts as d")
     .innerJoin("document_pages as p", (join) =>
       join
         .onRef("p.person_id", "=", "d.person_id")
@@ -659,6 +634,7 @@ export async function dismissItems(
     )
     .select([
       "d.id",
+      "d.kind",
       "d.document_id",
       "d.page",
       "d.version",
@@ -724,7 +700,7 @@ export async function dismissItems(
   }
   for (const row of now) {
     await trx
-      .updateTable("draft_items")
+      .updateTable("document_extracts")
       .set((eb) => ({
         status: "dismissed",
         version: eb("version", "+", 1),
@@ -737,9 +713,12 @@ export async function dismissItems(
   const names = [...new Set(now.map((r) => r.file_name))];
   const lines = now.map((row) => {
     const fields = JSON.parse(row.fields) as Fields;
-    const label = [fields.test_name, fields.value_text, fields.unit]
-      .filter((part) => part !== undefined)
-      .join(" ");
+    const label =
+      row.kind !== "result"
+        ? (kindNamed(row.kind)?.noun ?? row.kind)
+        : [fields.test_name, fields.value_text, fields.unit]
+            .filter((part) => part !== undefined)
+            .join(" ");
     const where =
       names.length === 1
         ? `page ${String(row.page)}`

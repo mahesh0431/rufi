@@ -11,10 +11,10 @@ test("Lab results render by section, a Test page shows its trend and values, and
   rufi,
 }) => {
   await rufi.family(
-    `INSERT INTO tests (id, person_id, name, section, unit) VALUES ('tst-ferritin', 'asha', 'Ferritin', 'Iron', 'µg/L');
-     INSERT INTO results (id, person_id, report_id, category, test_name, value_text, value_number, unit, reference_range, flag_text, measured_at, entered_at, test_id, test_number) VALUES
-       ('fer-1', 'asha', NULL, 'lab', 'Ferritin', '31', 31, 'µg/L', '30 - 400', NULL, '2025-10-12', '2026-10-01T10:00:00Z', 'tst-ferritin', 31),
-       ('fer-2', 'asha', 'rep-asha-sep', 'lab', 'Ferritin', '18', 18, 'µg/L', '30 - 400', 'Low', '2026-03-04', '2026-10-01T10:00:00Z', 'tst-ferritin', 18);`,
+    `INSERT INTO tests (id, person_id, category, name, section, unit) VALUES ('tst-ferritin', 'asha', 'lab', 'Ferritin', 'Iron', 'µg/L');
+     INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, value_number, unit, reference_range, flag_text, measured_at, entered_at, test_id, test_number) VALUES
+       ('fer-1', 'asha', NULL, NULL, 'Ferritin', '31', 31, 'µg/L', '30 - 400', NULL, '2025-10-12', '2026-10-01T10:00:00Z', 'tst-ferritin', 31),
+       ('fer-2', 'asha', 'doc-asha-sep', 'Sunrise Labs', 'Ferritin', '18', 18, 'µg/L', '30 - 400', 'Low', '2026-03-04', '2026-10-01T10:00:00Z', 'tst-ferritin', 18);`,
   );
   await rufi.start({
     scenario: {
