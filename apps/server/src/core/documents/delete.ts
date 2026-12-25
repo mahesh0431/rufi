@@ -20,7 +20,7 @@ import type { Tables } from "../store/tables.ts";
 import { removeNotes } from "../store/work.ts";
 import { Refusal } from "../tools/registry.ts";
 import type { FileGate } from "./gate.ts";
-import { settle } from "./reading.ts";
+import { clearedDocumentFields, settle } from "./reading.ts";
 import { removeBytes, sweepBytes } from "./originals.ts";
 import { DELETED_DOCUMENT, documentName } from "./naming.ts";
 import { addOf, placesOf } from "./sorting.ts";
@@ -502,13 +502,7 @@ export function deletions(deps: {
             .updateTable("documents")
             .set({
               deleted_at: at,
-              title: null,
-              summary: null,
-              reading_ended: null,
-              kind: null,
-              date: null,
-              issuer: null,
-              report_number: null,
+              ...clearedDocumentFields,
             })
             .where("person_id", "=", personId)
             .where("id", "=", documentId)

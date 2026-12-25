@@ -697,7 +697,31 @@ export async function saveChanges(
       problem(at, given, "Give a date for a planned visit.");
     if (kind.name === "test") {
       const key = { ...before, ...columns }.canonical_key;
-      if (key) columns.unit = key === "blood_pressure" ? "mmHg" : "kg";
+      if (typeof key === "string") {
+        const unit = key === "blood_pressure" ? "mmHg" : "kg";
+        if (before && change.id && before.unit !== unit) {
+          // Removed and amended results can come back through undo.
+          const numbered = await trx
+            .selectFrom("results")
+            .select("id")
+            .where("person_id", "=", where.personId)
+            .where("test_id", "=", change.id)
+            .where((eb) =>
+              eb.or([
+                eb("test_number", "is not", null),
+                eb("test_second_number", "is not", null),
+              ]),
+            )
+            .executeTakeFirst();
+          if (numbered)
+            problem(
+              `${at}.fields.canonical_key`,
+              key,
+              `This test already has numbers in ${typeof before.unit === "string" ? before.unit : "an unspecified unit"}. Use a test in ${unit} for ${key}.`,
+            );
+        }
+        columns.unit = unit;
+      }
     }
     if (change.action === "add" && kind.asserted) {
       columns.asserted = (source?.local ?? localTime(where.now)).slice(0, 10);
@@ -799,6 +823,25 @@ export async function saveChanges(
         ]),
       ),
     };
+    // Check in write order so two tests added together cannot claim the same key.
+    const key = change.columns.canonical_key;
+    if (change.kind.name === "test" && typeof key === "string") {
+      const owner = await trx
+        .selectFrom("tests")
+        .select(["id", "name"])
+        .where("person_id", "=", where.personId)
+        .where("canonical_key", "=", key)
+        .executeTakeFirst();
+      if (owner && owner.id !== change.id) {
+        throw new SaveRefused("Nothing was saved. Fix these and save again.", [
+          {
+            path: `${change.at ?? "changes"}.fields.canonical_key`,
+            got: key,
+            fix: `${owner.name} (${owner.id}) already uses ${key}. Use that test or leave the key off this one.`,
+          },
+        ]);
+      }
+    }
     const done = await write(trx, where, id, change);
     if (change.ref !== undefined) {
       added.set(change.ref, String(done.after["id"]));
@@ -1517,7 +1560,14 @@ async function currentSource(
       .where("s.page", "=", from.page)
       .where("s.removed_by", "is", null)
       .executeTakeFirst();
-    return linked && { type: "document_page", ...from, name: linked.file_name };
+    return (
+      linked && {
+        type: "document_page",
+        document: from.document,
+        page: from.page,
+        name: linked.file_name,
+      }
+    );
   }
   if (typeof from.visit !== "string") return undefined;
   const linked = await currentRow(trx, personId, kind, id, {

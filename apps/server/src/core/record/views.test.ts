@@ -301,10 +301,12 @@ it("keeps appointments out of last visit, tells each once and never marks it ove
   expect(overview?.needsYou.visits?.map((v) => v.doctor)).toEqual(["Dr Iyer"]);
   expect(await claimNotices(store.query, now)).toEqual([]);
   expect(
-    await claimNotices(store.query, new Date(2026, 11, 29, 10, 30)),
+    await claimNotices(store.query, new Date(2026, 11, 29, 7)),
   ).toMatchObject([{ personId: "asha", visits: 1 }]);
   expect(await claimNotices(store.query, new Date(2026, 11, 29, 11))).toEqual(
     [],
   );
   expect(await claimNotices(store.query, new Date(2026, 11, 30))).toEqual([]);
+  store.db.exec("UPDATE visits SET date='2027-01' WHERE status='planned'");
+  expect(await claimNotices(store.query, new Date(2027, 0, 1, 7))).toEqual([]);
 });

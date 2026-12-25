@@ -108,29 +108,49 @@ export function fieldsOf(
  * overview's latest_results, the profile in its own part, and tests only
  * counted.
  */
-export async function currentRecords(store: Store, personId: string) {
+export async function currentRecords(
+  store: Store,
+  personId: string,
+  today: string,
+) {
   const record: Record<string, unknown> = {};
   for (const kind of KINDS) {
     // Results are in latest_results, the tests in get_records.
     if (kind.name === "result" || kind.name === "test" || kind.single) {
       continue;
     }
-    const { rows } =
-      await sql<Row>`SELECT r.*${linkColumns(kind)} FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ${kind.name === "visit" ? sql`AND r.status=${"completed"}` : sql``} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
-        store.query,
-      );
-    if (rows.length === 0) continue;
-    record[kind.name] = {
-      items: rows.slice(0, RECORDS_SHOWN).map((row) => ({
-        id: row["id"],
-        // A visit's words can be pages long: get_records gives them.
-        ...fieldsOf(kind, row, (name) => name !== "as_written"),
-        ...(typeof row["asserted"] === "string" && {
-          asserted: row["asserted"],
-        }),
-      })),
-      ...(rows.length > RECORDS_SHOWN && { more: true }),
-    };
+    const groups =
+      kind.name === "visit"
+        ? [
+            {
+              name: "visit",
+              order: sql`AND r.status='completed' ORDER BY r.rowid DESC`,
+            },
+            // Compare at the precision given, so a visit this month stays visible.
+            {
+              name: "planned_visits",
+              order: sql`AND r.status='planned' AND r.date >= substr(${today},1,length(r.date)) ORDER BY r.date, r.rowid`,
+            },
+          ]
+        : [{ name: kind.name, order: sql`ORDER BY r.rowid DESC` }];
+    for (const { name, order } of groups) {
+      const { rows } =
+        await sql<Row>`SELECT r.*${linkColumns(kind)} FROM ${sql.table(kind.table)} r WHERE r.person_id=${personId} AND ${isCurrent(kind, "r")} ${order} LIMIT ${RECORDS_SHOWN + 1}`.execute(
+          store.query,
+        );
+      if (!rows.length) continue;
+      record[name] = {
+        items: rows.slice(0, RECORDS_SHOWN).map((row) => ({
+          id: row["id"],
+          // A visit's words can be pages long: get_records gives them.
+          ...fieldsOf(kind, row, (name) => name !== "as_written"),
+          ...(typeof row["asserted"] === "string" && {
+            asserted: row["asserted"],
+          }),
+        })),
+        ...(rows.length > RECORDS_SHOWN && { more: true }),
+      };
+    }
   }
   return record;
 }

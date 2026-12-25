@@ -281,13 +281,13 @@ Your health record changes only in the chat, with your yes. The delete itself re
 
 ### What goes, and what stays
 
-| Goes from Rufi                                       | Stays                                                                                        |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| The original file and the pages Rufi drew from it    | Your health record, with its history and receipts                                            |
-| Its title, summary, page copies and extracts         | The chat, including messages and replies                                                     |
-| A reading that waits or runs: it stops               | Visit briefs, as they were written                                                           |
-| Quotes from its pages and the places they pointed to |                                                                                              |
-|                                                      | The document's name and page numbers, so that what points at it can say **document deleted** |
+| Goes from Rufi                                     | Stays                                                                                        |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The original file and the pages Rufi drew from it  | Your health record, with its history and receipts                                            |
+| Its title, summary, page copies and extracts       | The chat, including messages and replies                                                     |
+| A reading that waits or runs: it stops             | Visit briefs, as they were written                                                           |
+| Quotes and locations in the saved records’ sources | The history of requests and answers, which can contain page text                             |
+|                                                    | The document's name and page numbers, so that what points at it can say **document deleted** |
 
 After the delete, a chip of the document in an old message says **document deleted** and opens nothing. A saved result's sources say **Document deleted (Sunrise Labs August.pdf, page 2)**, and so do a visit's: the visit stays, with the records saved from it. A result you removed before can still come back with "undo that"; its source says **document deleted**. The document itself can't come back: add its file again if you need it.
 
@@ -299,7 +299,9 @@ If the document changed while you looked at its preview (for example, you saved 
 
 ### Copies Rufi can't reach
 
-A delete removes the document from Rufi's data folder. Copies outside it stay:
+Deleting a document removes the file when no other document uses it. It leaves the chat and the [history of what Rufi read and saved](your-data-and-the-ai.md) intact. That history can still contain text from the document.
+
+Copies outside Rufi can also remain.
 
 - **Rufi's backups** keep the document until they age out, in about 5 weeks. Backups made before an update keep it until you remove them (see [Backups and export](backups-and-export.md#deleted-documents-in-backups)).
 - **Exports** you saved keep it.

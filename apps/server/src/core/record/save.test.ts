@@ -131,6 +131,80 @@ const written = () => ({
 });
 
 describe("save_changes", () => {
+  it("refuses to turn a recorded 168 lb into 168 kg by assigning the weight key", async () => {
+    store.db.exec(`UPDATE tests SET unit='lb' WHERE id='tst-weight';
+      UPDATE results SET unit='lb',value_text='168',value_number=168,test_number=168 WHERE test_id='tst-weight'`);
+    await say("Link my weight to the scale");
+    const result = await save([
+      {
+        action: "change",
+        kind: "test",
+        id: "tst-weight",
+        fields: { canonical_key: "weight" },
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.body.issues[0]?.fix).toMatch(/lb.*kg/);
+    expect(row("tests", "tst-weight")).toMatchObject({
+      unit: "lb",
+      canonical_key: null,
+    });
+    expect(
+      rows(
+        "SELECT value FROM unified_measurements WHERE person_id='asha' AND metric='weight'",
+      ),
+    ).toEqual([]);
+  });
+
+  it("names the test holding the key and rolls back both changes", async () => {
+    await say("Use Weight for my scale");
+    const key = { canonical_key: "weight" };
+    const result = await save([
+      { kind: "test", action: "change", id: "tst-weight", fields: key },
+      {
+        kind: "test",
+        action: "add",
+        fields: {
+          name: "Home weight",
+          category: "measurement",
+          unit: "kg",
+          ...key,
+        },
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.body.issues[0]?.fix).toContain("Weight (tst-weight)");
+    expect(row("tests", "tst-weight").canonical_key).toBeNull();
+    expect(rows("SELECT id FROM tests WHERE name='Home weight'")).toEqual([]);
+  });
+
+  it("removing a source cannot mark an unrelated extract saved", async () => {
+    store.db.exec(
+      `INSERT INTO document_extracts (id,person_id,document_id,page,seq,copy_version,kind,fields,original,created_at) VALUES ('pending','asha','doc-asha-aug',2,1,1,'visit','{}','{}','${SUNDAY_10AM}')`,
+    );
+    await say("Take the first page off this result");
+    const result = await save([
+      {
+        kind: "result",
+        action: "remove_source",
+        id: "res-a1",
+        from: [
+          {
+            document: "doc-asha-aug",
+            page: 1,
+            extract: { id: "pending", version: 1 },
+          },
+        ],
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(row("document_extracts", "pending")).toMatchObject({
+      status: "pending",
+      operation_id: null,
+      record_id: null,
+    });
+  });
+
   it("writes multi-record save, operation, record_changes, and receipt in one tx; reverse restores prior state", async () => {
     await say("I stopped creatine because of a stomach upset");
     const before = row("medicine_uses", "med-a2");

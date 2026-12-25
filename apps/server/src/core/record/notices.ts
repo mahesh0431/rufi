@@ -103,7 +103,15 @@ export function claimNotices(
       .where("v.removed", "=", 0)
       .execute();
     for (const { person_id, id, date, told } of visits) {
-      if (!date || date === told || classify(date, now) !== "due") continue;
+      // An appointment notice is for the local calendar day, even for
+      // a timed visit. A month or year alone never means today.
+      if (
+        !date ||
+        date.length < 10 ||
+        date === told ||
+        classify(date.slice(0, 10), now) !== "due"
+      )
+        continue;
       await trx
         .insertInto("notices")
         .values({ person_id, visit_id: id, told: date, state: "due" })

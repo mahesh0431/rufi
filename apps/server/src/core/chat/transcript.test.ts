@@ -215,5 +215,9 @@ it.each(["end", "interrupt"] as const)(
     expect(step?.text).toBe("Reading");
     expect(step?.status).not.toBe("running");
     expect(step?.agent).toBeUndefined();
+    expect(await empty.details(chat, step?.id ?? "")).toEqual({
+      details: null,
+    });
+    expect(await empty.details(chat, `${step?.id ?? ""}other`)).toBeUndefined();
   },
 );

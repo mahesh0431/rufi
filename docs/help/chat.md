@@ -113,7 +113,7 @@ Choose how Activity opens in [Settings › AI & Chat](rufi:/settings/ai) › **M
 
 In each one, you can still fold or open a reply's Activity yourself. That holds on this page until the reply ends; after a reload, Activity follows the setting again. Another tab or window shows the same steps and folds by itself.
 
-A reply with no steps has no Activity line once it ends. The steps of a finished reply stay in your chat after you restore a backup. A helper's own conversation opens only while Rufi still has it.
+A reply with no steps has no Activity line once it ends. The steps of a finished reply stay in your chat after you restore a backup. If you open a restored step, Rufi can show that it has no details for it. A helper's own conversation opens only while Rufi still has it.
 
 ## How a reply looks
 

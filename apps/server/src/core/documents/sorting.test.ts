@@ -117,6 +117,37 @@ const drafts = () =>
   );
 
 describe("sort_documents", () => {
+  it("clears the description when a re-sort moves the last page out of a split document", async () => {
+    await sorts.sort(personal(), {
+      document: "pile",
+      documents: [
+        { id: "pile", pages: [1, 2, 3, 4] },
+        {
+          pages: [5],
+          title: "Private title",
+          summary: "Private summary",
+          kind: "prescription",
+        },
+      ],
+      drafts: [],
+    });
+    const child = String(documents()[1]?.id);
+    expect(rows("SELECT title FROM documents WHERE id=?", child)).toEqual([
+      { title: "Private title" },
+    ]);
+    await sorts.sort(personal(), {
+      document: "pile",
+      documents: [{ id: "pile", pages: [1, 2, 3, 4, 5] }],
+      drafts: [],
+    });
+    expect(
+      rows(
+        "SELECT title,summary,kind,deleted_at FROM documents WHERE id=?",
+        child,
+      ),
+    ).toEqual([{ title: null, summary: null, kind: null, deleted_at: T0 }]);
+  });
+
   it("splits an add into documents and writes drafts atomically", async () => {
     await sorts.sort(personal("call-split"), THREE);
     const [, lakeside, rx] = documents();

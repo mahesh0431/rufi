@@ -25,6 +25,7 @@ import { fileGate, type FileGate } from "./gate.ts";
 import { displayPath, originalPath, pagePath } from "./originals.ts";
 import { pages } from "./pages.ts";
 import { readings } from "./reading.ts";
+import { saveReading } from "./save-reading.ts";
 import { addSent } from "../../../tests/sent.ts";
 
 const family = await readFile(
@@ -103,6 +104,71 @@ async function add(personId: string, file: string, name = file) {
 }
 
 describe("document deletion", () => {
+  it("keeps the Activity labels without retaining the deleted page in the steps", async () => {
+    const document = await add("asha", "ravi-lipid-panel.pdf", "lipid.pdf");
+    const copy = "Private page text belonging to another person";
+    const reading = { document, pages: [{ page: 1, outcome: "read", copy }] };
+    store.db
+      .prepare("INSERT INTO agent_owners VALUES ('root','asha',?,1,?)")
+      .run(chat.id, NOW);
+    const saved = await rufiCaller(
+      reader,
+      transcripts,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      { run: saveReading(() => NOW), done: () => undefined },
+    )(turnScope(chat, "t-1"))("save_reading", reading, "read");
+    expect(saved.ok).toBe(true);
+    expect(
+      rows(
+        "SELECT copy_markdown FROM document_pages WHERE document_id=? AND position=1",
+        document,
+      ),
+    ).toEqual([{ copy_markdown: copy }]);
+    transcripts.readSteps({
+      of: () =>
+        new Map([
+          [
+            "t-1",
+            ["save_reading", "sort_documents"].map((title, i) => ({
+              id: title,
+              position: i + 1,
+              type: "step" as const,
+              kind: "tool",
+              title,
+              detail: JSON.stringify(
+                i === 0 ? reading : { document, drafts: [{ quote: copy }] },
+              ),
+              status: "done",
+              text: null,
+              createdAt: NOW,
+              updatedAt: NOW,
+            })),
+          ],
+        ]),
+      details: () => undefined,
+    });
+    await transcripts.endTurn(chat, "t-1", { status: "completed" });
+    const remove = deleting();
+    const preview = await remove.preview("asha", document);
+    await remove.remove("asha", document, preview?.version ?? "");
+    const summary = JSON.stringify(
+      rows("SELECT activity_summary FROM turns WHERE person_id='asha'"),
+    );
+    expect(summary).toContain("save_reading");
+    expect(summary).not.toContain(copy);
+    const steps = (await transcripts.page(chat)).entries.filter(
+      (e) => e.kind === "activity",
+    );
+    expect(steps.map((e) => e.text)).toEqual([
+      "save_reading",
+      "sort_documents",
+    ]);
+    expect(JSON.stringify(steps)).not.toContain(copy);
+  });
+
   it("requires a choice when saved results exist; keep preserves records and remove leaves records untouched until chat yes", async () => {
     store.db
       .exec(`UPDATE documents SET title='Private title',summary='Private summary' WHERE id='${AUG}';

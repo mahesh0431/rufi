@@ -1,6 +1,6 @@
 // Sort one packet atomically. Pages keep their original position and their
 // current copy when moved. A cited page must stay with its document.
-import { settle } from "./reading.ts";
+import { clearedDocumentFields, settle } from "./reading.ts";
 import { DocumentKind } from "@rufi/contracts/documents";
 import { Schema } from "effect";
 import { sql, type Kysely, type Transaction } from "kysely";
@@ -601,7 +601,7 @@ export function sorting(
       if (!still) {
         await trx
           .updateTable("documents")
-          .set({ deleted_at: at })
+          .set({ deleted_at: at, ...clearedDocumentFields })
           .where("person_id", "=", personId)
           .where("id", "=", document.id)
           .execute();

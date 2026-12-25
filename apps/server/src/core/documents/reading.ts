@@ -25,6 +25,17 @@ export interface ReadingStatus {
 
 type Trx = Transaction<Tables>;
 
+/** A deleted document keeps its identity, never its descriptive fields. */
+export const clearedDocumentFields = {
+  title: null,
+  summary: null,
+  reading_ended: null,
+  kind: null,
+  date: null,
+  issuer: null,
+  report_number: null,
+};
+
 export async function settle(trx: Trx, personId: string, documentId: string) {
   const pages = await trx
     .selectFrom("document_pages")

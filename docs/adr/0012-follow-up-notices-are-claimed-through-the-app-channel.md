@@ -10,4 +10,4 @@ When a follow-up comes due, the Rufi app tells the person with a Mac notice. The
 
 **Amended 2 Nov 2026, reminders on the iPhone:** pairing a person's first iPhone now writes their choice as the iPhone, since the iPhone rings them itself; another iPhone keeps their choice, and with none left the Mac rings again, worked out on read as before.
 
-**Appointment notices.** The same claim covers all three kinds in `notices`. A planned visit gets a single notice when it falls due. The claim records the appointment date and time, so moving the appointment allows a new notice. Visits never become overdue. The Mac shows the count and opens Visits. The doctor, reason and person stay off the lock screen.
+**Appointment notices.** The same claim covers all three kinds in `notices`. A planned visit with a specific day gets a single notice on the first check that day, regardless of the appointment time. The claim records the appointment date and time, so moving the appointment allows a new notice. Visits never become overdue. The Mac shows the count and opens Visits. The doctor, reason and person stay off the lock screen.

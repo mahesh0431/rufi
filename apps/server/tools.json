@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "rufi.get_overview",
-      "description": "Active person's health record at a glance (no args; Rufi chooses the person): profile (id, name, birth_date/age_today, sex_for_ranges, blood_group, height, not_set), counts (documents, reports, tests, results), latest 20 current results as printed (with `in_test` and `amended:true`), current records by kind (up to 50/kind; visits omit `as_written` — read via get_records), latest 5 saves, and `record_version` for create_brief. Excludes removed records.",
+      "description": "Active person's health record at a glance (no args; Rufi chooses the person): profile (id, name, birth_date/age_today, sex_for_ranges, blood_group, height, not_set), counts (documents, reports, tests, results), latest 20 current results as printed (with `in_test` and `amended:true`), current records by kind (up to 50/kind; completed visits in visit, upcoming appointments in planned_visits, both omit `as_written` — read via get_records), latest 5 saves, and `record_version` for create_brief. Excludes removed records.",
       "callers": "both",
       "readOnly": true,
       "destructive": false,

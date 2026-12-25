@@ -42,7 +42,7 @@ Folders and backups from the retired pre-1.0 record format cannot be opened or u
 
 ### Deleted documents in backups
 
-When you delete a document (see [Documents](documents.md#delete-a-document)), Rufi removes it from your data folder at once. The backups made before that keep it: a backup never changes after Rufi made it. The document goes from Rufi's backups as they age out, in about 5 weeks. Backups made before an upgrade keep it until you delete them yourself. A backup made after the delete doesn't have the document. Restoring an older backup brings the document back, as it was then.
+When you delete a document (see [Documents](documents.md#delete-a-document)), Rufi removes it from your data folder at once. The backups made before that keep it: a backup never changes after Rufi made it. The document goes from Rufi's backups as they age out, in about 5 weeks. Backups made before an upgrade keep it until you delete them yourself. Later backups and exports can still contain text from that document in your chat or in the history of what Rufi read and saved. Restoring an older backup brings the document back, as it was then.
 
 An export you saved before the delete keeps the document too.
 

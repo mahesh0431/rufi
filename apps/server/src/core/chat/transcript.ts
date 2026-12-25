@@ -246,7 +246,9 @@ function stepEntry(turn: TurnRow, step: Step, anchor: number): Entry {
         : step.type === "step"
           ? (step.kind as ActivityKind)
           : null,
-    detail: step.type === "step" ? step.detail : null,
+    // A tool's arguments can contain entire document pages. Keep the label
+    // in the record and leave the arguments in the agent's working state.
+    detail: step.type === "step" && step.kind !== "tool" ? step.detail : null,
     status: shownStatus(step, turn.status !== "running"),
     createdAt: step.createdAt,
     updatedAt: step.updatedAt,
@@ -2851,20 +2853,32 @@ export function transcripts(
       if (dot !== -1) {
         const turn = await db
           .selectFrom("turns")
-          .select("agent_turn_id")
+          .select(["agent_turn_id", "activity_summary"])
           .where("person_id", "=", chat.personId)
           .where("chat_id", "=", chat.id)
           .where("id", "=", entryId.slice(0, dot))
           .executeTakeFirst();
-        const agent = await rootOf(db, chat);
-        if (!turn?.agent_turn_id || !steps || agent === undefined) {
-          return undefined;
+        if (!turn) return undefined;
+        if (turn.agent_turn_id && steps) {
+          const agent = await rootOf(db, chat);
+          if (agent !== undefined) {
+            const item = steps.details(
+              agent,
+              turn.agent_turn_id,
+              Buffer.from(entryId.slice(dot + 1), "base64url").toString(),
+            );
+            if (item) return item;
+          }
         }
-        return steps.details(
-          agent,
-          turn.agent_turn_id,
-          Buffer.from(entryId.slice(dot + 1), "base64url").toString(),
-        );
+        // After a restore the step still exists, but its payload does not.
+        if (
+          turn.activity_summary &&
+          (JSON.parse(turn.activity_summary) as Entry[]).some(
+            (entry) => entry.id === entryId,
+          )
+        )
+          return { details: null };
+        return undefined;
       }
       const row = await db
         .selectFrom("transcript_entries")

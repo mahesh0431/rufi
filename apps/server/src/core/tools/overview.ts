@@ -19,7 +19,7 @@ const RESULTS_SHOWN = 20;
 
 export const getOverview = defineTool({
   name: "get_overview",
-  description: `Active person's health record at a glance (no args; Rufi chooses the person): profile (id, name, birth_date/age_today, sex_for_ranges, blood_group, height, not_set), counts (documents, reports, tests, results), latest ${String(RESULTS_SHOWN)} current results as printed (with \`in_test\` and \`amended:true\`), current records by kind (up to ${String(RECORDS_SHOWN)}/kind; visits omit \`as_written\` — read via get_records), latest ${String(SAVES_SHOWN)} saves, and \`record_version\` for create_brief. Excludes removed records.`,
+  description: `Active person's health record at a glance (no args; Rufi chooses the person): profile (id, name, birth_date/age_today, sex_for_ranges, blood_group, height, not_set), counts (documents, reports, tests, results), latest ${String(RESULTS_SHOWN)} current results as printed (with \`in_test\` and \`amended:true\`), current records by kind (up to ${String(RECORDS_SHOWN)}/kind; completed visits in visit, upcoming appointments in planned_visits, both omit \`as_written\` — read via get_records), latest ${String(SAVES_SHOWN)} saves, and \`record_version\` for create_brief. Excludes removed records.`,
   input: NoInput,
   callers: "both",
   readOnly: true,
@@ -42,14 +42,11 @@ export const getOverview = defineTool({
     }
     const overview = await readOverview(store, personId);
     if (!overview) throw new Refusal("The chosen person isn't in Rufi.");
+    const today = localTime(new Date().toISOString()).slice(0, 10);
     return {
       ...overview,
-      profile: await profileOf(
-        query,
-        personId,
-        localTime(new Date().toISOString()).slice(0, 10),
-      ),
-      record: await currentRecords(store, personId),
+      profile: await profileOf(query, personId, today),
+      record: await currentRecords(store, personId, today),
       latest_saves: await recentSaves(store, personId),
       record_version: await recordVersion(store.query, personId),
     };

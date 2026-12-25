@@ -60,6 +60,7 @@ export async function searchRecord(
       .select([
         "r.id",
         "r.name",
+        "r.display_name",
         "r.strength",
         "r.amount",
         "r.directions",
@@ -70,6 +71,7 @@ export async function searchRecord(
       .where((eb) =>
         eb.or([
           like("r.name"),
+          like("r.display_name"),
           like("r.strength"),
           like("r.purpose"),
           like("r.directions"),
@@ -80,7 +82,8 @@ export async function searchRecord(
       .limit(remaining())
       .execute();
     for (const m of meds) {
-      const title = [m.name, m.strength].filter(Boolean).join(" ");
+      const title =
+        m.display_name ?? [m.name, m.strength].filter(Boolean).join(" ");
       const subtitle = joinParts([
         m.directions ?? m.amount,
         m.status !== "unknown" ? m.status : null,

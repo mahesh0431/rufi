@@ -27,6 +27,18 @@ afterEach(async () => {
 });
 
 describe("person-scoped record search", () => {
+  it("finds the medicine by its display name and its full label", async () => {
+    store.db.exec(
+      "UPDATE medicine_uses SET name='Shelcal 500',display_name='Calcium' WHERE id='med-a1'",
+    );
+    for (const query of ["Calcium", "Shelcal"]) {
+      const found = await searchRecord(store.query, "asha", query);
+      expect(found.items).toContainEqual(
+        expect.objectContaining({ id: "med-a1", title: "Calcium" }),
+      );
+    }
+  });
+
   it("returns an empty list for empty or whitespace queries", async () => {
     expect(await searchRecord(store.query, "asha", undefined)).toEqual({
       items: [],
