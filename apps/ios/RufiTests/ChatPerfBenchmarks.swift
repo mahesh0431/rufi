@@ -291,8 +291,7 @@ struct ChatPerfBenchmarks {
                     status: isLastRunning ? "running" : "completed",
                     endReason: nil, endText: nil, resetsAt: nil,
                     startedAt: tMsg,
-                    endedAt: isLastRunning ? nil : tReply,
-                    stepsGone: nil
+                    endedAt: isLastRunning ? nil : tReply
                 ))
             }
 
@@ -462,8 +461,7 @@ struct ChatPerfBenchmarks {
                     status: "completed",
                     endReason: nil, endText: nil, resetsAt: nil,
                     startedAt: tMsg,
-                    endedAt: tReply,
-                    stepsGone: nil
+                    endedAt: tReply
                 ))
             }
 

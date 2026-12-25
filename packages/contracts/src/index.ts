@@ -245,6 +245,9 @@ export type ReceiptAction = typeof ReceiptAction.Type;
 
 /** One saved record change in a structured receipt card. */
 export const ReceiptItem = Schema.Struct({
+  value: Schema.optionalKey(Schema.String),
+  flag: Schema.optionalKey(Schema.String),
+  date: Schema.optionalKey(Schema.String),
   action: ReceiptAction,
   /** Generic short category noun (e.g. "Medicine", "Lab result", "Condition", "Visit", "Profile"). */
   category: Schema.String,
@@ -400,8 +403,6 @@ export const Turn = Schema.Struct({
    * than the reply before it (a lost thread, a move, the person's choice).
    */
   newThread: Schema.Boolean,
-  /** Its steps are gone: the agent database that kept them is new. */
-  stepsGone: Schema.optionalKey(Schema.Literal(true)),
 });
 export type Turn = typeof Turn.Type;
 

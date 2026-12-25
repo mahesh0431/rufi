@@ -280,6 +280,7 @@ export type FormOrigin = "welcome" | "profile" | "settings";
 
 /** Where a save is made: in a chat, by the AI's call, or in a form. */
 type Where = {
+  by?: string;
   personId: string;
   /** The agent's id for the call, or the form's id for one sending. */
   callId: string;
@@ -861,16 +862,19 @@ export async function saveChanges(
   }
   const links = await linksOf(trx, where.personId, written);
   const receipt = receiptText(written, links);
-  const receiptData = receiptDataOf(written, links);
-  // A chat's receipt goes in its transcript; a form's stays with the save.
-  if (where.form !== undefined) {
-    await trx
-      .updateTable("operations")
-      .set({ receipt })
-      .where("person_id", "=", where.personId)
-      .where("id", "=", id)
-      .execute();
-  }
+  const receiptData = {
+    ...receiptDataOf(written, links),
+    ...(where.by !== undefined && { by: where.by }),
+  };
+  await trx
+    .updateTable("operations")
+    .set({
+      receipt_data: JSON.stringify(receiptData),
+      ...(where.form !== undefined && { receipt }),
+    })
+    .where("person_id", "=", where.personId)
+    .where("id", "=", id)
+    .execute();
   return {
     id,
     receipt,
@@ -1932,114 +1936,133 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
       ? `Visit ${links.get(linkKey("visit", cite.id)) ?? String(cite.id)}`
       : `${cite.name}, p. ${String(cite.page)}`;
 
-  const items: ReceiptItem[] = written.map((w) => {
-    const { kind, action, before, after } = w;
-    const rawLabel = plain(kind.label(after));
-    const label =
-      kind.name === "none_known" || kind.single
-        ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
-        : rawLabel;
-    const category = receiptCategory(kind, after);
-    const path = receiptPath(w);
+  const rank = (w: Written) =>
+    w.kind.name === "result"
+      ? 0
+      : w.kind.name === "medicine_use"
+        ? 1
+        : w.kind.name === "test" && w.action === "add"
+          ? 3
+          : 2;
+  const items: ReceiptItem[] = written
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((w) => {
+      const { kind, action, before, after } = w;
+      const rawLabel = plain(kind.label(after));
+      const label =
+        kind.name === "none_known" || kind.single
+          ? rawLabel.slice(0, 1).toUpperCase() + rawLabel.slice(1)
+          : rawLabel;
+      const category = receiptCategory(kind, after);
+      const path = receiptPath(w);
 
-    let detail: string | undefined;
-    let source: string | undefined;
+      let detail: string | undefined;
+      let source: string | undefined;
 
-    if (action === "link" || action === "unlink") {
-      const cite = w.cites[0];
-      const target = plain(
-        cite
-          ? cited(cite)
-          : `${w.page?.name ?? "a document"}, p. ${String(w.page?.page ?? "")}`,
-      );
-      if (w.already) {
-        detail = `Already linked to ${target}`;
-      } else {
-        detail =
-          action === "link" ? `Source: ${target}` : `Removed source: ${target}`;
-      }
-    } else if (action === "add" || action === "change") {
-      const parts: string[] = [];
-      for (const [key, field] of Object.entries(kind.fields)) {
-        if (action === "add") {
-          const now = shownField(field, after, links);
-          if (now === undefined || now === "unknown") continue;
-          if (
-            field.type === "boolean" &&
-            field.notNull &&
-            after[field.column] === 0
-          ) {
-            continue;
-          }
-          if (kind.inLabel.includes(key)) continue;
-          if (kind.name === "result" && key === "category") continue;
-          if (
-            kind.name === "result" &&
-            key === "in_test" &&
-            now === after["test_name"]
-          ) {
-            continue;
-          }
-          if (
-            kind.name === "care_event" &&
-            key === "type" &&
-            (now === "immunisation" || now === "procedure")
-          ) {
-            continue;
-          }
-          const printedAs = {
-            test_number: "value_number",
-            test_second_number: "second_number",
-          }[key];
-          if (printedAs !== undefined && after[key] === after[printedAs]) {
-            continue;
-          }
-          parts.push(
-            field.shown === "status"
-              ? plain(cut(now))
-              : `${field.shown} ${plain(cut(now))}`,
-          );
-          continue;
+      if (action === "link" || action === "unlink") {
+        const cite = w.cites[0];
+        const target = plain(
+          cite
+            ? cited(cite)
+            : `${w.page?.name ?? "a document"}, p. ${String(w.page?.page ?? "")}`,
+        );
+        if (w.already) {
+          detail = `Already linked to ${target}`;
+        } else {
+          detail =
+            action === "link"
+              ? `Source: ${target}`
+              : `Removed source: ${target}`;
         }
-        if (before && storedOf(field, before) === storedOf(field, after)) {
-          continue;
+      } else if (action === "add" || action === "change") {
+        const parts: string[] = [];
+        for (const [key, field] of Object.entries(kind.fields)) {
+          if (action === "add") {
+            const now = shownField(field, after, links);
+            if (now === undefined || now === "unknown") continue;
+            if (
+              field.type === "boolean" &&
+              field.notNull &&
+              after[field.column] === 0
+            ) {
+              continue;
+            }
+            if (kind.inLabel.includes(key)) continue;
+            if (kind.name === "result" && key === "category") continue;
+            if (
+              kind.name === "result" &&
+              key === "in_test" &&
+              now === after["test_name"]
+            ) {
+              continue;
+            }
+            if (
+              kind.name === "care_event" &&
+              key === "type" &&
+              (now === "immunisation" || now === "procedure")
+            ) {
+              continue;
+            }
+            const printedAs = {
+              test_number: "value_number",
+              test_second_number: "second_number",
+            }[key];
+            if (printedAs !== undefined && after[key] === after[printedAs]) {
+              continue;
+            }
+            parts.push(
+              field.shown === "status"
+                ? plain(cut(now))
+                : `${field.shown} ${plain(cut(now))}`,
+            );
+            continue;
+          }
+          if (before && storedOf(field, before) === storedOf(field, after)) {
+            continue;
+          }
+          let then = (before && shownField(field, before, links)) ?? "Not set";
+          let now = shownField(field, after, links) ?? "Not set";
+          if (then === now && field.type === "test") {
+            const col = field.column;
+            then = `${then} (${String(before?.[col])})`;
+            now = `${now} (${String(after[col])})`;
+          }
+          [then, now] = apart(then, now);
+          parts.push(`${field.shown} ${plain(then)} → ${plain(now)}`);
         }
-        let then = (before && shownField(field, before, links)) ?? "Not set";
-        let now = shownField(field, after, links) ?? "Not set";
-        if (then === now && field.type === "test") {
-          const col = field.column;
-          then = `${then} (${String(before?.[col])})`;
-          now = `${now} (${String(after[col])})`;
+        if (parts.length > 0) detail = parts.join(" · ");
+
+        if (w.cites.length > 0) {
+          const sources = w.cites.map((cite) => plain(cited(cite)));
+          if (w.source) sources.push("Your message");
+          source = sources.join(" · ");
+        } else if (w.page && w.item) {
+          const where =
+            documents.length === 1
+              ? `p. ${String(w.page.page)}`
+              : `${plain(w.page.name)}, p. ${String(w.page.page)}`;
+          source = w.source ? `${where} · Your message` : where;
+        } else if (w.source) {
+          source = "Your message";
         }
-        [then, now] = apart(then, now);
-        parts.push(`${field.shown} ${plain(then)} → ${plain(now)}`);
       }
-      if (parts.length > 0) detail = parts.join(" · ");
 
-      if (w.cites.length > 0) {
-        const sources = w.cites.map((cite) => plain(cited(cite)));
-        if (w.source) sources.push("Your message");
-        source = sources.join(" · ");
-      } else if (w.page && w.item) {
-        const where =
-          documents.length === 1
-            ? `p. ${String(w.page.page)}`
-            : `${plain(w.page.name)}, p. ${String(w.page.page)}`;
-        source = w.source ? `${where} · Your message` : where;
-      } else if (w.source) {
-        source = "Your message";
-      }
-    }
-
-    return {
-      action,
-      category,
-      label,
-      ...(detail !== undefined && detail !== "" && { detail }),
-      ...(source !== undefined && source !== "" && { source }),
-      ...(path !== undefined && { path }),
-    };
-  });
+      return {
+        action,
+        category,
+        label,
+        ...(kind.name === "result" && {
+          value: [after.value_text, after.unit].filter(Boolean).join(" "),
+          ...(typeof after.flag_text === "string" && { flag: after.flag_text }),
+          ...(typeof after.measured_at === "string" && {
+            date: after.measured_at,
+          }),
+        }),
+        ...(detail !== undefined && detail !== "" && { detail }),
+        ...(source !== undefined && source !== "" && { source }),
+        ...(path !== undefined && { path }),
+      };
+    });
 
   const title = !written.some((w) => w.item)
     ? "Saved"

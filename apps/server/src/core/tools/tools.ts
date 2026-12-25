@@ -239,6 +239,7 @@ export function rufiCaller(
                   callId,
                   now: at,
                   refs,
+                  ...(made.label && { by: made.label }),
                 },
                 input,
               ),

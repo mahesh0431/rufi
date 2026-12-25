@@ -98,14 +98,13 @@ import {
   working,
 } from "./agents-state.ts";
 import { chatPath, type Live } from "./live.ts";
-import { ApiError, read } from "./api.ts";
+import { read } from "./api.ts";
 import { RetryButton } from "./reading.tsx";
 import { useSettings } from "./reads.ts";
 import { latestHeading } from "./thinking.ts";
 import { friendlyStep } from "./step-words.ts";
 import {
   activityIds,
-  activitySegmentIndex,
   activityTurnId,
   type Clock,
   clockOf,
@@ -1468,7 +1467,6 @@ function ActivityView({
   activityKey: string;
 }) {
   const turnId = activityTurnId(activityKey);
-  const segment = activitySegmentIndex(activityKey);
   const ids = useStore(
     live,
     useShallow((state) => activityIds(state, activityKey)),
@@ -1492,11 +1490,10 @@ function ActivityView({
   const clock = use(WorkingClock);
   const since = clock?.key === turnId ? clock.since : (turn?.startedAt ?? null);
   const elapsed = useElapsed(running ? since : null);
-  const gone = segment === 0 && turn?.stepsGone === true && ids.length === 0;
   if (turn && running && ids.length === 0) {
     return <ThinkingLine since={since} />;
   }
-  if (!turn || (ids.length === 0 && !gone)) return null;
+  if (!turn || ids.length === 0) return null;
   const open = chosen?.running === running ? chosen.open : setting === "shown";
   // A crash's end is a restart's time, not when the reply stopped.
   const end =
@@ -1552,11 +1549,6 @@ function ActivityView({
               </>
             )}
           </button>
-        )}
-        {gone && (
-          <p className="text-muted">
-            Activity is gone with the AI&apos;s working state.
-          </p>
         )}
       </div>
       {open && (
@@ -1870,11 +1862,7 @@ function AgentLogView({ id, title }: { id: string; title: string }) {
     placeholderData: keepPreviousData,
   });
   if (log.error) {
-    return log.error instanceof ApiError && log.error.status === 404 ? (
-      <p>Its Activity is gone with the AI&apos;s working state.</p>
-    ) : (
-      <Problem error={log.error} retry={() => void log.refetch()} />
-    );
+    return <Problem error={log.error} retry={() => void log.refetch()} />;
   }
   if (!log.data) return <p>Loading…</p>;
   return (

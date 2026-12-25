@@ -332,7 +332,6 @@ nonisolated struct Turn: Codable, Equatable, Identifiable, Sendable {
     let resetsAt: String?
     let startedAt: String
     let endedAt: String?
-    let stepsGone: Bool?
 
     var running: Bool { status == "running" }
     /// It ended without completing: it says how.
@@ -912,17 +911,13 @@ nonisolated struct Transcript: Equatable, Sendable {
                 let isFirst = segment.index == 0
                 let isLatest = segment.index == lastSegmentIndex
                 let segRunning = turn.running && isLatest
-                let segStepsGone = isFirst && turn.stepsGone == true
-                let hasActivity = stepsByTurn[segment.key] != nil || segStepsGone || segRunning
+                let hasActivity = stepsByTurn[segment.key] != nil || segRunning
                 guard hasActivity else { continue }
                 if isFirst {
                     if let work = summary.firstWorkSeg0[turn.id] {
                         before[work, default: []].append(.activity(segment.key))
                     } else if segRunning {
                         after[closes, default: []].append(.activity(segment.key))
-                    } else if segStepsGone {
-                        let fallback = segment.entries.last?.id ?? opens
-                        after[fallback, default: []].append(.activity(segment.key))
                     }
                 } else if let splitEntryId = segment.splitEntryId {
                     // Anchor post-steer segment Activity strictly below its steer bubble

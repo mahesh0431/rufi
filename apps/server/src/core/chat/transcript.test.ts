@@ -1,7 +1,3 @@
-// Transcript receipt persistence and backward-compatible reading:
-// structured receipts persist in transcript_entries.details and surface on
-// Entry.receipt (including sub-agent `by`), while legacy rows and
-// non-structured receipts omit Entry.receipt cleanly.
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,6 +80,7 @@ describe("transcript structured receipts", () => {
             chatId: chat.id,
             turnId,
             callId: "call-sub-1",
+            by: "Lab helper",
             now: at,
             refs,
           },
@@ -105,6 +102,11 @@ describe("transcript structured receipts", () => {
       () => ({ ok: true, text: "{}" }),
     );
     expect(saved.fresh).toBe(true);
+    expect(
+      store.db
+        .prepare("SELECT details FROM transcript_entries WHERE id=?")
+        .get(saved.id),
+    ).toEqual({ details: null });
     const medId = saved.changes[0]?.id ?? "";
 
     const page = await transcripts.page(chat);
@@ -134,7 +136,7 @@ describe("transcript structured receipts", () => {
     }
   });
 
-  it("omits receipt on legacy rows with null details, non-structured receipts, and malformed details JSON", async () => {
+  it("leaves dismissals as text", async () => {
     // Non-structured receipt (like dismissItems, where receiptData is omitted).
     await transcripts.saveWithReceipt(
       chat,
@@ -157,40 +159,8 @@ describe("transcript structured receipts", () => {
       () => ({ ok: true, text: "{}" }),
     );
 
-    // Legacy DB receipt row with details = NULL, and a corrupted details row.
-    store.db
-      .prepare(
-        `INSERT INTO transcript_entries
-          (id, person_id, chat_id, seq, turn_id, kind, text, details, revision, created_at, updated_at)
-         VALUES (?, 'asha', ?, ?, NULL, 'receipt', ?, ?, 99, ?, ?)`,
-      )
-      .run(
-        "rcpt-legacy",
-        chat.id,
-        100,
-        "**Saved**\n\n- Added condition **Migraine**",
-        null,
-        NOW,
-        NOW,
-      );
-    store.db
-      .prepare(
-        `INSERT INTO transcript_entries
-          (id, person_id, chat_id, seq, turn_id, kind, text, details, revision, created_at, updated_at)
-         VALUES (?, 'asha', ?, ?, NULL, 'receipt', ?, ?, 100, ?, ?)`,
-      )
-      .run(
-        "rcpt-bad-json",
-        chat.id,
-        101,
-        "**Saved**\n\n- Added condition **Asthma**",
-        "{not-json",
-        NOW,
-        NOW,
-      );
-
     const page = await transcripts.page(chat);
-    for (const id of ["rcpt-dismiss", "rcpt-legacy", "rcpt-bad-json"]) {
+    for (const id of ["rcpt-dismiss"]) {
       const entry = page.entries.find((e) => e.id === id);
       expect(entry).toBeDefined();
       expect(entry?.receipt).toBeUndefined();
@@ -198,3 +168,52 @@ describe("transcript structured receipts", () => {
     }
   });
 });
+
+it.each(["end", "interrupt"] as const)(
+  "keeps Activity after %s with an empty agent database",
+  async (how) => {
+    store.db
+      .prepare("INSERT INTO agent_owners VALUES ('root','asha',?,1,?)")
+      .run(chat.id, NOW);
+    transcripts.readSteps({
+      of: () =>
+        new Map([
+          [
+            "t-1",
+            [
+              {
+                id: "step",
+                position: 1,
+                type: "step",
+                kind: "tool",
+                title: "Reading",
+                detail: null,
+                status: "running",
+                text: null,
+                createdAt: NOW,
+                updatedAt: NOW,
+                agent: "child",
+              },
+            ],
+          ],
+        ]),
+      details: () => undefined,
+      hasAgent: () => true,
+    });
+    if (how === "end")
+      await transcripts.endTurn(chat, "t-1", { status: "completed" });
+    else await transcripts.interruptRunning();
+    const empty = openTranscripts(store, () => NOW);
+    empty.readSteps({
+      of: () => new Map(),
+      details: () => undefined,
+      hasAgent: () => false,
+    });
+    const step = (await empty.page(chat)).entries.find(
+      (e) => e.kind === "activity",
+    );
+    expect(step?.text).toBe("Reading");
+    expect(step?.status).not.toBe("running");
+    expect(step?.agent).toBeUndefined();
+  },
+);

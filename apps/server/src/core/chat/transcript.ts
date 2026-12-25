@@ -121,6 +121,7 @@ export interface Step {
 
 /** Where the agent system keeps the steps of a chat's replies, by its agent. */
 export interface Steps {
+  hasAgent?: (id: string) => boolean;
   /**
    * What these turns of the agent reported, by agent turn: each turn it
    * keeps, also one that reported nothing.
@@ -314,7 +315,7 @@ const toEntry = (
   ...(row.kind === "event" && eventOf(row.details)),
   ...(row.activity === "reading" && eventOf(row.details, true)),
   ...(row.kind === "agent" && senderOf(row.details)),
-  ...(row.kind === "receipt" && receiptOf(row.details)),
+
   ...(row.card !== null && { card: JSON.parse(row.card) as unknown }),
   ...(row.answer !== null && {
     answer: JSON.parse(row.answer) as CardAnswer,
@@ -397,7 +398,7 @@ const RECEIPT_ACTIONS = new Set<string>([
   "unlink",
 ]);
 
-/** Structured receipt payload from a receipt entry's stored details JSON; empty for legacy rows. */
+/** Structured receipt payload from the operation that wrote this line. */
 function receiptOf(details: string | null): Pick<Entry, "receipt"> {
   if (details === null) return {};
   try {
@@ -432,6 +433,9 @@ function receiptOf(details: string | null): Pick<Entry, "receipt"> {
         action: action as ReceiptItem["action"],
         category,
         label,
+        ...(typeof entry.value === "string" && { value: entry.value }),
+        ...(typeof entry.flag === "string" && { flag: entry.flag }),
+        ...(typeof entry.date === "string" && { date: entry.date }),
         ...(typeof detail === "string" && detail !== "" && { detail }),
         ...(typeof source === "string" && source !== "" && { source }),
         ...(typeof path === "string" && path !== "" && { path }),
@@ -507,9 +511,31 @@ async function entriesOut(trx: Db, rows: EntryRow[]): Promise<Entry[]> {
             .execute()
         ).map((turn) => [turn.id, turn.status]),
   );
-  return rows.map((row) =>
-    toEntry(row, row.turn_id === null ? undefined : statuses.get(row.turn_id)),
+  const ids = rows.filter((r) => r.kind === "receipt").map((r) => r.id);
+  const data = new Map(
+    ids.length === 0
+      ? []
+      : (
+          await trx
+            .selectFrom("operations as o")
+            .innerJoin("transcript_entries as e", (join) =>
+              join
+                .onRef("e.id", "=", "o.id")
+                .onRef("e.person_id", "=", "o.person_id")
+                .onRef("e.chat_id", "=", "o.chat_id"),
+            )
+            .select(["o.id", "o.receipt_data"])
+            .where("o.id", "in", ids)
+            .execute()
+        ).map((r) => [r.id, r.receipt_data]),
   );
+  return rows.map((row) => ({
+    ...toEntry(
+      row,
+      row.turn_id === null ? undefined : statuses.get(row.turn_id),
+    ),
+    ...(row.kind === "receipt" && receiptOf(data.get(row.id) ?? null)),
+  }));
 }
 
 /**
@@ -974,32 +1000,34 @@ export function transcripts(
         .executeTakeFirst()
     )?.agent_id;
 
-  /**
-   * The steps of these replies the agent system keeps, as the screens get
-   * them, and the replies whose steps it no longer keeps (`gone`: a new
-   * agent database).
-   */
+  /** Finished replies carry their own steps, independent of the working database. */
   async function stepsOf(
     trx: Db,
     chat: ChatRow,
     turns: readonly TurnRow[],
-  ): Promise<{ entries: Entry[]; gone: Set<string> }> {
-    const gone = new Set<string>();
-    if (!steps) return { entries: [], gone };
+  ): Promise<{ entries: Entry[] }> {
+    const out: Entry[] = [];
     const fresh = turns.filter(
-      (turn): turn is TurnRow & { agent_turn_id: string } =>
-        turn.agent_turn_id !== null,
+      (turn): turn is TurnRow & { agent_turn_id: string } => {
+        if (turn.status !== "running" && turn.activity_summary !== null) {
+          for (const entry of JSON.parse(turn.activity_summary) as Entry[]) {
+            const { agent, ...line } = entry;
+            out.push(agent && !steps?.hasAgent?.(agent) ? line : entry);
+          }
+          return false;
+        }
+        return turn.agent_turn_id !== null;
+      },
     );
+    if (!steps || !fresh.length) return { entries: out };
     const agent = await rootOf(trx, chat);
-    if (fresh.length === 0 || agent === undefined) return { entries: [], gone };
+    if (!agent) return { entries: out };
     const kept = steps.of(
       agent,
       fresh.map((turn) => turn.agent_turn_id),
     );
-    const out: Entry[] = [];
     for (const turn of fresh) {
       const reported = kept.get(turn.agent_turn_id);
-      if (!reported) gone.add(turn.id);
       const replies = await repliesOf(trx, turn);
       const shown = (reported ?? []).filter(
         (step) => isStep(step) && !replies.has(stepId(turn.id, step.id)),
@@ -1008,7 +1036,7 @@ export function transcripts(
       const anchor = await anchorOf(trx, turn);
       out.push(...shown.map((step) => stepEntry(turn, step, anchor)));
     }
-    return { entries: out, gone };
+    return { entries: out };
   }
 
   /** Agent-backed steps of `turn`, settled with its ended status for turn-end commits. */
@@ -1027,7 +1055,14 @@ export function transcripts(
       resets_at: end.resetsAt ?? null,
       ended_at: endedAt,
     };
-    return (await stepsOf(trx, chat, [endedTurn])).entries;
+    const { entries } = await stepsOf(trx, chat, [endedTurn]);
+    await trx
+      .updateTable("turns")
+      .set({ activity_summary: JSON.stringify(entries) })
+      .where("id", "=", turn.id)
+      .where("person_id", "=", chat.personId)
+      .execute();
+    return entries;
   }
 
   async function insertEntry(
@@ -1637,11 +1672,7 @@ export function transcripts(
             kind: "update" as const,
             revision: row.revision,
             entries: kept.entries.toSorted((a, b) => a.seq - b.seq),
-            turns: (await turnsOut(trx, runningTurns)).map((turn) =>
-              kept.gone.has(turn.id)
-                ? { ...turn, stepsGone: true as const }
-                : turn,
-            ),
+            turns: await turnsOut(trx, runningTurns),
             chat: shown(toChat(row)),
           };
         }
@@ -1702,11 +1733,7 @@ export function transcripts(
             ...(await entriesOut(trx, entries)),
             ...kept.entries,
           ].toSorted((a, b) => a.seq - b.seq),
-          turns: (await turnsOut(trx, turns)).map((turn) =>
-            kept.gone.has(turn.id)
-              ? { ...turn, stepsGone: true as const }
-              : turn,
-          ),
+          turns: await turnsOut(trx, turns),
           chat: shown(toChat(row)),
         };
       });
@@ -1826,11 +1853,7 @@ export function transcripts(
             ...(await entriesOut(trx, entries)),
             ...kept.entries,
           ].toSorted((a, b) => a.seq - b.seq),
-          turns: (await turnsOut(trx, turns)).map((turn) =>
-            kept.gone.has(turn.id)
-              ? { ...turn, stepsGone: true as const }
-              : turn,
-          ),
+          turns: await turnsOut(trx, turns),
           before: older ? (low ?? null) : null,
         };
       });
@@ -2433,18 +2456,11 @@ export function transcripts(
         );
         await keepCall(trx, chat, turn, call, answer(saved));
         if (!saved.fresh) return undefined;
-        const receipt =
-          saved.receiptData === undefined
-            ? undefined
-            : call.label === undefined
-              ? saved.receiptData
-              : { ...saved.receiptData, by: call.label };
         const id = await insertEntry(trx, chat, revision, {
           id: saved.id,
           turnId: turn?.id ?? null,
           kind: "receipt",
           text: labelled(saved.receipt, call.label),
-          ...(receipt !== undefined && { details: JSON.stringify(receipt) }),
         });
         return { entries: [id], turns: [] };
       });
@@ -2586,11 +2602,19 @@ export function transcripts(
     interruptRunning: async (): Promise<number> => {
       const running = await db
         .selectFrom("turns")
-        .select(["id", "person_id", "chat_id", "agent_turn_id"])
+        .selectAll()
         .where("status", "=", "running")
         .execute();
       for (const turn of running) {
         await change(turn.chat_id, async (trx, revision) => {
+          const chat = toChat(
+            await trx
+              .selectFrom("chats")
+              .selectAll()
+              .where("id", "=", turn.chat_id)
+              .executeTakeFirstOrThrow(),
+          );
+          const at = now();
           await trx
             .updateTable("turns")
             .set({
@@ -2600,7 +2624,7 @@ export function transcripts(
                 turn.agent_turn_id === null
                   ? `${CLOSED_WHILE_READING}.`
                   : "Rufi closed before the reply finished.",
-              ended_at: now(),
+              ended_at: at,
             })
             .where("id", "=", turn.id)
             .execute();
@@ -2611,7 +2635,14 @@ export function transcripts(
             .where("turn_id", "=", turn.id)
             .where("status", "=", "running")
             .execute();
-          return { entries: [], turns: [turn.id] };
+          const shown = await settledSteps(
+            trx,
+            chat,
+            turn,
+            { status: "interrupted" },
+            at,
+          );
+          return { entries: [], turns: [turn.id], shown };
         });
       }
       return running.length;

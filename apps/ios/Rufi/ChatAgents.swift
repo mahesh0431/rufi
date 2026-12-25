@@ -140,15 +140,12 @@ struct AgentLogView: View {
     @State private var log: AgentLog?
     @State private var last = 50
     @State private var problem: String?
-    @State private var gone = false
     @State private var reading = false
 
     var body: some View {
         let agent = chat.agents.first { $0.id == id }
         VStack(alignment: .leading, spacing: 8) {
-            if gone {
-                Text("Its Activity is gone with the AI's working state.").foregroundStyle(.secondary)
-            } else if let log {
+            if let log {
                 if log.earlier {
                     Button(reading ? "Loading…" : "Show earlier", systemImage: "chevron.up.2") { last += 50 }
                         .font(.subheadline)
@@ -182,8 +179,6 @@ struct AgentLogView: View {
         do throws(Door.Problem) {
             log = try await chat.log(of: id, last: last)
             problem = nil
-        } catch let .refused(words) where words == "Not found." {
-            gone = true
         } catch {
             // Lines already read stay; the next change reads them again.
             if log == nil { problem = error.shown ?? "Can't reach Rufi" }

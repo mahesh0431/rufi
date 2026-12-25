@@ -235,28 +235,7 @@ describe("transcript-state lines Activity placement", () => {
     expect(activityIds(twoReplies, "t-1")).toEqual(["e-reply-1"]);
   });
 
-  it("places Activity above the reply when stepsGone is true and no steps remain", () => {
-    const state = apply(emptyTranscript, {
-      type: "snapshot",
-      revision: 1,
-      chat,
-      entries: [
-        entry("e-msg", 1, "Hello", { kind: "message", status: "done" }),
-        entry("e-reply", 2, "Done", { kind: "reply", status: "done" }),
-      ],
-      turns: [
-        turn("t-1", {
-          status: "completed",
-          endedAt: "2026-10-01T09:00:05Z",
-          stepsGone: true,
-        }),
-      ],
-      before: null,
-    });
-    expect(lines(state)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
-  });
-
-  it("emits no Activity row when a turn finishes without steps and without stepsGone", () => {
+  it("emits no Activity row when a turn finishes without steps", () => {
     const state = apply(emptyTranscript, {
       type: "snapshot",
       revision: 1,
@@ -878,52 +857,7 @@ describe("transcript-state mid-turn steer boundary and Activity segmentation", (
     expect(streamingTailLabel(completed, "paragraphs")).toBeNull();
   });
 
-  it("never duplicates stepsGone onto post-steer segments and keeps single-segment turns unchanged", () => {
-    const prunedSteered = apply(emptyTranscript, {
-      type: "snapshot",
-      revision: 1,
-      chat,
-      entries: [
-        entry("e-msg", 1, "Check labs", {
-          kind: "message",
-          status: "done",
-          createdAt: "2026-10-01T09:00:00Z",
-        }),
-        entry("e-reply-1", 2, "Found two labs. Include thyroid?", {
-          kind: "reply",
-          status: "done",
-          createdAt: "2026-10-01T09:00:01Z",
-        }),
-        entry("e-steer", 3, "Yes please", {
-          kind: "steer",
-          status: "done",
-          createdAt: "2026-10-01T09:00:02Z",
-        }),
-        entry("e-reply-2", 4, "Your TSH is 4.6 mIU/L.", {
-          kind: "reply",
-          status: "done",
-          createdAt: "2026-10-01T09:00:03Z",
-        }),
-      ],
-      turns: [
-        turn("t-1", {
-          status: "completed",
-          endedAt: "2026-10-01T09:00:04Z",
-          stepsGone: true,
-        }),
-      ],
-      before: null,
-    });
-    // Segment 0 shows stepsGone; segment 1 has no steps so it emits no duplicate Activity row.
-    expect(lines(prunedSteered)).toEqual([
-      "d:e-msg",
-      "e:e-msg",
-      "s:t-1",
-      "e:e-reply-1",
-      "e:e-steer",
-      "e:e-reply-2",
-    ]);
-
+  it("keeps single-segment turns unchanged", () => {
     // Normal unsteered turn remains a single segment with bare turnId key.
     const normal = apply(emptyTranscript, {
       type: "snapshot",
@@ -953,45 +887,6 @@ describe("transcript-state mid-turn steer boundary and Activity segmentation", (
     expect(isSegmentedTurn(normal, "t-1")).toBe(false);
     expect(isActivitySegmentRunning(normal, "t-1")).toBe(true);
     expect(lines(normal)).toEqual(["d:e-msg", "e:e-msg", "s:t-1", "e:e-reply"]);
-
-    // Early steer before any reply with stepsGone=true still shows one pruned Activity notice.
-    const earlySteerPruned = apply(emptyTranscript, {
-      type: "snapshot",
-      revision: 1,
-      chat,
-      entries: [
-        entry("e-msg", 1, "Check labs", {
-          kind: "message",
-          status: "done",
-          createdAt: "2026-10-01T09:00:00Z",
-        }),
-        entry("e-steer", 2, "Include last year too", {
-          kind: "steer",
-          status: "done",
-          createdAt: "2026-10-01T09:00:01Z",
-        }),
-        entry("e-reply", 3, "Here are both years.", {
-          kind: "reply",
-          status: "done",
-          createdAt: "2026-10-01T09:00:02Z",
-        }),
-      ],
-      turns: [
-        turn("t-1", {
-          status: "completed",
-          endedAt: "2026-10-01T09:00:03Z",
-          stepsGone: true,
-        }),
-      ],
-      before: null,
-    });
-    expect(lines(earlySteerPruned)).toEqual([
-      "d:e-msg",
-      "e:e-msg",
-      "s:t-1",
-      "e:e-steer",
-      "e:e-reply",
-    ]);
 
     // Multiple consecutive opening messages stay in segment 0 (not split as a steer).
     const multiOpening = apply(emptyTranscript, {

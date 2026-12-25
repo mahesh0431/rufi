@@ -750,6 +750,7 @@ export async function startRufiAi(
   // A chat's replies' steps show from the agent database, by its own agent;
   // a step that started a sub-agent names it.
   transcripts.readSteps({
+    hasAgent: (id) => agents.get(id) !== undefined,
     of: (agent, agentTurns) => {
       const found = new Map<string, Step[]>(
         agents.known(agent, agentTurns).map((turn) => [turn, []]),

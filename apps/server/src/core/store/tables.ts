@@ -339,6 +339,7 @@ export interface Tables {
     call_id: string;
     request: string;
     receipt: string | null;
+    receipt_data: string | null;
     created_at: string;
   };
   paired_apps: {
@@ -517,6 +518,7 @@ export interface Tables {
     started_at: string;
     ended_at: string | null;
     effort: string | null;
+    activity_summary: string | null;
   };
   visits: {
     id: string;

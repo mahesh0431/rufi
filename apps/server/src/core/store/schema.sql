@@ -530,7 +530,11 @@ CREATE TABLE turns (
   resets_at TEXT,              -- a usage limit's reset time, when the provider gave one
   started_at TEXT NOT NULL,
   ended_at TEXT,
-  effort TEXT,                 -- the effort it ran with, as Rufi passed it; null: from before replies kept it
+  effort TEXT,                 -- the effort it ran with, as Rufi passed it
+  -- What Rufi AI did in it, as its Activity shows it (JSON), written as it
+  -- ends: agents.sqlite can go and the Activity stays. Null while it runs, or
+  -- when there was none.
+  activity_summary TEXT CHECK (activity_summary IS NULL OR json_valid(activity_summary)),
   UNIQUE (person_id, id),
   UNIQUE (chat_id, agent_turn_id),
   FOREIGN KEY (person_id, chat_id) REFERENCES chats (person_id, id)
@@ -553,7 +557,7 @@ CREATE TABLE transcript_entries (
   text TEXT NOT NULL,          -- the message or the reply as it came; an activity's text as the agent reported it (the command, the tool, a note's words); the reasoning's summary; a receipt's, an event's or a brief's line; an agent's message in its own words, as it sent it (empty when it stopped)
   activity TEXT CHECK (activity IN ('tool', 'command', 'web_search', 'file_change', 'sub_agent', 'compaction', 'picture', 'note', 'reading', 'other')), -- reading: Rufi's reader copying one document, in Rufi's part of a reply
   detail TEXT,                 -- an activity's second reported part: a tool's arguments, a command's exit code; a picture's path, whole; a reading's progress
-  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's job and document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); a receipt's structured payload (JSON); null: none
+  details TEXT,                -- an activity's or reasoning's everything, as the agent gave it (JSON); a reading's document; an event's kind and facts (JSON); an agent's message's agent, its name then and why it came: {"agent", "title", "about": done, asked, wrote, stopped or failed} (JSON); null: none
   refs TEXT,                   -- a message's references, its chips (JSON); null: none
   status TEXT CHECK (status IN ('running', 'done', 'failed', 'stopped')),
   agent_item_id TEXT,          -- the agent's id for a reply or an activity, to update it
@@ -569,12 +573,12 @@ CREATE TABLE transcript_entries (
   FOREIGN KEY (person_id, turn_id) REFERENCES turns (person_id, id),
   -- An activity line has its kind and status. A reply has a status from
   -- Codex 0.163 on: running until the agent gave it whole, then done; one
-  -- cut when its turn ended (a message sent into it cuts the answer) is stopped. An
-  -- older reply has none. Nothing else has either.
+  -- cut when its turn ended (a message sent into it cuts the answer) is stopped.
+  -- Nothing else has either.
   CHECK ((kind = 'activity') = (activity IS NOT NULL)),
   CHECK (kind != 'activity' OR status IS NOT NULL),
   CHECK (status IS NULL OR kind IN ('activity', 'reply')),
-  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent', 'receipt')),
+  CHECK (details IS NULL OR kind IN ('activity', 'reasoning', 'event', 'agent')),
   CHECK (kind != 'agent' OR details IS NOT NULL),
   CHECK (refs IS NULL OR kind IN ('message', 'steer')),
   CHECK ((kind = 'question') = (card IS NOT NULL)),
@@ -589,9 +593,9 @@ CREATE TABLE tool_calls (
   person_id TEXT NOT NULL,
   chat_id TEXT NOT NULL,
   turn_id TEXT,                -- the reply it belongs to: a root turn's call
-  agent_id TEXT,               -- the agent that made it, in agents.sqlite; none for a call kept before
+  agent_id TEXT,               -- the agent that made it, in agents.sqlite
   agent_turn_id TEXT,          -- that agent's turn, in agents.sqlite
-  call_id TEXT NOT NULL,       -- Rufi's id for the call: <agent>/<conversation>/<provider call id>; the agent's own for a call kept before
+  call_id TEXT NOT NULL,       -- Rufi's id for the call: <agent>/<conversation>/<provider call id>
   tool TEXT NOT NULL,          -- 'get_overview', 'get_records'...
   input TEXT NOT NULL,         -- what the AI sent (JSON)
   answer TEXT NOT NULL,        -- exactly what the AI got back (JSON)
@@ -653,8 +657,9 @@ CREATE TABLE chat_queue (
 
 -- One save to the record: made by the AI's call to save_changes in a chat,
 -- or by what the person entered in the welcome, on the profile page or in
--- Settings (origin). A chat save's receipt is the transcript entry with the
--- same id; a form's is kept here, and isn't in the chat. seq is the order
+-- Settings (origin). A chat save's receipt line is the transcript entry with
+-- the same id; a form's is kept here, and isn't in the chat. What changed,
+-- as the receipt card shows it, is receipt_data for both. seq is the order
 -- of saves, across people: history is read in that order, never by time
 -- (the Mac's clock can move back) or rowid (VACUUM may renumber it).
 CREATE TABLE operations (
@@ -665,7 +670,8 @@ CREATE TABLE operations (
   chat_id TEXT,                -- the chat it was made in; null for a form's
   call_id TEXT NOT NULL,       -- the agent's id for the call, or the form's id for one sending: the same again is the same save
   request TEXT NOT NULL,       -- the changes as sent (JSON)
-  receipt TEXT,                -- a form's receipt
+  receipt TEXT,                -- a form's receipt line
+  receipt_data TEXT CHECK (receipt_data IS NULL OR json_valid(receipt_data)), -- the receipt card (JSON): its title, who saved it, and its items, values first
   created_at TEXT NOT NULL,
   UNIQUE (person_id, id),
   UNIQUE (person_id, call_id),
