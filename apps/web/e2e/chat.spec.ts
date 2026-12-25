@@ -83,7 +83,7 @@ test("sending a message streams a reply, shows a save receipt, and persists afte
   await expect(receipt).toContainText("Saved");
   await expect(receipt.getByRole("listitem")).toHaveCount(1);
   await expect(receipt.getByRole("listitem").first()).toContainText("Headache");
-  await expect(receipt.getByRole("listitem").first()).toContainText("Added");
+  await expect(receipt.getByRole("listitem").first()).toContainText("Symptom");
   await expect(log(chat(page)).locator(".reply")).toHaveText("ok:drip");
 
   await page.reload();

@@ -29,7 +29,13 @@ In the app, the person picks **System**, **Light**, or **Dark** in Settings › 
 | `--accent-ink`                      | Links and selected text                                              |
 | `--danger`, `--danger-soft`         | Only the last step of a delete that can't be undone                  |
 | `--edge`, `--shade`, `--shade-menu` | The hairline and the shadows around floating panels and menus        |
+| `--desk`                            | The desk an original page lies on                                    |
+| `--hover`, `--chosen`               | A row under the pointer; the open page or row                        |
+| `--mark`, `--mark-ink`              | Older or quieter marks: days before today; a small chart's line      |
+| `--band`                            | The lab's printed range, behind a line                               |
 | `--chart-1` .. `--chart-6`          | Calm multi-series chart and visual colours, tuned for light and dark |
+
+The app's own greys are a little warmer than `:root`'s, and its muted text a little darker: one more block in `tokens.css`, for a page that sets `data-theme`. The iPhone and the website keep `:root`'s for now.
 
 Rufi's own colours, for light pages (the website); they have no dark values and the app doesn't use them:
 
@@ -51,6 +57,15 @@ Rules:
 - **A reply's visual starts from Rufi's theme.** The AI draws it in HTML, and Rufi gives it the theme's tokens by their own names (`--page`, `--surface`, `--side`, `--line`, `--ink`, `--muted`, `--accent`, `--accent-soft`, `--accent-ink`, `--on-accent`, `--chart-1` .. `--chart-6`, `--font-ui`), in light and dark, alongside Tailwind's full colour and shadow scales for visual hierarchy (ADR 0037). Rufi's own screens stay strictly tokenized with no clinical colour and the one red for deleting, and Rufi AI's instructions still forbid colouring any health value good or bad by its own judgement — lab flags are shown as printed.
 - **Calm greys, less black.** Pure ink is for the mark's dark ground only.
 - **Contrast:** text keeps WCAG AA in every theme. Check a new pair before you use it.
+
+## Charts
+
+One chart draws a value over time on every screen, with the same rules in a reply's visual:
+
+- The line is teal, with a ring at each value and a filled dot at the latest. Readings from home are a grey line behind the clinic's.
+- The highest, the lowest and the latest value each say their value, as printed, and their date.
+- The lab's printed range is a neutral band, never a colour, and only when the lab printed one. High and Low are the lab's words, in a plain tag.
+- Days are grey bars, with teal only for the newest or chosen one.
 
 ## Type
 

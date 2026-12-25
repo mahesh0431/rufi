@@ -1,9 +1,10 @@
-// Unified Calm Mac shell: slim 212px sidebar (Focus · Rufi · MY HEALTH › with
-// all 8 clinical categories + Signals, divider, Documents · Visit briefs ·
-// Follow-ups + Settings/Help), ⌘K quick search dialog, frosted draggable top
-// header bar with calm notifications, and Rufi's floating ChatDock ("chat
-// everywhere") on reading pages. Holds the person's live stream on every page
-// so saves show immediately.
+// The shell of the Mac and web app: the sidebar (Focus, Rufi, My Health with
+// its nine pages on a rail, then Documents, Visit briefs and Follow-ups,
+// Settings and Help), ⌘K quick search, calm notifications at the page's top
+// right, and Rufi's floating ChatDock ("chat everywhere") on reading pages.
+// Each page has its own title. While the chat shows a document beside it the
+// sidebar tucks away, so there are two panes. Holds the person's live stream
+// on every page so saves show immediately.
 import { Popover } from "@base-ui/react/popover";
 import {
   Link,
@@ -15,11 +16,11 @@ import {
   Activity,
   Bell,
   CalendarClock,
-  ChevronRight,
   CircleHelp,
   ClipboardList,
   FileText,
   FlaskConical,
+  FolderHeart,
   HeartPulse,
   LogIn,
   MessageCircle,
@@ -31,6 +32,7 @@ import {
   Stethoscope,
   Sunrise,
   Syringe,
+  Thermometer,
   WifiOff,
 } from "lucide-react";
 import type { Person } from "@rufi/contracts";
@@ -39,6 +41,7 @@ import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
 import { type Connection, useConnection } from "./api.ts";
 import { useAppearance } from "./appearance.tsx";
 import { CHAT_TITLE, ChatDock } from "./chat.tsx";
+import { useSource } from "./source.ts";
 import { retain } from "./live.ts";
 import { resetPanel } from "./panel.ts";
 import { AgentSheet } from "./agents.tsx";
@@ -51,9 +54,9 @@ import {
   useOverview,
   usePeople,
   useStatus,
+  useVitals,
 } from "./reads.ts";
 import { isPageKind, KIND_TITLES } from "./record-kinds.ts";
-import { RemindersMenu } from "./reminders.tsx";
 import { SearchDialog } from "./search.tsx";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
 import { buttonLook, ICON, type Icon } from "./ui.tsx";
@@ -65,18 +68,13 @@ const SettingsDialog = lazy(() =>
   import("./settings.tsx").then((m) => ({ default: m.SettingsDialog })),
 );
 
-const TITLES: Record<string, string> = {
-  help: "Help",
-  "sign-in": "Sign in",
-};
-
 /** Whether the address is a person's chat page. */
 const isChatPage = (pathname: string) =>
   /^\/people\/[^/]+\/chat$/.test(pathname);
 
-/** Whether the address is a person's My Health page (or legacy Browse). */
+/** Whether the address is a person's My Health page (or legacy Browse), or a thread's. */
 const isMyHealthPage = (pathname: string) =>
-  /^\/people\/[^/]+\/(health|browse)$/.test(pathname);
+  /^\/people\/[^/]+\/(health|browse|threads\/[^/]+)$/.test(pathname);
 
 /** Whether the address is a person's Signals hub or metric detail page. */
 const isSignalsPage = (pathname: string) =>
@@ -97,10 +95,6 @@ const isVisitPage = (pathname: string) =>
 /** Whether the address is one of a person's tests. */
 const isTestPage = (pathname: string) =>
   /^\/people\/[^/]+\/tests\/[^/]+$/.test(pathname);
-
-/** Whether the address is a Help page. */
-const isHelpPage = (pathname: string) =>
-  pathname === "/help" || pathname.startsWith("/help/");
 
 /** The kind of a person's record page at the address, if it is one. */
 const recordKind = (pathname: string) => {
@@ -142,31 +136,6 @@ const hasBar = (pathname: string) =>
   isSignalsPage(pathname) ||
   isRecordBranch(pathname);
 
-/** Pages that render their own primary `<h1>`, so the minimal top bar never repeats a title. */
-const ownsTitle = (pathname: string) =>
-  pathname === "/" ||
-  isMyHealthPage(pathname) ||
-  isSignalsPage(pathname) ||
-  isBriefsListPage(pathname) ||
-  isChatPage(pathname) ||
-  isHelpPage(pathname);
-
-/** Compact page title for sub-pages that don't render their own `<h1>`. */
-function titleOf(pathname: string): string {
-  const kind = recordKind(pathname);
-  if (isChatPage(pathname)) return CHAT_TITLE;
-  if (isMyHealthPage(pathname)) return "My Health";
-  if (isSignalsPage(pathname)) return "Signals";
-  if (isBriefsListPage(pathname)) return "Visit briefs";
-  if (kind !== undefined) return KIND_TITLES[kind];
-  if (isFollowUpsPage(pathname)) return "Follow-ups";
-  if (isDocumentsPage(pathname)) return "Documents";
-  if (isBriefPage(pathname)) return "Visit brief";
-  if (isVisitPage(pathname)) return "Visit";
-  if (isTestPage(pathname)) return "Test";
-  return TITLES[pathname.split("/")[1] ?? ""] ?? "Focus";
-}
-
 export function Frame() {
   useAppearance();
   const connection = useConnection();
@@ -178,7 +147,8 @@ export function Frame() {
   const people = usePeople().data;
   const pagePerson = people?.find((p) => p.id === personAt(pathname));
   const person = pagePerson ?? people?.[0];
-  const kind = recordKind(pathname);
+  const tucked =
+    useSource((state) => state.source !== null) && isChatPage(pathname);
   const settingsGroup = useSettingsGroup();
   const settingsOpen = settingsGroup !== undefined;
   const [searchOpen, setSearchOpen] = useState(false);
@@ -240,143 +210,122 @@ export function Frame() {
     );
   }
 
-  const showTopTitle = !ownsTitle(pathname);
-  const showReminders =
-    kind === "medicine_use" && pagePerson && connection !== "ended";
   const offline = connection === "offline";
 
   return (
     <div data-frame="" className="flex h-full">
-      <aside
-        data-sidebar=""
-        className="flex w-[212px] shrink-0 flex-col gap-0.5 border-r border-line bg-side px-2 py-2.5"
+      {/* Beside an open document the sidebar tucks away; it slides back. */}
+      <div
+        inert={tucked}
+        data-tucked={tucked ? "" : undefined}
+        className={`shrink-0 overflow-hidden transition-[width] duration-300 ease-out motion-reduce:transition-none ${tucked ? "w-0" : "w-[232px] max-[900px]:w-[208px]"}`}
       >
-        <div className="flex items-center px-1.5 py-1">
-          {person ? (
+        <aside
+          data-sidebar=""
+          className="flex h-full w-[232px] flex-col border-r border-line bg-side px-2.5 pt-3 pb-3 max-[900px]:w-[208px]"
+        >
+          <div className="flex items-center pb-2">
+            {person ? (
+              <SettingsLink
+                group="general"
+                className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-sm font-semibold hover:bg-hover ${
+                  settingsGroup === "general" ? "bg-chosen" : ""
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className="grid size-[26px] shrink-0 place-items-center rounded-full bg-chosen text-[0.6875rem]"
+                >
+                  {initials(person.displayName)}
+                </span>
+                <span title="Profile" className="truncate">
+                  {person.displayName}
+                </span>
+              </SettingsLink>
+            ) : (
+              <p className="truncate px-2 font-semibold">Rufi</p>
+            )}
+          </div>
+
+          {person && connection !== "ended" && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(true);
+              }}
+              className="mb-2 flex h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-line bg-surface px-2.5 text-muted transition-colors hover:text-ink"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search size={15} aria-hidden />
+                <span>Search…</span>
+              </span>
+              <kbd aria-hidden className="font-sans text-[0.6875rem]">
+                ⌘K
+              </kbd>
+            </button>
+          )}
+
+          <nav
+            aria-label="Pages"
+            className="-mx-0.5 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-0.5 py-0.5"
+          >
+            <Place to="/" icon={<Sunrise size={16} aria-hidden />}>
+              Focus
+            </Place>
+            {person && (
+              <Link
+                to="/people/$personId/chat"
+                params={{ personId: person.id }}
+                className={NAV_ROW}
+                activeProps={{ className: NAV_CHOSEN }}
+              >
+                <MessageCircle size={16} aria-hidden />
+                {CHAT_TITLE}
+              </Link>
+            )}
+
+            {person && <MyHealthNav person={person} pathname={pathname} />}
+          </nav>
+
+          <div className="mt-auto flex flex-col gap-px pt-2">
             <SettingsLink
               group="general"
-              className={`min-w-0 truncate rounded-md px-1 py-0.5 font-semibold hover:bg-surface/60 ${
-                settingsGroup === "general"
-                  ? "bg-accent-soft text-accent-ink"
-                  : ""
-              }`}
+              className={`${NAV_ROW} ${settingsOpen ? NAV_CHOSEN : ""}`}
             >
-              <span title="Profile">{person.displayName}</span>
+              <Settings size={16} aria-hidden />
+              Settings
             </SettingsLink>
-          ) : (
-            <p className="truncate font-semibold">Rufi</p>
-          )}
-        </div>
-
-        {person && connection !== "ended" && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen(true);
-            }}
-            className="mx-0.5 mt-1.5 mb-1 flex items-center justify-between gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-1.5 text-xs text-muted transition-colors hover:text-ink"
-          >
-            <span className="flex items-center gap-1.5 truncate">
-              <Search size={13} aria-hidden />
-              <span>Search…</span>
-            </span>
-            <kbd
-              aria-hidden
-              className="rounded bg-side px-1 py-0.5 text-[0.625rem] font-semibold text-muted"
-            >
-              ⌘K
-            </kbd>
-          </button>
-        )}
-
-        <nav
-          aria-label="Pages"
-          className="-mx-0.5 mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-0.5 pb-1"
-        >
-          <Place to="/" icon={<Sunrise size={15} aria-hidden />}>
-            Focus
-          </Place>
-          {person && (
-            <Link
-              to="/people/$personId/chat"
-              params={{ personId: person.id }}
-              className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
-              activeProps={{
-                className: "bg-accent-soft font-semibold text-accent-ink",
-              }}
-            >
-              <MessageCircle size={15} aria-hidden />
-              {CHAT_TITLE}
-            </Link>
-          )}
-
-          {person && <MyHealthNav person={person} pathname={pathname} />}
-        </nav>
-
-        <div className="mt-auto flex flex-col gap-0.5 border-t border-line pt-2">
-          <SettingsLink
-            group="general"
-            className={`flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink ${
-              settingsOpen ? "bg-accent-soft font-semibold text-accent-ink" : ""
-            }`}
-          >
-            <Settings size={15} aria-hidden />
-            Settings
-          </SettingsLink>
-          <Place to="/help" icon={<CircleHelp size={15} aria-hidden />}>
-            Help
-          </Place>
-          <Account />
-        </div>
-      </aside>
+            <Place to="/help" icon={<CircleHelp size={16} aria-hidden />}>
+              Help
+            </Place>
+            <Account />
+          </div>
+        </aside>
+      </div>
 
       <div
         data-pane=""
         className="@container/pane relative flex min-w-0 flex-1 flex-col bg-page"
       >
-        {showTopTitle ? (
-          <header
-            data-toolbar=""
-            className="absolute top-0 right-2 left-0 z-10 flex h-[48px] items-center gap-2 border-b border-line/50 pr-3 pl-5"
+        {connection !== "ended" && (
+          <div
+            data-floating-notifications=""
+            className="pointer-events-none absolute top-6 right-3.5 z-20 flex items-center"
           >
-            <h1 className="truncate text-[0.875rem] font-semibold">
-              {titleOf(pathname)}
-            </h1>
-            <div className="ml-auto flex items-center gap-1.5">
-              {showReminders && <RemindersMenu personId={pagePerson.id} />}
-              {connection !== "ended" && (
-                <NotificationsMenu
-                  connection={connection}
-                  personId={person?.id}
-                />
-              )}
+            <div className="pointer-events-auto">
+              <NotificationsMenu
+                connection={connection}
+                personId={person?.id}
+              />
             </div>
-          </header>
-        ) : (
-          connection !== "ended" && (
-            <div
-              data-floating-notifications=""
-              className="pointer-events-none absolute top-2.5 right-3 z-10 flex items-center gap-1.5"
-            >
-              <div className="pointer-events-auto">
-                <NotificationsMenu
-                  connection={connection}
-                  personId={person?.id}
-                />
-              </div>
-            </div>
-          )
+          </div>
         )}
         {/* The chat's page says it over the message box instead. */}
-        <Offline
-          shown={offline && !isChatPage(pathname)}
-          inFrame={showTopTitle}
-        />
+        <Offline shown={offline && !isChatPage(pathname)} />
         {/* With the bar, the page ends above the room it floats in, so it
-            never covers a row or a button. Sub-pages pad below the frosted
-            title header; pages that own their own <h1> start cleanly at the top. */}
+            never covers a row or a button. */}
         <main
-          className={`min-h-0 flex-1 overflow-auto ${showTopTitle && !offline ? "scroll-pt-[56px] pt-[48px]" : ""} ${bar ? "pb-[76px]" : ""}`}
+          className={`relative min-h-0 flex-1 overflow-auto ${bar ? "pb-[76px]" : ""}`}
         >
           {connection === "ended" ? (
             <Ended alone={false} />
@@ -409,7 +358,7 @@ export function Frame() {
   );
 }
 
-/** Sidebar order for the 8 clinical Health Record categories. */
+/** The record's pages in the sidebar, in order; Signals follows them. */
 const RECORD_ORDER: readonly PageKind[] = [
   "lab_result",
   "measurement",
@@ -429,19 +378,37 @@ const KIND_ICONS: Record<PageKind, Icon> = {
   visit: Stethoscope,
   condition: HeartPulse,
   allergy: ShieldAlert,
-  symptom: Activity,
+  symptom: Thermometer,
   care_event: Syringe,
 };
 
-const navRowClass = (active: boolean) =>
-  `flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-    active
-      ? "bg-accent-soft font-semibold text-accent-ink"
-      : "font-medium text-muted hover:bg-surface/60 hover:text-ink"
-  }`;
+const NAV_ROW =
+  "flex h-8 shrink-0 items-center gap-2.5 rounded-[7px] px-2.5 text-[0.84375rem] font-medium text-ink transition-colors hover:bg-hover focus-visible:outline-offset-[-2px] [&>svg]:shrink-0 [&>svg]:text-muted";
+/** The page you are on: grey, so teal stays for what you can do. */
+const NAV_CHOSEN = "bg-chosen hover:bg-chosen font-semibold [&>svg]:text-ink";
 
-/** MY HEALTH section: clickable MY HEALTH › heading, all 8 clinical categories + Signals,
- *  followed by a divider and Documents, Visit briefs, and Follow-ups. */
+/** "AN" for Asha Nair. */
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase())
+    .filter((_, index, all) => index === 0 || index === all.length - 1)
+    .join("");
+
+function Count({ of: count }: { of: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="ml-auto text-xs font-normal text-muted tabular-nums">
+      {count}
+    </span>
+  );
+}
+
+/**
+ * My Health and its nine pages, on a quiet rail under it, the open one with
+ * a bar on the rail; then Documents, Visit briefs and Follow-ups.
+ */
 function MyHealthNav({
   person,
   pathname,
@@ -452,130 +419,99 @@ function MyHealthNav({
   const overview = useOverview(person.id).data;
   const documents = useDocuments(person.id).data;
   const briefs = useBriefs(person.id).data;
-  const tiles = overview?.tiles;
-  const openFollowUps = overview?.openFollowUps ?? 0;
-  const docCount = documents?.length ?? 0;
-  const briefCount = briefs?.length ?? 0;
+  const vitals = useVitals(person.id).data?.vitals.length;
+  const params = { personId: person.id };
+  const countOf = (kind: PageKind) =>
+    // Vitals has each measurement once, however many times it was taken.
+    kind === "measurement" && vitals !== undefined
+      ? vitals
+      : (overview?.tiles.find((tile) => tile.kind === kind)?.count ?? 0);
 
-  const myHealthActive = isMyHealthPage(pathname);
-  const signalsActive = isSignalsPage(pathname);
-  const documentsActive = isDocumentsPage(pathname);
-  const briefsActive = isBriefsListPage(pathname) || isBriefPage(pathname);
-  const followUpsActive = isFollowUpsPage(pathname);
+  const look = (chosen: boolean) => ({
+    "aria-current": chosen ? ("page" as const) : undefined,
+    className: `${NAV_ROW} ${chosen ? NAV_CHOSEN : ""}`,
+  });
+  const child = (chosen: boolean) => ({
+    "aria-current": chosen ? ("page" as const) : undefined,
+    className: `relative flex h-[29px] shrink-0 items-center gap-[9px] rounded-[7px] px-2.5 transition-colors focus-visible:outline-offset-[-2px] [&>svg]:shrink-0 ${
+      chosen
+        ? "bg-chosen font-semibold text-ink before:absolute before:inset-y-[5px] before:-left-[13px] before:w-[3px] before:rounded-full before:bg-ink"
+        : "text-muted hover:bg-hover hover:text-ink"
+    }`,
+  });
 
   return (
     <>
       <Link
         to="/people/$personId/health"
-        params={{ personId: person.id }}
-        aria-current={myHealthActive ? "page" : undefined}
-        className={`mt-2.5 mb-0.5 flex items-center justify-between gap-1 rounded-[8px] px-2 py-1 text-[0.65rem] font-semibold tracking-[0.05em] uppercase transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-          myHealthActive
-            ? "bg-accent-soft text-accent-ink"
-            : "text-muted hover:bg-surface/60 hover:text-ink"
-        }`}
+        params={params}
+        {...look(isMyHealthPage(pathname))}
       >
-        <span className="truncate">My Health</span>
-        <ChevronRight size={12} aria-hidden className="shrink-0" />
+        <FolderHeart size={16} aria-hidden />
+        My Health
       </Link>
-
-      {RECORD_ORDER.map((kind) => {
-        const count = tiles?.find((tile) => tile.kind === kind)?.count ?? 0;
-        const KindIcon = KIND_ICONS[kind];
-        const active =
-          recordKind(pathname) === kind ||
-          (kind === "lab_result" && isTestPage(pathname)) ||
-          (kind === "visit" && isVisitPage(pathname));
-        return (
-          <Link
-            key={kind}
-            to="/people/$personId/record/$kind"
-            params={{ personId: person.id, kind }}
-            aria-current={active ? "page" : undefined}
-            className={navRowClass(active)}
-          >
-            <KindIcon size={15} aria-hidden className="shrink-0" />
-            <span className="truncate">{KIND_TITLES[kind]}</span>
-            {count > 0 && (
-              <span
-                className={`ml-auto text-[0.6875rem] tabular-nums ${
-                  active ? "text-accent-ink" : "text-muted"
-                }`}
-              >
-                {count}
-              </span>
-            )}
-          </Link>
-        );
-      })}
-
-      <Link
-        to="/people/$personId/signals"
-        params={{ personId: person.id }}
-        aria-current={signalsActive ? "page" : undefined}
-        className={navRowClass(signalsActive)}
+      <div
+        role="group"
+        aria-label="My Health pages"
+        className="my-0.5 ml-[17px] flex shrink-0 flex-col gap-px border-l border-mark pl-[11px]"
       >
-        <Activity size={15} aria-hidden className="shrink-0" />
-        <span className="truncate">Signals</span>
-      </Link>
+        {RECORD_ORDER.map((kind) => {
+          const KindIcon = KIND_ICONS[kind];
+          return (
+            <Link
+              key={kind}
+              to="/people/$personId/record/$kind"
+              params={{ ...params, kind }}
+              {...child(
+                recordKind(pathname) === kind ||
+                  (kind === "lab_result" && isTestPage(pathname)) ||
+                  (kind === "visit" && isVisitPage(pathname)),
+              )}
+            >
+              <KindIcon size={14} aria-hidden />
+              <span className="truncate">{KIND_TITLES[kind]}</span>
+              <Count of={countOf(kind)} />
+            </Link>
+          );
+        })}
+        <Link
+          to="/people/$personId/signals"
+          params={params}
+          {...child(isSignalsPage(pathname))}
+        >
+          <Activity size={14} aria-hidden />
+          <span className="truncate">Signals</span>
+        </Link>
+      </div>
 
-      <hr className="my-1.5 border-line" />
+      <hr className="mx-2.5 my-2 border-line" />
 
       <Link
         to="/people/$personId/documents"
-        params={{ personId: person.id }}
-        aria-current={documentsActive ? "page" : undefined}
-        className={navRowClass(documentsActive)}
+        params={params}
+        {...look(isDocumentsPage(pathname))}
       >
-        <FileText size={15} aria-hidden className="shrink-0" />
+        <FileText size={16} aria-hidden />
         <span className="truncate">Documents</span>
-        {docCount > 0 && (
-          <span
-            className={`ml-auto text-[0.6875rem] tabular-nums ${
-              documentsActive ? "text-accent-ink" : "text-muted"
-            }`}
-          >
-            {docCount}
-          </span>
-        )}
+        <Count of={documents?.length ?? 0} />
       </Link>
-
       <Link
         to="/people/$personId/briefs"
-        params={{ personId: person.id }}
-        aria-current={briefsActive ? "page" : undefined}
-        className={navRowClass(briefsActive)}
+        params={params}
+        {...look(isBriefsListPage(pathname) || isBriefPage(pathname))}
       >
-        <ClipboardList size={15} aria-hidden className="shrink-0" />
+        <ClipboardList size={16} aria-hidden />
         <span className="truncate">Visit briefs</span>
-        {briefCount > 0 && (
-          <span
-            className={`ml-auto text-[0.6875rem] tabular-nums ${
-              briefsActive ? "text-accent-ink" : "text-muted"
-            }`}
-          >
-            {briefCount}
-          </span>
-        )}
+        <Count of={briefs?.length ?? 0} />
       </Link>
-
       <Link
         to="/people/$personId/follow-ups"
-        params={{ personId: person.id }}
-        aria-current={followUpsActive ? "page" : undefined}
-        className={navRowClass(followUpsActive)}
+        params={params}
+        {...look(isFollowUpsPage(pathname))}
       >
-        <CalendarClock size={15} aria-hidden className="shrink-0" />
+        <CalendarClock size={16} aria-hidden />
         <span className="truncate">Follow-ups</span>
-        {openFollowUps > 0 && (
-          <span
-            className={`ml-auto text-[0.6875rem] tabular-nums ${
-              followUpsActive ? "text-accent-ink" : "text-muted"
-            }`}
-          >
-            {openFollowUps}
-          </span>
-        )}
+        <Count of={overview?.openFollowUps ?? 0} />
       </Link>
     </>
   );
@@ -780,18 +716,12 @@ function NotificationsPopoverTrigger({ items }: { items: NotificationItem[] }) {
   );
 }
 
-function Offline({
-  shown,
-  inFrame = false,
-}: {
-  shown: boolean;
-  inFrame?: boolean;
-}) {
+function Offline({ shown }: { shown: boolean }) {
   if (!shown) return null;
   return (
     <p
       role="status"
-      className={`${inFrame ? "mt-[48px] shrink-0 " : ""}bg-accent-soft px-5 py-2 text-accent-ink`}
+      className="shrink-0 bg-accent-soft py-2 pr-14 pl-5 text-accent-ink"
     >
       Rufi can't be reached. If you stopped it, run{" "}
       <code className="font-mono">pnpm start</code> and use its new link.
@@ -826,10 +756,8 @@ function Place({
     <Link
       to={to}
       activeOptions={{ exact: to === "/" }}
-      className="flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-[0.8125rem] font-medium text-muted transition-colors hover:bg-surface/60 hover:text-ink"
-      activeProps={{
-        className: "bg-accent-soft font-semibold text-accent-ink",
-      }}
+      className={NAV_ROW}
+      activeProps={{ className: NAV_CHOSEN }}
     >
       {icon}
       {children}

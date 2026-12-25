@@ -65,7 +65,7 @@ describe("resolveReceiptTarget", () => {
 });
 
 describe("ReceiptCardView", () => {
-  it("renders a crisp single-item card with scoped link, verb pill, detail, and source", () => {
+  it("renders a crisp single-item card with scoped link, detail and source, and no word for an add", () => {
     const receipt: ReceiptData = {
       title: "Saved",
       items: [
@@ -97,11 +97,39 @@ describe("ReceiptCardView", () => {
     expect(html).toContain(
       "directions daily · start 12 Dec 2026 · Your message",
     );
-    expect(html).toContain("Added");
+    expect(html).not.toContain("Added");
     expect(html).toContain(
       'href="/people/asha/record/medicine_use?open=med-1"',
     );
     expect(html).not.toContain("Show ");
+  });
+
+  it("leads a result with its test and its value, apart from the lab's flag", () => {
+    const html = renderToStaticMarkup(
+      createElement(ReceiptCardView, {
+        id: "rcpt-ldl",
+        receipt: {
+          title: "Saved",
+          items: [
+            {
+              action: "add",
+              category: "Lab result",
+              label: "LDL 162 mg/dL · High",
+              name: "LDL",
+              value: "162 mg/dL",
+              flag: "High",
+              detail: "range <100 · Fasting · 11 Dec 2026",
+            },
+          ],
+        },
+        personId: "ravi",
+        expanded: false,
+      }),
+    );
+    const said = html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
+    expect(said).toBe(
+      "|Saved|LDL|range &lt;100 · Fasting · 11 Dec 2026|High|162 mg/dL|",
+    );
   });
 
   it("renders sub-agent label, count badge, non-navigable removed row, and blocks hostile paths", () => {

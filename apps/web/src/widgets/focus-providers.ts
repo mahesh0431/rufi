@@ -33,7 +33,7 @@ const rounded = (value: number) =>
   Math.sign(value) * Math.round(Math.abs(value));
 const hours = (minutes: number) => {
   const whole = rounded(minutes);
-  return `${String(Math.trunc(whole / 60))}h ${String(whole % 60)}m`;
+  return `${String(Math.trunc(whole / 60))}h ${String(whole % 60).padStart(2, "0")}m`;
 };
 
 const DELTA_UNITS = {

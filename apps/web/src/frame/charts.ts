@@ -17,6 +17,7 @@ import {
   themeAt,
   themeCharts,
 } from "../charts.ts";
+import { namedPoints } from "../chart-drawing.ts";
 import { printedDate } from "../dates.ts";
 
 type Json = Record<string, unknown>;
@@ -256,6 +257,81 @@ const callbacks = {
   },
 };
 
+/** One line alone: the chart the app draws itself, so it says the same words. */
+function onlyLine(type: string, options: Json, datasets: unknown[]) {
+  const [line] = datasets;
+  if (datasets.length !== 1 || !isObject(line)) return undefined;
+  if ((line["type"] ?? type) !== "line") return undefined;
+  if ((line["indexAxis"] ?? options["indexAxis"]) === "y") return undefined;
+  return line;
+}
+
+/** The points of a line that say their value and date, as the app's do. */
+const namedOf = (values: readonly (number | null)[]) => {
+  const known = values.flatMap((value, at) =>
+    value === null || Number.isNaN(value) ? [] : [{ value, at }],
+  );
+  return namedPoints(
+    known.map(({ value }) => ({ value, date: "", text: "" })),
+  ).flatMap((index) => known[index] ?? []);
+};
+
+/** Writes the highest, lowest and latest value on a line, each with its date. */
+const pointWords = (theme: ChartTheme) => ({
+  id: "rufi-point-words",
+  afterDatasetsDraw(chart: Chart) {
+    const { ctx, chartArea } = chart;
+    const meta = chart.getDatasetMeta(0);
+    const raw: readonly unknown[] = chart.data.datasets[0]?.data ?? [];
+    const named = namedOf(
+      meta.data.map((_, at) => {
+        const parsed = meta._parsed[at] as { y?: unknown } | undefined;
+        return typeof parsed?.y === "number" ? parsed.y : null;
+      }),
+    );
+    if (named.length === 0) return;
+    const low = Math.min(...named.map(({ value }) => value));
+    const size = theme.size + 1;
+    ctx.save();
+    ctx.textBaseline = "alphabetic";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = theme.page ?? theme.surface;
+    for (const { value, at } of named) {
+      const point = meta.data[at];
+      const given = raw[at];
+      const words = textOf(given) ?? String(value);
+      const label =
+        isObject(given) && typeof given["x"] === "string"
+          ? given["x"]
+          : chart.data.labels?.[at];
+      const date = typeof label === "string" ? printedDate(label) : "";
+      if (!point) continue;
+      const bold = `600 ${String(size)}px ${theme.font}`;
+      const plain = `${String(size)}px ${theme.font}`;
+      ctx.font = bold;
+      const first = ctx.measureText(`${words}  `).width;
+      ctx.font = plain;
+      const whole = first + ctx.measureText(date).width;
+      const x = Math.max(
+        chartArea.left,
+        Math.min(point.x - whole / 2, chartArea.right - whole),
+      );
+      const under = value === low && named.length > 1;
+      const y = point.y + (under ? size + 9 : -10);
+      const write = (text: string, from: number, font: string, ink: string) => {
+        ctx.font = font;
+        ctx.fillStyle = ink;
+        ctx.strokeText(text, from, y);
+        ctx.fillText(text, from, y);
+      };
+      write(words, x, bold, theme.ink);
+      write(date, x + first, plain, theme.muted);
+    }
+    ctx.restore();
+  },
+});
+
 /** Prepares a parsed Chart.js JSON config with Rufi's defaults and callbacks. */
 export function prepareChartConfig(
   given: unknown,
@@ -322,6 +398,7 @@ export function prepareChartConfig(
   legend["labels"] = {
     ...(isObject(legend["labels"]) ? legend["labels"] : {}),
     usePointStyle: true,
+    boxHeight: 7,
   };
   if (inlineIos) {
     // Keep deliberate clicks (e.g. legend toggles) and all other HTML interactions
@@ -393,6 +470,20 @@ export function prepareChartConfig(
       scales[valueKey] = valueScale;
     }
   }
+  const line = onlyLine(type, options, datasets);
+  if (line) {
+    // Room over and under the line for its words, and few enough steps.
+    for (const key of valueIds) {
+      const scale = isObject(scales[key]) ? scales[key] : {};
+      const ticks = isObject(scale["ticks"]) ? scale["ticks"] : {};
+      scales[key] = {
+        grace: "18%",
+        ...scale,
+        ticks: { maxTicksLimit: 6, ...ticks },
+      };
+    }
+    legend["align"] ??= "start";
+  }
   resolveColoursInObject(data, resolveToken, theme);
   resolveColoursInObject(options, resolveToken, theme);
   datasets.forEach((dataset: unknown, index) => {
@@ -411,6 +502,13 @@ export function prepareChartConfig(
       : seriesLook(index, look, theme);
     for (const [key, value] of Object.entries(defaults)) {
       if (dataset[key] === undefined) dataset[key] = value;
+    }
+    // The latest point is filled, as on the app's own charts.
+    if (dataset === line && !hasColour && Array.isArray(dataset["data"])) {
+      const last = dataset["data"].length - 1;
+      dataset["pointBackgroundColor"] = dataset["data"].map((_, at) =>
+        at === last ? dataset["borderColor"] : theme.surface,
+      );
     }
   });
   return { type, data, options };
@@ -483,7 +581,8 @@ function chartOn(
     );
     canvas.setAttribute("aria-label", `Chart: ${names.join(", ")}`);
   }
-  new Chart(canvas, { type, data, options } as never);
+  const plugins = onlyLine(type, options, datasets) ? [pointWords(theme)] : [];
+  new Chart(canvas, { type, data, options, plugins } as never);
 }
 
 function currentTheme(viewportWidth: number | undefined): ChartTheme {

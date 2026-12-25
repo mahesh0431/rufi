@@ -25,6 +25,12 @@
   --color-on-accent: var(--on-accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
+  --color-desk: var(--desk);
+  --color-hover: var(--hover);
+  --color-chosen: var(--chosen);
+  --color-mark: var(--mark);
+  --color-mark-ink: var(--mark-ink);
+  --color-band: var(--band);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-chart-1: var(--chart-1);

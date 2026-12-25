@@ -160,7 +160,7 @@ export const papers = {
 };
 export type Paper = keyof typeof papers;
 export function rows(k: Paper, p: Page) {
-  return p.rows.map(([key, v, flag, alias]) => {
+  return p.rows.map(([key, v, flag, alias], at) => {
     const [name, , unit, range] = tests[key];
     const context =
       key === "glu" || ["ldl", "hdl", "tg"].includes(key)
@@ -192,6 +192,8 @@ export function rows(k: Paper, p: Page) {
         reference_range: range,
         ...(flag && { flag_text: flag }),
         ...(context && { context_text: context }),
+        // The scan's rows, where the page has them.
+        ...(k === "F" && { bbox: [0.075, 0.336 + at * 0.0635, 0.85, 0.062] }),
         ...(faint && { worth_a_look: "The last digit is faint and smudged." }),
       },
     };

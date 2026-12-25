@@ -106,7 +106,7 @@ describe("signals", () => {
       stepsDay: null,
       sleepMinutes: 455,
       sleepText: "7h 35m",
-      sleepAvgText: "7h 5m",
+      sleepAvgText: "7h 05m",
       sleepDeltaText: "+30m",
       restingHr: 53,
       restingHrAvg: 59,

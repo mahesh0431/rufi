@@ -721,6 +721,33 @@ describe("save_changes", () => {
     expect(feb31.ok).toBe(false);
   });
 
+  it("says a symptom on its receipt card in plain words, its date once", async () => {
+    await say("Calf tightness since the walk");
+    await save(
+      [
+        {
+          kind: "symptom",
+          action: "add",
+          fields: {
+            name: "Calf tightness",
+            status: "ongoing",
+            onset: { date: "2026-10-02", words: "since the walk" },
+            severity: "Mild",
+            location: "Right calf",
+            intermittent: true,
+          },
+        },
+      ],
+      "call-structured-symptom",
+    );
+    const symptom = (await transcripts.page(chat)).entries
+      .filter((entry) => entry.kind === "receipt")
+      .at(-1);
+    expect(symptom?.receipt?.items[0]?.detail).toBe(
+      "ongoing · since 2 Oct 2026 · Mild · Right calf · comes and goes",
+    );
+  });
+
   it("builds structured receipt payloads across actions and record kinds alongside backward-compatible Markdown", async () => {
     await say("Log everything from today's check-in");
     const added = await save(
@@ -819,9 +846,10 @@ describe("save_changes", () => {
           action: "add",
           category: "Lab result",
           label: "HbA1c 6.4 %",
+          name: "HbA1c",
           value: "6.4 %",
           date: "2026-10-03",
-          detail: 'measured 3 Oct 2026 ("yesterday")',
+          detail: "3 Oct 2026",
           source: "Your message",
           path: `/tests/tst-hba1c?open=${String(labId)}`,
         },
@@ -829,9 +857,10 @@ describe("save_changes", () => {
           action: "add",
           category: "Measurement",
           label: "Weight 61.2 kg",
+          name: "Weight",
           value: "61.2 kg",
           date: "2026-10-04",
-          detail: 'measured 4 Oct 2026 ("today")',
+          detail: "4 Oct 2026",
           source: "Your message",
           path: `/record/measurement?open=${String(measId)}`,
         },
@@ -839,7 +868,7 @@ describe("save_changes", () => {
           action: "add",
           category: "Medicine",
           label: "Vitamin D3_Plus* 10,000 IU",
-          detail: 'directions daily · current · start 3 Oct 2026 ("yesterday")',
+          detail: "daily · current · since 3 Oct 2026",
           source: "Your message",
           path: `/record/medicine_use?open=${String(medId)}`,
         },
@@ -855,7 +884,7 @@ describe("save_changes", () => {
           action: "add",
           category: "Visit",
           label: "Dr. Rao · City Clinic",
-          detail: "completed · setting clinic · as written Routine check-in.",
+          detail: "completed · clinic · Routine check-in.",
           source: "Your message",
           path: `/visits/${String(visitId)}`,
         },
@@ -886,7 +915,7 @@ describe("save_changes", () => {
           action: "add",
           category: "Test",
           label: "Ferritin",
-          detail: "category lab · section Iron · unit ng/mL",
+          detail: "lab · Iron · ng/mL",
           source: "Your message",
           path: `/tests/${String(testId)}`,
         },
@@ -932,6 +961,7 @@ describe("save_changes", () => {
           action: "link",
           category: "Lab result",
           label: "Vitamin D 22 ng/mL",
+          name: "Vitamin D",
           value: "22 ng/mL",
           date: "2026-05",
           flag: "Low",
@@ -952,6 +982,7 @@ describe("save_changes", () => {
           action: "unlink",
           category: "Lab result",
           label: "Vitamin D 22 ng/mL",
+          name: "Vitamin D",
           value: "22 ng/mL",
           date: "2026-05",
           flag: "Low",

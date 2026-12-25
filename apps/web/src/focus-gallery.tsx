@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { FocusSignal, IconChip } from "./focus-cards.tsx";
+import { FocusSignal } from "./focus-cards.tsx";
 import {
   blockName,
   type Look,
@@ -39,6 +39,10 @@ import { WidgetRenderer } from "./widgets/WidgetRenderer.tsx";
 const LIST_ICONS: Readonly<
   Record<"needs" | "upcoming" | "recent", LucideIcon>
 > = { needs: Inbox, upcoming: CalendarDays, recent: Clock };
+function ListIcon({ kind }: { kind: keyof typeof LIST_ICONS }) {
+  const Glyph = LIST_ICONS[kind];
+  return <Glyph size={ICON} aria-hidden className="text-muted" />;
+}
 const WIDGETS = Object.keys(RICH_BLOCKS) as RichWidget[];
 
 /** A few choices side by side, small enough to sit under a preview. */
@@ -285,10 +289,7 @@ export function FocusGallery({
                       }}
                     >
                       <span className="flex items-center gap-2 font-semibold">
-                        <IconChip
-                          icon={LIST_ICONS[block.kind]}
-                          colour="var(--accent)"
-                        />
+                        <ListIcon kind={block.kind} />
                         {blockName(block)}
                       </span>
                       {rows[block.kind] !== undefined && (
@@ -305,7 +306,7 @@ export function FocusGallery({
             {signals.length > 0 && (
               <>
                 <h3 className={HEADING}>Health signals</h3>
-                <div className="grid auto-rows-[10.625rem] grid-cols-2 gap-3.5 @[38rem]:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3.5 @[38rem]:grid-cols-4">
                   {signals.map((block) => (
                     <button
                       key={block.metric}

@@ -98,3 +98,40 @@
     --muted: #c3c3c3;
   }
 }
+
+/* The Mac and web app: slightly warm greys, and the parts its lists, panes
+   and charts draw with. The app is the page that names its theme (data-theme,
+   light or dark); the website never does. On top of the values above, which
+   the iPhone app still mirrors (apps/ios/Rufi/Theme.swift): once it takes
+   these too, they move up into the two blocks above. */
+:root[data-theme] {
+  --page: #fbfaf8;
+  --side: #f4f3f0;
+  --line: #e6e4de;
+  --ink: #22252b;
+  --muted: #5e6066;
+  --accent-soft: #e6f1f3;
+  --desk: #efede8; /* the desk an original page lies on */
+  --hover: #f3f2f0; /* a row under the pointer */
+  --chosen: #e9e7e4; /* the open page, the open row, the person's words */
+  --mark: #cfccc4; /* older or quieter marks: days before today, home readings */
+  --mark-ink: #85837b; /* a small chart's line, a ring, a quiet arrow */
+  --band: #f4f4f4; /* the lab's printed range, behind a line */
+}
+@media screen {
+  :root[data-theme="dark"][data-theme] {
+    --page: #121213;
+    --side: #19191a;
+    --surface: #1c1c1e;
+    --line: #303033;
+    --ink: #ecebe7;
+    --muted: #a5a4a1;
+    --accent-soft: #15323a;
+    --desk: #0c0c0d;
+    --hover: #242426;
+    --chosen: #2f2f31;
+    --mark: #4b4b4e;
+    --mark-ink: #858482;
+    --band: #28282a;
+  }
+}

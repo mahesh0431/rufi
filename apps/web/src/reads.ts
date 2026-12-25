@@ -21,7 +21,11 @@ import {
   type InstructionPartId,
   Instructions,
 } from "@rufi/contracts/instructions";
-import { DocumentItems, Documents } from "@rufi/contracts/documents";
+import {
+  DocumentItems,
+  Documents,
+  ReadingView,
+} from "@rufi/contracts/documents";
 import {
   FollowUps,
   LabResults,
@@ -37,7 +41,10 @@ import {
   type SaveReminders,
   SearchResults,
   TestPage,
+  ThreadPage,
+  Threads,
   Today,
+  Vitals,
 } from "@rufi/contracts/record";
 import {
   HomeLayoutProposal,
@@ -380,26 +387,21 @@ export const useToday = (personId: string) =>
   });
 
 /**
- * The person's dose log for one medicine on the local days `from` to `to`;
- * read again when the `doses` stream line says it changed, and once
- * `enabled` (the days are known).
+ * The person's dose log on the local days `from` to `to`; read again when
+ * the `doses` stream line says it changed, and once `enabled` (the days are
+ * known).
  */
 export const useDoses = (
   personId: string,
-  medicineId: string,
   from: string,
   to: string,
   enabled: boolean,
 ) =>
   useQuery({
-    queryKey: ["doses", personId, medicineId, from, to],
+    queryKey: ["doses", personId, from, to],
     enabled,
     queryFn: () =>
-      read(
-        Doses,
-        "GET",
-        `${personPath(personId)}/doses?from=${from}&to=${to}&medicine=${encodeURIComponent(medicineId)}`,
-      ),
+      read(Doses, "GET", `${personPath(personId)}/doses?from=${from}&to=${to}`),
   });
 
 /** Logs a dose; the core's answer, or why not (`ApiError`). */
@@ -471,6 +473,34 @@ export const useTestPage = (personId: string, testId: string) =>
         TestPage,
         "GET",
         `${personPath(personId)}/tests/${encodeURIComponent(testId)}`,
+      ),
+  });
+
+/** Vitals: each body measurement, the record's values and the devices'. */
+export const useVitals = (personId: string) =>
+  useQuery({
+    queryKey: ["record", personId, "vitals"],
+    refetchOnWindowFocus: true,
+    queryFn: () => read(Vitals, "GET", `${personPath(personId)}/vitals`),
+  });
+
+/** The person's threads, each at a glance, the latest changed first. */
+export const useThreads = (personId: string) =>
+  useQuery({
+    queryKey: ["record", personId, "threads"],
+    queryFn: async () =>
+      (await read(Threads, "GET", `${personPath(personId)}/threads`)).threads,
+  });
+
+/** A thread with its tests and every record in it. */
+export const useThread = (personId: string, threadId: string) =>
+  useQuery({
+    queryKey: ["record", personId, "threads", threadId],
+    queryFn: () =>
+      read(
+        ThreadPage,
+        "GET",
+        `${personPath(personId)}/threads/${encodeURIComponent(threadId)}`,
       ),
   });
 
@@ -558,6 +588,20 @@ export const useDocumentItems = (personId: string, documentId: string) =>
         "GET",
         `${personPath(personId)}/documents/${encodeURIComponent(documentId)}/items`,
       ),
+    gcTime: 0,
+  });
+
+/** A document's reading, with the reader's copy of each page. */
+export const useReading = (personId: string, documentId: string) =>
+  useQuery({
+    queryKey: ["reading", personId, documentId],
+    queryFn: () =>
+      read(
+        ReadingView,
+        "GET",
+        `${personPath(personId)}/documents/${encodeURIComponent(documentId)}/reading`,
+      ),
+    // Closed, its work is let go: opened again, it never shows an earlier run.
     gcTime: 0,
   });
 

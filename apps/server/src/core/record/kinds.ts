@@ -44,6 +44,8 @@ export interface Field {
   column: string;
   /** Its word on a receipt. */
   shown: string;
+  /** Its word on a receipt's card, when another; "": its value says it all. */
+  card?: string;
   /** What the AI may give; null forgets it. */
   input: Schema.Codec<unknown, unknown>;
   /**
@@ -146,6 +148,8 @@ const date = (column: string, shown: string): Field => ({
   input: DateSaid,
   type: "date",
 });
+/** A field whose value needs no word before it on a receipt's card. */
+const plain = (field: Field): Field => ({ ...field, card: "" });
 const required = (field: Field): Field => ({ ...field, required: true });
 
 const join = (...parts: unknown[]) =>
@@ -217,10 +221,10 @@ export const KINDS: readonly Kind[] = [
       name: required(text("name")),
       display_name: text("display_name", "display name"),
       strength: text("strength"),
-      amount: text("amount"),
+      amount: plain(text("amount")),
       // As printed or said, whole; the timing beside it is Rufi AI's
       // reading of it with the person (docs/adr/0031).
-      directions: text("directions"),
+      directions: plain(text("directions")),
       times: {
         column: "times",
         shown: "times",
@@ -233,8 +237,8 @@ export const KINDS: readonly Kind[] = [
           ' (calendar-day RFC 5545 rule: "FREQ=WEEKLY;BYDAY=SU", "FREQ=MONTHLY;BYMONTHDAY=1", "DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day)',
         said: (stored) => daysWords(String(stored)) ?? String(stored),
       },
-      route: text("route"),
-      purpose: text("purpose"),
+      route: plain(text("route")),
+      purpose: { ...text("purpose"), card: "for" },
       status: state("status", [
         "current",
         "paused",
@@ -242,7 +246,7 @@ export const KINDS: readonly Kind[] = [
         "completed",
         "unknown",
       ]),
-      started: date("started", "start"),
+      started: { ...date("started", "start"), card: "since" },
       until: date("until", "until"),
       ended: date("ended", "end"),
       remind: {
@@ -265,17 +269,17 @@ export const KINDS: readonly Kind[] = [
     fields: {
       name: required(text("name")),
       status: state("status", ["ongoing", "resolved", "unknown"]),
-      onset: date("onset", "onset"),
-      ended: date("ended", "end"),
-      severity: text("severity"),
-      location: text("location"),
+      onset: { ...date("onset", "onset"), card: "since" },
+      ended: { ...date("ended", "end"), card: "until" },
+      severity: plain(text("severity")),
+      location: plain(text("location")),
       intermittent: {
         column: "intermittent",
         shown: "comes and goes",
         input: Schema.Boolean,
         type: "boolean",
       },
-      details: long("details"),
+      details: plain(long("details")),
     },
     label: (row) => join(row["name"]),
     inLabel: ["name"],
@@ -289,9 +293,9 @@ export const KINDS: readonly Kind[] = [
       name: required(text("name")),
       certainty: state("certainty", ["suspected", "diagnosed", "unknown"]),
       status: state("status", ["ongoing", "resolved", "unknown"]),
-      recognised: date("recognised", "recognised"),
+      recognised: { ...date("recognised", "recognised"), card: "since" },
       resolved: date("resolved", "resolved"),
-      details: long("details"),
+      details: plain(long("details")),
     },
     label: (row) => join(row["name"]),
     inLabel: ["name"],
@@ -303,7 +307,7 @@ export const KINDS: readonly Kind[] = [
     noun: "allergy",
     fields: {
       substance: required(text("substance")),
-      reaction: text("reaction"),
+      reaction: plain(text("reaction")),
       status: state("status", ["active", "inactive", "unknown"]),
       certainty: state("certainty", ["confirmed", "suspected", "unknown"]),
       reacted: date("reacted", "reaction date"),
@@ -326,9 +330,9 @@ export const KINDS: readonly Kind[] = [
       unit: text("unit"),
       range: text("reference_range", "range"),
       flag: text("flag_text", "flag"),
-      context: text("context_text", "context"),
+      context: plain(text("context_text", "context")),
       measured: {
-        ...date("measured_at", "measured"),
+        ...plain(date("measured_at", "measured")),
         wordsColumn: "measured_words",
       },
       replaces: text("replaces_id", "replaces"),
@@ -364,17 +368,18 @@ export const KINDS: readonly Kind[] = [
       status: state("status", ["planned", "completed", "cancelled"]),
       about: links("about"),
       setting: {
-        ...text("setting"),
+        ...plain(text("setting")),
         notNull: true,
       },
-      date: date("date", "date"),
+      date: plain(date("date", "date")),
       ended: date("ended", "discharged"),
       doctor: text("doctor"),
       place: text("place"),
-      reason: text("reason"),
+      reason: plain(text("reason")),
       as_written: {
         column: "as_written",
         shown: "as written",
+        card: "",
         input: Text(AS_WRITTEN_MAX),
         type: "value",
       },
@@ -388,12 +393,12 @@ export const KINDS: readonly Kind[] = [
     table: "care_events",
     noun: "care event",
     fields: {
-      type: required(choice("type", ["procedure", "immunisation"])),
+      type: required(plain(choice("type", ["procedure", "immunisation"]))),
       name: required(text("name")),
       status: state("status", ["planned", "done", "not_done", "unknown"]),
-      date: date("date", "date"),
-      provider: text("provider"),
-      details: long("details"),
+      date: plain(date("date", "date")),
+      provider: plain(text("provider")),
+      details: plain(long("details")),
     },
     label: (row) => join(row["name"]),
     inLabel: ["name"],
@@ -466,14 +471,14 @@ export const KINDS: readonly Kind[] = [
     noun: "test",
     fields: {
       name: required(text("name")),
-      category: required(choice("category", ["lab", "measurement"])),
+      category: required(plain(choice("category", ["lab", "measurement"]))),
       canonical_key: choice(
         "canonical_key",
         ["blood_pressure", "weight"],
         "device measure",
       ),
-      section: text("section"),
-      unit: text("unit"),
+      section: plain(text("section")),
+      unit: plain(text("unit")),
     },
     label: (row) => join(row["name"]),
     inLabel: ["name"],
@@ -488,10 +493,11 @@ export const KINDS: readonly Kind[] = [
       main_test: {
         column: "main_test_id",
         shown: "main test",
+        card: "",
         input: TestRef,
         type: "test",
       },
-      members: links("members"),
+      members: { ...links("members"), card: "with" },
     },
     label: (row) => join(row.name),
     inLabel: ["name"],

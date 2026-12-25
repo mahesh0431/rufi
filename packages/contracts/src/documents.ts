@@ -181,6 +181,8 @@ export const DraftItem = Schema.Struct({
   unsure: Schema.Array(Schema.String),
   /** The words it came from, as the reader copied them. */
   quote: Schema.NullOr(Schema.String),
+  /** Where they are on the page: [x, y, width, height], each 0 to 1 from the top left. */
+  bbox: Schema.optionalKey(Schema.Array(Schema.Number)),
   /** Its page was read again since it was drafted: it can't be saved. */
   outOfDate: Schema.Boolean,
 });
@@ -217,6 +219,7 @@ export const DocumentItems = Schema.Struct({
         original: Schema.Record(Schema.String, Schema.Unknown),
         unsure: Schema.Array(Schema.String),
         quote: Schema.NullOr(Schema.String),
+        bbox: Schema.optionalKey(Schema.Array(Schema.Number)),
         outOfDate: Schema.Boolean,
       }),
     ),

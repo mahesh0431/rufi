@@ -45,7 +45,7 @@ const SEARCH_KIND_DOT: Record<SearchKind, string> = {
 };
 
 /** Debounces a search string so rapid typing doesn't spam requests. */
-export function useDebouncedValue(value: string, delayMs = 120): string {
+function useDebouncedValue(value: string, delayMs = 120): string {
   const [debounced, setDebounced] = useState(value);
   const trimmed = value.trim();
   useEffect(() => {
@@ -235,7 +235,7 @@ function catalogEntriesFor(
   ];
 }
 
-export function catalogMatchesFor(
+function catalogMatchesFor(
   personId: string,
   rawQuery: string,
   overview: DecodedDeviceOverview | undefined,
@@ -329,7 +329,7 @@ function quickJumpsFor(personId: string): QuickJump[] {
   ];
 }
 
-export function CatalogResultRow({
+function CatalogResultRow({
   item,
   active,
   onSelect,
@@ -370,7 +370,7 @@ export function CatalogResultRow({
   );
 }
 
-export function SearchResultRow({
+function SearchResultRow({
   item,
   active,
   onSelect,

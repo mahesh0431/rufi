@@ -5,7 +5,9 @@ import type { ReceiptAction, ReceiptData } from "@rufi/contracts";
 import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+
 import { type Group, settingsGroupOf } from "./settings-link.tsx";
+import { Tag } from "./ui.tsx";
 import { ownPage } from "./visual-actions.ts";
 
 /** Rows shown before folding a long save behind "Show N more". */
@@ -189,15 +191,10 @@ export function ReceiptCardView({
       data-entry={id}
       data-receipt-card=""
       aria-label={receipt.title}
-      className="receipt overflow-hidden rounded-xl border border-line bg-side"
+      className="receipt overflow-hidden rounded-xl border border-line bg-surface"
     >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs text-muted">
-        <span
-          aria-hidden
-          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-ink"
-        >
-          <Check size={10} strokeWidth={2.5} />
-        </span>
+      <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-1.5 text-muted">
+        <Check size={15} strokeWidth={2.4} className="shrink-0" aria-hidden />
         <span className="min-w-0 truncate font-semibold text-ink">
           {receipt.title}
         </span>
@@ -211,31 +208,39 @@ export function ReceiptCardView({
         )}
       </div>
 
-      <ul className="divide-y divide-line">
+      <ul className="mx-3.5 divide-y divide-line/70">
         {shown.map((item, index) => {
           const target = resolveReceiptTarget(personId, item.path);
           const meta = [item.detail, item.source].filter(Boolean).join(" · ");
-          const verb = RECEIPT_ACTION_LABEL[item.action];
+          // A result by its test, with the value where the eye goes.
+          const result = item.name !== undefined && item.value !== undefined;
           const rowContent = (
             <>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className="font-semibold break-words text-ink">
-                    {item.label}
+                <p className="text-sm break-words">
+                  <span className="font-semibold text-ink">
+                    {result ? item.name : item.label}
                   </span>
-                  <span className="text-[0.6875rem] text-muted">
-                    {item.category}
-                  </span>
-                </div>
+                  {!result && (
+                    <span className="text-xs text-muted"> {item.category}</span>
+                  )}
+                </p>
                 {meta !== "" && (
-                  <p className="mt-0.5 text-xs break-words text-muted">
-                    {meta}
-                  </p>
+                  <p className="text-xs break-words text-muted">{meta}</p>
                 )}
               </div>
-              <span className="shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted">
-                {verb}
-              </span>
+              {/* The card is what was saved: only another change is named. */}
+              {item.action !== "add" && (
+                <span className="shrink-0 text-xs text-muted">
+                  {RECEIPT_ACTION_LABEL[item.action]}
+                </span>
+              )}
+              {result && item.flag !== undefined && <Tag>{item.flag}</Tag>}
+              {result && (
+                <span className="shrink-0 text-sm font-semibold text-ink tabular-nums">
+                  {item.value}
+                </span>
+              )}
               {target !== null && (
                 <ChevronRight
                   size={14}
@@ -257,7 +262,7 @@ export function ReceiptCardView({
                     event.preventDefault();
                     onOpenPage?.(target.href);
                   }}
-                  className="flex items-center gap-2.5 px-3 py-2 text-left no-underline transition-colors hover:bg-surface/70"
+                  className="flex items-center gap-2.5 min-h-10 py-1.5 text-left no-underline"
                 >
                   {rowContent}
                 </a>
@@ -267,12 +272,12 @@ export function ReceiptCardView({
                   onClick={() => {
                     onOpenSettings?.(target.group);
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-surface/70"
+                  className="flex w-full cursor-pointer items-center gap-2.5 min-h-10 py-1.5 text-left"
                 >
                   {rowContent}
                 </button>
               ) : (
-                <div className="flex items-center gap-2.5 px-3 py-2">
+                <div className="flex min-h-10 items-center gap-2.5 py-1.5">
                   {rowContent}
                 </div>
               )}
@@ -286,7 +291,7 @@ export function ReceiptCardView({
           type="button"
           aria-expanded={expanded}
           onClick={onToggleExpand}
-          className="flex w-full cursor-pointer items-center justify-between border-t border-line px-3 py-1.5 text-xs font-medium text-accent-ink transition-colors hover:bg-surface/70"
+          className="flex w-full cursor-pointer items-center justify-between border-t border-line px-3.5 py-2 text-xs font-medium text-accent-ink transition-colors hover:bg-hover"
         >
           <span>{expanded ? "Show less" : `Show ${String(hidden)} more`}</span>
           <ChevronDown

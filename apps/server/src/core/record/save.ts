@@ -1713,10 +1713,12 @@ async function linksOf(
         const kind = kindNamed(link.kind) as Kind;
         const linked = await recordOf(trx, kind, personId, link.id);
         if (linked)
-          links.set(
-            linkKey("member:" + link.kind, link.id),
-            `${kind.noun} ${kind.label(linked)}`,
-          );
+          links
+            .set(
+              linkKey("member:" + link.kind, link.id),
+              `${kind.noun} ${kind.label(linked)}`,
+            )
+            .set(linkKey("card:" + link.kind, link.id), kind.label(linked));
       }
     }
   }
@@ -1774,6 +1776,35 @@ function shownField(field: Field, row: Row, links: Links): string | undefined {
       return typeof value === "number" ? String(value) : (value as string);
   }
 }
+
+/**
+ * The same on a receipt's card: a date without the words it was said in, and
+ * a linked record by its name.
+ */
+const cardField = (field: Field, row: Row, links: Links) => {
+  if (field.type === "links") {
+    return (
+      linksIn(row)
+        .map((link) => links.get(linkKey("card:" + link.kind, link.id)))
+        .filter((name) => name !== undefined)
+        .join(", ") || undefined
+    );
+  }
+  const value = row[field.column];
+  return (field.type === "date" || field.type === "due") &&
+    typeof value === "string"
+    ? shownDate(value)
+    : shownField(field, row, links);
+};
+
+/** An added record's field on its card: "since 21 Dec 2026", "comes and goes". */
+const cardWords = (field: Field, now: string) => {
+  const word = field.card ?? field.shown;
+  if (field.type === "boolean" && !field.said) {
+    return now === "yes" ? word : `${word}: ${now}`;
+  }
+  return word === "" || word === "status" ? now : `${word} ${now}`;
+};
 
 const cut = (text: string) =>
   text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : text;
@@ -2052,7 +2083,7 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
         const parts: string[] = [];
         for (const [key, field] of Object.entries(kind.fields)) {
           if (action === "add") {
-            const now = shownField(field, after, links);
+            const now = cardField(field, after, links);
             if (now === undefined || now === "unknown") continue;
             if (
               field.type === "boolean" &&
@@ -2063,11 +2094,11 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
             }
             if (kind.inLabel.includes(key)) continue;
             if (result && key === "flag") continue;
-            if (
-              kind.name === "result" &&
-              key === "in_test" &&
-              now === after["test_name"]
-            ) {
+            // The item is named by its test; what the lab called it, if
+            // that differs.
+            if (kind.name === "result" && key === "in_test") {
+              const printed = plain(String(after["test_name"]));
+              if (now !== printed) parts.push(`printed as ${printed}`);
               continue;
             }
             if (
@@ -2084,18 +2115,14 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
             if (printedAs !== undefined && after[key] === after[printedAs]) {
               continue;
             }
-            parts.push(
-              field.shown === "status"
-                ? plain(cut(now))
-                : `${field.shown} ${plain(cut(now))}`,
-            );
+            parts.push(cardWords(field, plain(cut(now))));
             continue;
           }
           if (before && storedOf(field, before) === storedOf(field, after)) {
             continue;
           }
-          let then = (before && shownField(field, before, links)) ?? "Not set";
-          let now = shownField(field, after, links) ?? "Not set";
+          let then = (before && cardField(field, before, links)) ?? "Not set";
+          let now = cardField(field, after, links) ?? "Not set";
           if (then === now && field.type === "test") {
             const col = field.column;
             then = `${then} (${String(before?.[col])})`;
@@ -2126,6 +2153,10 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
         category,
         label,
         ...(kind.name === "result" && {
+          name: plain(
+            links.get(linkKey("test", after["test_id"])) ??
+              String(after["test_name"]),
+          ),
           value: [after.value_text, after.unit].filter(Boolean).join(" "),
           ...(typeof after.flag_text === "string" && { flag: after.flag_text }),
           ...(typeof after.measured_at === "string" && {

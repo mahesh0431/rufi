@@ -118,3 +118,12 @@ export function withLook(block: HomeBlock, { size, style }: Look): HomeBlock {
   }
   return block;
 }
+
+/**
+ * Whether the Mac draws the card itself, as tall as what it holds: Minimal
+ * doses at Medium, and Minimal sleep. Other looks are the iPhone's designs.
+ */
+export const isOwnCard = (block: HomeBlock) =>
+  homeStyle(block) === "minimal" &&
+  ((block.kind === "doses" && homeSize(block) === "wide") ||
+    block.kind === "signal");

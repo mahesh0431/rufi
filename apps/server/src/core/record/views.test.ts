@@ -19,6 +19,7 @@ import {
 import { rufiCaller } from "../tools/tools.ts";
 import { claimNotices } from "./notices.ts";
 import { recordViews, type RecordViews } from "./views.ts";
+import { vitalViews } from "./vitals.ts";
 import { turnScope } from "../../../tests/scope.ts";
 
 const family = await readFile(
@@ -143,6 +144,44 @@ describe("record views", () => {
         .flatMap((s) => s.tests)
         .find((t) => t.test.id === "tst-tsh")?.count,
     ).toBe(2);
+  });
+
+  it("puts the clinic's and home readings of a vital together, only the person's own", async () => {
+    store.db.exec(`
+      INSERT INTO tests (id, person_id, category, name, unit, canonical_key) VALUES
+        ('tst-bp-asha', 'asha', 'measurement', 'BP', 'mmHg', 'blood_pressure'),
+        ('tst-bp-ravi', 'ravi', 'measurement', 'BP', 'mmHg', 'blood_pressure');
+      INSERT INTO results (id, person_id, test_name, value_text, value_number, second_number, unit, measured_at, entered_at, test_id, test_number, test_second_number) VALUES
+        ('bp-a', 'asha', 'BP', '134/84', 134, 84, 'mmHg', '2026-10-01', '2026-10-01T10:00:00Z', 'tst-bp-asha', 134, 84),
+        ('bp-r', 'ravi', 'BP', '150/95', 150, 95, 'mmHg', '2026-10-01', '2026-10-01T10:00:00Z', 'tst-bp-ravi', 150, 95);
+      INSERT INTO device_sources (id, person_id, system, name, created_at, reporting_zone) VALUES
+        ('src-a', 'asha', 'apple_health', 'iPhone', '2026-10-01T00:00:00Z', 'UTC'),
+        ('src-r', 'ravi', 'apple_health', 'iPhone', '2026-10-01T00:00:00Z', 'UTC');
+      INSERT INTO device_readings (person_id, source_id, system, external_id, metric, start_ms, end_ms, value, value2, producer_id, producer_name) VALUES
+        ('asha', 'src-a', 'apple_health', 'home-1', 'blood_pressure', 1790935200000, 1790935200000, 125, 79, 'cuff', 'Cuff'),
+        ('asha', 'src-a', 'apple_health', 'home-2', 'blood_pressure', 1791021600000, 1791021600000, 123, 78, 'cuff', 'Cuff'),
+        ('ravi', 'src-r', 'apple_health', 'home-3', 'blood_pressure', 1791021600000, 1791021600000, 151, 96, 'cuff', 'Cuff');`);
+    const pressureOf = async (personId: string) => {
+      const { vitals } = await vitalViews(reader).vitals(personId);
+      const found = vitals.filter(({ key }) => key === "blood_pressure");
+      expect(found).toHaveLength(1);
+      return {
+        clinic: found[0]?.values?.map(({ row }) => row.id),
+        home: found[0]?.home.map(({ value, second }) => [value, second]),
+      };
+    };
+    // One vital, the newest home reading first, with nothing of the other's.
+    expect(await pressureOf("asha")).toEqual({
+      clinic: ["bp-a"],
+      home: [
+        [123, 78],
+        [125, 79],
+      ],
+    });
+    expect(await pressureOf("ravi")).toEqual({
+      clinic: ["bp-r"],
+      home: [[151, 96]],
+    });
   });
 
   it("degrades a corrupt stored row to a problem item without breaking the page", async () => {

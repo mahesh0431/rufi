@@ -1,30 +1,29 @@
 // The person's follow-ups by when they are due (docs/help/follow-ups.md):
 // overdue, due now, coming up, later, at the next visit, no date, then done
 // and dropped. Where each stands is the core's due rules, read each minute
-// while the page shows, so it crosses midnight by itself. A row shows the
-// record it is about, which opens on its kind's page, and opens in place to
-// its sources and history. The page only shows: changes start in the chat,
-// with Ask Rufi on a row.
+// while the page shows, so it crosses midnight by itself. A follow-up opens
+// beside the list, with the record it is about. The page only shows:
+// changes start in the chat, with Ask Rufi on a row.
 import type { Person } from "@rufi/contracts";
-import type { FollowUps, RecordRow, ShownRow } from "@rufi/contracts/record";
-import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { AskRufi } from "./ask.tsx";
+import type { FollowUpRow, FollowUps } from "@rufi/contracts/record";
+import { useNavigate } from "@tanstack/react-router";
 import { whenDue } from "./due.ts";
-import { askRufi } from "./panel.ts";
-import { cellsOf, chipOf, pageOf, RowDetail, rowElementId } from "./record.tsx";
-import { useFollowUps, useRecordDetail } from "./reads.ts";
 import {
-  EmptyState,
-  laterParts,
-  NARROW_END,
-  NARROW_FIRST,
-  NARROW_ROW,
-  Problem,
-  RowBreak,
-  TOUCH,
-  TOUCH_LINK,
-} from "./ui.tsx";
+  BadRow,
+  Facts,
+  ItemHead,
+  LinkedRow,
+  ListRow,
+  PageHead,
+  Panes,
+  Part,
+  RowGroup,
+} from "./panes.tsx";
+import { askRufi } from "./panel.ts";
+import { ItemEnds } from "./record-item.tsx";
+import { cellsOf, chipOf, isBad, linkOf, nounOf } from "./record-words.ts";
+import { useFollowUps, useRecordDetail } from "./reads.ts";
+import { EmptyState, Problem } from "./ui.tsx";
 
 type Group = FollowUps["groups"][number]["group"];
 
@@ -39,182 +38,158 @@ const HEADINGS: Record<Group, string> = {
   dropped: "Dropped",
 };
 
+/** When it is due, without the word its group already says. */
+const dueIn = (group: Group, row: FollowUpRow, now: Date) =>
+  group === "next_visit" || group === "no_date"
+    ? undefined
+    : whenDue(group, row.due, now)
+        .replace(/^Overdue · was /, "")
+        .replace(/^was /i, "")
+        .replace(/^due /i, "");
+
+const capital = (text: string | undefined) =>
+  text && text.charAt(0).toUpperCase() + text.slice(1);
+
 export function FollowUpsPage({
   person,
   opened,
 }: {
   person: Person;
-  /** A follow-up's id to open and bring into view (from Needs you). */
-  opened?: string;
+  /** The follow-up open beside the list. */
+  opened?: string | undefined;
 }) {
   const followUps = useFollowUps(person.id);
-  const [open, setOpen] = useState<string | null>(opened ?? null);
-  const loaded = followUps.data !== undefined;
-
-  // The follow-up asked for, into view once the page has it.
-  useEffect(() => {
-    if (loaded && opened !== undefined) {
-      document
-        .getElementById(rowElementId("follow_up", opened))
-        ?.scrollIntoView({ block: "center" });
-    }
-  }, [loaded, opened]);
-
-  if (followUps.data === undefined) {
-    return (
-      <div className="mx-auto max-w-[790px] px-6 py-8">
-        {followUps.error && (
-          <Problem
-            error={followUps.error}
-            retry={() => void followUps.refetch()}
-          />
-        )}
-      </div>
-    );
-  }
-  const ask = (row: RecordRow) => askRufi(person.id, [chipOf(row)]);
+  const navigate = useNavigate();
   // Today and tomorrow as of this read, which comes each minute.
   const now = new Date(followUps.dataUpdatedAt);
-  const { groups } = followUps.data;
-  if (groups.length === 0) {
-    return (
-      <div className="mx-auto max-w-[790px] px-6 py-8">
-        <EmptyState>
-          Nothing to come back to yet. When a report or you mention a recheck,
-          Rufi offers to add it here.
-        </EmptyState>
-      </div>
-    );
-  }
+  const groups = followUps.data?.groups ?? [];
+  const chosen = groups
+    .flatMap(({ group, rows }) =>
+      rows.flatMap((row) =>
+        !isBad(row) && row.kind === "follow_up" ? [{ group, row }] : [],
+      ),
+    )
+    .find(({ row }) => row.id === opened);
   return (
-    // A container: below 640 px of page its rows stack (FollowUpView).
-    <div className="@container mx-auto max-w-[790px] px-6 py-8">
-      <p className="mb-5 text-muted">
-        What to do, and when. Changes start in the chat: <b>Ask Rufi</b> on a
-        row.
-      </p>
-      {groups.map(({ group, rows }) => (
-        <section
-          key={group}
-          aria-labelledby={`group-${group}`}
-          className="mb-6"
-        >
-          <h2 id={`group-${group}`} className="mb-2 px-0.5 font-semibold">
-            {HEADINGS[group]}{" "}
-            <span className="font-normal text-muted">
-              {group === "coming_up" && "next 30 days · "}
-              {rows.length}
-            </span>
-          </h2>
-          <ul className="rounded-xl border border-line bg-surface">
-            {rows.map((row) => (
-              <FollowUpView
-                key={row.id}
-                personId={person.id}
-                group={group}
-                row={row}
-                now={now}
-                open={open === row.id}
-                onOpen={() => {
-                  setOpen(open === row.id ? null : row.id);
-                }}
-                onAsk={ask}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
+    <Panes
+      name={`${person.id}/follow-ups`}
+      itemName={chosen?.row.title}
+      onClose={() =>
+        void navigate({
+          to: "/people/$personId/follow-ups",
+          params: { personId: person.id },
+        })
+      }
+      item={
+        chosen && (
+          <FollowUpItem
+            key={chosen.row.id}
+            personId={person.id}
+            group={chosen.group}
+            row={chosen.row}
+            now={now}
+          />
+        )
+      }
+      list={
+        <>
+          <PageHead title="Follow-ups" narrow={chosen !== undefined} />
+          {followUps.error && (
+            <Problem
+              error={followUps.error}
+              retry={() => void followUps.refetch()}
+            />
+          )}
+          {followUps.data !== undefined && groups.length === 0 && (
+            <EmptyState>
+              Nothing to come back to yet. When a report or you mention a
+              recheck, Rufi offers to add it here.
+            </EmptyState>
+          )}
+          {groups.map(({ group, rows }) => (
+            <RowGroup
+              key={group}
+              title={HEADINGS[group]}
+              count={group === "coming_up" ? "next 30 days" : undefined}
+            >
+              {rows.map((row) =>
+                isBad(row) || row.kind !== "follow_up" ? (
+                  <BadRow key={row.id} />
+                ) : (
+                  <ListRow
+                    key={row.id}
+                    to={{
+                      to: "/people/$personId/follow-ups",
+                      params: { personId: person.id },
+                      search: { open: row.id },
+                    }}
+                    chosen={row.id === opened}
+                    title={row.title}
+                    sub={row.outcome}
+                    fact={capital(dueIn(group, row, now))}
+                    onAsk={() => {
+                      askRufi(person.id, [chipOf(row)]);
+                    }}
+                  />
+                ),
+              )}
+            </RowGroup>
+          ))}
+        </>
+      }
+    />
   );
 }
 
-/**
- * One follow-up: what, the record it is about, its outcome when closed,
- * and when it is due. The group says whether it is open, so only Done and
- * Dropped say it again.
- */
-function FollowUpView({
+function FollowUpItem({
   personId,
   group,
   row,
   now,
-  open,
-  onOpen,
-  onAsk,
 }: {
   personId: string;
   group: Group;
-  row: ShownRow;
+  row: FollowUpRow;
   now: Date;
-  open: boolean;
-  onOpen: () => void;
-  onAsk: (row: RecordRow) => void;
 }) {
-  if ("problem" in row || row.kind !== "follow_up") {
-    return (
-      <li className="border-t border-line px-3 py-2 text-muted italic first:border-t-0">
-        Can't show this row.
-      </li>
-    );
-  }
-  const closed = group === "done" || group === "dropped";
-  const due = whenDue(group, row.due, now);
-  // Below 640 px: what to do, what it is about, and Ask Rufi, then whether
-  // it was done and when it is due.
-  const [state, when] = laterParts([closed, due]);
   return (
-    <li
-      id={rowElementId(row.kind, row.id)}
-      className="border-t border-line first:border-t-0"
-    >
-      <div
-        className={`group grid items-center gap-3 px-3 py-2 ${closed ? "grid-cols-[1fr_auto_minmax(13rem,auto)_auto]" : "grid-cols-[1fr_minmax(13rem,auto)_auto]"} ${NARROW_ROW} ${open ? "bg-accent-soft" : "hover:bg-side"}`}
+    <>
+      <ItemHead
+        title={row.title}
+        onAsk={() => {
+          askRufi(personId, [chipOf(row)]);
+        }}
       >
-        <span className={`min-w-0 ${NARROW_FIRST}`}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={onOpen}
-            className={`text-left font-semibold ${TOUCH}`}
-          >
-            {row.title}
-          </button>
-          {row.about && (
+        {[
+          group === "done" ? "Done" : group === "dropped" ? "Dropped" : null,
+          whenDue(group, row.due, now),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </ItemHead>
+      <Facts facts={[["Outcome", row.outcome]]} />
+      {row.about && (
+        <Part title="About">
+          <ul className="border-b border-line/70">
             <About
               personId={personId}
               kind={row.about.kind}
               id={row.about.id}
             />
-          )}
-          {closed && row.outcome !== undefined && (
-            <span className="block text-[0.78125rem] text-muted">
-              Outcome: {row.outcome}
-            </span>
-          )}
-        </span>
-        {closed && (
-          <span className={state}>{group === "done" ? "Done" : "Dropped"}</span>
-        )}
-        <span className={`whitespace-nowrap text-muted ${when}`}>{due}</span>
-        <AskRufi
-          className={NARROW_END}
-          onClick={() => {
-            onAsk(row);
-          }}
-        />
-        <RowBreak />
-      </div>
-      {open && <RowDetail personId={personId} row={row} />}
-    </li>
+          </ul>
+        </Part>
+      )}
+      <ItemEnds personId={personId} kind="follow_up" id={row.id} />
+    </>
   );
 }
 
 /**
  * The record a follow-up is about, by its label and date, read through the
- * record's own detail; it opens on its kind's page (a visit on its own). A result amended since
- * keeps the values the follow-up was about, says what it was amended to,
- * and opens the current one, following each amendment; `said` is the label
- * of the record the follow-up names, once an amendment is followed.
+ * record's own detail. A result amended since keeps the values the
+ * follow-up was about, says what it was amended to, and opens the current
+ * one, following each amendment; `said` is the label of the record the
+ * follow-up names, once an amendment is followed.
  */
 function About({
   personId,
@@ -229,48 +204,38 @@ function About({
 }) {
   const detail = useRecordDetail(personId, kind, id);
   const row = detail.data?.row;
-  // A result opens on the page of its category.
-  const page = row === undefined || "problem" in row ? undefined : pageOf(row);
-  if (row === undefined || "problem" in row || page === undefined) {
-    return detail.error ? (
-      <span className="block text-[0.78125rem] text-muted">
-        About: a record Rufi can't show
-      </span>
+  if (row === undefined || isBad(row)) {
+    return detail.error || row ? (
+      <LinkedRow
+        to={undefined}
+        kind="Record"
+        title="A record Rufi can't show"
+      />
     ) : null;
   }
   const cells = cellsOf(row);
-  const label = [cells.title, cells.date].filter(Boolean).join(" · ");
   const newer = detail.data?.replacedBy;
-  if (newer !== undefined && !("problem" in newer)) {
+  if (newer !== undefined && !isBad(newer)) {
     return (
       <About
         personId={personId}
         kind={kind}
         id={newer.id}
-        said={said ?? label}
+        said={said ?? cells.title}
       />
     );
   }
-  const shown =
-    said === undefined
-      ? label
-      : `${said} · amended to ${cells.value ?? cells.title}`;
+  const removed = detail.data?.removed === true;
   return (
-    // On a touch screen its link is 44 px high, beside "About:".
-    <span className="block text-[0.78125rem] text-muted pointer-coarse:flex pointer-coarse:items-center pointer-coarse:gap-1">
-      About:{" "}
-      {detail.data?.removed ? (
-        `${shown} (removed from your health record)`
-      ) : (
-        <Link
-          to="/people/$personId/record/$kind"
-          params={{ personId, kind: page }}
-          search={{ open: id }}
-          className={`rounded-md text-accent-ink hover:bg-accent-soft ${TOUCH_LINK}`}
-        >
-          {shown}
-        </Link>
-      )}
-    </span>
+    <LinkedRow
+      to={removed ? undefined : linkOf(personId, row)}
+      kind={nounOf(row)}
+      title={`${
+        said === undefined
+          ? cells.title
+          : `${said} · amended to ${cells.value ?? cells.title}`
+      }${removed ? " (removed from your health record)" : ""}`}
+      fact={cells.date}
+    />
   );
 }

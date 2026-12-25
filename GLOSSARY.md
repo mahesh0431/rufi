@@ -25,11 +25,11 @@ Everything Rufi holds as true about one person: what the user said yes to in the
 _Avoid_: chart, file, history
 
 **Health record**:
-What people see for the record: the sidebar's heading, Overview and the help say "your health record". The AI says it too. Tables, tools and code keep "record".
+What people see for the record: the screens and the help say "your health record". The AI says it too. Tables, tools and code keep "record".
 _Avoid_: your record (on screen), health file, chart
 
 **Health thread**:
-A group of one person's related records, such as Thyroid. Its main test can be TSH. Other links can include a condition, medicines, tests and the next visit. Linking a test brings in future values too. A chat thread is a separate conversation.
+A group of one person's related records, such as Thyroid. Its main test can be TSH. Other links can include a condition, medicines, tests and the next visit. Linking a test brings in future values too. A chat thread is a separate conversation. **My Health** has a card for each.
 
 **Document**:
 A paper in a packet, such as a lab report photographed page by page. A packet starts as one document. Its pages are the PDF's pages or the photos, in order. Rufi keeps each original file exactly as it came, and the same content only once per person, until the user deletes the document. A file the user chooses goes in the chat box as a **chip** and is stored at once, but it is not yet sent: it is not listed, read or seen by the AI until a message sends it, and taking its chip out removes it from Rufi, with its pages. A file always arrives through the chat; zip files and folders are not taken yet. Once read, the **reader** sorts it: each report or paper in it becomes a document of its own, with its pages of the file ("pages 1–2 of 5"), its kind, date and, for a report, its lab and report number. Each is deleted on its own.
@@ -44,7 +44,7 @@ A **sub-agent** working on a document. It copies the printed words, marks unclea
 _Avoid_: parser, OCR, extractor
 
 **Packet**:
-One PDF or set of photos added together. A packet can contain several documents, each with its own pages, title and summary.
+One PDF or set of photos added together. A packet can contain several documents, each with its own pages, title and summary. The Documents page lists them together under it.
 
 **Page copy**:
 The current text of a document page in Markdown, with marks for unclear print. Each new copy gets a new version. Drafts refer to the version they came from.
@@ -71,16 +71,16 @@ One of a person's tests, such as Creatinine or Blood pressure: what their result
 _Avoid_: analyte, biomarker, series, group
 
 **Category**:
-The page a test's results belong on, Lab results or Measurements. The person and Rufi choose the category when they add a test. Changing it moves all the test's values.
+The page a test's results belong on, Labs or Vitals. The person and Rufi choose the category when they add a test. Changing it moves all the test's values.
 _Avoid_: type, kind (a kind is a kind of record)
 
 **Lab result**:
-A result of the category lab: a test of a sample, such as blood or urine, from a lab or a clinic, also when the user types it in. The **Lab results** page lists the person's tests, each once with its latest lab result by sample date; a test's page has every value. A report stays whole on its document's page.
+A result of the category lab: a test of a sample, such as blood or urine, from a lab or a clinic, also when the user types it in. The **Labs** page lists the person's tests, each once with its latest lab result by sample date; a test opened has every value. A report stays whole on its document's page.
 _Avoid_: lab value, test result
 
 **Measurement**:
-A result of the category measurement: a reading of the body, such as blood pressure, pulse, weight, height, temperature or SpO2, typed in or read from a document. The **Measurements** page groups them by the day they were taken, at the precision known; each is in a test, and drawn on that test's chart. Its date is when it was taken, never a lab's collection date.
-_Avoid_: vital, vitals, reading
+A result of the category measurement: a reading of the body, such as blood pressure, pulse, weight, height, temperature or SpO2, typed in or read from a document. The **Vitals** page lists each test of them once; blood pressure and weight are drawn with the person's home readings from **device data**, each kept as what it is. Its date is when it was taken, never a lab's collection date.
+_Avoid_: vital (**Vitals** is the page), reading (a reading comes from a device)
 
 **As printed**:
 Exactly what the source shows, kept unchanged. A printed "High" is the lab's word, never Rufi's judgement.
@@ -129,7 +129,7 @@ One change to the record that the user agreed to in the chat, or entered themsel
 _Avoid_: change set, batch, transaction, commit
 
 **Receipt**:
-What Rufi adds to the chat for each save: "Saved", then one line for each change, written from what was saved, never from the AI's words. Results come first, followed by medicines and other changes, with new tests last. A change the user made in their profile's form has its receipt in Overview's Recent changes, not in the chat. A save of a document's draft items starts with where it came from ("Saved from Sunrise Labs August.pdf"), with no counts, and its lines say each one's page. A **sub-agent**'s names it by its title after "Saved".
+What Rufi adds to the chat for each save: "Saved", then one line for each change, written from what was saved, never from the AI's words. Results come first, followed by medicines and other changes, with new tests last. A change the user made in their profile's form has its receipt in Focus's **Recent saves**, not in the chat. A save of a document's draft items starts with where it came from ("Saved from Sunrise Labs August.pdf"), with no counts, and its lines say each one's page. A **sub-agent**'s names it by its title after "Saved".
 _Avoid_: toast, success message, confirmation
 
 **Undo**:
@@ -149,11 +149,11 @@ Taking a document out of Rufi, on its page, not in the chat: its original, the p
 _Avoid_: remove (for a document), erase, purge
 
 **Needs you**:
-The top of a person's Overview: what is waiting for the user, such as a document read and not saved, one that couldn't be read, or a follow-up that is overdue, due now or coming up in the next 30 days. It hides when nothing waits.
+The part of **Focus** with what is waiting for the user, such as a document read and not saved, one that couldn't be read, or a follow-up that is overdue, due now or coming up in the next 30 days. It hides when nothing waits.
 _Avoid_: inbox, notifications, tasks
 
 **Tile**:
-One page of the health record on the Overview, such as Lab results or Medicines: its count of current records and a short summary that says what it counts, such as how many medicines you take now and how many are in your history. Rufi works it out from the saved record, never with the AI. It opens that page.
+One page of the health record in the iPhone's **My Health**, such as Labs or Medicines: its count of current records and a short summary of them. Rufi works it out from the saved record, never with the AI. It opens that page.
 _Avoid_: card, widget
 
 ## The chat

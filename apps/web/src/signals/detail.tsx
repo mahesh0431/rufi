@@ -145,7 +145,7 @@ export function SignalDetailPage({
 
   if (!entry) {
     return (
-      <div className="mx-auto max-w-[920px] px-6 py-8">
+      <div className="mx-auto max-w-[1160px] px-gutter py-8">
         <Link
           to="/people/$personId/signals"
           params={{ personId: person.id }}
@@ -228,7 +228,7 @@ export function SignalDetailPage({
       : undefined;
 
   return (
-    <div className="@container mx-auto max-w-[920px] px-6 pt-6 pb-10">
+    <div className="@container mx-auto max-w-[1160px] px-gutter pt-[26px] pb-24">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3 @max-[1040px]/pane:pr-11">
         <div>
           <Link
@@ -240,10 +240,6 @@ export function SignalDetailPage({
             Signals
           </Link>
           <div className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`size-2.5 shrink-0 rounded-[4px] ${entry.dotClass}`}
-            />
             <h1 className="text-[1.375rem] leading-tight font-bold tracking-[-0.02em]">
               {entry.label}
             </h1>

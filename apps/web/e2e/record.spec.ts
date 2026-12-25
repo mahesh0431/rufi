@@ -33,13 +33,10 @@ test("Lab results render by section, a Test page shows its trend and values, and
     .getByRole("link", { name: "My Health", exact: true })
     .click();
   await expect(
-    page.getByRole("main").getByRole("link", { name: /^Labs 8/ }),
+    page.getByRole("main").getByRole("link", { name: /^CRP/ }),
   ).toBeVisible();
 
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: /^Labs 8/ })
-    .click();
+  await sidebar(page).getByRole("link", { name: "Labs 8" }).click();
   await expect(page.getByRole("main").locator("section > h2")).toHaveText([
     "Inflammation",
     "Iron",
@@ -48,20 +45,16 @@ test("Lab results render by section, a Test page shows its trend and values, and
     "Vitamins",
     "Other tests",
   ]);
-  await expect(
-    page.getByRole("link", { name: "CRP", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /^CRP/ })).toBeVisible();
 
-  await page.getByRole("link", { name: "Ferritin", exact: true }).click();
+  await page.getByRole("link", { name: /^Ferritin/ }).click();
   await expect(page).toHaveURL(/\/people\/asha\/tests\/tst-ferritin$/);
-  await expect(page.getByRole("heading", { level: 2 })).toContainText(
-    "Ferritin",
-  );
+  await expect(page.getByRole("region", { name: "Ferritin" })).toBeVisible();
   await expect(
     page.getByRole("img", { name: /^Ferritin \(µg\/L\) over time:/ }),
   ).toBeVisible();
   await expect(page.getByRole("region", { name: "2 values" })).toContainText(
-    "18 µg/L",
+    "18Low4 Mar 2026",
   );
 
   // Save a removal from chat and verify Focus, My Health, and Labs reflect it.
@@ -79,13 +72,12 @@ test("Lab results render by section, a Test page shows its trend and values, and
     .getByRole("link", { name: "My Health", exact: true })
     .click();
   await expect(
-    page.getByRole("main").getByRole("link", { name: /^Labs 7/ }),
+    page.getByRole("main").getByRole("link", { name: /^Free T4/ }),
   ).toBeVisible();
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: /^Labs 7/ })
-    .click();
   await expect(
-    page.getByRole("link", { name: "CRP", exact: true }),
+    page.getByRole("main").getByRole("link", { name: /^CRP/ }),
   ).toHaveCount(0);
+  await sidebar(page).getByRole("link", { name: "Labs 7" }).click();
+  await expect(page.getByRole("link", { name: /^Ferritin/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^CRP/ })).toHaveCount(0);
 });

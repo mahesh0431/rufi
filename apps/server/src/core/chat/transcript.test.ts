@@ -121,7 +121,7 @@ describe("transcript structured receipts", () => {
           action: "add",
           category: "Medicine",
           label: "Magnesium 400 mg",
-          detail: "directions at night · current",
+          detail: "at night · current",
           source: "Your message",
           path: `/record/medicine_use?open=${medId}`,
         },

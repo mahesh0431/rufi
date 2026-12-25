@@ -1,7 +1,7 @@
 // The chat: the person's one chat with Rufi in three sizes, drawn with the
 // same transcript and box. The bar, a pill, sits bottom right on the pages
-// where you read your health; Ask Rufi on them adds to its box, and the bar
-// lights up a moment. Click it or press ⌘J and the panel opens over the
+// where you read your health, small until there is something in the box; Ask
+// Rufi on them adds to its box, and the bar lights up a moment. Click it or press ⌘J and the panel opens over the
 // page, always the same size; –, Esc or a click outside it steps back to
 // the bar. "Open as page" shows the chat at its own address, Chat in the
 // sidebar. A small window opens the page instead of the panel.
@@ -17,8 +17,11 @@ import { liveStore, loadOlder, retain } from "./live.ts";
 import { BehindBox, useChatPeek } from "./chat-peek.tsx";
 import { Menus } from "./model-menu.tsx";
 import { chatPage, isSmall, openPanel, usePanel } from "./panel.ts";
+import { BesideChat } from "./proof.tsx";
 import { QuestionPanel, useOpenCard } from "./question.tsx";
 import { useCardSends } from "./question-card.ts";
+import { SourcePane } from "./source-pane.tsx";
+import { useSource } from "./source.ts";
 import { TranscriptView } from "./transcript.tsx";
 import { IconButton } from "./ui.tsx";
 import { FloatingWaiting } from "./waiting.tsx";
@@ -140,7 +143,7 @@ export function ChatDock({ person }: { person: Person }) {
           className={
             open
               ? "fixed right-5 bottom-5 z-20 flex h-[min(660px,calc(100vh-40px))] w-[500px] max-w-[calc(100vw-40px)] flex-col overflow-hidden rounded-[20px] bg-surface/95 shadow-float backdrop-blur-xl"
-              : "fixed right-5 bottom-5 z-20 flex w-[480px] max-w-[calc(100vw-280px)] flex-col"
+              : "fixed right-5 bottom-5 z-20 flex w-[480px] max-w-[calc(100vw-280px)] flex-col has-data-idle:w-auto"
           }
         >
           {open && (
@@ -222,8 +225,18 @@ export function ChatDock({ person }: { person: Person }) {
   );
 }
 
-/** The chat at its own address: airy centered reading column. */
-export function ChatPage({ person }: { person: Person }) {
+/**
+ * The chat at its own address: airy centered reading column, and the
+ * document a reply cites beside it when one is open.
+ */
+export function ChatPage({
+  person,
+  at,
+}: {
+  person: Person;
+  /** The message to show, which a record's source opened. */
+  at?: string | undefined;
+}) {
   const live = useLive(person.id);
   const widthClass = CHAT_WIDTH_CLASSES[useChatWidth()];
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -258,46 +271,58 @@ export function ChatPage({ person }: { person: Person }) {
     };
   }, []);
 
+  const beside = useSource((state) => state.source !== null);
+
   return (
-    <FileDrop personId={person.id} className="flex h-full flex-col">
-      <h1 className="sr-only">{CHAT_TITLE}</h1>
-      <div ref={menus} />
-      <Menus value={menus}>
-        <TranscriptView
-          live={live}
-          personId={person.id}
-          onOlder={() => void loadOlder(person.id)}
-          className="flex-1 scroll-pt-6 overflow-auto"
-          inner={`mx-auto w-full ${widthClass} px-gutter pt-6 pb-6`}
-          room={Math.max(waiting, peek?.room ?? 0)}
-          onFollowing={setFollowing}
-        />
-        <div className={`mx-auto w-full ${widthClass} px-gutter pb-2`}>
-          <div className="relative">
-            <FloatingWaiting
+    <div className="flex h-full">
+      <FileDrop
+        personId={person.id}
+        className="@container/chat flex h-full min-w-0 flex-1 flex-col"
+      >
+        {beside && <div className="window-strip" />}
+        <h1 className="sr-only">{CHAT_TITLE}</h1>
+        <div ref={menus} />
+        <Menus value={menus}>
+          <BesideChat value>
+            <TranscriptView
               live={live}
               personId={person.id}
-              onHeight={setWaiting}
-              className="inset-x-0 bottom-full"
+              onOlder={() => void loadOlder(person.id)}
+              className="flex-1 scroll-pt-6 overflow-auto"
+              inner={`mx-auto w-full ${widthClass} px-gutter pt-6 pb-6`}
+              room={Math.max(waiting, peek?.room ?? 0)}
+              onFollowing={setFollowing}
+              at={at}
             />
-            <AgentsAtWork personId={person.id} />
-            <BehindBox
-              personId={person.id}
-              peek={peek}
-              ducked={!following || waiting > 0}
-            >
-              <BoxPlace
-                person={person}
+          </BesideChat>
+          <div className={`mx-auto w-full ${widthClass} px-gutter pb-2`}>
+            <div className="relative">
+              <FloatingWaiting
                 live={live}
-                size="page"
-                inputRef={field}
+                personId={person.id}
+                onHeight={setWaiting}
+                className="inset-x-0 bottom-full"
               />
-            </BehindBox>
-            <AiCanMakeMistakes />
+              <AgentsAtWork personId={person.id} />
+              <BehindBox
+                personId={person.id}
+                peek={peek}
+                ducked={!following || waiting > 0}
+              >
+                <BoxPlace
+                  person={person}
+                  live={live}
+                  size="page"
+                  inputRef={field}
+                />
+              </BehindBox>
+              <AiCanMakeMistakes />
+            </div>
           </div>
-        </div>
-      </Menus>
-    </FileDrop>
+        </Menus>
+      </FileDrop>
+      <SourcePane personId={person.id} />
+    </div>
   );
 }
 

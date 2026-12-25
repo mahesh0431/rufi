@@ -38,28 +38,25 @@ If one of the files isn't a PDF, JPEG, PNG or HEIC photo, is damaged, or is a PD
 
 ## Your documents
 
-The Documents page lists every document you sent, newest first:
+The Documents page lists every document you sent, newest first. The ones that need you come first, under **Needs you**; the rest are by month.
 
-| Column   | What it shows                                                                                                                                              |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Document | The file's name as you added it, and its pages or how many more photos; for a document Rufi AI sorted out of a file, its pages, such as **pages 1–2 of 5** |
-| Kind     | Lab report, prescription, letter, discharge summary, imaging, referral, bill or other. Empty until Rufi sorts it.                                          |
-| Date     | The document's date: a report's collection date, a prescription's or letter's own date; empty until Rufi AI sorts it                                       |
-| Added    | The day you added it                                                                                                                                       |
-| Status   | How its reading and sorting went (see below), with **Retry** or **View reading**                                                                           |
+- A row shows the document's title, such as **Amended thyroid report**, or its file's name until Rufi AI has sorted it. Under it are its lab and a line on what is in it. On the right are how it stands and its date.
+- The papers Rufi AI found in one file are together under that file, as a **packet**, each with its pages in it, such as **Page 3**. Click the packet's line to fold it.
 
-To show one kind only, choose it in the list at the top left.
+To show one kind only, choose it in the list at the top.
 
-| Status              | What it means                                                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Reading**         | A reader Rufi AI gave it to, or a helper that reader started, is at work, and its pages aren't all saved yet                |
-| **Not read yet**    | Sent, but no reading of it is saved yet, and no reader is at work on it; **Retry** reads it                                 |
-| **Not sorted yet**  | Read, but Rufi AI hasn't sorted it (see [When a file isn't sorted](#when-a-file-isnt-sorted))                               |
-| **Not saved**       | Results wait for you to check and save in the chat                                                                          |
-| **To check**        | No results wait, but a page needs **Retry**                                                                                 |
-| **Saved**           | Nothing waits, and results were saved to your health record; it counts the results saved, for example **Saved · 2 results** |
-| **Set aside**       | Nothing waits, and every result was set aside: none was saved to your health record                                         |
-| **Nothing to save** | Read, and no results were found (a letter, for example)                                                                     |
+| Status              | What it means                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Processing**      | A reader Rufi AI gave it to, or a helper that reader started, is at work, and its pages aren't all saved yet |
+| **Not read**        | Sent, but no reading of it is saved yet, and no reader is at work on it; **Retry** reads it                  |
+| **Not sorted**      | Read, but Rufi AI hasn't sorted it (see [When a file isn't sorted](#when-a-file-isnt-sorted))                |
+| **Needs review**    | Results wait for you to check and save in the chat                                                           |
+| **Unreadable**      | No results wait, but a page couldn't be read; a photo has **Replace photo**, any other file has **Retry**    |
+| **Saved**           | Nothing waits, and results were saved to your health record                                                  |
+| **Set aside**       | Nothing waits, and every result was set aside: none was saved to your health record                          |
+| **Nothing to save** | Read, and no results were found (a letter, for example)                                                      |
+
+**Replace photo:** choose a clearer photo. The chat opens, and once the new photo is added, it goes in the box with the old document. Nothing happens until you send.
 
 ## How Rufi reads a document
 
@@ -85,7 +82,7 @@ When you send a file, Rufi tells Rufi AI which pages need reading.
 - Your reply starts at once, with your message. In its Activity (see [Activity](chat.md#activity)), each reader Rufi AI started is one line, such as **Reading thyrocare-aug.pdf**, with its status. While a reader works, it is also a chip above the message box. Click either to see what the reader does, in its pop-up. Each page it reads is a step there; open it to see the page's image the reader got.
 - Rufi AI can end its reply while work continues. The sub-agent's result appears under its name and brings Rufi AI back to answer you or ask for a decision.
 - **Stop** ends the reply, not its readers. To stop a reader, use **Stop** in its pop-up, or ask Rufi AI.
-- On the Documents page, the file says **Reading** while its reader, or a helper the reader started, works on its pages, with no **Retry**. Once every page it was given is saved, it says **Not sorted yet** until the reader sorts it.
+- On the Documents page, the file says **Processing** while its reader, or a helper the reader started, works on its pages, with no **Retry**. Once every page it was given is saved, it says **Not sorted** until the reader sorts it.
 - A message you send meanwhile goes as you choose: steered, it goes into the reply that runs; queued, it waits for a reply of its own (see [While the AI replies](chat.md#while-the-ai-replies)). A message with files goes the same way.
 
 ### When the reading ends
@@ -96,7 +93,7 @@ Each page shows as read as soon as the reader saves it. The count covers the who
 
 The reader uses the saved copies to sort the file and prepare drafts. Rufi AI brings any decisions back to you in the chat. Preparing a draft leaves your health record unchanged.
 
-- **It splits the file into documents**, one for each report or paper, and gives each a title, a summary, its kind, its date and, for a report, its lab and report number as printed. A report's pages stay together, also a page that goes on with its table and prints no lab or date. A prescription or a letter is a document of its own. Each one has its own row on the Documents page, with its pages: **mixed-pile.pdf · pages 1–2 of 5**, **pages 3–4 of 5**, **page 5 of 5**.
+- **It splits the file into documents**, one for each report or paper, and gives each a title, a summary, its kind, its date and, for a report, its lab and report number as printed. A report's pages stay together, also a page that goes on with its table and prints no lab or date. A prescription or a letter is a document of its own. Each one has its own row on the Documents page, under the file, with its pages: **Pages 1–2**, **Pages 3–4**, **Page 5**.
 - **It drafts the results**: every current lab result, and measurements such as a blood pressure taken at a visit, each with its date and the words it came from on its page. A column of earlier results isn't drafted.
 - **It can pick out other details** such as visits, medicines, conditions and follow-ups. Rufi AI checks which prescribed medicines you actually take before saving them.
 - **It says what is worth a look**, in a few plain words: a digit the reader marked unclear, a value written by hand, or crossed out and written again. Most results need none. Where the reader marked a digit unclear, the draft's value is Rufi AI's reading (**104**), the value that would be saved; the marks (**1[0?]4**) stay in the words it came from.
@@ -104,13 +101,13 @@ The reader uses the saved copies to sort the file and prepare drafts. Rufi AI br
 
 The same report added twice, such as a PDF and a photo of it, stays two documents. Rufi AI says it looks like another copy; when you save, it offers the results as another source of the ones already saved.
 
-Rufi keeps a sort only if it can keep the whole change. If a page was included twice, for example, the reader can correct it and try again. The file shows **Not sorted yet** while pages still need sorting.
+Rufi keeps a sort only if it can keep the whole change. If a page was included twice, for example, the reader can correct it and try again. The file shows **Not sorted** while pages still need sorting.
 
 The drafts are kept as **draft items**: they wait for you and stay across restarts, but they aren't part of your health record yet, so they don't count in your Overview or your trends until you save them (see [Save results to your health record](#save-results-to-your-health-record)). When you ask about a result, the AI also reads the drafts of your documents, and it says that a value it gives from one isn't saved yet.
 
 ### When a file isn't sorted
 
-A file that was read and not sorted shows **Not sorted yet** on the Documents page and on its own page, and has **Ask Rufi**:
+A file that was read and not sorted shows **Not sorted** on the Documents page and on its own page, and has **Ask Rufi**:
 
 - **Rufi AI asked you about it.** Answer in the chat. Rufi AI passes your answer to the sub-agent.
 - **The sub-agent stopped or failed after reading.** The copies are kept. Send the file's chip again with **Ask Rufi** or ask in chat to finish sorting.
@@ -140,7 +137,7 @@ Marks show you where to look. A mark never changes a value:
    - a draft **worth a look**, a page that **couldn't be read**, or a date that isn't clear.
    - **another name** on the report. If the report isn't yours, the AI saves nothing from it. It never saves a report for someone else.
 3. Answer, and say yes. When every result is plainly new and you said "save it", the AI saves at once. A result printed twice, for example on two pages of the report, is saved once with both pages as its sources; the AI says so and doesn't ask again, as nothing is lost.
-4. Lab results go to the Lab results page and measurements to Measurements (see [Lab results and Measurements](record.md#lab-results-and-measurements)). One yes is one save, so the chat shows one receipt, headed by where it came from, for example **Saved from Sunrise Labs August.pdf**, with each change and its page. Click **Show what was saved** to see the whole list. The AI's reply under it says in a line what it saved, for example "Saved 82 results; the haemoglobin printed again on page 2 is kept as a second source."
+4. Lab results go to Labs and measurements to Vitals (see [Labs and Vitals](record.md#labs-and-vitals)). One yes is one save, so the chat shows one receipt, headed by where it came from, for example **Saved from Sunrise Labs August.pdf**, with each change and its page. A long one shows the first few; click **Show 9 more** for the rest. The AI's reply under it says in a line what it saved, for example "Saved 82 results; the haemoglobin printed again on page 2 is kept as a second source."
 
 What Rufi does when it saves a document's results:
 
@@ -172,15 +169,15 @@ Answer in the chat, for example "only the Levothyroxine; add the follow-ups". Th
 - **each medicine you said you take**, with the visit as its source and its directions as the paper has them. Before saving, the AI says when you'd take it, such as "08:00 and 21:00, the last dose on the morning of 6 Nov", and asks when you start, which times suit you and whether to remind you (see [Medicines](record.md#medicines)). One already in your health record keeps its details and gets the visit as one more source. A medicine you don't take stays only in the doctor's words;
 - **follow-ups** for the tests and the next visit, when you said yes to them.
 
-The paper's page shows **Saved as** with each visit saved from it; click one to open the visit (see [A visit](record.md#a-visit)). This doesn't mean everything on the paper is saved. When the paper may be someone else's, the AI asks whose it is and saves nothing until you say. Say "undo that" to take the visit back (see [Undo](chat.md#undo)).
+The paper's page shows, under **In the record**, each visit saved from it and what was saved with it; click one to open it (see [A visit](record.md#a-visit)). This doesn't mean everything on the paper is saved. When the paper may be someone else's, the AI asks whose it is and saves nothing until you say. Say "undo that" to take the visit back (see [Undo](chat.md#undo)).
 
 You can also tell the AI about a visit with no paper, such as a video call with your doctor; it saves it the same way, with your words as the doctor's words. When the paper comes later, the AI adds it to the visit you have instead of making a second one.
 
 ## When a reading stops
 
-A reader can fail or be stopped before it saves its copies, or never start. Its line in the reply's Activity says how it ended, and the reader's result wakes Rufi AI as when it finishes: Rufi AI tells you what happened, and may start a reader again (see [How Rufi AI has files read](#how-rufi-ai-has-files-read)). Once the reader, and any helper it started, have stopped, the file is no longer **Reading**:
+A reader can fail or be stopped before it saves its copies, or never start. Its line in the reply's Activity says how it ended, and the reader's result wakes Rufi AI as when it finishes: Rufi AI tells you what happened, and may start a reader again (see [How Rufi AI has files read](#how-rufi-ai-has-files-read)). Once the reader, and any helper it started, have stopped, the file no longer says **Processing**:
 
-- none of its pages saved: it says **Not read yet** again, with **Retry**;
+- none of its pages saved: it says **Not read** again, with **Retry**;
 - some of its pages saved: those are kept and sorted, the others show as not looked at, and the file has **Retry** for them.
 
 - **You're signed out, your sign-in has ended, or your plan's usage limit is reached:** the reader can't start or go on, and neither can Rufi AI. Sign in, or wait until the limit resets, then ask Rufi AI to read the file again, or use **Retry**.
@@ -188,34 +185,39 @@ A reader can fail or be stopped before it saves its copies, or never start. Its 
 
 ### Retry
 
-A file whose reading ended before its pages were saved has **Retry** on the Documents page and on its own page, and so does a file that was never read. While a reader is at work on it, the file says **Reading** and has no **Retry**. A page that couldn't be read or wasn't looked at has it on its heading. These put the document's chip in the chat box, marked **· read again**, and open the chat. Nothing is read until you send; if you take the chip out, nothing was queued. When you send, Rufi tells Rufi AI which pages to read: only the pages that couldn't be read or weren't looked at. The sub-agent reads and sorts just those pages into their document. the drafts already made, and any you changed, stay as they are. Sending a document's chip again, without that mark, doesn't ask for its unreadable pages again, so "save it" never waits for a page that can't be read.
+A file whose reading ended before its pages were saved has **Retry** on the Documents page and on its own page, and so does a file that was never read. While a reader is at work on it, the file says **Processing** and has no **Retry**. A PDF with pages that couldn't be read or weren't looked at has it too; a photo has **Replace photo**, since reading the same photo again gives the same. **Retry** puts the document's chip in the chat box, marked **· read again**, and opens the chat. Nothing is read until you send; if you take the chip out, nothing was queued. When you send, Rufi tells Rufi AI which pages to read: only the pages that couldn't be read or weren't looked at. The sub-agent reads and sorts just those pages into their document: the drafts already made, and any you changed, stay as they are. Sending a document's chip again, without that mark, doesn't ask for its unreadable pages again, so "save it" never waits for a page that can't be read.
 
 You can also ask Rufi AI in the chat to read a document, or a page of it, again.
 
-## Check a report
+## A document's page
 
-Each document has its own page, with its drafts beside the page they came from. Its heading says what Rufi AI sorted it as, for example **mixed-pile.pdf · Lab report · pages 1–2 of 5 · Sunrise Labs · 12 Mar 2026 · added 18 Oct 2026**. Use it when you want to check a report carefully before you save it. To open it, click the document's name on the Documents page.
+Click a document to open its page: what Rufi has from it on the left, the original on the right. Its heading has its title, then where it is from, its date, kind, pages and the day you added it. **View original** opens the file as you added it. **View reading** shows the reader's copy of each page, once its reading is saved.
+
+A **prescription, a letter or any other paper** shows a line on what it says, its words page by page, and, under **In the record**, the visit, medicines, conditions and results saved from it. **Found in it** lists what Rufi found and hasn't saved. A result on it, such as your blood pressure, stands above its words, to check and save.
+
+A **lab report** shows its results. Use its page when you want to check it carefully before you save it (see [Check a report](#check-a-report)).
+
+A page that couldn't be read says why.
+
+## Check a report
 
 Nothing on this page saves to your health record. You fix what was drafted wrong, then you save in the chat.
 
-When every result is saved or set aside, the page says **These results were saved to your health record.** If you set every result aside, it says **Nothing from this document was saved to your health record.** Its count says what was saved and set aside, for example **2 saved · 1 set aside**, and it has no **Save in chat**. **View reading** says the same. These say what was saved from the document: if you later undo a saved result in the chat, the page and the Documents list still count it as saved.
+When every result is saved or set aside, the page says so, and it has no **Save in chat**. This says what was saved from the document: if you later undo a saved result in the chat, the page and the Documents list still count it as saved.
 
 ### Look at the results beside the page
 
-- The results are in a list, grouped by page. Each page's heading says how its reading went, with the marks from [What the marks mean](#what-the-marks-mean). A page that couldn't be read or wasn't looked at has **Retry**.
-- Each draft shows the words it came from, **From the page: “Glucose, Fasting | 1[0?]4 H | mg/dL”**, and, when it is worth a look, why: **Worth a look: the middle digit is smudged**.
-- Click a result to show its page on the right. The arrows above the page go to the page before or after; under it, where that page is in the file, such as **Page 1 of 2 (page 3 of 5 in the file)**.
-- Turn on **Worth a look only** to see only the drafts worth a look, each with why.
-- A draft marked **Out of date: this page was read again** comes from an earlier reading of its page; it can't be fixed or saved.
-- **View original** opens the file as you added it. **View reading** shows the reader's copy of each page, once its reading is saved.
+- **To check** comes first: each draft worth a look has a card with why, such as "The last digit is faint and smudged.", that part of the page enlarged, and the words the reader copied, with what it wasn't sure of marked: **9[8?]**.
+- **Read clearly** has the others: name, value and the lab's range, as printed.
+- Click a result to show its page, with its place marked. The arrows under the page go to the page before or after; beside them is where that page is in the file, such as **Page 1 of 2 (page 3 of 5 in the file)**. The magnifier shows the page larger.
+- A draft under **Out of date** comes from an earlier reading of its page; it can't be fixed or saved.
 
 ### Fix a result
 
-1. Click the result, then click **Fix**.
-2. Change what was drafted wrong: the test, value, unit, range, flag or context, exactly as the page prints it. A field you changed is outlined.
-3. Click **Save fix**.
+1. For a draft to check, type the value as the page prints it in the box on its card. For any other, click the pencil and change its test, value, unit, range, flag or context.
+2. Click **Save fix**.
 
-The result shows **fixed by you** and what was drafted (**Drafted: value 2.1**). Rufi keeps the drafted value beside your fix, and your value as you typed it. A fix doesn't take away **Worth a look**, so the AI still sees why when you save. To fix a date, tell the AI in the chat.
+The result shows **fixed by you** and what was drafted. Rufi keeps the drafted value beside your fix, and your value as you typed it. The AI still sees why it was worth a look when you save. To fix a date, tell the AI in the chat.
 
 A result you already saved or set aside can't be fixed here.
 

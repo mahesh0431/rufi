@@ -104,12 +104,10 @@ export function build15mDaySlots(
 /** Larger accessible SVG series chart for SignalDetailPage (bars or broken line). */
 export function DetailSeriesChart({
   slots,
-  colorVar,
   kind,
   ariaLabel,
 }: {
   slots: readonly { key: string; label: string; value: number | null }[];
-  colorVar: string;
   kind: "bars" | "line";
   ariaLabel: string;
 }) {
@@ -163,13 +161,19 @@ export function DetailSeriesChart({
         <path
           d={path.join(" ")}
           fill="none"
-          stroke={colorVar}
+          stroke="var(--accent)"
           strokeWidth="2.5"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         {points.map((pt) => (
-          <circle key={pt.key} cx={pt.x} cy={pt.y} r="3.5" fill={colorVar} />
+          <circle
+            key={pt.key}
+            cx={pt.x}
+            cy={pt.y}
+            r="3.5"
+            fill="var(--accent)"
+          />
         ))}
         {slots.map((slot, idx) => {
           if (idx % stepLabelEvery !== 0 && idx !== count - 1) return null;
@@ -192,6 +196,7 @@ export function DetailSeriesChart({
   }
 
   const gap = count > 24 ? 2 : 5;
+  const latest = slots.findLastIndex((slot) => slot.value !== null);
   const bw = Math.max(3, (plotW - gap * (count - 1)) / count);
   return (
     <svg
@@ -228,8 +233,7 @@ export function DetailSeriesChart({
                   (slot.value / (maxVal || 1)) * (plotH - 4),
                 ).toFixed(1)}
                 rx={Math.min(4, bw / 2)}
-                fill={colorVar}
-                opacity={0.85}
+                fill={idx === latest ? "var(--accent)" : "var(--mark)"}
               />
             ) : (
               <rect

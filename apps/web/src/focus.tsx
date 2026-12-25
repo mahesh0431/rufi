@@ -20,6 +20,7 @@ import {
   blockName,
   type FocusSize,
   type FocusStyle,
+  isOwnCard,
   type Look,
   richWidget,
   SIZE_NAMES,
@@ -73,8 +74,12 @@ export function FocusGrid({
       }}
     >
       <SortableContext items={visible.map(blockKey)}>
-        {/* One row is a Small or Medium card; two and their gap, a Large. */}
-        <div className="grid auto-rows-[10.625rem] grid-cols-2 gap-3.5 @[44rem]:grid-cols-4">
+        {/* Rows of a few pixels, so each card is as tall as what it holds and
+            the next one stands right under it. */}
+        <div
+          className="grid grid-cols-2 items-start gap-x-3.5 @[44rem]:grid-cols-4"
+          style={{ gridAutoRows: ROW }}
+        >
           {visible.map((block) => (
             <FocusCard
               key={blockKey(block)}
@@ -91,14 +96,43 @@ export function FocusGrid({
   );
 }
 
-/** A card's place in the grid. A long list or an open save takes two rows. */
+/** A card's width in the grid; a widget's height is its size's too. */
 const SPANS: Readonly<Record<FocusSize, string>> = {
   compact: "",
   wide: "col-span-2",
-  large: "col-span-2 row-span-2",
+  large: "col-span-2",
 };
-const LIST_SPAN =
-  "col-span-2 has-[[data-tall]]:row-span-2 has-[details[open]]:row-span-2";
+const HEIGHTS: Readonly<Record<FocusSize, string>> = {
+  compact: "h-[10.625rem]",
+  wide: "h-[10.625rem]",
+  large: "h-[22.125rem]",
+};
+const lookOf = (block: HomeBlock) => {
+  const size = homeSize(block);
+  return {
+    span: size ? SPANS[size] : "col-span-2",
+    height: size && !isOwnCard(block) ? HEIGHTS[size] : "",
+  };
+};
+
+const ROW = 2;
+const GAP = 14;
+
+/** Gives a card the rows its height takes, with the gap under it. */
+function fitRows(card: HTMLElement | null) {
+  const held = card?.firstElementChild;
+  if (!card || !held) return;
+  const fit = () => {
+    const rows = Math.ceil((held.getBoundingClientRect().height + GAP) / ROW);
+    card.style.gridRowEnd = `span ${String(rows)}`;
+  };
+  fit();
+  const resizes = new ResizeObserver(fit);
+  resizes.observe(held);
+  return () => {
+    resizes.disconnect();
+  };
+}
 
 const menuItem =
   "cursor-default rounded-lg px-2 py-1.5 outline-none select-none data-[highlighted]:bg-side";
@@ -220,12 +254,15 @@ function FocusCard({
     transition: { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" },
   });
   const size = homeSize(block);
-  const span = size ? SPANS[size] : LIST_SPAN;
+  const { span, height } = lookOf(block);
   const hasLooks = sizesOf(block).length > 0;
   if (editing) {
     return (
       <div
-        ref={setNodeRef}
+        ref={(card) => {
+          setNodeRef(card);
+          return fitRows(card);
+        }}
         style={{ transform: CSS.Translate.toString(transform), transition }}
         data-dragging={isDragging}
         className={`focus-edit-card relative min-w-0 rounded-3xl transition-shadow duration-200 motion-reduce:transition-none! ${span} ${isDragging ? "z-10" : ""}`}
@@ -233,9 +270,9 @@ function FocusCard({
         <div
           ref={highlighted ? revealCard : undefined}
           data-card={blockKey(block)}
-          className={`relative h-full scroll-mt-16 scroll-mb-20 rounded-3xl transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
+          className={`relative ${height} scroll-mt-16 scroll-mb-20 rounded-3xl transition-[scale,box-shadow] duration-150 motion-reduce:transition-none ${isDragging ? "shadow-menu motion-safe:scale-[1.02]" : "shadow-sm"} ${highlighted ? "ring-2 ring-accent/60" : ""}`}
         >
-          <div inert className="h-full">
+          <div inert className={height}>
             {children}
           </div>
           <button
@@ -285,8 +322,8 @@ function FocusCard({
   }
   return (
     <ContextMenu.Root>
-      <ContextMenu.Trigger className={`min-w-0 ${span}`}>
-        {children}
+      <ContextMenu.Trigger ref={fitRows} className={`min-w-0 ${span}`}>
+        <div className={height}>{children}</div>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-30">
