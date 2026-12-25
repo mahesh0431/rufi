@@ -5,10 +5,12 @@ extension Shell {
     var today: Today? { pages[.today]?.value as? Today }
     var currentToday: Today? { today?.on(clock) }
     /// Today's schedule is read, and neither it nor Needs you has anything
-    /// left, whatever Focus shows of them. A dose still to sync, a read that
-    /// failed, or a follow-up last read on another day leaves it unsure.
+    /// left, whatever Focus shows of them. Rufi out of reach, a page that may
+    /// be out of date, a dose still to sync, a read that failed, or a
+    /// follow-up last read on another day leaves it unsure.
     var nothingWaiting: Bool {
-        guard let today = currentToday, let overview, let read = pages[.overview]?.at,
+        guard !away, outdated.isEmpty,
+              let today = currentToday, let overview, let read = pages[.overview]?.at,
               pageProblems[.today] == nil, pageProblems[.overview] == nil else { return false }
         let followUps = overview.needsYou.followUps
         return overview.needsYou.documents.isEmpty
@@ -60,15 +62,24 @@ extension Shell {
         schedule([.history, .device])
     }
 
+    /// What is shown of these pages may no longer be so, until they are read again.
+    func outdate(_ pages: Set<OfflinePage>) {
+        for page in pages { outdated[page] = UUID() }
+    }
+
     func changed(_ change: ChatModel.Change) {
         guard !ended else { return }
         switch change {
         case .saved:
+            outdate([.today, .overview])
             recordRevision += 1
             refresh()
             schedule(OfflinePage.clinical.union([.overview, .today]))
-        case .documents: schedule([.documents, .overview])
+        case .documents:
+            outdate([.overview])
+            schedule([.documents, .overview])
         case .doses:
+            outdate([.today])
             refresh()
             schedule([.today, .doses])
         case .homeLayout: schedule([.home])
@@ -162,6 +173,7 @@ extension Shell {
             }
             if page == .doses, today?.day == nil { return }
             let revision = recordRevision
+            let known = outdated[page]
             if page.metric != nil, pages[.history] == nil { return }
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
                 day: page.metric.map { history.latestDay(for: $0) } ?? today?.day,
@@ -171,7 +183,7 @@ extension Shell {
             // hint has already queued a new walk from the head.
             if OfflinePage.clinical.contains(page), revision != recordRevision { return }
             if let layout = snapshot.value as? HomeLayoutState, layout.revision < (home?.revision ?? 0) { return }
-            await install(snapshot, data, for: page)
+            await install(snapshot, data, for: page, known: known)
         } catch {
             guard !ended, !Task.isCancelled else { return }
             let problem = error as? Door.Problem ?? .mismatch
@@ -181,14 +193,16 @@ extension Shell {
         }
     }
 
+    /// `known` is what `outdated` said of the page when its read began.
     @discardableResult
-    private func install(_ snapshot: OfflinePage.Snapshot, _ data: Data?, for page: OfflinePage) async -> Bool {
+    private func install(_ snapshot: OfflinePage.Snapshot, _ data: Data?, for page: OfflinePage, known: UUID? = nil) async -> Bool {
         if pages[page]?.revision != snapshot.revision,
            OfflinePage.clinical.contains(page) || page == .documents {
             searchRevision += 1
         }
         pages[page] = snapshot
         pageProblems[page] = nil
+        if outdated[page] == known { outdated[page] = nil }
         if WidgetSnapshotPublisher.pages.contains(page) { widgets?.publish(self) }
         let saved = await offline.save(data, for: page)
         guard !ended else { return false }
@@ -210,9 +224,10 @@ extension Shell {
     @discardableResult
     func loadToday(_ fetch: () async throws -> Today?) async rethrows -> Today? {
         let covered = outbox.acknowledgements(for: pairing)
+        let known = outdated[.today]
         guard let answer = try await todayReads.read(fetch), !ended,
               let data = try? JSONEncoder().encode(answer) else { return today }
-        if await install(.init(value: answer, at: .now), data, for: .today) {
+        if await install(.init(value: answer, at: .now), data, for: .today, known: known) {
             outbox.retire(covered, through: answer.day)
         }
         return today

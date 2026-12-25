@@ -720,7 +720,7 @@ struct OfflineTests {
         #expect(shell.currentToday == nil)
     }
 
-    @Test func nothingIsWaitingOnlyOnceTodayIsReadAndDone() throws {
+    @Test func nothingIsWaitingOnlyOnceTodayIsReadAndDone() async throws {
         defer { clean() }
         let shell = shell()
         shell.clock = try Date("2026-10-06T10:00:00Z", strategy: .iso8601)
@@ -728,6 +728,7 @@ struct OfflineTests {
         shell.pages[.overview] = .init(value: calm, at: shell.clock)
         // Not read, a dose left, then all logged.
         #expect(!shell.nothingWaiting)
+        shell.outdated = [:]
         let today = try JSONDecoder().decode(Today.self, from: Data(Self.fixture("today").utf8))
         shell.pages[.today] = .init(value: today, at: shell.clock)
         #expect(!shell.nothingWaiting)
@@ -745,6 +746,15 @@ struct OfflineTests {
         shell.pageProblems[.today] = "Rufi couldn't answer"
         #expect(!shell.nothingWaiting)
         shell.pageProblems[.today] = nil
+        // A read already under way when a change comes doesn't cover it; the next one does.
+        let all = Today(day: today.day, zone: today.zone, doses: done, upcoming: true)
+        await shell.loadToday {
+            shell.changed(.doses)
+            return all
+        }
+        #expect(!shell.nothingWaiting)
+        await shell.loadToday { all }
+        #expect(shell.nothingWaiting)
         // A follow-up coming up was so on the day it was read.
         let next = try JSONDecoder().decode(RecordRow.self, from: Data(
             #"{"kind":"follow_up","id":"fu-1","title":"Repeat HbA1c","due":{"date":"2026-10-07"},"status":"open"}"#.utf8))
@@ -759,6 +769,63 @@ struct OfflineTests {
         // Yesterday's schedule says nothing about today.
         shell.clock = try Date("2026-10-08T10:00:00Z", strategy: .iso8601)
         #expect(!shell.nothingWaiting)
+    }
+
+    @Test func aConnectionLostAfterASaveGivesNoAllClearUntilTodayIsReadAgain() async throws {
+        defer { clean() }
+        let empty = #"{"day":"2026-10-06","zone":"GMT","doses":[],"upcoming":false}"#
+        let due = #"{"day":"2026-10-06","zone":"GMT","doses":[{"at":"09:00","past":true,"medicine":{"kind":"medicine_use","id":"med-new","name":"Vitamin D3","status":"current"}}],"upcoming":true}"#
+        let calm = #"{"overview":{"person":"asha","needsYou":{"documents":[],"followUps":[]},"tiles":[],"recent":[],"openFollowUps":0}}"#
+        let today = Mutex((200, empty))
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            switch url.lastPathComponent {
+            case "today": return today.withLock { $0 }
+            case "overview": return (200, calm)
+            default: return Self.answer(url)
+            }
+        }
+        let shell = shell()
+        shell.clock = try Date("2026-10-06T10:00:00Z", strategy: .iso8601)
+        // What was saved on this iPhone before says nothing until Rufi answers.
+        #expect(await store.save(Data(empty.utf8), for: .today))
+        #expect(await store.save(Data(calm.utf8), for: .overview))
+        await shell.hydrate()
+        #expect(shell.currentToday != nil && shell.overview != nil)
+        #expect(!shell.nothingWaiting)
+        await shell.start()
+        await shell.syncTask?.value
+        #expect(shell.nothingWaiting)
+
+        // The chat says a medicine was saved; the connection goes before Today comes back.
+        today.withLock { $0 = (503, "") }
+        shell.changed(.saved)
+        #expect(!shell.nothingWaiting)
+        await shell.syncTask?.value
+        for _ in 0..<200 where !shell.away { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(shell.away)
+        #expect(shell.currentToday?.doses.isEmpty == true)
+        #expect(!shell.nothingWaiting)
+
+        // Back, the old pages still say nothing until they are read again: with the new dose due, then without it.
+        today.withLock { $0 = (200, due) }
+        await shell.check()
+        #expect(!shell.away)
+        await shell.syncTask?.value
+        #expect(shell.currentToday?.doses.map(\.medicine.id) == ["med-new"])
+        #expect(!shell.nothingWaiting)
+        today.withLock { $0 = (200, empty) }
+        shell.changed(.saved)
+        await shell.syncTask?.value
+        #expect(shell.nothingWaiting)
+
+        // A connection lost on its own, with nothing known to have changed.
+        shell.lost()
+        #expect(!shell.nothingWaiting)
+        await shell.check()
+        await shell.syncTask?.value
+        #expect(shell.nothingWaiting)
+        shell.end()
     }
 
     @Test func oldArraySurvivesAcknowledgementCrashAndFailedTodayWrite() async throws {
