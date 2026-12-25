@@ -1010,11 +1010,13 @@ private struct OpenDoseRow: View {
         let large = size.isAccessibilitySize
         let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
         layout {
-            Text(dose.at)
-                .font(.body.weight(.semibold).monospacedDigit())
-                .foregroundStyle(shell.theme.ink)
-                .opacity(showsTime ? 1 : 0)
-                .frame(minWidth: 50, alignment: .leading)
+            if showsTime || !large {
+                Text(dose.at)
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(shell.theme.ink)
+                    .opacity(showsTime ? 1 : 0)
+                    .frame(minWidth: 50, alignment: .leading)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(medicine.display_name ?? medicine.name ?? "").font(.body.weight(.semibold)).foregroundStyle(shell.theme.ink)
                 let much = Words.much(medicine)

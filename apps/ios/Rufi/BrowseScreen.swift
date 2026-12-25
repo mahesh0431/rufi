@@ -403,7 +403,7 @@ extension Shell {
             let newest = vitals?.first?.newest
             return [newest?.text, newest?.unit].compactMap(\.self).joined(separator: " ")
         case .medicines:
-            return overview?.tiles.first { $0.kind == place.rawValue }?.now.map { "\($0) current" } ?? ""
+            return overview?.tiles.first { $0.kind == place.rawValue }?.now.flatMap { $0 > 0 ? "\($0) current" : nil } ?? ""
         case .symptoms:
             let ongoing = rows(.symptoms).count { $0.status == "ongoing" }
             return ongoing > 0 ? "\(ongoing) ongoing" : count.map { $0 > 0 ? String($0) : "" } ?? ""
