@@ -85,7 +85,6 @@ export interface Tables {
     thread_provider: string | null;
     thread_model: string | null;
     thread_tools: string | null;
-    paused: string | null;
     revision: number;
     context_tokens: number | null;
     context_window: number | null;
@@ -190,11 +189,6 @@ export interface Tables {
     file_id: string | null;
     page_in_file: number;
     file_name: string;
-    entry: string | null;
-    entry_job_id: string | null;
-    entry_attempt: number | null;
-    entry_at: string | null;
-    entry_checks: string | null;
     state: string | null;
     state_why: string | null;
   };
@@ -207,7 +201,6 @@ export interface Tables {
     date: string | null;
     issuer: string | null;
     report_number: string | null;
-    reader_note: string | null;
     version: number;
     deleted_at: string | null;
     from_document: string | null;

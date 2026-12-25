@@ -69,12 +69,10 @@ beforeEach(async () => {
 
 type PageSeed = {
   outcome: "read" | "nothing_here" | "unreadable";
-  items: (Omit<
+  items: Omit<
     SortInput["drafts"][number],
     "page" | "reading" | "quote" | "worth_a_look"
-  > & {
-    column?: "current" | "earlier";
-  })[];
+  >[];
 };
 
 const COLLECTED = { label: "Collected", date: "12/08/2026", iso: "2026-08-12" };
@@ -115,7 +113,6 @@ const PAGES: Record<number, PageSeed> = {
         value_text: "18",
         unit: "ng/mL",
         date: { label: "Collected", date: "03/04/2026" },
-        column: "earlier",
       },
     ],
   },
@@ -152,20 +149,20 @@ async function read(pages: Record<number, PageSeed> = PAGES) {
       .run(jobId, copyOf(page), documentId, Number(position));
     store.db
       .prepare(
-        "UPDATE document_pages SET entry_job_id = ?, entry_attempt = 1, state = 'read' WHERE document_id = ? AND position = ?",
+        "UPDATE document_pages SET state = 'read' WHERE document_id = ? AND position = ?",
       )
-      .run(jobId, documentId, Number(position));
+      .run(documentId, Number(position));
   }
   const drafts = Object.entries(pages).flatMap(([position, page]) =>
     page.outcome !== "read"
       ? []
-      : page.items.map(({ column, date, ...item }) => {
-          const when = date ?? (column === "earlier" ? undefined : COLLECTED);
+      : page.items.map(({ date, ...item }) => {
+          const when = date ?? COLLECTED;
           return {
             page: Number(position),
             reading: jobId,
             ...item,
-            ...(when !== undefined && { date: when }),
+            date: when,
             quote: `${item.test_name} ${item.value_text}`,
           };
         }),

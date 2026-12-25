@@ -62,13 +62,11 @@ extension Words {
             : "Nothing from this document was saved to your health record."
     }
 
-    /// What waits to be saved: "2 results · 1 earlier"; none when nothing waits.
+    /// What waits to be saved: "2 results"; none when nothing waits.
     static func left(_ items: DocumentItems) -> String? {
         let pending = items.items.filter { $0.status == "pending" && !$0.outOfDate }
         guard !pending.isEmpty else { return nil }
-        let earlier = pending.filter { $0.fields.column == "earlier" }.count
-        return ([plural(pending.count - earlier, "result", "results")] + (earlier > 0 ? ["\(earlier) earlier"] : []))
-            .joined(separator: " · ")
+        return plural(pending.count, "result", "results")
     }
 
     /// Over the items: what was saved and set aside once nothing waits; else
@@ -80,11 +78,9 @@ extension Words {
             return ((saved > 0 ? ["\(saved) saved"] : []) + (aside > 0 ? ["\(aside) set aside"] : [])).joined(separator: " · ")
         }
         let pending = items.items.filter { $0.status == "pending" && !$0.outOfDate }
-        let results = pending.filter { $0.fields.column != "earlier" }
-        let earlier = pending.count - results.count
         let fixed = pending.count { drafted($0) != nil }
-        return ([plural(results.count, "result", "results")] + (earlier > 0 ? ["\(earlier) earlier"] : [])
-            + ["\(results.count { !$0.unsure.isEmpty }) worth a look"] + (fixed > 0 ? ["\(fixed) fixed by you"] : []))
+        return ([plural(pending.count, "result", "results")]
+            + ["\(pending.count { !$0.unsure.isEmpty }) worth a look"] + (fixed > 0 ? ["\(fixed) fixed by you"] : []))
             .joined(separator: " · ")
     }
 
@@ -105,7 +101,7 @@ extension Words {
 
     /// The pending current results Save in chat saves.
     static func toSave(_ items: DocumentItems) -> Int {
-        items.items.filter { $0.status == "pending" && !$0.outOfDate && $0.fields.column != "earlier" }.count
+        items.items.filter { $0.status == "pending" && !$0.outOfDate }.count
     }
 
     /// A page's band: "read · 3 items", "couldn't be read: too dark".
@@ -132,9 +128,9 @@ extension Words {
         return "\(item.quote == nil ? "The reader read" : "Drafted"): \(words)"
     }
 
-    /// An item's marks, in order: its flag, earlier, fixed by you, saved or set aside.
+    /// An item's marks, in order: its flag, fixed by you, saved or set aside.
     static func marks(_ item: DraftItem) -> [String] {
-        [item.fields.flag_text, item.fields.column == "earlier" ? "earlier" : nil,
+        [item.fields.flag_text,
          drafted(item) == nil ? nil : "fixed by you",
          item.status == "saved" ? "saved" : item.status == "dismissed" ? "set aside" : nil].compactMap { $0 }
     }

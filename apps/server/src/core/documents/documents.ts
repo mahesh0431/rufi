@@ -62,7 +62,7 @@ const results = (count: number) =>
 
 /**
  * A document's UI status label and retry eligibility, from its reading's
- * state and its items' counts: while any item waits (an earlier value too)
+ * state and its items' counts: while any item waits
  * it is Not saved; once none waits, Saved when any was saved, else Set
  * aside, else nothing was found.
  */
@@ -302,7 +302,6 @@ export function documents(
                 itemsSaved: reading.itemsSaved,
                 itemsSetAside: reading.itemsSetAside,
                 canRetry: reading.canRetry,
-                error: reading.error,
               }
             : null;
           const { statusLabel, canRetry } = documentStatus({

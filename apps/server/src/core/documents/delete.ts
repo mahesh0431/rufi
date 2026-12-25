@@ -493,11 +493,6 @@ export function deletions(deps: {
             .updateTable("document_pages")
             .set({
               file_id: null,
-              entry: null,
-              entry_job_id: null,
-              entry_attempt: null,
-              entry_at: null,
-              entry_checks: null,
               state: null,
               state_why: null,
             })
@@ -522,9 +517,6 @@ export function deletions(deps: {
             )
             .where(
               sql<boolean>`NOT EXISTS (SELECT 1 FROM draft_items d WHERE d.person_id = j.person_id AND d.job_id = j.id)`,
-            )
-            .where(
-              sql<boolean>`NOT EXISTS (SELECT 1 FROM document_pages p WHERE p.person_id = j.person_id AND p.entry_job_id = j.id)`,
             );
           await trx
             .deleteFrom("jobs")
@@ -539,7 +531,6 @@ export function deletions(deps: {
               date: null,
               issuer: null,
               report_number: null,
-              reader_note: null,
             })
             .where("person_id", "=", personId)
             .where("id", "=", documentId)

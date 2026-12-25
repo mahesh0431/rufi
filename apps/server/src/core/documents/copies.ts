@@ -39,8 +39,7 @@ export interface ReadingRun {
 
 /**
  * In `trx`: a reading's copy of page `position`, replacing any earlier save
- * of it, and the page's reading provenance (`entry_job_id`, `entry_attempt`,
- * `entry_at`). Refused when the document has no such page.
+ * of it. Refused when the document has no such page.
  */
 export async function writeCopy(
   trx: Transaction<Tables>,
@@ -80,18 +79,5 @@ export async function writeCopy(
         .columns(["person_id", "file_id", "page_in_file", "job_id"])
         .doUpdateSet(values),
     )
-    .execute();
-  await trx
-    .updateTable("document_pages")
-    .set({
-      entry: null,
-      entry_job_id: run.jobId,
-      entry_attempt: 1,
-      entry_at: at,
-      entry_checks: null,
-    })
-    .where("person_id", "=", run.personId)
-    .where("document_id", "=", run.documentId)
-    .where("position", "=", position)
     .execute();
 }

@@ -89,7 +89,6 @@ CREATE TABLE documents (
   date TEXT,             -- its date, as Rufi AI sorted it (a report's collection date), at its precision; null until then
   issuer TEXT,           -- a report's lab or clinic, as printed, as Rufi AI sorted it
   report_number TEXT,    -- a report's number, as printed
-  reader_note TEXT,      -- an older reader's one note for the whole document
   version INTEGER NOT NULL DEFAULT 0, -- rises whenever its draft items or pages change (a sort, a fix, a reading)
   deleted_at TEXT,       -- when the person deleted it: a tombstone, out of every list and action
   from_document TEXT,    -- the add Rufi AI split it from; null for an add
@@ -110,23 +109,12 @@ CREATE TABLE document_pages (
   file_id TEXT REFERENCES files (id), -- null once its document is deleted
   page_in_file INTEGER NOT NULL, -- 1, 2, 3... in the file
   file_name TEXT NOT NULL,     -- the file's name as it was added
-  -- An older reader's notebook: this page's entry (JSON, as its save_page
-  -- checked it) and the job that saved it. A reading saved now keeps its
-  -- copy in page_copies and sets only the job, attempt and time here, with
-  -- no entry.
-  entry TEXT,
-  entry_job_id TEXT,
-  entry_attempt INTEGER,      -- run that saved it; 0 if that run failed
-  entry_at TEXT,
-  entry_checks TEXT,           -- Rufi's checks of the entry (JSON): they flag, never change it
-  -- What the page is once a reading that targeted it finished: its entry's
-  -- outcome, or not_looked_at when it had none; null while it waits.
+  -- The page's outcome after reading.
   state TEXT CHECK (state IN ('read', 'nothing_here', 'unreadable', 'not_looked_at')),
   state_why TEXT,              -- why it is unreadable
   PRIMARY KEY (person_id, document_id, position),
   UNIQUE (person_id, file_id, page_in_file),
-  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
-  FOREIGN KEY (person_id, entry_job_id) REFERENCES jobs (person_id, id)
+  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id)
 ) STRICT;
 
 -- A task Rufi AI handed to an agent, one row per hand-off (jobs.ts). kind
@@ -487,7 +475,6 @@ CREATE TABLE chats (
   thread_provider TEXT,        -- whose thread it is, so another agent never reuses it
   thread_model TEXT,           -- the model the thread started with
   thread_tools TEXT,           -- the tool set it started with (a thread keeps its tools)
-  paused TEXT CHECK (paused IN ('stopped', 'restarted')), -- no longer used (0020): a chat once paused after a Stop or a restart
   revision INTEGER NOT NULL DEFAULT 0, -- grows with every change to the transcript
   context_tokens INTEGER,      -- the tokens of the thread's last request to the model, as the agent last reported them
   context_window INTEGER,      -- the model's context window then; null: the agent didn't say

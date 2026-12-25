@@ -42,7 +42,6 @@ export interface ReadingStatus {
   itemsSaved: number;
   itemsSetAside: number;
   canRetry: boolean;
-  error: string | null;
 }
 
 type Trx = Transaction<Tables>;
@@ -372,7 +371,7 @@ export function readings(store: Store) {
           .orderBy("created_at", "desc")
           .orderBy("id", "desc")
           .execute()
-      ).map((row) => ({ job: jobOf(row), error: row.error }));
+      ).map((row) => ({ job: jobOf(row) }));
       // A deleted add's reading still read its live split documents' pages.
       const all = await db
         .selectFrom("documents")
@@ -383,7 +382,7 @@ export function readings(store: Store) {
       const documents = all.filter((d) => d.deleted_at === null);
       const pages = await db
         .selectFrom("document_pages")
-        .select(["document_id", "position", "entry_job_id", "state"])
+        .select(["document_id", "position", "state"])
         .where("person_id", "=", personId)
         .execute();
       const copies = await db
@@ -417,13 +416,13 @@ export function readings(store: Store) {
         const savedSome = ({ job }: (typeof jobs)[number]) =>
           copies.some(
             (c) => c.job_id === job.id && c.document_id === document.id,
-          ) || mine.some((p) => p.entry_job_id === job.id);
+          );
         const found =
           covering.find(({ job }) => job.state === "working") ??
           covering.find((one) => one.job.state === "done" || savedSome(one)) ??
           covering[0];
         if (!found) continue;
-        const { job, error } = found;
+        const { job } = found;
         const targets = job.targets.filter((t) => here.has(t));
         const copied = new Set(
           copies
@@ -433,20 +432,12 @@ export function readings(store: Store) {
         const pending = drafts.filter(
           (d) => d.document_id === document.id && d.status === "pending",
         );
-        // Current values only in the result count: an older reader's earlier
-        // column isn't counted.
-        const current = pending.filter(
-          (d) =>
-            (JSON.parse(d.fields) as { column?: string }).column !== "earlier",
-        );
         const done = (status: "saved" | "dismissed") =>
           drafts.filter(
             (d) => d.document_id === document.id && d.status === status,
           ).length;
         const saved = mine.filter(
-          (p) =>
-            targets.includes(p.position) &&
-            (copied.has(p.position) || p.entry_job_id === job.id),
+          (p) => targets.includes(p.position) && copied.has(p.position),
         ).length;
         statuses.set(document.id, {
           status:
@@ -463,9 +454,9 @@ export function readings(store: Store) {
           agent: job.state === "working" ? job.agent : null,
           saved,
           of: targets.length,
-          results: current.length,
+          results: pending.length,
           hasPending: pending.length > 0,
-          toCheck: current.filter((d) => d.unsure !== "[]").length,
+          toCheck: pending.filter((d) => d.unsure !== "[]").length,
           itemsSaved: done("saved"),
           itemsSetAside: done("dismissed"),
           canRetry:
@@ -474,7 +465,6 @@ export function readings(store: Store) {
               mine.some(
                 (p) => p.state === "unreadable" || p.state === "not_looked_at",
               )),
-          error,
         });
       }
       return statuses;
@@ -495,12 +485,12 @@ export function readings(store: Store) {
         job &&
         (await db
           .selectFrom("jobs")
-          .select(["started_at", "error"])
+          .select("started_at")
           .where("id", "=", job.id)
           .executeTakeFirstOrThrow());
       const pages = await db
         .selectFrom("document_pages")
-        .select(["position", "file_name", "entry_job_id", "state", "state_why"])
+        .select(["position", "file_name", "state", "state_why"])
         .where("person_id", "=", personId)
         .where("document_id", "=", documentId)
         .orderBy("position")
@@ -550,14 +540,10 @@ export function readings(store: Store) {
               : job.state === "ended" && copied === 0
                 ? ("not_read" as const)
                 : ("done" as const),
-        saved: job
-          ? pages.filter(
-              (p) => p.entry_job_id === job.id && targets.includes(p.position),
-            ).length
-          : 0,
+        saved: copied,
         of: job ? targets.length : pages.length,
         runAt: job?.state === "working" ? (row?.started_at ?? null) : null,
-        error: row?.error ?? null,
+
         pages: pages.map((p) => ({
           position: p.position,
           state: p.state,

@@ -403,7 +403,6 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
             }),
           },
         }),
-      ...(status?.error && { failed: status.error }),
       draft_items: counted.items,
     };
     if (part === "items") {

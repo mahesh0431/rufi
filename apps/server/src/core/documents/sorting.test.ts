@@ -36,8 +36,8 @@ beforeEach(async () => {
     const page = index + 1;
     store.db
       .prepare(
-        `INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state, entry_job_id, entry_attempt)
-         VALUES ('asha', 'pile', ?, 'f-pile', ?, 'pile.pdf', 'read', 'job-1', 1)`,
+        `INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state)
+         VALUES ('asha', 'pile', ?, 'f-pile', ?, 'pile.pdf', 'read')`,
       )
       .run(page, page);
     store.db
@@ -142,8 +142,8 @@ describe("sort_documents", () => {
       INSERT INTO documents (id, person_id, added_at, added_from, version, sent_at) VALUES ('pile-ravi', 'ravi', '${T0}', 'documents_page', 1, '${T0}');
       INSERT INTO jobs (id, person_id, kind, document_id, state, targets, ended_at, created_at)
         VALUES ('job-ravi', 'ravi', 'document_read', 'pile-ravi', 'done', '[1]', '${T0}', '${T0}');
-      INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state, entry_job_id, entry_attempt)
-        VALUES ('ravi', 'pile-ravi', 1, 'f-pile', 1, 'pile.pdf', 'read', 'job-ravi', 1);
+      INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name, state)
+        VALUES ('ravi', 'pile-ravi', 1, 'f-pile', 1, 'pile.pdf', 'read');
       INSERT INTO page_copies (person_id, file_id, page_in_file, job_id, attempt, outcome, copy, saved_at)
         VALUES ('ravi', 'f-pile', 1, 'job-ravi', 1, 'read', '| Haemoglobin | 13.2 |', '${T0}');
     `);

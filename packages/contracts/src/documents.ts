@@ -33,7 +33,7 @@ export type DocumentFile = typeof DocumentFile.Type;
 export const DocumentSummary = Schema.Struct({
   id: Schema.String,
   addedAt: Schema.String,
-  /** As Rufi AI sorted it (or an older Rufi read it); null until then. */
+  /** As Rufi AI sorted it; null until then. */
   kind: Schema.NullOr(DocumentKind),
   /** The document's date as Rufi AI sorted it, at its precision; null until then. */
   date: Schema.NullOr(Schema.String),
@@ -67,19 +67,17 @@ export const DocumentSummary = Schema.Struct({
     Schema.Struct({
       saved: Schema.Int,
       of: Schema.Int,
-      /** Current values not saved or dismissed yet (an earlier column's aren't counted). */
+      /** Current values not saved or dismissed yet. */
       results: Schema.Int,
       /** Of those, the ones marked unsure. */
       toCheck: Schema.Int,
-      /** Any draft item waits, including an earlier column's value. */
+      /** Any draft item waits. */
       hasPending: Schema.Boolean,
-      /** Draft items saved to the record, and set aside (every column, as the document's page counts them). */
+      /** Draft items saved to the record, and set aside. */
       itemsSaved: Schema.Int,
       itemsSetAside: Schema.Int,
       /** Retry, through the chat, would read something: a failed reading, or failed pages. */
       canRetry: Schema.Boolean,
-      /** Why it failed, in words for the person. */
-      error: Schema.NullOr(Schema.String),
     }),
   ),
   /** In page order. */
@@ -117,7 +115,6 @@ export const ReadingView = Schema.Struct({
   saved: Schema.Int,
   of: Schema.Int,
   runAt: Schema.NullOr(Schema.String),
-  error: Schema.NullOr(Schema.String),
   pages: Schema.Array(
     Schema.Struct({
       position: Schema.Int,
@@ -160,11 +157,9 @@ const DraftFields = Schema.Struct({
   flag_text: Schema.optionalKey(Schema.String),
   context_text: Schema.optionalKey(Schema.String),
   date: Schema.optionalKey(PrintedDate),
-  column: Schema.optionalKey(Schema.Literals(["current", "earlier"])),
-  from_page: Schema.optionalKey(Schema.Int),
 });
 
-/** What Rufi AI drafted (or an older reader read) and the person hasn't saved yet: never the record. */
+/** What Rufi AI drafted and the person hasn't saved yet: never the record. */
 export const DraftItem = Schema.Struct({
   id: Schema.String,
   /** Rises with each fix; a fix names the version it was made on. */
@@ -175,9 +170,9 @@ export const DraftItem = Schema.Struct({
   fields: DraftFields,
   /** The fields as drafted, never changed. */
   original: DraftFields,
-  /** Why it is worth a look: Rufi AI's reason (an older reader's words and Rufi's checks). */
+  /** Why it is worth a look: Rufi AI's reason. */
   unsure: Schema.Array(Schema.String),
-  /** The words it came from, as the reader copied them; null for an older reader's. */
+  /** The words it came from, as the reader copied them. */
   quote: Schema.NullOr(Schema.String),
   /** Its page was read again since it was drafted: it can't be saved. */
   outOfDate: Schema.Boolean,
