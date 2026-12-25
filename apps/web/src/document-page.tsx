@@ -904,8 +904,8 @@ function FixForm({
             {refused.fields.value_text}
             {refused.fields.unit ? ` ${refused.fields.unit}` : ""}
           </b>
-          . Your fix wasn't saved. Look at the page, then save your fix again or
-          cancel.
+          . Your fix wasn't saved. Look at the page, then save it again
+          {close && " or cancel"}.
         </p>
       )}
       {problem && (

@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { pdfWithPages } from "../../server/tests/fixtures/pdf.ts";
-import { expect, FILE_WORK_MS, test } from "./rufi.ts";
+import { expect, FILE_WORK_MS, FIRST_TURN_MS, test } from "./rufi.ts";
 
 const FIXTURES = join(
   import.meta.dirname,
@@ -151,4 +151,47 @@ test("each document of a split upload opens on its own first page, image and lab
   await shows("Page 1 of 2", 1, "Page 1 of 2");
   await view.getByRole("button", { name: "Next page" }).click();
   await shows("Page 2 of 2", 2, "Page 2 of 2");
+});
+
+test("a document cited in the chat opens on its page beside it: the sidebar makes room, and comes back with what was being typed kept", async ({
+  page,
+  rufi,
+}) => {
+  const bytes = pdfWithPages(["one", "two"]);
+  const file = createHash("sha256").update(bytes).digest("hex");
+  const at = "2026-10-04T09:00:00Z";
+  await rufi.family(`
+    INSERT INTO files (id, size, media_type, created_at)
+      VALUES ('${file}', ${String(bytes.length)}, 'application/pdf', '${at}');
+    INSERT INTO documents (id, person_id, added_at, added_from, sent_at, packet_id, title)
+      VALUES ('cited', 'asha', '${at}', 'documents_page', '${at}', 'cited', 'Clinic letter');
+    INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name) VALUES
+      ('asha', 'cited', 1, '${file}', 1, 'letter.pdf'),
+      ('asha', 'cited', 2, '${file}', 2, 'letter.pdf');`);
+  await writeFile(join(rufi.home, "files", file), bytes);
+  await rufi.start();
+  await page.goto(rufi.link());
+  const sidebar = page.getByRole("complementary").filter({ hasText: "Focus" });
+  await sidebar.getByRole("link", { name: "Rufi", exact: true }).click();
+  const box = page.getByRole("textbox", { name: "Message to Rufi" });
+  await box.fill("[the letter](rufi:/documents/cited?page=2)");
+  await box.press("Enter");
+  const chip = page.getByRole("button", { name: "Clinic letter · p2" });
+  await expect(chip).toBeVisible({ timeout: FIRST_TURN_MS });
+  await box.fill("What about");
+
+  const source = page.getByRole("complementary", { name: "Source" });
+  for (const close of ["Escape", "Close"]) {
+    await chip.click();
+    await expect(source.getByRole("img", { name: "Page 2 of 2" })).toBeVisible({
+      timeout: FILE_WORK_MS,
+    });
+    // Two panes, never three.
+    await expect(sidebar).not.toBeInViewport();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await source.getByRole("button", { name: "Close" }).click();
+    await expect(source).toHaveCount(0);
+    await expect(sidebar).toBeInViewport();
+    await expect(box).toHaveValue("What about");
+  }
 });

@@ -159,7 +159,7 @@ A test opens beside the list, with:
 - every current value, newest first by when its sample was taken, then those with no date: the value as printed, the lab's flag, the date, the lab's context, and a chip to where it came from. When the lab corrected a value, a line under it says so, such as "First printed as 3.6, corrected to 6.3", with the earlier report;
 - what it is **Linked** to, its **Proof** and its **History**.
 
-**Blood pressure and weight** have the clinic's readings and the ones from home on one chart. The clinic's are the teal line with dots; the ones from Apple Health are the grey line behind it. Under the chart, **At the clinic** and **At home** list each, with where it came from. Rufi keeps them apart: a reading from home isn't in your health record.
+**Blood pressure and weight** have the clinic's readings and the ones from home on one chart. The clinic's are the teal line with dots; the ones from Apple Health are the grey line behind it. Under the chart, **At the clinic** and **At home** list each, with where it came from. Rufi keeps them apart: a reading from Apple Health isn't in your health record. A reading you tell the AI about is in your record, so it is with the clinic's.
 
 The same chart is on a health thread, a condition and a visit brief.
 
