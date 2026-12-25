@@ -380,12 +380,7 @@ export function WayOut({
           event.target.value = "";
           if (files.length === 0) return;
           showChat(personId, navigate);
-          askRufi(
-            personId,
-            [documentChip(document)],
-            "This photo replaces the one that couldn't be read.",
-          );
-          void chooseFiles(personId, files);
+          void chooseFiles(personId, files, documentChip(document));
         }}
       />
     </>

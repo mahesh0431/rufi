@@ -1,11 +1,16 @@
 // The one chart: which values say their date, where the lab's range is drawn,
 // and what a screen reader hears.
-import type { LineValue, ResultRow } from "@rufi/contracts/record";
+import type {
+  LineValue,
+  MedicineUseRow,
+  ResultRow,
+} from "@rufi/contracts/record";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { drawChart, namedPoints, ticksOf } from "./chart-drawing.ts";
 import { Chart, pointsOf, rangeOf } from "./chart.tsx";
+import { courseOf } from "./record-words.ts";
 
 const point = (date: string, value: number) => ({
   date,
@@ -101,6 +106,74 @@ describe("the chart", () => {
     expect(chart?.labels.map(({ value }) => value)).toContain("134/84");
   });
 
+  it("draws a single home reading as its own dots", () => {
+    const chart = drawChart(
+      {
+        points: [
+          { date: "2026-12-11", value: 134, second: 84, text: "134/84" },
+        ],
+        home: [{ date: "2026-12-23", value: 123, second: 78, text: "123/78" }],
+      },
+      SIZE,
+    );
+    expect(chart?.homeDots).toHaveLength(2);
+    expect(chart?.dots).toHaveLength(2);
+    expect(chart?.homeLines).toEqual([]);
+  });
+
+  it("draws a medicine's bar only over the days it is known to be taken", () => {
+    const course = (over: Partial<MedicineUseRow>) =>
+      courseOf({
+        kind: "medicine_use",
+        id: "m",
+        name: "Levothyroxine",
+        status: "current",
+        started: { date: "2025-06-01" },
+        remind: false,
+        ...over,
+      });
+    const barOf = (over: Partial<MedicineUseRow>) =>
+      drawChart(
+        {
+          points: TSH,
+          today: "2026-12-26",
+          tracks: [{ name: "Levothyroxine", ...course(over) }],
+        },
+        SIZE,
+      )?.tracks[0]?.bar;
+    const now = barOf({});
+    const right = (bar = now) => (bar ? bar.x + bar.width : 0);
+    expect(now?.width).toBeGreaterThan(300);
+
+    // Paused or stopped with no date for it: in words, never to today.
+    expect(barOf({ status: "paused" })).toBeUndefined();
+    expect(course({ status: "paused" }).note).toBe(
+      "Paused · started 1 Jun 2025",
+    );
+    expect(barOf({ status: "stopped" })).toBeUndefined();
+    const stopped = {
+      status: "stopped",
+      ended: { date: "2025-10-01" },
+    } as const;
+    expect(right(barOf(stopped))).toBeLessThan(right() - 200);
+    expect(course(stopped).note).toBe("1 Jun 2025 to 1 Oct 2025");
+    // Over before the chart starts: no bar.
+    expect(
+      barOf({
+        status: "completed",
+        started: { date: "2024-01-01" },
+        ended: { date: "2024-02-01" },
+      }),
+    ).toBeUndefined();
+    // A course's last day, not today, ends it.
+    expect(right(barOf({ until: { date: "2025-10-01" } }))).toBeLessThan(
+      right() - 200,
+    );
+    expect(right(barOf({ until: { date: "2027-03-01" } }))).toBeCloseTo(
+      right(),
+    );
+  });
+
   it("takes round steps that hold every value, small ones too", () => {
     expect(ticksOf(2.2, 6.3, 4)).toEqual([2, 4, 6, 8]);
     const small = ticksOf(0.001, 0.002, 4);
@@ -133,19 +206,40 @@ describe("rangeOf", () => {
       category: "lab",
       number: 116,
       test_number: 116,
+      unit: "mg/dL",
       ...fields,
     }) as ResultRow;
 
   it("takes the range only where its numbers are in the line's unit", () => {
     expect(
-      rangeOf([row({ ref_low: 70, ref_high: 99, range: "70–99" })]),
+      rangeOf([row({ ref_low: 70, ref_high: 99, range: "70–99" })], "mg/dl"),
     ).toEqual({ low: 70, high: 99, text: "70–99" });
     // Printed in mmol/L, drawn in mg/dL: its range would be in the wrong place.
     expect(
-      rangeOf([
-        row({ value: "6.4", number: 6.4, ref_low: 3.9, ref_high: 5.5 }),
-      ]),
+      rangeOf(
+        [
+          row({
+            value: "6.4",
+            number: 6.4,
+            unit: "mmol/L",
+            ref_low: 3.9,
+            ref_high: 5.5,
+          }),
+        ],
+        "mg/dL",
+      ),
     ).toBeUndefined();
+  });
+
+  it("takes no range from another unit whose number is the same, or from a value with no number", () => {
+    const zero = row({ value: "0", number: 0, test_number: 0, ref_high: 10 });
+    expect(rangeOf([zero], "mg/L")).toBeUndefined();
+    expect(rangeOf([zero], undefined)).toBeUndefined();
+    const { number: _, test_number: __, ...words } = row({ ref_high: 10 });
+    expect(rangeOf([words], "mg/dL")).toBeUndefined();
+    // The newest report in the line's unit gives it.
+    const older = row({ ref_high: 99, range: "<99" });
+    expect(rangeOf([words, older], "mg/dL")).toEqual({ high: 99, text: "<99" });
   });
 
   it("keeps a value as printed beside its number in the line's unit", () => {

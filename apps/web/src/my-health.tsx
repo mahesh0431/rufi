@@ -152,7 +152,12 @@ function ThreadCard({
             <span className="my-2 block">
               <MiniChart
                 points={pointsOf(main.line)}
-                range={rangeOf([main.latest])}
+                range={rangeOf(
+                  [main.latest],
+                  isBad(main.test) || main.test.kind !== "test"
+                    ? undefined
+                    : main.test.unit,
+                )}
                 width={236}
                 height={84}
                 className="h-auto w-full"

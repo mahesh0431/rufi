@@ -4,6 +4,8 @@
 // counted.
 import type { DoseLogRow, MedicineUseRow } from "@rufi/contracts/record";
 
+import { shortDate } from "./dates.ts";
+
 export const DAYS = 14;
 
 export type DayMark =
@@ -12,7 +14,7 @@ export type DayMark =
   /** Logged one way, then the other. */
   | "corrected"
   | "not_logged"
-  /** No dose is known for the day: before it started, or not its day. */
+  /** Nothing is known of the day: no log, and maybe no dose. */
   | "none";
 
 export interface DoseDay {
@@ -29,6 +31,46 @@ export function daysTo(day: string, count = DAYS): string[] {
   return Array.from({ length: count }, (_, at) =>
     new Date(last - (count - 1 - at) * 86_400_000).toISOString().slice(0, 10),
   );
+}
+
+const NAMES: Record<DayMark, string> = {
+  taken: "Taken",
+  skipped: "Skipped",
+  corrected: "Corrected",
+  not_logged: "Not logged",
+  none: "No dose logged",
+};
+/** What a day's mark means, in words. */
+export const markName = (mark: DayMark) => NAMES[mark];
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const weekday = (day: string) =>
+  WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? "";
+export const dayWords = (day: string) => `${weekday(day)} ${shortDate(day)}`;
+
+/**
+ * The days as a screen reader says them: "taken every day" only when each
+ * one was logged so, and the days with nothing known said as that.
+ */
+export function daysSaid(days: readonly DoseDay[]): string {
+  if (days.length > 0 && days.every(({ mark }) => mark === "taken"))
+    return "taken every day";
+  const on = (mark: DayMark) =>
+    days
+      .filter((day) => day.mark === mark)
+      .map(({ day }) => `${NAMES[mark]} on ${dayWords(day)}`);
+  const unknown = days.some(({ mark }) => mark === "none");
+  const said = [
+    ...(unknown ? on("taken") : []),
+    ...on("skipped"),
+    ...on("corrected"),
+    ...on("not_logged"),
+  ];
+  if (said.length === 0) return "no dose logged";
+  return [
+    ...said,
+    ...(unknown ? ["no dose logged on the other days"] : []),
+  ].join(", ");
 }
 
 /** One dose, from its logs in the order made. */

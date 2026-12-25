@@ -204,7 +204,10 @@ function VitalItem({
 }) {
   const { test, values = [], line = [], home, name, unit } = vital;
   const { clinic, home: latestHome } = latestOf(vital);
-  const range = rangeOf(values.map(({ row }) => row));
+  const range = rangeOf(
+    values.map(({ row }) => row),
+    unit,
+  );
   const both = home.length > 0 && values.length > 0;
   return (
     <>
@@ -256,7 +259,11 @@ function VitalItem({
       {home.length > 0 && (
         <Part
           title="At home"
-          note={`${String(home.length)} ${home.length === 1 ? "reading" : "readings"}`}
+          note={
+            home.length > HOME_SHOWN
+              ? `latest ${String(HOME_SHOWN)} of ${String(home.length)} readings`
+              : `${String(home.length)} ${home.length === 1 ? "reading" : "readings"}`
+          }
         >
           <ul className="border-b border-line/70">
             {home.slice(0, HOME_SHOWN).map((reading) => (

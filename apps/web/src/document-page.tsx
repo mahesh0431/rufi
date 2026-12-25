@@ -168,11 +168,7 @@ function Checking({
   cited: number | undefined;
 }) {
   const [selected, setSelected] = useState<string | undefined>(undefined);
-  const [shown, setShown] = useState(
-    items.pages.some((page) => page.position === cited)
-      ? cited
-      : items.items[0]?.page,
-  );
+  const [shown, setShown] = useState(cited ?? items.items[0]?.page);
   const [original, setOriginal] = useState(false);
   const { name } = describe(document);
   const results = items.items;
@@ -266,7 +262,7 @@ function Checking({
         >
           <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-1 pb-24 @max-[520px]:px-4 @max-[640px]/pane:overflow-visible">
             <Unread document={document} items={items} />
-            {results.length > 0 ? (
+            {results.length > 0 && (
               <Results
                 personId={person.id}
                 documentId={document.id}
@@ -274,7 +270,10 @@ function Checking({
                 selected={chosen?.id}
                 select={select}
               />
-            ) : (
+            )}
+            {/* A lab report's words are its results; any other paper's stay,
+                also when a result was read from it. */}
+            {(document.kind !== "lab_report" || results.length === 0) && (
               <Words personId={person.id} document={document} />
             )}
             <Extracts extracts={extracts} saved={items.savedAs.length > 0} />
@@ -808,11 +807,18 @@ function ResultRow({
   );
 }
 
+/** An item's printed fields, as text to fix. */
+const valuesOf = (item: Item) =>
+  Object.fromEntries(
+    FIELDS.map(({ id }) => [id, item.fields[id] ?? ""]),
+  ) as Record<Fixable, string>;
+
 /**
  * The fix of one item, made on the version it opened with. Refused because
  * another tab fixed it first: the form says so with the value now, keeps
  * the person's edits, and takes untouched fields from the new version.
- * A second Save sends only those edits on that version.
+ * A second Save sends only those edits on that version. With nothing typed,
+ * the form follows the item as it changes.
  */
 function FixForm({
   personId,
@@ -828,16 +834,16 @@ function FixForm({
 }) {
   /** The item as this fix was made on: as opened, or as a refusal showed it. */
   const [base, setBase] = useState(item);
-  const [values, setValues] = useState<Record<Fixable, string>>(
-    () =>
-      Object.fromEntries(
-        FIELDS.map(({ id }) => [id, item.fields[id] ?? ""]),
-      ) as Record<Fixable, string>,
-  );
+  const [values, setValues] = useState(() => valuesOf(item));
   const [refused, setRefused] = useState<Item | undefined>(undefined);
   const changed = FIELDS.filter(
     ({ id }) => values[id].trim() !== (base.fields[id] ?? ""),
   );
+  if (item.version > base.version && changed.length === 0) {
+    setBase(item);
+    setValues(valuesOf(item));
+    setRefused(undefined);
+  }
   const save = useMutation({
     mutationFn: () =>
       read(

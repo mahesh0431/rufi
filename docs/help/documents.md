@@ -56,7 +56,7 @@ To show one kind only, choose it in the list at the top.
 | **Set aside**       | Nothing waits, and every result was set aside: none was saved to your health record                          |
 | **Nothing to save** | Read, and no results were found (a letter, for example)                                                      |
 
-**Replace photo:** choose a clearer photo. The chat opens with the new photo and the old document in its box, and nothing happens until you send.
+**Replace photo:** choose a clearer photo. The chat opens, and once the new photo is added, it goes in the box with the old document. Nothing happens until you send.
 
 ## How Rufi reads a document
 
@@ -193,7 +193,7 @@ You can also ask Rufi AI in the chat to read a document, or a page of it, again.
 
 Click a document to open its page: what Rufi has from it on the left, the original on the right. Its heading has its title, then where it is from, its date, kind, pages and the day you added it. **View original** opens the file as you added it. **View reading** shows the reader's copy of each page, once its reading is saved.
 
-A **prescription, a letter or any other paper** shows a line on what it says, its words page by page, and, under **In the record**, the visit, medicines, conditions and results saved from it. **Found in it** lists what Rufi found and hasn't saved.
+A **prescription, a letter or any other paper** shows a line on what it says, its words page by page, and, under **In the record**, the visit, medicines, conditions and results saved from it. **Found in it** lists what Rufi found and hasn't saved. A result on it, such as your blood pressure, stands above its words, to check and save.
 
 A **lab report** shows its results. Use its page when you want to check it carefully before you save it (see [Check a report](#check-a-report)).
 

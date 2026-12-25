@@ -188,7 +188,10 @@ function TestItem({
     );
   }
   const latest = firstResult(values.map(({ row }) => row));
-  const range = rangeOf(values.map(({ row }) => row));
+  const range = rangeOf(
+    values.map(({ row }) => row),
+    test.unit,
+  );
   // The chart is in the test's unit; the latest may be printed in another.
   const converted = latest && inTestUnit(latest, test.unit);
   return (

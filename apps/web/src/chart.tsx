@@ -55,12 +55,17 @@ export const pointsOf = (line: readonly LineValue[]): ChartPoint[] =>
     text: value.value,
   }));
 
+const sameUnit = (a = "", b = "") =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /**
- * The band for a test's line: the newest value's printed range, where its
- * numbers are in the unit the line is in. `rows`: newest first.
+ * The band for a test's line: the range on the newest value printed in the
+ * line's own unit. The units are compared, never only the numbers: 0 is 0 in
+ * any unit. `rows`: newest first; `unit`: the test's.
  */
 export function rangeOf(
   rows: readonly (ShownRow | null)[],
+  unit: string | undefined,
 ): ChartRange | undefined {
   const row = rows.find(
     (one): one is ResultRow =>
@@ -68,7 +73,9 @@ export function rangeOf(
       !("problem" in one) &&
       one.kind === "result" &&
       (one.ref_low !== undefined || one.ref_high !== undefined) &&
-      one.number === one.test_number,
+      one.number !== undefined &&
+      one.number === one.test_number &&
+      sameUnit(one.unit, unit),
   );
   return (
     row && {
@@ -234,6 +241,15 @@ export function Chart({
             d={d}
           />
         ))}
+        {drawing.homeDots.map((dot) => (
+          <circle
+            key={`${String(dot.x)} ${String(dot.y)}`}
+            className="fill-mark-ink"
+            cx={dot.x}
+            cy={dot.y}
+            r={3.5}
+          />
+        ))}
         {drawing.dots.map((dot) => (
           <circle
             key={`${String(dot.x)} ${String(dot.y)}`}
@@ -270,7 +286,7 @@ export function Chart({
             )}
           </text>
         ))}
-        {drawing.tracks.map((track) => (
+        {drawing.tracks.map(({ bar, ...track }) => (
           <g key={`${track.name}${track.note}`}>
             <text
               className="fill-ink"
@@ -283,14 +299,16 @@ export function Chart({
                 {track.note}
               </tspan>
             </text>
-            <rect
-              className="fill-mark"
-              x={track.x}
-              y={track.y + 6}
-              width={track.width}
-              height={7}
-              rx={3.5}
-            />
+            {bar && (
+              <rect
+                className="fill-mark"
+                x={bar.x}
+                y={track.y + 6}
+                width={bar.width}
+                height={7}
+                rx={3.5}
+              />
+            )}
           </g>
         ))}
         {tip && (

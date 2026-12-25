@@ -43,10 +43,7 @@ export function SourcePane({ personId }: { personId: string }) {
       aria-label="Source"
       className="relative w-[min(560px,50%)] shrink-0 overflow-hidden border-l border-line bg-desk transition-[width] duration-300 ease-out motion-reduce:transition-none @max-[760px]/pane:absolute @max-[760px]/pane:inset-0 @max-[760px]/pane:z-20 @max-[760px]/pane:w-full @max-[760px]/pane:border-l-0 starting:w-0"
     >
-      <Shown
-        key={`${source.documentId} ${String(source.page)}`}
-        source={source}
-      />
+      <Shown key={source.documentId} source={source} />
     </aside>
   );
 }
@@ -56,10 +53,16 @@ function Shown({ source }: { source: OpenSource }) {
   const documents = useDocuments(personId);
   const items = useDocumentItems(personId, documentId);
   const [position, show] = useState(source.page);
+  // Each press on a citation goes to its page, the same one's again too.
+  const [pressed, setPressed] = useState(source);
+  if (pressed !== source) {
+    setPressed(source);
+    show(source.page);
+  }
   const close = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     close.current?.focus({ preventScroll: true });
-  }, []);
+  }, [source]);
   const found = documents.data?.find((each) => each.id === documentId);
   const title = found?.title ?? found?.files[0]?.name ?? "Document";
   return (

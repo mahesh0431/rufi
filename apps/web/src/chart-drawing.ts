@@ -35,7 +35,7 @@ export interface ChartTrack {
   name: string;
   /** Its dates in words. */
   note: string;
-  /** From its first known day; without one, from the chart's start. */
+  /** From its first known day; without one, only its words are shown. */
   from?: string;
   /** To its last day; without one, until today. */
   to?: string;
@@ -43,7 +43,7 @@ export interface ChartTrack {
 
 export interface ChartInput {
   points: readonly ChartPoint[];
-  /** Readings from home, behind the line: grey, with no dots. */
+  /** Readings from home, behind the line: grey, a dot only when there is one. */
   home?: readonly ChartPoint[];
   range?: ChartRange;
   marks?: readonly ChartMark[];
@@ -81,14 +81,16 @@ export interface ChartDrawing {
   lines: string[];
   homeLines: string[];
   dots: { x: number; y: number; latest: boolean }[];
+  /** A single home reading, which makes no line. */
+  homeDots: { x: number; y: number }[];
   band?: { y: number; height: number };
   labels: Label[];
   ticks: { y: number; text: string }[];
   dates: { x: number; text: string; anchor: Anchor }[];
   marks: { x: number; name: string; date: string; anchor: Anchor }[];
   tracks: {
-    x: number;
-    width: number;
+    /** Its days on the chart; none when they aren't known or are before it. */
+    bar?: { x: number; width: number };
     y: number;
     name: string;
     note: string;
@@ -320,6 +322,18 @@ export function drawChart(
     return [{ x, name: mark.name, date: printedDate(mark.date), anchor }];
   });
 
+  /** The part of a track's known days that is on the chart, and not to come. */
+  const barOf = (track: ChartTrack) => {
+    const from = track.from === undefined ? undefined : timeOf(track.from);
+    const to = track.to === undefined ? now : timeOf(track.to);
+    if (!timed || from === undefined || to === undefined) return undefined;
+    const start = Math.max(from, x0);
+    const end = Math.min(to, x1, now ?? to);
+    if (end < start) return undefined;
+    const x = Math.min(right - 8, xAt(start));
+    return { x, width: Math.max(8, xAt(end) - x) };
+  };
+
   // The latest value first: it always gets the best place. When all the
   // readings are from home, theirs are the ones named.
   const named = placed.length > 0 ? placed : homes;
@@ -431,6 +445,10 @@ export function drawChart(
         latest: index === placed.length - 1,
       })),
     ),
+    homeDots:
+      homes.length === 1
+        ? [...homes, ...seconds(homes)].map(({ x, y }) => ({ x, y }))
+        : [],
     ...(banded && { band: { y: bandTop, height: bandFoot - bandTop } }),
     labels,
     ticks: steps.map((step) => ({ y: yOf(step), text: shown(step) })),
@@ -443,21 +461,13 @@ export function drawChart(
         })),
     marks: drawnMarks,
     tracks: tracks.map((track, index) => {
-      const from = track.from === undefined ? undefined : timeOf(track.from);
-      const to = track.to === undefined ? now : timeOf(track.to);
-      const start =
-        from === undefined
-          ? left
-          : Math.min(right - 8, Math.max(left, xAt(from)));
-      const end =
-        to === undefined
-          ? right
-          : Math.max(start + 8, Math.min(right, xAt(to)));
+      const bar = barOf(track);
+      const start = bar?.x ?? left;
+      const end = start + (bar?.width ?? 0);
       const wide = (track.name.length + track.note.length + 1) * 6.4 * scale;
       const over = start + wide > right;
       return {
-        x: start,
-        width: end - start,
+        ...(bar && { bar }),
         y: foot + 24 * scale + index * LANE * scale,
         name: track.name,
         note: track.note,

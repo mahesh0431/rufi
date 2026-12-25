@@ -1,6 +1,7 @@
 // A record in words: its cells, what it is called, its chip in the chat box
 // and where it opens. Every page that lists records says them the same way.
 import type {
+  MedicineUseRow,
   PageKind,
   RecordRow,
   ResultRow,
@@ -50,6 +51,39 @@ export const span = (from?: { date: string }, to?: { date: string }) =>
       : to
         ? `until ${dated(to) ?? ""}`
         : undefined;
+
+/** A medicine's dates. Without an end, only one taken now is "since" then. */
+const courseDates = ({ status, started, until, ended }: MedicineUseRow) =>
+  status === "current"
+    ? span(started, ended ?? until)
+    : ended || !started
+      ? span(started, ended)
+      : `started ${dated(started) ?? ""}`;
+
+/**
+ * When a medicine was taken: in words, and as days to draw, `from` one `to`
+ * another, or until today with no `to`. No days when the record doesn't say:
+ * one that was paused or stopped with no date for it is in words only.
+ */
+export function courseOf(row: MedicineUseRow): {
+  note: string;
+  from?: string;
+  to?: string;
+} {
+  const { status, started, until, ended } = row;
+  const current = status === "current";
+  const to = ended ?? (current ? until : undefined);
+  return {
+    note: [(current ? !started : !ended) && STATUS[status], courseDates(row)]
+      .filter(Boolean)
+      .join(" · "),
+    ...(started &&
+      (current || to) && {
+        from: started.date,
+        ...(to && { to: to.date }),
+      }),
+  };
+}
 
 export const STATUS: Record<string, string> = {
   current: "Taking now",
@@ -122,7 +156,7 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
           .filter(Boolean)
           .join(" · "),
         status: STATUS[row.status] ?? "",
-        date: span(row.started, row.ended) ?? "",
+        date: courseDates(row) ?? "",
       };
     case "visit":
       return {

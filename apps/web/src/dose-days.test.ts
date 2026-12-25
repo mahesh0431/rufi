@@ -1,6 +1,6 @@
 import type { DoseLogRow, MedicineUseRow } from "@rufi/contracts/record";
 import { describe, expect, it } from "vitest";
-import { doseDays } from "./dose-days.ts";
+import { daysSaid, daysTo, doseDays } from "./dose-days.ts";
 
 const medicine: MedicineUseRow = {
   kind: "medicine_use",
@@ -68,5 +68,34 @@ describe("a medicine's last 14 days", () => {
     expect(marks(rows, twice)["2026-12-20"]).toBe("not_logged");
     const evening = doseDays(twice, rows, "2026-12-26", "19:00");
     expect(evening.find(({ day }) => day === "2026-12-20")?.mark).toBe("taken");
+  });
+
+  it("says taken every day only when each day was logged so", () => {
+    const today = "2026-12-26";
+    const daily = {
+      ...medicine,
+      started: { date: "2026-01-01", words: "1 Jan 2026" },
+    };
+    const said = (one: MedicineUseRow, rows: DoseLogRow[]) =>
+      daysSaid(doseDays(one, rows, today));
+    const all = daysTo(today).map((day) => log(day, "taken"));
+    expect(said(daily, all)).toBe("taken every day");
+    expect(said(daily, all.slice(0, -1))).toBe("Not logged on Sat 26 Dec");
+
+    const weekly = { ...daily, days: "FREQ=WEEKLY;BYDAY=SU" };
+    expect(said(weekly, [])).toBe("no dose logged");
+    expect(said(weekly, [log("2026-12-20", "taken")])).toBe(
+      "Taken on Sun 20 Dec, no dose logged on the other days",
+    );
+    // Started two days ago: the days before it aren't claimed.
+    expect(
+      said(
+        { ...daily, started: { date: "2026-12-25", words: "25 Dec 2026" } },
+        all.slice(-2),
+      ),
+    ).toBe(
+      "Taken on Fri 25 Dec, Taken on Sat 26 Dec, no dose logged on the other days",
+    );
+    expect(daysSaid([])).toBe("no dose logged");
   });
 });

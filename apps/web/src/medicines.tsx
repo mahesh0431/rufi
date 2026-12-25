@@ -15,8 +15,12 @@ import {
   DAYS,
   type DayMark,
   type DoseDay,
-  doseDays,
+  daysSaid,
   daysTo,
+  dayWords,
+  doseDays,
+  markName,
+  weekday,
 } from "./dose-days.ts";
 import { type DoseLogs, logOf, useDoseLogs } from "./dose-log.ts";
 import {
@@ -46,18 +50,6 @@ import {
   untilWords,
 } from "./today.tsx";
 import { EmptyState, Problem } from "./ui.tsx";
-
-const NAMES: Record<DayMark, string> = {
-  taken: "Taken",
-  skipped: "Skipped",
-  corrected: "Corrected",
-  not_logged: "Not logged",
-  none: "No dose",
-};
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const weekday = (day: string) =>
-  WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? "";
-const dayWords = (day: string) => `${weekday(day)} ${shortDate(day)}`;
 
 /** A log that came this much after it was made says when it arrived. */
 const LATE_MS = 5 * 60_000;
@@ -149,16 +141,10 @@ function DoseDots({
   const width = step * DAYS;
   const height = large ? 62 : 32;
   const y = large ? 32 : 10;
-  const odd = days.filter(isOdd);
-  const unlogged = days.filter(({ mark }) => mark === "not_logged");
-  const said = [
-    ...odd.map(({ day, mark }) => `${NAMES[mark]} on ${dayWords(day)}`),
-    ...unlogged.map(({ day }) => `Not logged on ${dayWords(day)}`),
-  ];
   return (
     <svg
       role="img"
-      aria-label={`Last ${String(DAYS)} days: ${said.length === 0 ? "taken every day" : said.join(", ")}`}
+      aria-label={`Last ${String(DAYS)} days: ${daysSaid(days)}`}
       width={width}
       height={height}
       viewBox={`0 0 ${String(width)} ${String(height)}`}
@@ -170,7 +156,7 @@ function DoseDots({
         return (
           <g key={day.day}>
             <title>
-              {`${dayWords(day.day)} · ${day.rows.length === 0 ? NAMES[day.mark] : day.rows.map(logWords).join(", ")}`}
+              {`${dayWords(day.day)} · ${day.rows.length === 0 ? markName(day.mark) : day.rows.map(logWords).join(", ")}`}
             </title>
             <rect
               x={index * step}
@@ -210,7 +196,7 @@ function Legend({ days }: { days: readonly string[] }) {
             <svg width={18} height={18} aria-hidden>
               <Mark mark={mark} x={9} y={9} r={5.5} />
             </svg>
-            {NAMES[mark]}
+            {markName(mark)}
           </span>
         ),
       )}

@@ -22,11 +22,11 @@ import { useThread, useToday } from "./reads.ts";
 import {
   cellsOf,
   chipOf,
+  courseOf,
   dated,
   isBad,
   linkOf,
   nounOf,
-  span,
 } from "./record-words.ts";
 import { buttonLook, ICON, Problem, Tag } from "./ui.tsx";
 
@@ -46,12 +46,7 @@ const tracksOf = (rows: readonly RecordRow[]): ChartTrack[] =>
         Number(b.status === "current") - Number(a.status === "current") ||
         (a.started?.date ?? "").localeCompare(b.started?.date ?? ""),
     )
-    .map((row) => ({
-      name: medicineName(row),
-      note: span(row.started, row.ended) ?? "",
-      ...(row.started !== undefined && { from: row.started.date }),
-      ...(row.ended !== undefined && { to: row.ended.date }),
-    }));
+    .map((row) => ({ name: medicineName(row), ...courseOf(row) }));
 
 /** The thread's visits that happened, by why. */
 const marksOf = (rows: readonly RecordRow[]): ChartMark[] =>
@@ -73,8 +68,8 @@ function ThreadChart({
   const { main } = thread;
   if (!main || isBad(main.test) || main.test.kind !== "test") return null;
   const records = shownOf(thread.records);
-  const range = rangeOf([main.latest]);
   const { name, unit } = main.test;
+  const range = rangeOf([main.latest], unit);
   return (
     <>
       <ChartKey range={range} />
@@ -135,7 +130,7 @@ const dayOf = (row: RecordRow) =>
   row.kind === "follow_up"
     ? cellsOf(row).date
     : row.kind === "medicine_use"
-      ? (span(row.started, row.ended) ?? "")
+      ? courseOf(row).note
       : row.kind === "visit"
         ? (dated(row.date) ?? "")
         : (cellsOf(row).date ?? "");

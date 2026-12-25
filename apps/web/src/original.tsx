@@ -21,7 +21,7 @@ export function Original({
   personId: string;
   documentId: string;
   pages: DocumentItems["pages"];
-  /** The page asked for, if any; the first when it isn't this document's. */
+  /** The page asked for, if any. Not this document's: said so, over the first. */
   position: number | undefined;
   /** Its pages in what the person added, when it is split from it. */
   place: DocumentSummary["place"] | undefined;
@@ -32,10 +32,8 @@ export function Original({
   const [close, setClose] = useState(false);
   // A document split from an add keeps the add's page numbers: pages 3–4.
   // Its labels and its image all come from the one page found here.
-  const index = Math.max(
-    0,
-    pages.findIndex((page) => page.position === asked),
-  );
+  const found = pages.findIndex((page) => page.position === asked);
+  const index = Math.max(0, found);
   const page = pages[index];
   if (!page) return null;
   const { position } = page;
@@ -47,6 +45,11 @@ export function Original({
       aria-label="Page"
       className="@container/page relative flex min-h-[320px] min-w-0 flex-1 flex-col bg-desk"
     >
+      {asked !== undefined && found === -1 && (
+        <p role="status" className="px-6 pt-4 text-muted">
+          Page {asked} isn't in this document.
+        </p>
+      )}
       <div
         tabIndex={0}
         role="group"
