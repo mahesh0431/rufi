@@ -159,7 +159,7 @@ describe("open export", () => {
     try {
       store.db.exec(`
         INSERT INTO people (id, display_name) VALUES ('asha', 'Asha "Ammu", Fictional');
-        INSERT INTO follow_ups (id, person_id, title, due, due_words)
+        INSERT INTO follow_ups (id, person_id, title, due_date, due_words)
           VALUES ('f1', 'asha', 'रक्त जाँच
 second line', NULL, '');
       `);
@@ -223,7 +223,8 @@ second line', NULL, '');
         id: "f1",
         person_id: "asha",
         title: "रक्त जाँच\nsecond line",
-        due: null,
+        due_kind: "none",
+        due_date: null,
         due_words: "",
       }),
     ]);
@@ -232,7 +233,7 @@ second line', NULL, '');
     ).toBe('"id","display_name"\r\n"asha","Asha ""Ammu"", Fictional"\r\n');
     expect(
       strFromU8(files[`${FOLDER}/csv/follow_ups.csv`] ?? new Uint8Array()),
-    ).toContain('"f1","asha","रक्त जाँच\nsecond line",,"","open"');
+    ).toContain('"f1","asha","रक्त जाँच\nsecond line","none",,"","open"');
 
     const summaries = JSON.parse(
       strFromU8(

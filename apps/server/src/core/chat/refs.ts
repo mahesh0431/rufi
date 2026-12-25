@@ -178,8 +178,8 @@ async function chipOf(
     }
     case "report": {
       const report = await db
-        .selectFrom("reports")
-        .select(["issuer", "collected"])
+        .selectFrom("documents")
+        .select(["issuer", "date as collected"])
         .where("person_id", "=", personId)
         .where("id", "=", ref.id)
         .executeTakeFirst();
@@ -189,7 +189,7 @@ async function chipOf(
         .selectFrom("results as r")
         .select((eb) => eb.fn.countAll<number>().as("n"))
         .where("r.person_id", "=", personId)
-        .where("r.report_id", "=", ref.id)
+        .where("r.document_id", "=", ref.id)
         .where(isCurrent(result, "r"))
         .executeTakeFirstOrThrow();
       // The last save that changed any of its results (also one taken out),
@@ -217,8 +217,8 @@ async function chipOf(
         .where("c.kind", "=", "result")
         .where((eb) =>
           eb.or([
-            eb("r.report_id", "=", ref.id),
-            eb("predecessor.report_id", "=", ref.id),
+            eb("r.document_id", "=", ref.id),
+            eb("predecessor.document_id", "=", ref.id),
           ]),
         )
         .orderBy("o.seq", "desc")

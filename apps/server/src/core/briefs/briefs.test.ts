@@ -262,6 +262,7 @@ describe("visit briefs", () => {
     const privateRemark =
       "Started Vitamin D 2000 IU after arguing with my manager and feeling overwhelmed";
     await saveSaid(privateRemark, {
+      quote: "arguing with my manager",
       kind: "medicine_use",
       action: "add",
       fields: {
@@ -292,6 +293,10 @@ describe("visit briefs", () => {
     // In-app Visit Brief keeps the user's chat excerpt.
     const inApp = await readBrief(store.query, "asha", id);
     expect(inApp?.sources[0]?.from).toContain("arguing with my manager");
+    expect(inApp?.sources[0]?.from).not.toContain("overwhelmed");
+    expect(inApp?.sources[0]?.whatToShare).not.toContain(
+      "arguing with my manager",
+    );
 
     // What leaves Rufi, copied or as a PDF, says only the day and the message.
     expect(inApp?.sources[0]?.fromToShare).toBe(
@@ -357,11 +362,11 @@ describe("visit briefs", () => {
 
   it("loads grounded test_id trend charts + declarative charts immutably and embeds razor-sharp SVGs into PDFs", async () => {
     store.db.exec(`
-      INSERT INTO results (id, person_id, report_id, category, test_name, value_text, value_number,
+      INSERT INTO results (id, person_id, document_id, lab, test_name, value_text, value_number,
                            unit, reference_range, flag_text, measured_at, entered_at, test_id, test_number)
       VALUES
-        ('res-a1-old1', 'asha', 'rep-asha-aug', 'lab', 'HbA1c', '7.1', 7.1, '%', '4.0 - 5.6', 'High', '2025-11-10', '2025-11-11T09:00:00Z', 'tst-hba1c', 7.1),
-        ('res-a1-old2', 'asha', 'rep-asha-aug', 'lab', 'HbA1c', '6.4', 6.4, '%', '4.0 - 5.6', 'High', '2026-03-18', '2026-03-19T09:00:00Z', 'tst-hba1c', 6.4);
+        ('res-a1-old1', 'asha', 'doc-asha-aug', 'Sunrise Labs', 'HbA1c', '7.1', 7.1, '%', '4.0 - 5.6', 'High', '2025-11-10', '2025-11-11T09:00:00Z', 'tst-hba1c', 7.1),
+        ('res-a1-old2', 'asha', 'doc-asha-aug', 'Sunrise Labs', 'HbA1c', '6.4', 6.4, '%', '4.0 - 5.6', 'High', '2026-03-18', '2026-03-19T09:00:00Z', 'tst-hba1c', 6.4);
     `);
 
     const created = await use(
@@ -575,12 +580,12 @@ describe("visit briefs", () => {
   it("uses converted canonical values for test_id charts, and never a range in another unit or from another point", async () => {
     // Seed a creatinine test in mg/dL, one native mg/dL result, and one converted µmol/L result (97 µmol/L -> 1.1 mg/dL).
     store.db.exec(`
-      INSERT INTO tests (id, person_id, name, unit)
-      VALUES ('tst-cr', 'asha', 'Creatinine', 'mg/dL');
-      INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, comparator, unit, reference_range, entered_at)
+      INSERT INTO tests (id, person_id, category, name, unit)
+      VALUES ('tst-cr', 'asha', 'lab', 'Creatinine', 'mg/dL');
+      INSERT INTO results (id, person_id, test_id, test_name, measured_at, value_text, value_number, test_number, comparator, unit, reference_range, entered_at)
       VALUES
-        ('res-cr-1', 'asha', 'tst-cr', 'Creatinine', 'lab', '2026-01-10', '<0.9', 0.9, 0.9, '<', 'mg/dL', '0.7 - 1.3', '2026-01-10T10:00:00Z'),
-        ('res-cr-2', 'asha', 'tst-cr', 'Creatinine', 'lab', '2026-06-10', '97', 97, 1.1, '<', 'µmol/L', '62 - 115', '2026-06-10T10:00:00Z');
+        ('res-cr-1', 'asha', 'tst-cr', 'Creatinine', '2026-01-10', '<0.9', 0.9, 0.9, '<', 'mg/dL', '0.7 - 1.3', '2026-01-10T10:00:00Z'),
+        ('res-cr-2', 'asha', 'tst-cr', 'Creatinine', '2026-06-10', '97', 97, 1.1, '<', 'µmol/L', '62 - 115', '2026-06-10T10:00:00Z');
     `);
     const v = await version();
 
@@ -650,12 +655,12 @@ describe("visit briefs", () => {
   ) {
     store.db
       .prepare(
-        "INSERT INTO tests (id, person_id, name, unit) VALUES ('tst-b12', 'asha', 'Vitamin B12', ?)",
+        "INSERT INTO tests (id, person_id, category, name, unit) VALUES ('tst-b12', 'asha', 'lab', 'Vitamin B12', ?)",
       )
       .run(unit);
     const insert = store.db.prepare(
-      `INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, unit, reference_range, entered_at)
-       VALUES (?, 'asha', 'tst-b12', 'Vitamin B12', 'lab', ?, ?, ?, ?, ?, ?, '2026-10-01T10:00:00Z')`,
+      `INSERT INTO results (id, person_id, test_id, test_name, measured_at, value_text, value_number, test_number, unit, reference_range, entered_at)
+       VALUES (?, 'asha', 'tst-b12', 'Vitamin B12', ?, ?, ?, ?, ?, ?, '2026-10-01T10:00:00Z')`,
     );
     for (const [
       at,
@@ -761,8 +766,8 @@ describe("visit briefs", () => {
   it("refuses stale record_version for test_id charts, keeps idempotent retries valid after later writes, and hides multi-result foreign tests", async () => {
     // Seed a second LDL result on Ravi so foreign test_id has >=2 rows.
     store.db.exec(`
-      INSERT INTO results (id, person_id, test_id, test_name, category, measured_at, value_text, value_number, test_number, unit, entered_at)
-      VALUES ('res-ravi-ldl-2', 'ravi', 'tst-ldl', 'LDL cholesterol', 'lab', '2026-09-15', '128', 128, 128, 'mg/dL', '2026-09-15T10:00:00Z');
+      INSERT INTO results (id, person_id, test_id, test_name, measured_at, value_text, value_number, test_number, unit, entered_at)
+      VALUES ('res-ravi-ldl-2', 'ravi', 'tst-ldl', 'LDL cholesterol', '2026-09-15', '128', 128, 128, 'mg/dL', '2026-09-15T10:00:00Z');
     `);
 
     const foreign = await use(

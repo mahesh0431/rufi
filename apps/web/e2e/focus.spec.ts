@@ -177,8 +177,8 @@ test("Focus saves a drag across windows and opens a card-specific draft", async 
 }) => {
   await rufi.family(`
     UPDATE medicine_uses SET times = '["08:00"]' WHERE id = 'med-a1';
-    INSERT INTO follow_ups (id, person_id, title, due, status)
-      VALUES ('fu-focus', 'asha', 'Dental cleaning', '2020-03', 'open');
+    INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status)
+      VALUES ('fu-focus', 'asha', 'Dental cleaning', 'date', '2020-03', 'open');
   `);
   await rufi.start();
   const other = await context.newPage();

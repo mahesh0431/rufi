@@ -7,7 +7,7 @@
 // backlog (docs/adr/0031). A dose is told on the Mac only when the
 // person's reminders ring there (the Mac, or both); one rung on their
 // iPhone is still handled, so the Mac never tells it later. The claim
-// records what it handles in follow_up_notices and medicine_notices, in one
+// records what it handles in notices, in one
 // transaction with the read, and gives back counts per person and what a
 // reminder shows: no titles, and a medicine's name only at Which ones. The
 // marker is committed before the app shows anything, so a crash in between
@@ -37,7 +37,7 @@ export function claimNotices(
   return db.transaction().execute(async (trx) => {
     const open = await trx
       .selectFrom("follow_ups as f")
-      .leftJoin("follow_up_notices as n", (join) =>
+      .leftJoin("notices as n", (join) =>
         join
           .onRef("n.person_id", "=", "f.person_id")
           .onRef("n.follow_up_id", "=", "f.id"),
@@ -45,8 +45,8 @@ export function claimNotices(
       .select([
         "f.person_id as personId",
         "f.id",
-        "f.due",
-        "n.due as toldDue",
+        "f.due_date as due",
+        "n.told as toldDue",
         "n.state as toldState",
       ])
       .where("f.status", "=", "open")
@@ -58,6 +58,7 @@ export function claimNotices(
       {
         due: number;
         overdue: number;
+        visits?: number;
         medicines: number;
         at?: string;
         show?: "time" | "count" | "names";
@@ -80,15 +81,38 @@ export function claimNotices(
       const told = (toldDue === due && RANK[toldState ?? ""]) || 0;
       if ((RANK[state] ?? 0) <= told) continue;
       await trx
-        .insertInto("follow_up_notices")
-        .values({ person_id: personId, follow_up_id: id, due, state })
+        .insertInto("notices")
+        .values({ person_id: personId, follow_up_id: id, told: due, state })
         .onConflict((conflict) =>
           conflict
             .columns(["person_id", "follow_up_id"])
-            .doUpdateSet({ due, state }),
+            .doUpdateSet({ told: due, state }),
         )
         .execute();
       of(personId)[state] += 1;
+    }
+    const visits = await trx
+      .selectFrom("visits as v")
+      .leftJoin("notices as n", (join) =>
+        join
+          .onRef("n.person_id", "=", "v.person_id")
+          .onRef("n.visit_id", "=", "v.id"),
+      )
+      .select(["v.person_id", "v.id", "v.date", "n.told"])
+      .where("v.status", "=", "planned")
+      .where("v.removed", "=", 0)
+      .execute();
+    for (const { person_id, id, date, told } of visits) {
+      if (!date || date === told || classify(date, now) !== "due") continue;
+      await trx
+        .insertInto("notices")
+        .values({ person_id, visit_id: id, told: date, state: "due" })
+        .onConflict((c) =>
+          c.columns(["person_id", "visit_id"]).doUpdateSet({ told: date }),
+        )
+        .execute();
+      const counts = of(person_id);
+      counts.visits = (counts.visits ?? 0) + 1;
     }
     const doses = await claimDoses(trx, now);
     const settings = await remindersOf(trx, [
@@ -136,7 +160,7 @@ async function claimDoses(
         WHERE c.person_id = m.person_id AND c.kind = 'medicine_use' AND c.record_id = m.id
         ORDER BY o.seq DESC LIMIT 1) AS saved
     FROM medicine_uses m
-    LEFT JOIN medicine_notices n
+    LEFT JOIN notices n
       ON n.person_id = m.person_id AND n.medicine_use_id = m.id
     WHERE m.removed = 0 AND m.status = 'current' AND m.remind = 1
       AND m.times IS NOT NULL
@@ -154,7 +178,7 @@ async function claimDoses(
     if (dose === undefined) continue;
     const handled = localTime(dose.toISOString());
     await trx
-      .insertInto("medicine_notices")
+      .insertInto("notices")
       .values({
         person_id: personId,
         medicine_use_id: String(row["id"]),

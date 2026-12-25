@@ -165,7 +165,7 @@ CREATE TABLE doses (
 
 CREATE TABLE visits (
   id TEXT PRIMARY KEY,
-  setting TEXT NOT NULL,
+  status TEXT NOT NULL,setting TEXT NOT NULL,
   date TEXT,
   ended TEXT,
   doctor TEXT,
@@ -440,7 +440,7 @@ const TABLE_SCHEMAS: Readonly<Record<string, string>> = {
   doses:
     "id, medicine_id, medicine_name, strength, dose_date, dose_time, dose_at, state, taken_at, logged_at, received_at, logged_by, is_latest",
   visits:
-    "id, setting, date, ended, doctor, place, reason, as_written, removed",
+    "id, status, setting, date, ended, doctor, place, reason, as_written, removed",
   conditions:
     "id, name, certainty, status, recognised, resolved, details, removed",
   allergies:
@@ -767,7 +767,7 @@ export function withPersonAnalysisDb<T>(
 
     resultRows = sourceDb
       .prepare(
-        `SELECT r.id, r.test_id, r.test_name, r.category, r.measured_at, r.entered_at,
+        `SELECT r.id, r.test_id, r.test_name, t.category, r.measured_at, r.entered_at,
                 r.value_text, r.comparator, r.value_number, r.second_number, r.unit,
                 r.test_number, r.test_second_number, r.flag_text, r.reference_range,
                 r.context_text, r.replaces_id, r.removed,
@@ -777,7 +777,7 @@ export function withPersonAnalysisDb<T>(
                      AND n.replaces_id = r.id
                      AND n.removed = 0
                 ) THEN 1 ELSE 0 END AS superseded
-           FROM results r
+           FROM results r JOIN tests t ON t.person_id=r.person_id AND t.id=r.test_id
           WHERE r.person_id = ?${
             includeRemoved
               ? ""
@@ -837,7 +837,7 @@ export function withPersonAnalysisDb<T>(
 
     visitRows = sourceDb
       .prepare(
-        `SELECT id, setting, date, ended, doctor, place, reason, as_written, removed
+        `SELECT id, status, setting, date, ended, doctor, place, reason, as_written, removed
            FROM visits
           WHERE person_id = ?${removedClause}
           ORDER BY date, id`,
@@ -873,7 +873,7 @@ export function withPersonAnalysisDb<T>(
 
     followUpRows = sourceDb
       .prepare(
-        `SELECT id, title, due, status, outcome, linked_kind, linked_id, removed
+        `SELECT id, title, CASE due_kind WHEN 'next_visit' THEN 'next_visit' ELSE due_date END AS due, status, outcome, linked_kind, linked_id, removed
            FROM follow_ups
           WHERE person_id = ?${removedClause}
           ORDER BY due, id`,
@@ -1087,12 +1087,13 @@ export function withPersonAnalysisDb<T>(
     if (visitRows.length > 0) {
       const stmt = mem.prepare(
         `INSERT INTO visits (
-           id, setting, date, ended, doctor, place, reason, as_written, removed
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           id, status, setting, date, ended, doctor, place, reason, as_written, removed
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const r of visitRows) {
         stmt.run(
           r["id"] ?? null,
+          r["status"] ?? null,
           r["setting"] ?? null,
           r["date"] ?? null,
           r["ended"] ?? null,

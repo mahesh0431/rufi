@@ -83,13 +83,13 @@ describe("record views", () => {
     const ferritin = ["asha", "ravi"].flatMap((person) =>
       [1, 2, 3].map(
         (month) =>
-          `('${person}-fer-${String(month)}', '${person}', 'lab', 'Ferritin', '${String(20 + month)}', ${String(20 + month)}, 'µg/L', '2026-0${String(month)}-15', '2026-10-01T10:00:00Z', NULL, 'tst-fer-${person}', ${String(20 + month)})`,
+          `('${person}-fer-${String(month)}', '${person}', 'Ferritin', '${String(20 + month)}', ${String(20 + month)}, 'µg/L', '2026-0${String(month)}-15', '2026-10-01T10:00:00Z', NULL, 'tst-fer-${person}', ${String(20 + month)})`,
       ),
     );
     store.db.exec(`
-      INSERT INTO tests (id, person_id, name) VALUES
-        ('tst-fer-asha', 'asha', 'Ferritin'), ('tst-fer-ravi', 'ravi', 'Ferritin');
-      INSERT INTO results (id, person_id, category, test_name, value_text, value_number, unit, measured_at, entered_at, replaces_id, test_id, test_number) VALUES
+      INSERT INTO tests (id, person_id, category, name) VALUES
+        ('tst-fer-asha', 'asha', 'lab', 'Ferritin'), ('tst-fer-ravi', 'ravi', 'lab', 'Ferritin');
+      INSERT INTO results (id, person_id, test_name, value_text, value_number, unit, measured_at, entered_at, replaces_id, test_id, test_number) VALUES
         ${ferritin.join(",\n")};`);
 
     const trend = async (person: string, id: string) =>
@@ -123,10 +123,10 @@ describe("record views", () => {
     ]);
   });
 
-  it("includes current non-lab values linked to catalog tests, without changing the lab count", async () => {
+  it("counts every current value of the same lab test", async () => {
     store.db
-      .exec(`INSERT INTO results (id,person_id,category,test_name,value_text,measured_at,entered_at,test_id)
-    VALUES ('linked','asha','measurement','TSH','5','2026-09-01','2026-09-02T10:00:00Z','tst-tsh')`);
+      .exec(`INSERT INTO results (id,person_id,test_name,value_text,measured_at,entered_at,test_id)
+    VALUES ('linked','asha','TSH','5','2026-09-01','2026-09-02T10:00:00Z','tst-tsh')`);
     const expanded = await views.labResults("asha", true);
     const pages = expanded.pages ?? [];
     expect(pages.map((p) => p.test.id)).toEqual(
@@ -142,14 +142,14 @@ describe("record views", () => {
       expanded.sections
         .flatMap((s) => s.tests)
         .find((t) => t.test.id === "tst-tsh")?.count,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it("degrades a corrupt stored row to a problem item without breaking the page", async () => {
     store.db.exec(
-      `INSERT INTO tests (id, person_id, name) VALUES ('tst-iron', 'asha', 'Iron');
-       INSERT INTO results (id, person_id, category, test_name, value_text, measured_at, entered_at, test_id)
-       VALUES ('res-bad', 'asha', 'lab', 'Iron', '80', 'last week', '2026-10-01T10:00:00Z', 'tst-iron')`,
+      `INSERT INTO tests (id, person_id, category, name) VALUES ('tst-iron', 'asha', 'lab', 'Iron');
+       INSERT INTO results (id, person_id, test_name, value_text, measured_at, entered_at, test_id)
+       VALUES ('res-bad', 'asha', 'Iron', '80', 'last week', '2026-10-01T10:00:00Z', 'tst-iron')`,
     );
     const lab = await views.labResults("asha");
     expect(lab.sections.at(-1)?.tests.map((test) => test.latest)).toEqual(
@@ -227,8 +227,8 @@ describe("record views", () => {
 
   it("Mac notices hide follow-up titles and medicine names by default, show names only when opted in, and exclude iPhone-only reminders", async () => {
     store.db.exec(`
-      INSERT INTO follow_ups (id, person_id, title, due, status, removed)
-        VALUES ('fu-priv', 'asha', 'Secret thyroid biopsy', '2026-11-02', 'open', 0);
+      INSERT INTO follow_ups (id, person_id, title, due_kind, due_date, status, removed)
+        VALUES ('fu-priv', 'asha', 'Secret thyroid biopsy', 'date', '2026-11-02', 'open', 0);
       INSERT INTO medicine_uses (id, person_id, name, strength, status, times, remind, removed) VALUES
         ('m-priv', 'asha', 'Amoxicillin', '500 mg', 'current', '["08:00"]', 1, 0),
         ('m-ravi-phone', 'ravi', 'Atorvastatin', '20 mg', 'current', '["08:00"]', 1, 0);
@@ -255,7 +255,7 @@ describe("record views", () => {
     ]);
 
     store.db.exec(`
-      DELETE FROM medicine_notices;
+      DELETE FROM notices WHERE medicine_use_id IS NOT NULL;
       INSERT OR REPLACE INTO reminder_settings (person_id, show, ring)
         VALUES ('asha', 'names', 'mac');
     `);
@@ -272,4 +272,39 @@ describe("record views", () => {
       }),
     ]);
   });
+});
+
+it("keeps appointments out of last visit, tells each once and never marks it overdue", async () => {
+  const now = new Date(2026, 11, 25, 9);
+  const timed = recordViews(reader, () => now);
+  await saveSaid("Saw Dr Rao on the 20th and will see Dr Iyer on the 29th", [
+    {
+      kind: "visit",
+      action: "add",
+      fields: { doctor: "Dr Rao", date: { date: "2026-12-20", words: "20th" } },
+    },
+    {
+      kind: "visit",
+      action: "add",
+      fields: {
+        doctor: "Dr Iyer",
+        status: "planned",
+        date: { date: "2026-12-29T10:30", words: "29th" },
+      },
+    },
+  ]);
+  const overview = await timed.overview("asha");
+  expect(overview?.tiles.find((t) => t.kind === "visit")).toMatchObject({
+    count: 1,
+    latest: { label: "Dr Rao" },
+  });
+  expect(overview?.needsYou.visits?.map((v) => v.doctor)).toEqual(["Dr Iyer"]);
+  expect(await claimNotices(store.query, now)).toEqual([]);
+  expect(
+    await claimNotices(store.query, new Date(2026, 11, 29, 10, 30)),
+  ).toMatchObject([{ personId: "asha", visits: 1 }]);
+  expect(await claimNotices(store.query, new Date(2026, 11, 29, 11))).toEqual(
+    [],
+  );
+  expect(await claimNotices(store.query, new Date(2026, 11, 30))).toEqual([]);
 });

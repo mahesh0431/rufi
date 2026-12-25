@@ -80,7 +80,7 @@ export const ItemSave = Schema.Struct({
       }),
     ]),
   ),
-  category: Schema.optionalKey(Schema.Literals(["lab", "measurement"])),
+
   in_test: Schema.optionalKey(TestRef),
   test_number: Schema.optionalKey(Schema.Finite),
   test_second_number: Schema.optionalKey(Schema.Finite),
@@ -346,20 +346,13 @@ export async function planItems(
     const page = {
       document: row.document_id,
       page: row.page,
+      quote: row.quote,
       name: named(row.document_id, row.page),
     };
     const own = documents.get(row.document_id);
 
     let before: Row | undefined;
     if (save.as === "new") {
-      if (save.category === undefined) {
-        problem(
-          `${at}.category`,
-          undefined,
-          "Give the new result's category, lab or measurement, as you and the user chose it.",
-        );
-        continue;
-      }
       if (save.in_test === undefined) {
         problem(
           `${at}.in_test`,
@@ -390,11 +383,9 @@ export async function planItems(
         const wrong =
           save.as !== "another_source"
             ? "Only another_source can name an item of this save. A correction names the saved result it corrects, with its id and version from get_records."
-            : save.category !== undefined
-              ? "Another source keeps the result as it is, its category too: leave category out."
-              : save.fix !== undefined
-                ? "Another source keeps the result's values. If the user corrected a value, save the item as new or as a correction instead."
-                : undefined;
+            : save.fix !== undefined
+              ? "Another source keeps the result's values. If the user corrected a value, save the item as new or as a correction instead."
+              : undefined;
         if (wrong) {
           problem(`${at}.record`, save.record, wrong);
           continue;
@@ -450,14 +441,6 @@ export async function planItems(
           );
           continue;
         }
-        if (save.category !== undefined) {
-          problem(
-            `${at}.category`,
-            save.category,
-            "Another source keeps the saved result as it is, its category too: leave category out. To move the result to the other page, change its category in a save of its own after this one.",
-          );
-          continue;
-        }
         if (save.fix !== undefined) {
           problem(
             `${at}.fix`,
@@ -480,11 +463,6 @@ export async function planItems(
       }
     }
 
-    // A new result, or one that replaces the corrected one: the item's
-    // values, then the user's fix. A correction keeps the corrected
-    // result's category unless the AI gives one.
-    const category = save.category ?? before?.["category"];
-    const measurement = category === "measurement";
     // Its test: the AI's, or the corrected result's.
     if (save.in_test !== undefined) {
       const wrong = await testProblem(
@@ -500,7 +478,6 @@ export async function planItems(
     }
     let source: Source | undefined;
     const columns: Row = {
-      category,
       test_id: save.in_test ?? before?.["test_id"],
       test_number: save.test_number ?? null,
       test_second_number: save.test_second_number ?? null,
@@ -542,9 +519,7 @@ export async function planItems(
       problem(
         `${at}.item`,
         save.item,
-        measurement
-          ? `This measurement has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it, and a report's collection date isn't when it was measured"}). Ask the user when it was measured; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`
-          : `This item has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it"}). Ask the user when the sample was taken; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`,
+        `This item has no date Rufi can store (${date ? `"${date.label} ${date.date}": the order of day and month isn't certain` : "none is printed for it"}). Ask the user when the sample was taken or the measurement made; a rough date such as 'around August 2026' is fine. Give it in fix.fields.measured at the precision they gave, with the words it came from; never make one up.`,
       );
       continue;
     }

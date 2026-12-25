@@ -251,17 +251,12 @@ export interface Tables {
     media_type: string;
     created_at: string;
   };
-  follow_up_notices: {
-    person_id: string;
-    follow_up_id: string;
-    due: string;
-    state: string;
-  };
   follow_ups: {
     id: string;
     person_id: string;
     title: string;
-    due: string | null;
+    due_kind: string;
+    due_date: string | null;
     due_words: string | null;
     status: string;
     outcome: string | null;
@@ -307,15 +302,11 @@ export interface Tables {
     reader: string | null;
     created_at: string;
   };
-  medicine_notices: {
-    person_id: string;
-    medicine_use_id: string;
-    told: string;
-  };
   medicine_uses: {
     id: string;
     person_id: string;
     name: string;
+    display_name: string | null;
     strength: string | null;
     amount: string | null;
     directions: string | null;
@@ -339,6 +330,14 @@ export interface Tables {
     category: string;
     asserted: string | null;
     removed: number;
+  };
+  notices: {
+    person_id: string;
+    follow_up_id: string | null;
+    visit_id: string | null;
+    medicine_use_id: string | null;
+    told: string;
+    state: string | null;
   };
   operations: {
     id: string;
@@ -408,6 +407,8 @@ export interface Tables {
     document_id: string | null;
     page: number | null;
     visit_id: string | null;
+    quote: string | null;
+    bbox: string | null;
     operation_id: string | null;
     removed_by: string | null;
   };
@@ -416,35 +417,29 @@ export interface Tables {
     show: string | null;
     ring: string | null;
   };
-  reports: {
-    id: string;
-    person_id: string;
-    document_id: string;
-    issuer: string | null;
-    report_number: string | null;
-    collected: string | null;
-  };
   results: {
     id: string;
     person_id: string;
-    report_id: string | null;
-    category: string;
-    test_name: string;
     test_id: string;
+    document_id: string | null;
+    lab: string | null;
+    test_name: string;
     test_number: number | null;
     test_second_number: number | null;
     value_text: string;
     comparator: string | null;
     value_number: number | null;
+    second_number: number | null;
     unit: string | null;
     reference_range: string | null;
+    ref_low: number | null;
+    ref_high: number | null;
     flag_text: string | null;
     context_text: string | null;
     measured_at: string | null;
+    measured_words: string | null;
     entered_at: string;
     replaces_id: string | null;
-    second_number: number | null;
-    measured_words: string | null;
     removed: number;
   };
   settings: {
@@ -469,9 +464,11 @@ export interface Tables {
   tests: {
     id: string;
     person_id: string;
+    category: string;
     name: string;
     section: string | null;
     unit: string | null;
+    canonical_key: string | null;
     removed: number;
   };
   tool_calls: {
@@ -529,6 +526,7 @@ export interface Tables {
   visits: {
     id: string;
     person_id: string;
+    status: string;
     setting: string;
     date: string | null;
     date_words: string | null;

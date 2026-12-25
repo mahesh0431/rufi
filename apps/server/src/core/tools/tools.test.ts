@@ -132,7 +132,7 @@ describe("person scope and boundaries", () => {
       (
         await call({ store, personId: "asha" }, "get_records", {
           kind: "result",
-          report: "rep-ravi-jul",
+          report: "doc-ravi-jul",
         })
       ).ok,
     ).toBe(false);

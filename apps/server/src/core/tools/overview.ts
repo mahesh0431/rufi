@@ -68,7 +68,7 @@ async function readOverview(store: Store, personId: string) {
     .where("id", "=", personId)
     .executeTakeFirst();
   if (!person) return undefined;
-  const count = async (table: "reports" | "results" | "tests") =>
+  const count = async (table: "results" | "tests") =>
     (
       await query
         .selectFrom(table)
@@ -108,7 +108,7 @@ async function readOverview(store: Store, personId: string) {
       "t.id as test_id",
       "t.name as test",
       "r.value_text",
-      "r.category",
+      "t.category",
       "r.unit",
       "r.reference_range",
       "r.flag_text",
@@ -136,7 +136,13 @@ async function readOverview(store: Store, personId: string) {
         .where("sent_at", "is not", null)
         .executeTakeFirstOrThrow()
     ).n,
-    reports: await count("reports"),
+    reports: (
+      await query
+        .selectFrom("results")
+        .select(sql<number>`count(DISTINCT document_id)`.as("n"))
+        .where("person_id", "=", person.id)
+        .executeTakeFirstOrThrow()
+    ).n,
     tests: await count("tests"),
     results: currentCount,
     earlier_versions_kept: replaced,

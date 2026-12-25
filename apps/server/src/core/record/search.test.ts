@@ -168,14 +168,14 @@ describe("person-scoped record search", () => {
 
   it("excludes matched test IDs before SQL LIMIT so dense lab history never hides another test's result", async () => {
     store.db.exec(`
-      INSERT INTO tests (id, person_id, name, section, unit, removed) VALUES
-        ('tst-winter', 'asha', 'Fictional Winter Panel', 'Seasonal', 'U/L', 0),
-        ('tst-autumn', 'asha', 'Fictional Autumn Marker', 'Seasonal', 'mg/L', 0);
+      INSERT INTO tests (id, person_id, category, name, section, unit, removed) VALUES
+        ('tst-winter', 'asha', 'lab', 'Fictional Winter Panel', 'Seasonal', 'U/L', 0),
+        ('tst-autumn', 'asha', 'lab', 'Fictional Autumn Marker', 'Seasonal', 'mg/L', 0);
     `);
     const insertResult = store.db.prepare(`
       INSERT INTO results (
-        id, person_id, category, test_name, test_id, value_text, unit, context_text, measured_at, entered_at, removed
-      ) VALUES (?, 'asha', 'lab', ?, ?, ?, ?, ?, ?, ?, 0)
+        id, person_id, test_name, test_id, value_text, unit, context_text, measured_at, entered_at, removed
+      ) VALUES (?, 'asha', ?, ?, ?, ?, ?, ?, ?, 0)
     `);
     for (let i = 1; i <= 25; i++) {
       const day = String(i).padStart(2, "0");

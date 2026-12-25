@@ -22,6 +22,8 @@ export const SAVES_SHOWN = 5;
 
 /** A field of a stored record in the shape save_changes takes it. */
 function given(field: Field, row: Row): unknown {
+  if (field.type === "due" && row["due_kind"] === "next_visit")
+    return "next_visit";
   const value = row[field.column];
   if (value === null || value === undefined) return undefined;
   switch (field.type) {
@@ -84,6 +86,8 @@ export function fieldsOf(
     const value = given(field, row);
     if (value !== undefined) fields[name] = value;
   }
+  if (kind.name === "result" && row["category"])
+    fields.category = row["category"];
   return fields;
 }
 
@@ -100,7 +104,7 @@ export async function currentRecords(store: Store, personId: string) {
       continue;
     }
     const { rows } =
-      await sql<Row>`SELECT * FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
+      await sql<Row>`SELECT * FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ${kind.name === "visit" ? sql`AND r.status=${"completed"}` : sql``} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
         store.query,
       );
     if (rows.length === 0) continue;

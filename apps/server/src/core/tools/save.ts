@@ -33,8 +33,8 @@ const FIELDS = [
 export const saveChanges = defineTool({
   name: "save_changes",
   description: `Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.
-- changes: add, change (given fields only; null clears, status/certainty take "unknown"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref ("v1") lets later changes in this save cite {visit:{ref:"v1"}} or in_test:{ref:"t1"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from \`from\` — a bare yes is not a source). Results need category (lab|measurement), in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit category and in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only category/in_test/test numbers in place; values/date change only by amendment. Tests are never removed.
-- items: draft items ({item,version} from get_documents) as new (needs category, in_test), another_source (record:{id,version} or {item} of a new item in this save; no category/in_test/fix), or correction (record:{id,version}; inherits category/in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.
+- changes: add, change (given fields only; null clears, status/certainty take "unknown"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref ("v1") lets later changes in this save cite {visit:{ref:"v1"}} or in_test:{ref:"t1"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from \`from\` — a bare yes is not a source). Tests need category (lab|measurement). Results need in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only in_test/test numbers in place; values/date change only by amendment. Tests are never removed.
+- items: draft items ({item,version} from get_documents) as new (needs in_test), another_source (record:{id,version} or {item} of a new item in this save; no in_test/fix), or correction (record:{id,version}; inherits in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.
 - Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.
 ${FIELDS}`,
   input: SaveInput,
@@ -80,7 +80,6 @@ ${FIELDS}`,
           fields: {
             test: "HbA1c",
             value: "6.8",
-            category: "lab",
             number: 6.8,
             measured: { date: "2026-10-03", words: "3 Oct" },
             in_test: "0199a0f2-0000-7000-8000-00000000000c",
@@ -92,7 +91,7 @@ ${FIELDS}`,
     {
       changes: [
         {
-          kind: "result",
+          kind: "test",
           action: "change",
           id: "0199a0f2-0000-7000-8000-00000000000b",
           source: 41,
@@ -141,7 +140,12 @@ ${FIELDS}`,
           kind: "test",
           action: "add",
           ref: "t1",
-          fields: { name: "Creatinine", section: "Kidney", unit: "mg/dL" },
+          fields: {
+            category: "lab",
+            name: "Creatinine",
+            section: "Kidney",
+            unit: "mg/dL",
+          },
         },
       ],
       items: [
@@ -149,7 +153,6 @@ ${FIELDS}`,
           item: "0199a0f2-0000-7000-8000-000000000001",
           version: 1,
           as: "new",
-          category: "lab",
           in_test: { ref: "t1" },
           test_number: 1.1,
         },
@@ -163,7 +166,6 @@ ${FIELDS}`,
           item: "0199a0f2-0000-7000-8000-000000000003",
           version: 2,
           as: "new",
-          category: "lab",
           in_test: "0199a0f2-0000-7000-8000-00000000000c",
           test_number: 132,
           fix: { fields: { value: "132", number: 132 } },

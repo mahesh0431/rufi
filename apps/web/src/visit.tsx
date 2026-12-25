@@ -78,7 +78,7 @@ export function VisitPage({
           The doctor's words
         </h3>
         <article className="reply rounded-xl border border-line bg-surface px-5 py-4 [&>:first-child]:mt-0">
-          <Marked text={row.as_written} links={false} />
+          {row.as_written && <Marked text={row.as_written} links={false} />}
         </article>
       </section>
       <section aria-labelledby="from-visit" className="mt-6">

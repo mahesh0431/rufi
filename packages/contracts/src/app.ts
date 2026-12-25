@@ -18,6 +18,7 @@ export const APPEARANCE_HEADER = "x-rufi-appearance";
  * ('21:00'). Medicines come only when they ring on the Mac.
  */
 export const PersonNotices = Schema.Struct({
+  visits: Schema.optionalKey(Schema.Int),
   personId: Schema.String,
   due: Schema.Int,
   overdue: Schema.Int,

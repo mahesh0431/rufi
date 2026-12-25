@@ -193,6 +193,7 @@ export const KINDS: readonly Kind[] = [
     noun: "medicine use",
     fields: {
       name: required(text("name")),
+      display_name: text("display_name", "display name"),
       strength: text("strength"),
       amount: text("amount"),
       // As printed or said, whole; the timing beside it is Rufi AI's
@@ -297,12 +298,6 @@ export const KINDS: readonly Kind[] = [
     fields: {
       test: required(text("test_name", "test")),
       value: required(text("value_text", "value")),
-      // A lab result or a measurement: the AI's choice with the person,
-      // never worked out from the test's name (docs/adr/0013).
-      category: {
-        ...required(choice("category", ["lab", "measurement"])),
-        inheritsVia: "replaces",
-      },
       comparator: choice("comparator", ["<", "<=", ">", ">="]),
       number: number("value_number", "number"),
       second_number: number("second_number", "second number"),
@@ -344,6 +339,7 @@ export const KINDS: readonly Kind[] = [
     table: "visits",
     noun: "visit",
     fields: {
+      status: state("status", ["planned", "completed", "cancelled"]),
       setting: {
         ...text("setting"),
         notNull: true,
@@ -353,12 +349,12 @@ export const KINDS: readonly Kind[] = [
       doctor: text("doctor"),
       place: text("place"),
       reason: text("reason"),
-      as_written: required({
+      as_written: {
         column: "as_written",
         shown: "as written",
         input: Text(AS_WRITTEN_MAX),
         type: "value",
-      }),
+      },
     },
     label: visitLabel,
     inLabel: ["doctor", "place"],
@@ -447,6 +443,12 @@ export const KINDS: readonly Kind[] = [
     noun: "test",
     fields: {
       name: required(text("name")),
+      category: required(choice("category", ["lab", "measurement"])),
+      canonical_key: choice(
+        "canonical_key",
+        ["blood_pressure", "weight"],
+        "device measure",
+      ),
       section: text("section"),
       unit: text("unit"),
     },
@@ -461,7 +463,8 @@ export const KINDS: readonly Kind[] = [
     fields: {
       title: required(text("title")),
       due: {
-        column: "due",
+        column: "due_date",
+        wordsColumn: "due_words",
         shown: "due",
         input: Schema.Union([DateSaid, Schema.Literal("next_visit")]),
         type: "due",
@@ -515,12 +518,16 @@ export function columnsOf(field: Field, value: unknown): Row {
       return { [field.column]: value };
     case "boolean":
       return { [field.column]: value === null ? null : value ? 1 : 0 };
-    case "due":
+    case "due": {
+      const due = value as
+        | { date: string; words: string }
+        | "next_visit"
+        | null;
+      return due && due !== "next_visit"
+        ? { due_kind: "date", due_date: due.date, due_words: due.words }
+        : { due_kind: due ?? "none", due_date: null, due_words: null };
+    }
     case "date": {
-      // A due date is a date, or the next visit.
-      if (value === "next_visit") {
-        return { [field.column]: value, [wordsColumn(field)]: null };
-      }
       const said = value as { date: string; words: string } | null;
       return {
         [field.column]: said?.date ?? null,

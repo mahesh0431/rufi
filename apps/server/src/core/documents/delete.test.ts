@@ -224,7 +224,7 @@ describe("document deletion", () => {
 
   it("sweepFiles removes orphaned originals and caches of a committed delete while preserving live files", async () => {
     store.db.exec(
-      "UPDATE results SET removed = 1 WHERE report_id = 'rep-asha-aug'",
+      "UPDATE results SET removed = 1 WHERE document_id = 'doc-asha-aug'",
     );
     const heic = await add("asha", "sideways.heic", "sideways.heic");
     const [{ file_id: heicFile = "" } = {}] = rows(

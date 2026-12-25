@@ -204,62 +204,56 @@ CREATE TABLE page_copies (
   FOREIGN KEY (person_id, job_id) REFERENCES jobs (person_id, id)
 ) STRICT;
 
--- A report as printed, made when its results are saved. A draft's report
--- is its document: every save from that document uses one report (an
--- older Rufi's reports may span documents). document_id is its first
--- document; each result's actual page is kept in record_sources.
-CREATE TABLE reports (
-  id TEXT PRIMARY KEY,
-  person_id TEXT NOT NULL,
-  document_id TEXT NOT NULL,
-  issuer TEXT,           -- lab or clinic, as printed
-  report_number TEXT,    -- as printed
-  collected TEXT,        -- precision date
-  UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id)
-) STRICT;
-
--- One of a person's tests, such as Creatinine: what their results are
--- shown under, whatever each lab printed. The AI chooses each result's test
--- when it saves it, and the test's name and section, in its own words
--- (docs/adr/0028). Never removed: a test with no current results isn't
--- shown.
+-- One of a person's tests, such as Creatinine, or a measurement such as
+-- Blood pressure: what their results are shown under, whatever each lab
+-- printed. The AI chooses each result's test when it saves it, and the
+-- test's name and section, in its own words (docs/adr/0028). Never removed:
+-- a test with no current results isn't shown.
 CREATE TABLE tests (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  category TEXT NOT NULL CHECK (category IN ('lab', 'measurement')), -- which page its results are on: the AI's choice with the person
   name TEXT NOT NULL,          -- the AI's plain name for it, e.g. 'Creatinine'
   section TEXT,                -- the AI's words, e.g. 'Kidney'; none shows last
   unit TEXT,                   -- the unit its results' test_number is in, as the AI gave it; none for a test with no unit
+  -- The device type it is the same as ('blood_pressure', 'weight'), so a
+  -- clinic's values and a watch's or cuff's share one chart
+  -- (unified_measurements). Its unit is then mmHg or kg, set by Rufi.
+  canonical_key TEXT,
   removed INTEGER NOT NULL DEFAULT 0, -- always 0: a test is never removed
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  UNIQUE (person_id, canonical_key)
 ) STRICT;
 
 CREATE TABLE results (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
-  report_id TEXT,        -- null when typed in rather than read from a report
-  category TEXT NOT NULL CHECK (category IN ('lab', 'measurement')), -- the AI's choice with the person; the pages filter by it
-  test_name TEXT NOT NULL,     -- as printed
   test_id TEXT NOT NULL,       -- the person's test it belongs to, the AI's choice
+  document_id TEXT,            -- the report it was read from: its results show together; null when typed in
+  lab TEXT,                    -- that report's lab or clinic, as printed; stays when the document is deleted
+  test_name TEXT NOT NULL,     -- as printed
   test_number REAL,            -- the AI's number for it in its test's unit; none: not on the test's line
   test_second_number REAL,     -- the same for its second number
   value_text TEXT NOT NULL,    -- as printed, e.g. '<5', '6.8', 'Negative'
   comparator TEXT,             -- '<', '<=', '>' or '>=' when printed; '<5' is not 5
   value_number REAL,           -- the plain number, when there is one
+  second_number REAL,          -- a two-value result's second number: a blood pressure '128/84' is 128 and 84
   unit TEXT,                   -- as printed
   reference_range TEXT,        -- as printed
+  ref_low REAL,                -- the printed range's lower end, in the printed unit; null when it has none or isn't a plain range
+  ref_high REAL,               -- its upper end, the same
   flag_text TEXT,              -- 'High' / 'Low' only as printed; Rufi adds none
   context_text TEXT,           -- method or context as printed, e.g. 'Calculated', 'Fasting'
   measured_at TEXT,            -- when the sample was taken, or the measurement made (precision date or time)
+  measured_words TEXT,         -- the words for measured_at: the user's, or the date as printed with its label
   entered_at TEXT NOT NULL,    -- when it entered Rufi
   replaces_id TEXT,            -- an amended result points at the one it replaces
-  second_number REAL,          -- a two-value result's second number: a blood pressure '128/84' is 128 and 84
-  measured_words TEXT,         -- the words for measured_at: the user's, or the date as printed with its label
   removed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (person_id, id),
-  FOREIGN KEY (person_id, report_id) REFERENCES reports (person_id, id),
+  FOREIGN KEY (person_id, test_id) REFERENCES tests (person_id, id),
+  FOREIGN KEY (person_id, document_id) REFERENCES documents (person_id, id),
   FOREIGN KEY (person_id, replaces_id) REFERENCES results (person_id, id),
-  FOREIGN KEY (person_id, test_id) REFERENCES tests (person_id, id)
+  CHECK (ref_low IS NULL OR ref_high IS NULL OR ref_low <= ref_high)
 ) STRICT;
 
 -- One use of a medicine or supplement. Several uses of one medicine can
@@ -267,7 +261,8 @@ CREATE TABLE results (
 CREATE TABLE medicine_uses (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
-  name TEXT NOT NULL,
+  name TEXT NOT NULL,          -- as the label or the person says it: 'Shelcal 500'
+  display_name TEXT,           -- what the screens call it, when the label isn't plain: 'Calcium + vitamin D3'
   strength TEXT,               -- '500 mg'
   amount TEXT,                 -- how much is taken: '1 tablet'
   directions TEXT,             -- how to take it, as printed or said, whole: '1-0-1 after food × 5 days'
@@ -338,26 +333,29 @@ CREATE TABLE allergies (
   UNIQUE (person_id, id)
 ) STRICT;
 
--- A care event that happened (docs/adr/0021), its kind in the person's
--- words; a stay is admitted on date, discharged on ended.
--- It keeps the doctor's words as written, in Markdown with the
--- paper's own headings; for a visit told in the chat, the person's words.
--- The records saved from it cite it in record_sources. A visit to come is
--- a follow-up.
+-- A visit (docs/adr/0021), its kind in the person's words: one that
+-- happened, or an appointment to come (planned). A stay is admitted on date,
+-- discharged on ended. One that happened keeps the doctor's words as
+-- written, in Markdown with the paper's own headings; for a visit told in
+-- the chat, the person's words. The records saved from it cite it in
+-- record_sources. An appointment that happened becomes completed, the same
+-- row. What an appointment is about is in record_links.
 CREATE TABLE visits (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
+  status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('planned', 'completed', 'cancelled')),
   setting TEXT NOT NULL DEFAULT 'unknown',
-  date TEXT,                   -- when it happened; a hospital stay's admission
+  date TEXT,                   -- when it happened, or is planned; a hospital stay's admission
   date_words TEXT,
   ended TEXT,                  -- a hospital stay's discharge
   ended_words TEXT,
   doctor TEXT,                 -- as written: 'Dr A. Fictional, MBBS'
   place TEXT,                  -- as written: 'Lakeview Family Clinic'
   reason TEXT,                 -- a short line for lists: why they went, or the diagnosis, as written
-  as_written TEXT,             -- the doctor's words as written (Markdown)
+  as_written TEXT,             -- the doctor's words as written (Markdown); none before it happened
   removed INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  CHECK (status != 'planned' OR date IS NOT NULL)
 ) STRICT;
 
 -- A procedure or an immunisation. Planned care is not done care.
@@ -386,43 +384,45 @@ CREATE TABLE none_known (
   UNIQUE (person_id, id)
 ) STRICT;
 
--- Something to come back to (PLAN.md §2.2).
+-- Something to come back to that isn't an appointment: a question to ask, a
+-- test to repeat. What it is about is in record_links.
 CREATE TABLE follow_ups (
   id TEXT PRIMARY KEY,
   person_id TEXT NOT NULL REFERENCES people (id),
   title TEXT NOT NULL,
-  due TEXT,                    -- a date at its precision, 'next_visit', or null: none
+  due_kind TEXT NOT NULL DEFAULT 'none' CHECK (due_kind IN ('date', 'next_visit', 'none')),
+  due_date TEXT,               -- at its precision; only with due_kind 'date'
   due_words TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
   outcome TEXT,
-  linked_kind TEXT,            -- the record it is about, when there is one
+  linked_kind TEXT,
   linked_id TEXT,
   removed INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (person_id, id)
+  UNIQUE (person_id, id),
+  CHECK ((due_kind = 'date') = (due_date IS NOT NULL))
 ) STRICT;
 
--- The notices Rufi gave for follow-ups (docs/adr/0012): for each one, the
--- due it was for and the last state told (due, then overdue). Operational
--- state, not the record: no save writes it and no history keeps it. Only
--- the notice claim (core/record/notices.ts) writes it.
-CREATE TABLE follow_up_notices (
+-- The notices Rufi gave (docs/adr/0012, 0031): for a follow-up or an
+-- appointment, the due it was for and the last state told; for a medicine,
+-- the latest dose told or passed over. Operational state, not the record: no
+-- save writes it and no history keeps it. Only the notice claim
+-- (core/record/notices.ts) writes it.
+CREATE TABLE notices (
   person_id TEXT NOT NULL,
-  follow_up_id TEXT NOT NULL,
-  due TEXT NOT NULL,           -- the follow-up's due when the notice was given
-  state TEXT NOT NULL CHECK (state IN ('due', 'overdue')),
-  PRIMARY KEY (person_id, follow_up_id),
-  FOREIGN KEY (person_id, follow_up_id) REFERENCES follow_ups (person_id, id)
-) STRICT;
-
--- The reminders Rufi handled for medicines (docs/adr/0012, 0031): for each,
--- the latest dose the notice claim told or passed over. Operational state,
--- like follow_up_notices: no save writes it and no history keeps it.
-CREATE TABLE medicine_notices (
-  person_id TEXT NOT NULL,
-  medicine_use_id TEXT NOT NULL,
-  told TEXT NOT NULL,          -- the latest dose handled, local 'YYYY-MM-DDTHH:MM'
-  PRIMARY KEY (person_id, medicine_use_id),
-  FOREIGN KEY (person_id, medicine_use_id) REFERENCES medicine_uses (person_id, id)
+  follow_up_id TEXT,
+  visit_id TEXT,
+  medicine_use_id TEXT,
+  told TEXT NOT NULL,          -- the due or the dose, as it was when told: 'YYYY-MM-DDTHH:MM', or a due at its precision
+  state TEXT CHECK (state IN ('due', 'overdue')), -- a medicine has none; an appointment is never overdue
+  UNIQUE (person_id, follow_up_id),
+  UNIQUE (person_id, visit_id),
+  UNIQUE (person_id, medicine_use_id),
+  FOREIGN KEY (person_id, follow_up_id) REFERENCES follow_ups (person_id, id),
+  FOREIGN KEY (person_id, visit_id) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, medicine_use_id) REFERENCES medicine_uses (person_id, id),
+  CHECK ((follow_up_id IS NOT NULL) + (visit_id IS NOT NULL) + (medicine_use_id IS NOT NULL) = 1),
+  CHECK ((medicine_use_id IS NOT NULL) = (state IS NULL)),
+  CHECK (visit_id IS NULL OR state = 'due')
 ) STRICT;
 
 -- The dose log (docs/adr/0033): what the person said happened to a dose of
@@ -669,6 +669,10 @@ CREATE TABLE record_changes (
 -- entered in a form (the save that added it says which). Each is added by a save, and a later
 -- save may take it off (removed_by); it is never deleted. Saying "save it"
 -- isn't a source: it only says yes.
+--
+-- quote is the exact words it rests on. A message's quote is the person's
+-- own words, private to them: it never goes into a brief to share, a PDF or
+-- a copy. Deleting a document clears its pages' quotes and boxes.
 CREATE TABLE record_sources (
   person_id TEXT NOT NULL,
   kind TEXT NOT NULL,          -- the record's kind: 'result', 'symptom'...
@@ -678,7 +682,9 @@ CREATE TABLE record_sources (
   document_id TEXT,            -- document_page: the document and its page
   page INTEGER,
   visit_id TEXT,               -- visit: the Visit
-  operation_id TEXT,           -- the save that added it; null for one from before Rufi kept saves
+  quote TEXT,                  -- the words it rests on, from the message or the page's copy
+  bbox TEXT CHECK (bbox IS NULL OR json_valid(bbox)), -- document_page: where they are, as in document_extracts
+  operation_id TEXT,           -- the save that added it
   removed_by TEXT,             -- the save that took it off
   FOREIGN KEY (person_id, entry_id) REFERENCES transcript_entries (person_id, id),
   FOREIGN KEY (person_id, document_id, page) REFERENCES document_pages (person_id, document_id, position),
@@ -688,7 +694,9 @@ CREATE TABLE record_sources (
   CHECK ((type = 'message') = (entry_id IS NOT NULL)),
   CHECK ((type = 'document_page') = (document_id IS NOT NULL AND page IS NOT NULL)),
   CHECK ((type = 'visit') = (visit_id IS NOT NULL)),
-  CHECK (type != 'form' OR operation_id IS NOT NULL)
+  CHECK (type != 'form' OR operation_id IS NOT NULL),
+  CHECK (quote IS NULL OR type IN ('message', 'document_page')),
+  CHECK (bbox IS NULL OR type = 'document_page')
 ) STRICT;
 
 -- A visit brief the AI wrote from the saved record, in a chat. Its line in
@@ -847,13 +855,32 @@ CREATE TABLE device_workouts (
   CHECK (end_ms >= start_ms)
 ) STRICT, WITHOUT ROWID;
 
+-- Blood pressure and weight from both places, for one chart: the record's
+-- current results in a test with that canonical_key, and what the person's
+-- devices sent. Read only; the device tables and their sync know nothing of
+-- it. Times are local, as a result's are.
+CREATE VIEW unified_measurements AS
+  SELECT r.person_id, t.canonical_key AS metric, 'record' AS origin, r.id AS origin_id,
+    r.measured_at, r.test_number AS value, r.test_second_number AS value2,
+    r.value_text, CASE t.canonical_key WHEN 'blood_pressure' THEN 'mmHg' ELSE 'kg' END AS unit,
+    coalesce(r.lab, r.context_text) AS place
+  FROM results r JOIN tests t ON t.person_id = r.person_id AND t.id = r.test_id
+  WHERE t.canonical_key IN ('blood_pressure', 'weight')
+    AND r.removed = 0 AND r.test_number IS NOT NULL AND r.measured_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM results n WHERE n.person_id = r.person_id AND n.replaces_id = r.id AND n.removed = 0)
+  UNION ALL
+  SELECT d.person_id, d.metric, 'device', d.external_id,
+    strftime('%Y-%m-%dT%H:%M', d.start_ms / 1000 + coalesce(d.utc_offset, 0) * 60, 'unixepoch'),
+    d.value, d.value2, NULL, CASE d.metric WHEN 'blood_pressure' THEN 'mmHg' ELSE 'kg' END, d.producer_name
+  FROM device_readings d INDEXED BY device_readings_by_metric -- else SQLite reads all the person's readings
+  WHERE d.metric IN ('blood_pressure', 'weight') AND d.value IS NOT NULL;
+
 CREATE INDEX documents_by_added ON documents (person_id, added_at);
 CREATE INDEX documents_by_add ON documents (person_id, from_document);
 CREATE INDEX jobs_by_agent ON jobs (agent_id, state);
 CREATE INDEX jobs_by_document ON jobs (person_id, document_id, created_at);
 CREATE INDEX page_copies_by_job ON page_copies (person_id, job_id);
-CREATE INDEX reports_by_document ON reports (person_id, document_id);
-CREATE INDEX results_by_report ON results (person_id, report_id);
+CREATE INDEX results_by_document ON results (person_id, document_id);
 CREATE INDEX results_by_test ON results (person_id, test_id, measured_at);
 CREATE INDEX results_by_replaced ON results (person_id, replaces_id); -- current results leave out replaced ones
 CREATE INDEX turns_by_chat ON turns (person_id, chat_id, started_at);

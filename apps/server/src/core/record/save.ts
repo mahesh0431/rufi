@@ -1,3 +1,4 @@
+import { parseReferenceRange } from "./ranges.ts";
 // A save to the record (docs/adr/0005): the AI's save_changes call, after
 // the user said yes in the chat, or what the person entered in a form (the
 // welcome, the profile page, Settings), which says where it came from in
@@ -74,6 +75,15 @@ const DONE = { add: "added", remove: "removed", restore: "restored" } as const;
 const From = Schema.Union([
   Schema.Struct({
     document: Id,
+    quote: Schema.optionalKey(Schema.String),
+    bbox: Schema.optionalKey(
+      Schema.Tuple([
+        Schema.Number,
+        Schema.Number,
+        Schema.Number,
+        Schema.Number,
+      ]),
+    ),
     page: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
   Schema.Struct({
@@ -100,6 +110,7 @@ function changeOf(kind: Kind) {
     id: Schema.optionalKey(Id),
     ref: Schema.optionalKey(Id),
     source: Schema.optionalKey(Position),
+    quote: Schema.optionalKey(Schema.String),
     from: Schema.optionalKey(Schema.Array(From).check(Schema.isMinLength(1))),
     fields: Schema.optionalKey(Schema.Struct(fields)),
   }).check(
@@ -285,6 +296,7 @@ type Where = {
 
 /** A message of the user's a change rests on. */
 export interface Source {
+  quote?: string;
   id: string;
   /** When it was sent, in the Mac's local time. */
   local: string;
@@ -297,6 +309,8 @@ export type MessageAt = (
 
 /** A page of a document a record rests on. */
 interface Page {
+  quote?: string | null;
+  bbox?: readonly number[];
   document: string;
   page: number;
   /** Its file's name. */
@@ -461,6 +475,7 @@ export async function saveChanges(
       continue;
     }
 
+    if (source && change.quote !== undefined) source.quote = change.quote;
     let before: Row | undefined;
     if (change.action !== "add") {
       const id = change.id ?? "";
@@ -597,7 +612,7 @@ export async function saveChanges(
     }
 
     if (change.action === "add") {
-      // An amended result keeps the category of the one it replaces,
+      // An amended result keeps the test of the one it replaces,
       // unless the change gives one.
       for (const [name, field] of Object.entries(kind.fields)) {
         if (field.inheritsVia === undefined || name in given) continue;
@@ -618,6 +633,16 @@ export async function saveChanges(
           );
         }
       }
+    }
+    if (
+      kind.name === "visit" &&
+      { ...before, ...columns }.status === "planned" &&
+      !{ ...before, ...columns }.date
+    )
+      problem(at, given, "Give a date for a planned visit.");
+    if (kind.name === "test") {
+      const key = { ...before, ...columns }.canonical_key;
+      if (key) columns.unit = key === "blood_pressure" ? "mmHg" : "kg";
     }
     if (change.action === "add" && kind.asserted) {
       columns.asserted = (source?.local ?? localTime(where.now)).slice(0, 10);
@@ -901,7 +926,7 @@ async function recordOf(
   id: string,
 ): Promise<Row | undefined> {
   const { rows } =
-    await sql<Row>`SELECT * FROM ${sql.table(kind.table)} WHERE person_id = ${personId} AND id = ${id}`.execute(
+    await sql<Row>`SELECT r.* ${kind.name === "result" ? sql`, (SELECT category FROM tests t WHERE t.person_id=r.person_id AND t.id=r.test_id) AS category` : sql``} FROM ${sql.table(kind.table)} r WHERE r.person_id = ${personId} AND r.id = ${id}`.execute(
       trx,
     );
   return rows[0];
@@ -1027,12 +1052,11 @@ async function sourcesNamed(
 }
 
 /**
- * What a change may set on a result read from a report: its category, and
+ * What a change may set on a result read from a report:
  * its test with its numbers in the test's unit. What it prints and its date
  * change only by amendment.
  */
 const UNPRINTED: readonly string[] = [
-  "category",
   "in_test",
   "test_number",
   "test_second_number",
@@ -1047,11 +1071,11 @@ function stateProblem(
 ): string | undefined {
   if (
     kind.name === "result" &&
-    row["report_id"] !== null &&
+    row["document_id"] !== null &&
     action === "change" &&
     Object.keys(given).some((name) => !UNPRINTED.includes(name))
   ) {
-    return "This result was read from a document, so what it prints and its date change only by amendment: add a new result with replaces set to this id. Only its category, its test and its numbers in the test's unit change in place, in a change of their own.";
+    return "This result was read from a document, so what it prints and its date change only by amendment: add a new result with replaces set to this id. Only its test and its numbers in the test's unit change in place, in a change of their own.";
   }
   const removed = row["removed"] === 1;
   if (action === "change" && removed) {
@@ -1175,6 +1199,11 @@ async function write(
 ): Promise<Written> {
   const table = sql.table(change.kind.table);
   const columns: Row = { ...change.columns };
+  if (change.kind.name === "result" && "reference_range" in columns) {
+    const range = parseReferenceRange(columns.reference_range as string | null);
+    columns.ref_low = range?.low ?? null;
+    columns.ref_high = range?.high ?? null;
+  }
   let id = change.id ?? "";
   // A draft item's page, then the pages and Visits the change named.
   const cites: Cite[] = [
@@ -1189,6 +1218,7 @@ async function write(
       ? change.source && {
           type: "message" as const,
           entry_id: change.source.id,
+          quote: change.source.quote ?? null,
           document_id: null,
           page: null,
           visit_id: null,
@@ -1209,6 +1239,12 @@ async function write(
         ? source
         : {
             type: source.type,
+            quote:
+              source.type === "document_page" ? (source.quote ?? null) : null,
+            bbox:
+              source.type === "document_page" && source.bbox
+                ? JSON.stringify(source.bbox)
+                : null,
             entry_id: null,
             document_id:
               source.type === "document_page" ? source.document : null,
@@ -1242,11 +1278,8 @@ async function write(
       Object.assign(columns, { id, person_id: where.personId });
       if (change.kind.name === "result") columns["entered_at"] = where.now;
       if (change.report) {
-        columns["report_id"] = await reportFor(
-          trx,
-          where.personId,
-          change.report,
-        );
+        columns.document_id = change.report.document;
+        columns.lab = change.report.issuer;
       }
       const names = Object.keys(columns);
       await sql`INSERT INTO ${table} (${sql.join(names.map((name) => sql.ref(name)))}) VALUES (${sql.join(names.map((name) => columns[name]))})`.execute(
@@ -1376,37 +1409,6 @@ async function currentSource(
     visit_id: from.visit,
   });
   return linked && { type: "visit", id: from.visit };
-}
-
-/** The report a result goes in: its document's, reused within it. */
-async function reportFor(
-  trx: Transaction<Tables>,
-  personId: string,
-  key: NonNullable<Planned["report"]>,
-): Promise<string> {
-  const found = await trx
-    .selectFrom("reports")
-    .select("id")
-    .where("person_id", "=", personId)
-    .where("document_id", "=", key.document)
-    .where("issuer", "is", key.issuer)
-    .where("report_number", "is", key.number)
-    .where("collected", "is", key.collected)
-    .executeTakeFirst();
-  if (found) return found.id;
-  const id = uuid();
-  await trx
-    .insertInto("reports")
-    .values({
-      id,
-      person_id: personId,
-      document_id: key.document,
-      issuer: key.issuer,
-      report_number: key.number,
-      collected: key.collected,
-    })
-    .execute();
-  return id;
 }
 
 /**
@@ -1552,7 +1554,7 @@ const storedOf = (field: Field, row: Row) =>
     field.type === "link"
       ? [row["linked_kind"], row["linked_id"]]
       : field.type === "date" || field.type === "due"
-        ? [row[field.column], row[wordsColumn(field)]]
+        ? [row[field.column], row[wordsColumn(field)], row["due_kind"]]
         : field.type === "amount"
           ? [row[field.column], row[unitColumn(field)]]
           : [row[field.column]],
@@ -1560,7 +1562,10 @@ const storedOf = (field: Field, row: Row) =>
 
 /** A field of a stored record, in full, as a receipt says it; undefined when unknown. */
 function shownField(field: Field, row: Row, links: Links): string | undefined {
-  const value = row[field.column];
+  const value =
+    field.type === "due" && row["due_kind"] === "next_visit"
+      ? "next_visit"
+      : row[field.column];
   if (value === null || value === undefined) return undefined;
   if (field.said) return field.said(value);
   switch (field.type) {

@@ -79,8 +79,7 @@ export function inspect(
       .prepare(
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'reports'",
       )
-      .get() &&
-    (version === 42 || shape(db) !== shapeOf(SCHEMA))
+      .get()
   )
     return { state: "retired" };
   if (version > migrations.length) return { state: "newer", version };
