@@ -1,8 +1,6 @@
 // The record's versions (docs/adr/0011). `PRAGMA user_version` holds the
 // version; version n is what migrations 1 to n make, and schema.sql is the
-// last one (a test checks). Migration 1 is the first record, as Rufi made it
-// before it had versions: such a record has version 0 and is known by its
-// exact shape. Rufi upgrades an older record at start, all pending
+// last one (a test checks). Rufi upgrades an older record at start, all pending
 // migrations in one transaction, and opens nothing it doesn't know.
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -18,54 +16,12 @@ export const SCHEMA = read("schema.sql");
  * One that has shipped never changes; a change is a new one at the end.
  * No BEGIN, COMMIT or PRAGMA in them: the runner does those.
  */
-export const MIGRATIONS: readonly string[] = [
-  read("migrations/0001-first-record.sql"),
-  read("migrations/0002-save-order.sql"),
-  read("migrations/0003-follow-up-notices.sql"),
-  read("migrations/0004-result-categories.sql"),
-  read("migrations/0005-deleted-documents.sql"),
-  read("migrations/0006-picture-lines.sql"),
-  read("migrations/0007-activity-notes.sql"),
-  read("migrations/0008-save-warnings.sql"),
-  read("migrations/0009-reader-retries.sql"),
-  read("migrations/0010-chat-memory.sql"),
-  read("migrations/0011-page-copies.sql"),
-  read("migrations/0012-rufi-ai-sorts.sql"),
-  read("migrations/0013-drop-save-warnings-and-draft-reports.sql"),
-  read("migrations/0014-reply-status.sql"),
-  read("migrations/0015-visits.sql"),
-  read("migrations/0016-files-start-on-send.sql"),
-  read("migrations/0017-device-data.sql"),
-  read("migrations/0018-agents-keep-in-step.sql"),
-  read("migrations/0019-reply-questions.sql"),
-  read("migrations/0020-waiting-messages-go-to-the-agent-queue.sql"),
-  read("migrations/0021-every-agent-keeps-its-calls.sql"),
-  read("migrations/0022-replies-say-which-agent-woke-them.sql"),
-  read("migrations/0023-a-chats-model-keeps-its-provider.sql"),
-  read("migrations/0024-agents-messages-show-in-the-chat.sql"),
-  read("migrations/0025-four-models-always-there.sql"),
-  read("migrations/0026-each-reply-keeps-its-effort.sql"),
-  read("migrations/0027-profiles.sql"),
-  read("migrations/0028-tests.sql"),
-  read("migrations/0029-a-click-keeps-what-the-ai-got.sql"),
-  read("migrations/0030-medicines-keep-their-times.sql"),
-  read("migrations/0031-paired-apps.sql"),
-  read("migrations/0032-the-dose-log.sql"),
-  read("migrations/0033-reminder-settings.sql"),
-  read("migrations/0034-a-message-is-what-the-ai-gets.sql"),
-  read("migrations/0035-a-job-per-hand-off.sql"),
-  read("migrations/0036-a-question-card.sql"),
-  read("migrations/0037-a-question-cards-answers-are-objects.sql"),
-  read("migrations/0038-device-data-v2.sql"),
-  read("migrations/0039-chat-queue-device.sql"),
-  read("migrations/0040-receipt-details.sql"),
-  read("migrations/0041-brief-charts.sql"),
-  read("migrations/0042-home-layouts.sql"),
-];
+export const MIGRATIONS: readonly string[] = [read("migrations/0001-v1.sql")];
 
 /** What a database file is, read without changing it. */
 export type Found =
   | { state: "empty" }
+  | { state: "retired" }
   | { state: "current" }
   | { state: "older"; version: number }
   | { state: "newer"; version: number }
@@ -118,17 +74,24 @@ export function inspect(
   const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
     user_version: number;
   };
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'reports'",
+      )
+      .get() &&
+    (version === 42 || shape(db) !== shapeOf(SCHEMA))
+  )
+    return { state: "retired" };
   if (version > migrations.length) return { state: "newer", version };
   const found = shape(db);
   if (version === 0 && found === "[]") return { state: "empty" };
-  // Version 0 with the first record's shape: made before versions.
-  const known = Math.max(version, 1);
-  if (found !== shapeOf(migrations.slice(0, known).join("\n"))) {
+  if (found !== shapeOf(migrations.slice(0, version).join("\n"))) {
     return { state: "unknown", version };
   }
-  return known === migrations.length
+  return version === migrations.length
     ? { state: "current" }
-    : { state: "older", version: known };
+    : { state: "older", version };
 }
 
 /** Why SQLite's own checks fail on the database, or undefined when they pass. */

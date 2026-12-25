@@ -99,6 +99,10 @@ export function checkDatabase(path: string): void {
   }
   try {
     const found = inspect(db);
+    if (found.state === "retired")
+      throw new CheckFailed(
+        "This backup was made before Rufi 1.0. Rufi left it unchanged.",
+      );
     if (found.state === "newer") {
       throw new CheckFailed(
         "The backup is from a newer Rufi, which this one can't use.",

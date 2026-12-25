@@ -66,13 +66,15 @@ export class CantOpen extends Error {
   readonly found: Found;
   constructor(path: string, found: Found) {
     super(
-      found.state === "older"
-        ? `${path} is from an older Rufi. Start Rufi to upgrade it.`
-        : found.state === "newer"
-          ? `Rufi can't open ${path}: it was made by a newer Rufi. Update Rufi to open it; this one left it unchanged.`
-          : found.state === "empty"
-            ? `Rufi can't open ${path}: the record is empty, so it left it unchanged. To bring it back, restore your last backup into a new folder (Help: Backups and export).`
-            : `Rufi can't open ${path}: it isn't a record this Rufi knows, so it left it unchanged.`,
+      found.state === "retired"
+        ? `Rufi can't open ${path}: it was made before Rufi 1.0. Rufi left it unchanged. Move that folder away and start Rufi again to make a new one.`
+        : found.state === "older"
+          ? `${path} is from an older Rufi. Start Rufi to upgrade it.`
+          : found.state === "newer"
+            ? `Rufi can't open ${path}: it was made by a newer Rufi. Update Rufi to open it; this one left it unchanged.`
+            : found.state === "empty"
+              ? `Rufi can't open ${path}: the record is empty, so it left it unchanged. To bring it back, restore your last backup into a new folder (Help: Backups and export).`
+              : `Rufi can't open ${path}: it isn't a record this Rufi knows, so it left it unchanged.`,
     );
     this.found = found;
   }

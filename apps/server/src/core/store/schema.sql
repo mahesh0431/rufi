@@ -958,4 +958,4 @@ CREATE TABLE home_layout_proposals (
 CREATE UNIQUE INDEX home_layout_pending ON home_layout_proposals (person_id) WHERE state = 'pending';
 
 -- The version this file makes: the number of migrations (./migrations.ts).
-PRAGMA user_version = 42;
+PRAGMA user_version = 1;

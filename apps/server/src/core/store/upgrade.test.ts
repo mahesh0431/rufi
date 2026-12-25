@@ -59,6 +59,19 @@ describe("migration runner", () => {
   });
 
   it.each([
+    ...[0, 1, 42].map((version) => ({
+      record: `a pre-1.0 record at version ${String(version)}`,
+      prepare: async () => {
+        await writeFile(markerPath(home), "{}");
+        const db = new DatabaseSync(databasePath(home));
+        db.exec(
+          `CREATE TABLE reports (id TEXT); PRAGMA user_version = ${String(version)}`,
+        );
+        db.close();
+      },
+      refusal: "before Rufi 1.0",
+      empty: false,
+    })),
     {
       record: "a newer Rufi's record",
       prepare: async () => {
