@@ -64,7 +64,7 @@ export const getDocuments = defineTool({
   name: "get_documents",
   description: `Reads the active person's documents (read only; Rufi chooses the person).
 - No args: newest-first list with status (not_read|reading|done), ended reason (not_started|no_save|stopped|failed|agent_lost), sorting state, files/pages.
-- document: metadata, version, add siblings/unsorted pages, pages, and draft items (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).
+- document: metadata, version, add siblings/unsorted pages, pages, result items and other extracts (unsaved — never treat as saved record; fixed_by_user/drafted show user edits; out_of_date marks stale copies).
 - document + page: page image first (authoritative over PDF text), reader copy, and PDF text if any; add full_size:true only when print is too small.
 - document + copies:true: reader Markdown copies with unclear marks (2[3?], [unclear:...], ~~struck~~, [handwritten:...]) and reading versions.
 Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART.items)} items, ${String(PART.copies)} copies; pass \`next\` as \`after\`.`,
@@ -402,7 +402,7 @@ Caps: ${String(PART.documents)} docs, ${String(PART.pages)} pages, ${String(PART
       version: document.version,
       ...shownStatus(status),
       ...(status?.status === "reading" && {
-        reading: `copied ${String(status.saved)} of ${String(status.of)} pages so far; sort it once the reading has ended`,
+        reading: `copied ${String(status.saved)} of ${String(status.of)} pages so far`,
       }),
       ...(add &&
         (siblings.length > 1 || waiting.length > 0) && {

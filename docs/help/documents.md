@@ -1,6 +1,6 @@
 # Documents
 
-You can add lab reports and other documents to Rufi as PDFs or photos. Rufi keeps each original exactly as it came, so you can always look at it again. When you send a document, Rufi AI has it read, so you don't have to type its results: a reader, an agent Rufi AI starts, copies each page, then Rufi AI sorts the file into documents and drafts their results. This page says how to add documents, how Rufi reads and sorts them, how to check the drafts, how to save the results to your health record, how to look at an original, and how to delete a document.
+Add lab reports and other papers as PDFs or photos. Rufi keeps the originals. When you send a file, Rufi AI starts a sub-agent to read it, sort it into documents and prepare drafts. You can keep talking to Rufi AI while it works. You choose what goes into your health record.
 
 You can also ask the AI about a document in the chat, and it looks at the pages it needs (see [Your data and the AI](your-data-and-the-ai.md#the-pages-the-ai-looks-at)).
 
@@ -63,29 +63,29 @@ To show one kind only, choose it in the list at the top left.
 
 ## How Rufi reads a document
 
-Rufi reads a file in two steps. First a **reader** copies each page, exactly as printed, as text with its tables: every value (`<5` stays `<5`, `1,25` stays `1,25`), unit, range, the lab's own flag, the dates, names and everything else on the page. Where something is unclear, such as a smudged digit, handwriting or a crossed-out value, it marks it in the copy, for example `1[0?]4`. The reader decides nothing: not what the file is, not its date, not which values are results. It saves nothing to your health record.
+Rufi reads a file in two steps. First a **reader** copies each page, exactly as printed, as text with its tables: every value (`<5` stays `<5`, `1,25` stays `1,25`), unit, range, the lab's own flag, the dates, names and everything else on the page. Where something is unclear, such as a smudged digit, handwriting or a crossed-out value, it marks it in the copy, for example `1[0?]4`. It finishes copying before deciding which values belong to which report.
 
 A reader is an agent that **Rufi AI**, the AI you chat with, starts for a file, with Rufi's instructions for copying pages (see [When the AI starts agents of its own](chat.md#when-the-ai-starts-agents-of-its-own)). It reads every page from its image, always, as you would read the paper. When a PDF also has its own text, the reader may use it to confirm a character it sees, never in place of the image; where the two differ, it copies what the image shows and notes the difference. A scan or a photo is read from its image alone, with the same care. A page goes to the reader at the usual size; when print is too small to read, it can look at that page again at full size, which uses more of your AI plan (see [The pages the AI looks at](your-data-and-the-ai.md#the-pages-the-ai-looks-at)). When it has copied every page it was asked to read, it saves the copies with Rufi's tools, all at once.
 
-Then Rufi AI sorts the file (see [How Rufi AI sorts a file](#how-rufi-ai-sorts-a-file)).
+The same agent then [sorts the file](#how-rufi-ai-sorts-a-file) from its saved copies.
 
-The reader sends the document's pages to the AI its model runs on (Codex on your ChatGPT plan, or Claude) to read them, and Rufi AI gets their copies to sort them. The first run tells you this once. A document that was already read isn't read again when you send it again; only a page you ask to read again is (see [Retry](#retry)).
+The pages go to the AI service the reader uses. The first run tells you this once. A document that was already read isn't read again when you send it again; only a page you ask to read again is (see [Retry](#retry)).
 
 ### How Rufi AI has files read
 
-When your message brings files that aren't read yet, Rufi tells Rufi AI which ones, and which of their pages to read. How to have them read is Rufi AI's choice:
+When you send a file, Rufi tells Rufi AI which pages need reading.
 
-- It can start a reader for each file, or give a file to a reader that is still at work. A long document can go to several readers, each with some of its pages, and a reader can share its pages with a helper of its own.
-- It chooses each reader's model and effort among Rufi's four models: a clear printed PDF may need less than handwriting or a blurred photo. It can look at how much of your plan is left first.
+- One sub-agent takes the file through to drafts, even for a single page. It can ask another agent to copy some pages. Only the one responsible for the file sorts it.
+- Rufi AI chooses the model and effort for the work.
 - When a reading ends before its pages are saved, it can start a reader again, on the same model or another, or tell you what happened and let you choose.
 - When Rufi AI gives a file to a reader, Rufi keeps that the reader is reading it. Before it starts a reader, Rufi AI looks at whether the file is being read. If you ask it to read a file while its reader is still at work, Rufi AI tells you it is still being read and starts no other. A reader that is stuck or failed it can stop, then start a fresh one.
 
 ### While a document is read
 
 - Your reply starts at once, with your message. In its Activity (see [Activity](chat.md#activity)), each reader Rufi AI started is one line, such as **Reading thyrocare-aug.pdf**, with its status. While a reader works, it is also a chip above the message box. Click either to see what the reader does, in its pop-up. Each page it reads is a step there; open it to see the page's image the reader got.
-- Rufi AI may tell you what is being read and end its reply. Each reader's result shows in the chat under its name and wakes Rufi AI: a reply starts by itself, and Rufi AI sorts the file and tells you what it found.
+- Rufi AI can end its reply while work continues. The sub-agent's result appears under its name and brings Rufi AI back to answer you or ask for a decision.
 - **Stop** ends the reply, not its readers. To stop a reader, use **Stop** in its pop-up, or ask Rufi AI.
-- On the Documents page, the file says **Reading** while its reader, or a helper the reader started, works on its pages, with no **Retry**. Once every page it was given is saved, it says **Not sorted yet** until Rufi AI sorts it.
+- On the Documents page, the file says **Reading** while its reader, or a helper the reader started, works on its pages, with no **Retry**. Once every page it was given is saved, it says **Not sorted yet** until the reader sorts it.
 - A message you send meanwhile goes as you choose: steered, it goes into the reply that runs; queued, it waits for a reply of its own (see [While the AI replies](chat.md#while-the-ai-replies)). A message with files goes the same way.
 
 ### When the reading ends
@@ -94,17 +94,17 @@ Each page shows as read as soon as the reader saves it. The count covers the who
 
 ## How Rufi AI sorts a file
 
-When a reader's result comes back, Rufi AI reads the page copies and sorts the file, at once or together with your other files, and tells you what it found, beside its answer to what you wrote. It can't save anything to your health record, set anything aside or write a visit brief until you say yes in the chat.
+The reader uses the saved copies to sort the file and prepare drafts. Rufi AI brings any decisions back to you in the chat. Preparing a draft leaves your health record unchanged.
 
-- **It splits the file into documents**, one for each report or paper, and gives each its kind, its date and, for a report, its lab and report number as printed. A report's pages stay together, also a page that goes on with its table and prints no lab or date. A prescription or a letter is a document of its own. Each one has its own row on the Documents page, with its pages: **mixed-pile.pdf · pages 1–2 of 5**, **pages 3–4 of 5**, **page 5 of 5**.
+- **It splits the file into documents**, one for each report or paper, and gives each a title, a summary, its kind, its date and, for a report, its lab and report number as printed. A report's pages stay together, also a page that goes on with its table and prints no lab or date. A prescription or a letter is a document of its own. Each one has its own row on the Documents page, with its pages: **mixed-pile.pdf · pages 1–2 of 5**, **pages 3–4 of 5**, **page 5 of 5**.
 - **It drafts the results**: every current lab result, and measurements such as a blood pressure taken at a visit, each with its date and the words it came from on its page. A column of earlier results isn't drafted.
-- **It can pick out other details** such as the visit and medicines on a prescription. These stay with the paper until you confirm what to save in your record.
+- **It can pick out other details** such as visits, medicines, conditions and follow-ups. Rufi AI checks which prescribed medicines you actually take before saving them.
 - **It says what is worth a look**, in a few plain words: a digit the reader marked unclear, a value written by hand, or crossed out and written again. Most results need none. Where the reader marked a digit unclear, the draft's value is Rufi AI's reading (**104**), the value that would be saved; the marks (**1[0?]4**) stay in the words it came from.
-- **It tells you in a few lines** what it found, for example "I sorted mixed-pile.pdf into 3 documents: a Sunrise Labs report from 12 Mar 2026 (14 results, 1 worth a look), a Northgate report from 20 Aug 2026 (12 results) and a prescription from 3 Sep 2026 (3 measurements). Nothing is saved yet." Each document it names links to its page, to check its results. When it can't tell, for example whether two reports are one, or whose a report is, it asks you instead, and sorts once you answer.
+- **It tells you in a few lines** what it found, for example "I sorted mixed-pile.pdf into 3 documents: a Sunrise Labs report from 12 Mar 2026 (14 results, 1 worth a look), a Northgate report from 20 Aug 2026 (12 results) and a prescription from 3 Sep 2026 (3 measurements). Nothing is saved yet." Each document it names links to its page, to check its results. When it can't tell, for example whether two reports are one, or whose a report is, it asks Rufi AI to check with you before it continues.
 
 The same report added twice, such as a PDF and a photo of it, stays two documents. Rufi AI says it looks like another copy; when you save, it offers the results as another source of the ones already saved.
 
-Each sort is kept whole or not at all: if Rufi can't keep it (for example, it puts a page in two documents), it keeps none of it and tells Rufi AI why, and it tries again. Rufi AI can sort part of a file now and the rest later; until then the file shows **Not sorted yet**. What a draft says is Rufi AI's reading of the page; you check it before you save.
+Rufi keeps a sort only if it can keep the whole change. If a page was included twice, for example, the reader can correct it and try again. The file shows **Not sorted yet** while pages still need sorting.
 
 The drafts are kept as **draft items**: they wait for you and stay across restarts, but they aren't part of your health record yet, so they don't count in your Overview or your trends until you save them (see [Save results to your health record](#save-results-to-your-health-record)). When you ask about a result, the AI also reads the drafts of your documents, and it says that a value it gives from one isn't saved yet.
 
@@ -112,14 +112,14 @@ The drafts are kept as **draft items**: they wait for you and stay across restar
 
 A file that was read and not sorted shows **Not sorted yet** on the Documents page and on its own page, and has **Ask Rufi**:
 
-- **Rufi AI asked you about it.** Answer in the chat, and Rufi AI sorts it then.
-- **Rufi AI's reply failed or was stopped** after the reading. The copies are kept, and nothing is copied again. Send the file's chip again (**Ask Rufi** on its row), or say "sort it", and Rufi AI sorts it.
+- **Rufi AI asked you about it.** Answer in the chat. Rufi AI passes your answer to the sub-agent.
+- **The sub-agent stopped or failed after reading.** The copies are kept. Send the file's chip again with **Ask Rufi** or ask in chat to finish sorting.
 
-Rufi AI sorts a file when its reading comes back. If that reply doesn't finish, nothing tries again by itself.
+If the sub-agent is still working, you can follow its progress in the chat.
 
 ### A file sorted wrong
 
-Tell the AI in the chat, for example "pages 3 and 4 are one letter". It sorts that file again in your reply, as you say: the drafts of the pages that change are made again. Drafts you fixed, set aside or saved stay as they are, and move with their page. A document keeps the kind, lab and date you don't correct. A page that a saved result came from can't move to another document: the AI tells you so.
+Tell the AI in the chat, for example "pages 3 and 4 are one letter". Rufi AI passes the correction to the sub-agent. When it sorts the file again, the drafts of the pages that change are made again. Drafts you fixed, set aside or saved stay as they are, and move with their page. A document keeps the kind, lab and date you don't correct. A page that a saved result came from can't move to another document: the AI tells you so.
 
 ### What the marks mean
 
@@ -188,7 +188,7 @@ A reader can fail or be stopped before it saves its copies, or never start. Its 
 
 ### Retry
 
-A file whose reading ended before its pages were saved has **Retry** on the Documents page and on its own page, and so does a file that was never read. While a reader is at work on it, the file says **Reading** and has no **Retry**. A page that couldn't be read or wasn't looked at has it on its heading. These put the document's chip in the chat box, marked **· read again**, and open the chat. Nothing is read until you send; if you take the chip out, nothing was queued. When you send, Rufi tells Rufi AI which pages to read: only the pages that couldn't be read or weren't looked at. Rufi AI has them read and sorts just those pages into their document: the drafts already made, and any you changed, stay as they are. Sending a document's chip again, without that mark, doesn't ask for its unreadable pages again, so "save it" never waits for a page that can't be read.
+A file whose reading ended before its pages were saved has **Retry** on the Documents page and on its own page, and so does a file that was never read. While a reader is at work on it, the file says **Reading** and has no **Retry**. A page that couldn't be read or wasn't looked at has it on its heading. These put the document's chip in the chat box, marked **· read again**, and open the chat. Nothing is read until you send; if you take the chip out, nothing was queued. When you send, Rufi tells Rufi AI which pages to read: only the pages that couldn't be read or weren't looked at. The sub-agent reads and sorts just those pages into their document. the drafts already made, and any you changed, stay as they are. Sending a document's chip again, without that mark, doesn't ask for its unreadable pages again, so "save it" never waits for a page that can't be read.
 
 You can also ask Rufi AI in the chat to read a document, or a page of it, again.
 

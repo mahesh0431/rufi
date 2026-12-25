@@ -1,7 +1,7 @@
 // Empirical verification & regression proofs for query_health_data:
 // 1. P0 Person isolation + zero-disk proof (2 people in 1 home, alternating
 //    Asha -> Ravi -> Asha, include_removed toggle, zero files in home/ai,
-//    reader role exclusion, generic no-person refusal without leaking names).
+//    tool scope, generic no-person refusal without leaking names).
 // 2. P1 Lifecycle / Clear proof (deleting device rows or adding records
 //    reflects instantaneously with zero stale cache).
 // 3. P1 Security authorizer + single-statement + streaming cap proof
@@ -476,7 +476,7 @@ afterEach(() => {
 });
 
 describe("query_health_data & in-memory analytical SQL engine", () => {
-  it("P0: enforces 2-person isolation across alternating calls, writes zero disk files, blocks reader role, and uses generic no-person refusal", async () => {
+  it("P0: enforces 2-person isolation across alternating calls, writes zero disk files, respects tool scope, and uses generic no-person refusal", async () => {
     const home = makeTempDir("rufi-query-iso-");
     const aiDir = join(home, "ai");
     const aiWorkDir = join(aiDir, "work");
@@ -509,16 +509,13 @@ describe("query_health_data & in-memory analytical SQL engine", () => {
       expect(noPerson.text).not.toContain("Asha Fictional");
       expect(noPerson.text).not.toContain("Ravi Fictional");
 
-      // Reader sub-agent role cannot call query_health_data.
-      const readerRoleCall = forAgent(
+      // A caller cannot invoke a tool it was not given.
+      const limited = forAgent(
         () => ({ store: reader, personId: "asha" }),
         () => undefined,
-        ["get_documents", "save_reading", "send_agent", "start_agent"],
-      ).call;
-      const readerAttempt = await readerRoleCall("query_health_data", {
-        sql: "SELECT * FROM profile",
-      });
-      expect(readerAttempt.ok).toBe(false);
+        ["get_overview"],
+      );
+      expect((await limited.call("query_health_data", {})).ok).toBe(false);
 
       // 1. Asha inspect schema
       const ashaSchemaAns = await ashaCall("query_health_data", {});

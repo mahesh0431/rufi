@@ -18,12 +18,6 @@ export const StartAgentInput = Schema.Struct({
   task: Schema.String.annotate({
     description: "Complete first message.",
   }).check(Schema.isMinLength(1)),
-  role: Schema.optionalKey(
-    Schema.Literals(["general", "reader", "researcher"]).annotate({
-      description:
-        'Tool scope: "reader" (document reading), "researcher" (read-only lookup), or "general" (default).',
-    }),
-  ),
   model: Schema.optionalKey(ModelId),
   effort: Schema.optionalKey(Effort),
   documents: Schema.optionalKey(HandOffInput),
@@ -117,7 +111,7 @@ const outside = () =>
 export const startAgent = defineTool({
   name: "start_agent",
   description:
-    'Starts a background sub-agent (runs immediately on your model/effort unless specified; refuses signed-out providers). Use `role: "reader"` for document readers, `role: "researcher"` for read-only lookups, or omit/`"general"` for your full tools (never broader than yours). Give `documents` when handing off document reading. Returns its id; its result comes back automatically when its turn ends (and `agent_status` / `read_agent` inspect it when available).',
+    "Starts a linked agent for this person with your tools except chat-only controls. Give its whole task, what it may do and what to return. Include documents only for pages to read. Defaults to your model and effort. Returns an id for send_agent. Its result arrives automatically.",
   input: StartAgentInput,
   callers: "model",
   readOnly: false,
@@ -125,13 +119,11 @@ export const startAgent = defineTool({
   examples: [
     {
       title: "Checking the thyroid results",
-      role: "researcher",
-      task: "Read the user's thyroid results with get_records and say which are outside the lab's range.",
+      task: "Read only. Compare thyroid results and return dated values, units, ranges, flags and sources.",
     },
     {
       title: "Reading report.pdf",
-      role: "reader",
-      task: "Read pages 1–4 of document 01a12345-0000-7000-8000-000000000000 with the reading-documents skill.",
+      task: "Copy pages 1–4 of document 01a12345-0000-7000-8000-000000000000, sort and draft. Return document links, dates, counts and uncertainties. Leave the record unchanged.",
       documents: [
         { id: "01a12345-0000-7000-8000-000000000000", pages: [1, 2, 3, 4] },
       ],
