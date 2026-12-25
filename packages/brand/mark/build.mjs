@@ -1,4 +1,4 @@
-// The Rufi dog. Not under the Apache License: the Rufi name and everything in
+// The Rufi mark. Not under the Apache License: the Rufi name and everything in
 // packages/brand/mark/ belong to mahesh0431. All rights reserved. See TRADEMARKS.md.
 
 // Makes assets/ from the one source: the files people use without running code.
@@ -6,7 +6,8 @@
 // (assets/ is kept in git; never edit it by hand). The PNGs need Chromium through
 // Playwright; without it this stops before it touches assets/. Everything is made
 // in a new folder first and takes the place of assets/ only when all of it is made; meanwhile the old assets/ waits
-// beside it as assets.old-<pid>, so a build stopped halfway leaves it there to put back.
+// beside it as assets.old-<pid>, so a build stopped halfway leaves it there to put back. Last, the iPhone app's pictures
+// (assets/ios/) are copied into its asset catalogue, which can only read files of its own.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,8 @@ import * as Rufi from './rufi.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(here, 'assets');
 const NEW = path.join(here, `assets.new-${process.pid}`);
-const NOTE = '<!-- The Rufi dog. Not under the Apache License: all rights reserved by mahesh0431. See TRADEMARKS.md. -->';
+const CATALOGUE = path.join(here, '../../../apps/ios/Rufi/Assets.xcassets');
+const NOTE = '<!-- The Rufi mark. Not under the Apache License: all rights reserved by mahesh0431. See TRADEMARKS.md. -->';
 
 function fail(message, cause) {
   console.error(`No assets made: ${message}`);
@@ -40,33 +42,48 @@ const moving = (s) => s.replace(/(<svg[^>]*>)/, `$1<style>${css.replace(/\/\*[\s
 const still = (o) => Rufi.svg({ motion: false, ...o });
 
 try {
-  // every palette: the mark, the small mark (32 px and below), the app tile and the round badge
+  // both palettes: the page alone, the app tile, the round badge, and every expression moving
   for (const key of Object.keys(Rufi.PALETTES)) {
     write(`svg/${key}/mark.svg`, still({ palette: key, size: 512 }));
-    write(`svg/${key}/mark-small.svg`, still({ palette: key, size: 32 }));
     write(`svg/${key}/app-icon.svg`, still({ palette: key, size: 1024, ground: 'tile' }));
     write(`svg/${key}/badge.svg`, still({ palette: key, size: 512, ground: 'circle' }));
-  }
-  // the moving expressions: on ink (the app), and on apricot (light pages)
-  for (const key of ['inkApricot', 'onApricot'])
     for (const ex of Object.keys(Rufi.EXPRESSIONS)) write(`svg/${key}/moving/${ex}.svg`, moving(Rufi.svg({ palette: key, expression: ex, size: 512 })));
+  }
   write('favicon/favicon.svg', still({ size: 32, ground: 'tile' }));
 
   const page = await browser.newPage();
-  // pad: the empty margin around the drawing, in pixels on each side
-  async function png(svg, n, file, pad = 0) {
+  // pad: the empty margin around the drawing, in pixels on each side; opaque: no see-through pixels, for an icon the system cuts itself
+  async function png(svg, n, file, { pad = 0, opaque = false } = {}) {
     await page.setViewportSize({ width: n, height: n });
     await page.setContent(`<html><body style="margin:0;padding:${pad}px;background:transparent">${svg}</body></html>`);
     fs.mkdirSync(path.dirname(path.join(NEW, file)), { recursive: true });
-    await page.screenshot({ path: path.join(NEW, file), omitBackground: true, clip: { x: 0, y: 0, width: n, height: n } });
+    await page.screenshot({ path: path.join(NEW, file), omitBackground: !opaque, clip: { x: 0, y: 0, width: n, height: n } });
   }
   for (const n of [1024, 512, 256, 128, 64, 32, 16]) await png(still({ size: n, ground: 'tile' }), n, `png/app-icon-${n}.png`);
+  for (const n of [1024, 512]) await png(still({ palette: 'dark', size: n, ground: 'tile' }), n, `png/app-icon-dark-${n}.png`);
   // the Mac's app icon: the tile on the Mac's icon grid (824 of 1024), so it sits in the Dock at the size of the others;
   // 512 px, the largest the Mac's own converter (sips) makes an .icns from
-  await png(still({ size: 412, ground: 'tile' }), 512, 'png/mac-icon-512.png', 50);
-  for (const n of [512, 256, 128]) await png(still({ palette: 'onApricot', size: n, ground: 'tile' }), n, `png/on-apricot-tile-${n}.png`);
+  await png(still({ size: 412, ground: 'tile' }), 512, 'png/mac-icon-512.png', { pad: 50 });
   for (const n of [16, 32, 48]) await png(still({ size: n, ground: 'tile' }), n, `favicon/favicon-${n}.png`);
-  await png(still({ size: 180, ground: 'tile' }), 180, 'favicon/apple-touch-icon.png');
+  await png(still({ size: 180, ground: 'square' }), 180, 'favicon/apple-touch-icon.png', { opaque: true });
+
+  // the stencil, for a menu bar or a control: 18 px, and twice that for a Retina screen
+  for (const state of ['ready', 'working', 'asleep']) {
+    write(`stencil/${state}.svg`, Rufi.stencil(state));
+    await png(Rufi.stencil(state), 18, `stencil/${state}.png`);
+    await png(Rufi.stencil(state, 36), 36, `stencil/${state}@2x.png`);
+  }
+
+  // the iPhone app. Its icon is square and full-bleed, as iOS cuts the shape: light, dark, and grey on nothing for iOS to tint
+  await png(still({ size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon.png', { opaque: true });
+  await png(still({ palette: 'dark', size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Dark.png', { opaque: true });
+  const TINT = { bg: 'none', paper: '#F2F2F2', accent: '#A6A6A6', ink: '#1F1F1F' };
+  await png(still({ palette: TINT, size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Tinted.png');
+  for (const [key, end] of [['light', ''], ['dark', '-Dark']]) {
+    write(`ios/Mark.imageset/Mark${end}.svg`, still({ palette: key, size: 96, ground: 'tile' }));
+    write(`ios/Badge.imageset/Badge${end}.svg`, still({ palette: key, size: 32, ground: 'circle' }));
+    write(`ios/Resting.imageset/Resting${end}.svg`, still({ palette: key, size: 72, ground: 'tile', expression: 'resting' }));
+  }
 } catch (cause) {
   await browser.close();
   fail('making them failed; assets/ is as it was.', cause);
@@ -86,4 +103,5 @@ try {
   process.exit(1);
 }
 fs.rmSync(OLD, { recursive: true, force: true });
-console.log('assets/ written: svg/, png/, favicon/');
+fs.cpSync(path.join(OUT, 'ios'), CATALOGUE, { recursive: true });
+console.log('assets/ written: svg/, png/, favicon/, stencil/, ios/ (and copied into the iPhone app)');

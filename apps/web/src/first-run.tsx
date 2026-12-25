@@ -16,9 +16,9 @@ import type { ExpressionKey } from "@rufi/brand/mark";
 import { type ReactNode, useState } from "react";
 import { ApiError, read } from "./api.ts";
 import { AppearanceChoice } from "./appearance.tsx";
-import { LiveDog } from "./dog.tsx";
 import { ProfileFields } from "./profile.tsx";
 import { queries, saveSettings, useFirstRun, useSettings } from "./reads.ts";
+import { LiveMark } from "./rufi-mark.tsx";
 import { SignIn, useSignInFlow } from "./signin.tsx";
 import { Button, ICON, Problem } from "./ui.tsx";
 
@@ -107,7 +107,7 @@ function StepTop({
         ))}
       </div>
       <div className="mt-4 mb-1">
-        <LiveDog mood={mood} size={64} />
+        <LiveMark mood={mood} size={64} />
       </div>
     </>
   );

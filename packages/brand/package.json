@@ -2,7 +2,7 @@
   "name": "@rufi/brand",
   "version": "0.1.0",
   "private": true,
-  "description": "Rufi's look: the colour tokens, the two font roles, the dog and DESIGN.md.",
+  "description": "Rufi's look: the colour tokens, the two font roles, the mark and DESIGN.md.",
   "type": "module",
   "exports": {
     "./tokens.css": "./tokens.css",

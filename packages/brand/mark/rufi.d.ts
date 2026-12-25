@@ -1,19 +1,20 @@
-// The Rufi dog. Not under the Apache License: the Rufi name and everything in
+// The Rufi mark. Not under the Apache License: the Rufi name and everything in
 // packages/brand/mark/ belong to mahesh0431. All rights reserved. See TRADEMARKS.md.
 
-// Types for rufi.js, the dog's one source.
+// Types for rufi.js, the mark's one source.
 
-/** A palette: the ground, the paper, the folds, the face and the signs. */
+/** A palette: the ground, the page, the fold and the eyes. */
 export interface Palette {
   name?: string;
   bg: string;
   paper: string;
   accent: string;
   ink: string;
-  sign?: string;
+  /** How strong the pale line at the ground's edge is, 0 to 1; left out: none. */
+  rim?: number;
 }
 
-export type PaletteKey = "inkApricot" | "onApricot" | "onPeriwinkle";
+export type PaletteKey = "light" | "dark";
 
 export type ExpressionKey =
   | "calm"
@@ -35,31 +36,32 @@ export type ExpressionKey =
 
 export interface Expression {
   name: string;
-  /** smile, small, grin, flat or frown */
-  mouth: string;
   /** The CSS moves in motion.css. */
   motion: string;
   use: string;
-  sign?: string;
 }
 
 export interface SvgOptions {
   palette?: PaletteKey | Partial<Palette>;
   expression?: ExpressionKey;
-  /** Pixels; 32 and below draws the small, flat version. */
+  /** Pixels: the height. */
   size?: number;
-  ground?: "none" | "tile" | "circle";
-  /** false: still; class names such as "blink lift": that motion; left out: the expression's own. */
+  /** tile: the rounded app icon; circle: a badge; square: full-bleed, for a system that cuts its own shape; none: the page alone. */
+  ground?: "none" | "tile" | "circle" | "square";
+  /** false: still; class names such as "blink perk": that motion; left out: the expression's own. */
   motion?: false | string;
 }
 
 export const PALETTES: Record<PaletteKey, Palette>;
 export const EXPRESSIONS: Record<ExpressionKey, Expression>;
 
-/** A complete <svg> of the dog, named "Rufi" for screen readers. */
+/** A complete <svg> of the mark, named "Rufi" for screen readers. */
 export function svg(options?: SvgOptions): string;
 
-/** The face moves on an <svg> made by svg(): smooth changes between expressions, blinks, glances, the pointer. Still under reduced motion. */
+/** The mark in one colour (currentColor) on an 18 px grid, for a menu bar or a control. */
+export function stencil(state?: "ready" | "working" | "asleep", size?: number): string;
+
+/** Rufi moves on an <svg> made by svg(): smooth changes between expressions, blinks, glances, the pointer. Still under reduced motion. */
 export function live(
   svg: Element,
   options?: { expression?: ExpressionKey; pointer?: boolean; max?: number },

@@ -1,4 +1,4 @@
-// The sidebar dog's face: a few states the screens already know, and the
+// The face of Rufi's mark in the sidebar: a few states the screens already know, and the
 // face Rufi's AI chose in its reply (show_face). The first line that applies
 // wins. The face is about Rufi's own work and the conversation, never a
 // health result.

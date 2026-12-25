@@ -51,7 +51,7 @@ In copied text and the PDF, the Sources never quote your chat. A record that cam
 
 ## View a brief as a PDF
 
-Click **View PDF**. Rufi makes a PDF of the brief: Rufi's dog, the line saying where it came from, the brief and its Sources, on white A4 pages, also when Rufi is dark. A long brief goes on to more pages, and each page's foot says its number, for example "Page 1 of 2". Rufi makes it afresh each time and keeps no copy.
+Click **View PDF**. Rufi makes a PDF of the brief: Rufi's mark, the line saying where it came from, the brief and its Sources, on white A4 pages, also when Rufi is dark. A long brief goes on to more pages, and each page's foot says its number, for example "Page 1 of 2". Rufi makes it afresh each time and keeps no copy.
 
 - **On your Mac**, the PDF opens over the brief's page. The viewer's buttons download it or print it.
 - **On your iPhone**, it opens in iOS's own viewer. Its share button sends it, for example to your doctor on WhatsApp, saves it to Files or prints it. Rufi deletes its copy when you close the viewer.

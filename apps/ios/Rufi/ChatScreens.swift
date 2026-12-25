@@ -146,7 +146,7 @@ struct ChatView: View {
                 ContentUnavailableView("There is no chat here.", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             case .open where lines.isEmpty && outgoing.isEmpty && chat.clock == nil:
                 VStack(spacing: 14) {
-                    Image("Dog").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
+                    Image("Mark").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
                     Disclaimer()
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .padding(.horizontal, 28)
@@ -1464,7 +1464,7 @@ struct QuietLine: View, Equatable {
     }
 }
 
-/// The dog thinking, and for how long: "Thinking · 0:12".
+/// Rufi thinking, and for how long: "Thinking · 0:12".
 struct ThinkingLine: View {
     let since: Date
     @Environment(\.isMeasuringRow) private var isMeasuringRow
@@ -1481,7 +1481,7 @@ struct ThinkingLine: View {
 
     private func content(now: Date) -> some View {
         HStack(spacing: 8) {
-            Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
+            Image("Mark").resizable().scaledToFit().frame(width: 20, height: 20)
             let seconds = now.timeIntervalSince(since)
             Text(seconds >= 1 ? "Thinking · \(Words.clock(seconds))" : "Thinking")
         }
@@ -1561,7 +1561,7 @@ struct ActivityView: View {
     private func header(unfolded: Bool, now: Date) -> some View {
         HStack(spacing: 6) {
             if running {
-                Image("Dog").resizable().scaledToFit().frame(width: 20, height: 20)
+                Image("Mark").resizable().scaledToFit().frame(width: 20, height: 20)
             } else {
                 Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
                     .font(.caption.weight(.semibold))

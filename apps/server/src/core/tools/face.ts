@@ -1,4 +1,4 @@
-// show_face: the AI shows a face on Rufi, the dog in the sidebar, for a
+// show_face: the AI shows a face on Rufi, in the sidebar, for a
 // moment of the conversation. It writes nothing; the screens see the call in
 // the reply's Activity.
 import { Face } from "@rufi/contracts";

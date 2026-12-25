@@ -9,7 +9,7 @@ import {
   useId,
 } from "react";
 import { twMerge } from "tailwind-merge";
-import { LiveDog } from "./dog.tsx";
+import { LiveMark } from "./rufi-mark.tsx";
 
 /** A Lucide icon, or one drawn the same way. */
 export type Icon = ComponentType<LucideProps>;
@@ -250,7 +250,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed border-line bg-surface px-6 py-14 text-center">
-      <LiveDog size={64} />
+      <LiveMark size={64} />
       {title !== undefined && (
         <h2 className="mt-3 text-[0.9375rem] font-semibold">{title}</h2>
       )}

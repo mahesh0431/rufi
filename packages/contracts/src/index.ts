@@ -179,7 +179,7 @@ export const ActivityKind = Schema.Literals([
 export type ActivityKind = typeof ActivityKind.Type;
 
 /**
- * A face Rufi's AI may show on the dog during a chat (the show_face tool):
+ * A face Rufi's AI may show on Rufi during a chat (the show_face tool):
  * about the conversation, never about a health result, so none is sad.
  */
 export const Face = Schema.Literals([

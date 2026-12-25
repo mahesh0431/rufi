@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "./themes.css";
-/* The dog's motion (src/dog.tsx); it stops under reduced motion. */
+/* The mark's motion (src/rufi-mark.tsx); it stops under reduced motion. */
 @import "@rufi/brand/mark/motion.css";
 
 /* The UI font role, from the brand tokens (packages/brand/tokens.css). */
@@ -278,29 +278,17 @@ body {
     transform: none;
   }
 }
-.ask-rufi [data-dog] > svg {
-  border-radius: 50%;
-}
-:root[data-theme="dark"] .ask-rufi [data-dog="dark"] svg {
-  box-shadow: 0 0 0 1px var(--line);
-}
 .ask-rufi-plus {
   box-shadow: 0 0 0 2px var(--side);
 }
 
-/* The dog for the theme in use (src/dog.tsx). */
-:root:not([data-theme="dark"]) [data-dog="dark"],
-:root[data-theme="dark"] [data-dog="light"] {
+/* The mark for the theme in use (src/rufi-mark.tsx). */
+:root:not([data-theme="dark"]) [data-mark="dark"],
+:root[data-theme="dark"] [data-mark="light"] {
   display: none;
 }
-[data-dog] > svg {
+[data-mark] > svg {
   display: block;
-}
-/* In the dark, a hairline around the dog's ink tile, so the tile keeps its
-   shape on the sidebar's grey. It takes no room. */
-[data-dog="dark"] > svg {
-  border-radius: 24%;
-  box-shadow: 0 0 0 1px var(--line);
 }
 
 /* How Rufi AI's reply sits in the chat, as Settings › Appearance chose

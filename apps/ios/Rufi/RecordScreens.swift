@@ -150,7 +150,7 @@ extension Door.Problem {
     }
 }
 
-/// A page not read yet: why it can't be shown, the dog resting while Rufi
+/// A page not read yet: why it can't be shown, Rufi resting while it
 /// can't be reached, or a spinner. Over an empty list, so pulling down
 /// reads again.
 struct Waiting: View {
@@ -172,7 +172,7 @@ struct Waiting: View {
     }
 }
 
-/// The dog, resting: a page never read while Rufi can't be reached.
+/// Rufi, resting: a page never read while Rufi can't be reached.
 struct Resting: View {
     var body: some View {
         Image("Resting").resizable().scaledToFit().frame(width: 72)

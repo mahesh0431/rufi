@@ -5,12 +5,12 @@
 // it shows a small label of what it does. A click on it never leaves the
 // page, and doesn't close an open panel: the chip goes in the panel's box,
 // the same draft. On a page with nothing to point at, it opens the chat.
-import { svg } from "@rufi/brand/mark";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageCircle, Plus } from "lucide-react";
 import type { ComponentProps } from "react";
 import { twMerge } from "tailwind-merge";
 import { chatPage, isSmall, openPanel } from "./panel.ts";
+import { RufiBadge } from "./rufi-mark.tsx";
 import { Button } from "./ui.tsx";
 
 /**
@@ -21,13 +21,6 @@ const TIP = "Ask Rufi about this";
 
 /** Marks a control that adds to the chat: a click on it keeps the panel open. */
 export const ASKS = { "data-ask": "" } as const;
-
-// The face, drawn once by the brand package for each theme; the theme on
-// <html data-theme> shows one, as for the sidebar's dog.
-const face = (palette: "onPeriwinkle" | "inkApricot") =>
-  svg({ palette, size: 24, ground: "circle", motion: false });
-const LIGHT = face("onPeriwinkle");
-const DARK = face("inkApricot");
 
 export function AskRufi({
   className,
@@ -53,8 +46,7 @@ export function AskRufi({
       )}
     >
       <span aria-hidden className="ask-rufi-face relative flex">
-        <span data-dog="light" dangerouslySetInnerHTML={{ __html: LIGHT }} />
-        <span data-dog="dark" dangerouslySetInnerHTML={{ __html: DARK }} />
+        <RufiBadge size={24} still />
         <span className="ask-rufi-plus absolute top-[15px] left-[15px] flex size-3 items-center justify-center rounded-full bg-accent text-on-accent">
           <Plus size={8} strokeWidth={4} />
         </span>

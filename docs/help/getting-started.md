@@ -102,20 +102,20 @@ Right-click a card and choose **Ask Rufi to change this** to start a draft about
 
 Rufi, at the top of the sidebar, shows what it is doing. When more than one thing is going on, the first line here that applies sets its face:
 
-| When                                                                                                     | Rufi              |
-| -------------------------------------------------------------------------------------------------------- | ----------------- |
-| Rufi can't be reached, or the AI can't be used (Codex isn't signed in, or Rufi can't ask it)             | Asleep (z z)      |
-| Your last answer from the AI failed or broke off (not when you stopped it), until the next answer starts | Sorry             |
-| The AI chose a face in its last answer, until the next answer starts                                     | The AI's choice   |
-| A document is being read in your reply                                                                   | Reads             |
-| The AI is working on an answer                                                                           | Thinks (dots)     |
-| An answer or a reading just finished, for a few seconds                                                  | Happy, with a hop |
-| Your chat is new and empty                                                                               | Says hello        |
-| Anything else                                                                                            | Calm              |
+| When                                                                                                     | Rufi                                |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Rufi can't be reached, or the AI can't be used (Codex isn't signed in, or Rufi can't ask it)             | Asleep, tucked low                  |
+| Your last answer from the AI failed or broke off (not when you stopped it), until the next answer starts | Low, eyes down                      |
+| The AI chose a face in its last answer, until the next answer starts                                     | The AI's choice                     |
+| A document is being read in your reply                                                                   | Reads, line by line                 |
+| The AI is working on an answer                                                                           | Thinks, head tilted                 |
+| An answer or a reading just finished, for a few seconds                                                  | A hop and a brief smile of the eyes |
+| Your chat is new and empty                                                                               | Says hello                          |
+| Anything else                                                                                            | Calm                                |
 
 During a chat, the AI can choose Rufi's face for a moment of the conversation: asking you something, finding something worth a look, a tip, a light moment, or bringing up something new.
 
-Rufi's face is about Rufi's own work and your conversation, never about your health results. When your Mac is set to reduce motion, Rufi doesn't move, but its face still changes.
+Rufi's face is about Rufi's own work and your conversation, never about your health results: it looks the same beside every number. When your Mac is set to reduce motion, Rufi doesn't move, but its face still changes.
 
 ## How Rufi looks
 

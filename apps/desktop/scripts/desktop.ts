@@ -1,6 +1,6 @@
 // `pnpm desktop` (after it builds the screens): opens the Rufi app on this
 // pinned Node. On the Mac, Electron runs from a copy of its app bundle named
-// Rufi, so the menu bar and the Dock say Rufi, with the dog as its icon
+// Rufi, so the menu bar and the Dock say Rufi, with its mark as the icon
 // (bundle-icon.ts); the copy is an APFS clone, made once per Electron version.
 import { execFile, spawn } from "node:child_process";
 import { access, mkdir, rename, rm } from "node:fs/promises";
@@ -37,7 +37,7 @@ child.on("exit", (code) => {
   process.exitCode = code ?? 1;
 });
 
-/** The dog's icon for the bundle; Rufi starts with the icon it had when that fails. */
+/** Rufi's icon for the bundle; Rufi starts with the icon it had when that fails. */
 async function iconOf(bundle: string): Promise<void> {
   await bundleIcon(bundle).catch((error: unknown) => {
     console.error(error);

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Rufi AI's open question (docs/adr/0036), as the iPhone draws it: the
-// question panel, in the box's place until the person answers. Rufi's dog
+// question panel, in the box's place until the person answers. Rufi
 // peeks over its top; it says "Rufi asks" and the card's key, with
 // Minimise, then the details, the question, each answer as a raised button
 // that sends it (a short line under its label, and Recommended on one Rufi
@@ -17,12 +17,12 @@ extension EnvironmentValues {
     @Entry var openQuestion: (Chip) -> Void = { _ in }
 }
 
-/// Rufi itself, apricot, beside its question.
-struct ApricotDog: View {
+/// Rufi on its round badge, beside its question.
+struct RufiBadge: View {
     var size: CGFloat = 32
 
     var body: some View {
-        Image(decorative: "Apricot").resizable().scaledToFit().frame(width: size, height: size)
+        Image(decorative: "Badge").resizable().scaledToFit().frame(width: size, height: size)
     }
 }
 
@@ -122,7 +122,7 @@ struct QuestionPanelView: View {
         .background(theme.side, in: .rect(cornerRadius: 26))
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5) }
         .shadow(color: .black.opacity(0.1), radius: 15, y: 6)
-        .overlay(alignment: .topLeading) { ApricotDog().offset(x: 12, y: -14) }
+        .overlay(alignment: .topLeading) { RufiBadge().offset(x: 12, y: -14) }
         .padding(.top, 14)
     }
 
@@ -232,7 +232,7 @@ struct QuestionLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                ApricotDog(size: 30)
+                RufiBadge(size: 30)
                 Asks(key: key).foregroundStyle(Color(.label))
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up")
@@ -267,7 +267,7 @@ struct QuestionQuote: View {
             open(chip)
         } label: {
             HStack(spacing: 6) {
-                ApricotDog(size: 18)
+                RufiBadge(size: 18)
                 Text(verbatim: chip.label).lineLimit(1)
             }
             .font(.footnote)
@@ -313,12 +313,12 @@ struct QuestionSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }
-            // The card's key alone, so it fits; the dog beside it says who asked.
+            // The card's key alone, so it fits; the badge beside it says who asked.
             .navigationTitle(card?.key ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    ApricotDog(size: 26)
+                    RufiBadge(size: 26)
                 }
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }

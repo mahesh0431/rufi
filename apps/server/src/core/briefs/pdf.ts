@@ -1,5 +1,5 @@
 // A visit brief as an A4 PDF (docs/help/visit-brief.md), made from its saved
-// data on each request and never stored: Rufi's dog, the title, where the
+// data on each request and never stored: Rufi's mark, the title, where the
 // brief came from, the record-changed line, the AI's Markdown laid out as
 // the page lays it out (headings, paragraphs, lists, tables) and the
 // Sources, with "Page N of M" at each page's foot.
@@ -75,8 +75,8 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
     .use(remarkParse)
     .use(remarkGfm)
     .parse(brief.markdown);
-  const dog = svg({
-    palette: "onPeriwinkle",
+  const mark = svg({
+    palette: "light",
     expression: "calm",
     size: 24,
     ground: "tile",
@@ -102,7 +102,7 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
     content: [
       {
         columns: [
-          { svg: dog, width: 20, height: 20, margin: [0, 2, 0, 0] },
+          { svg: mark, width: 20, height: 20, margin: [0, 2, 0, 0] },
           {
             stack: [
               { text: "Visit brief", style: "title" },

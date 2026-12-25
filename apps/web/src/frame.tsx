@@ -39,7 +39,6 @@ import { lazy, Suspense, type ReactNode, useEffect, useState } from "react";
 import { type Connection, useConnection } from "./api.ts";
 import { useAppearance } from "./appearance.tsx";
 import { CHAT_TITLE, ChatDock } from "./chat.tsx";
-import { Dog } from "./dog.tsx";
 import { retain } from "./live.ts";
 import { resetPanel } from "./panel.ts";
 import { AgentSheet } from "./agents.tsx";
@@ -57,7 +56,8 @@ import { isPageKind, KIND_TITLES } from "./record-kinds.ts";
 import { RemindersMenu } from "./reminders.tsx";
 import { SearchDialog } from "./search.tsx";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
-import { SidebarDog } from "./sidebar-dog.tsx";
+import { RufiMark } from "./rufi-mark.tsx";
+import { SidebarMark } from "./sidebar-mark.tsx";
 import { buttonLook, ICON, type Icon } from "./ui.tsx";
 
 const FirstRun = lazy(() =>
@@ -255,9 +255,9 @@ export function Frame() {
       >
         <div className="flex items-center gap-2 px-1.5 py-1">
           {person ? (
-            <SidebarDog key={person.id} person={person} />
+            <SidebarMark key={person.id} person={person} />
           ) : (
-            <Dog size={36} />
+            <RufiMark size={36} />
           )}
           {person ? (
             <SettingsLink

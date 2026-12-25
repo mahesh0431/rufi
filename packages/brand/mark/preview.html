@@ -1,8 +1,8 @@
 <!doctype html>
-<!-- The Rufi dog. Not under the Apache License: the Rufi name and everything in
+<!-- The Rufi mark. Not under the Apache License: the Rufi name and everything in
      packages/brand/mark/ belong to mahesh0431. All rights reserved. See TRADEMARKS.md. -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rufi: the folded mark</title>
+<title>Rufi: the living page</title>
 <link rel="stylesheet" href="motion.css">
 <style>
 body{margin:0;background:#ECE9E2;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Inter",sans-serif;color:#1B2430}
@@ -23,32 +23,34 @@ main{max-width:1200px;margin:0 auto;padding:28px 24px 80px}h1{font-size:30px;mar
 .t b{font-size:14px;margin-top:4px}.t span{font-size:12px;opacity:.7;text-align:center}
 code{background:#fff;padding:2px 6px;border-radius:6px;font-size:13px}
 </style></head><body><main>
-<h1>Rufi: the folded mark</h1>
-<p class="lead">One source (<code>rufi.js</code>) and one motion file (<code>motion.css</code>). Open it through a local server (a browser won't load modules from a plain file). Pick a palette or your own three colours, an expression and a ground; nothing here is a copy.</p>
+<h1>Rufi: the living page</h1>
+<p class="lead">One source (<code>rufi.js</code>) and one motion file (<code>motion.css</code>). Open it through a local server (a browser won't load modules from a plain file). Pick a palette or your own colours, an expression and a ground; nothing here is a copy.</p>
 <div class="bar">
   <div class="chips" id="pals"></div>
-  <label>Ground <input type="color" id="cbg"></label><label>Paper <input type="color" id="cpaper"></label><label>Fold <input type="color" id="cacc"></label><label>Face <input type="color" id="cink"></label>
-  <label><select id="ground"><option value="tile">App tile</option><option value="circle">Round badge</option><option value="none">No ground</option></select></label>
+  <label>Ground <input type="color" id="cbg"></label><label>Page <input type="color" id="cpaper"></label><label>Fold <input type="color" id="cacc"></label><label>Eyes <input type="color" id="cink"></label>
+  <label><select id="ground"><option value="tile">App tile</option><option value="circle">Round badge</option><option value="square">Full square</option><option value="none">No ground</option></select></label>
   <label><input type="checkbox" id="motion" checked> Motion</label>
   <label><input type="checkbox" id="follow" checked> Eyes follow the pointer</label>
 </div>
 <div class="hero"><div class="stage" id="stage"></div><div class="sizes" id="sizes"></div></div>
+<h2>Stencil</h2><div class="sizes" id="stencil"></div>
 <h2>Expressions</h2><div class="grid" id="ex"></div>
 </main>
 <script type="module">
 import * as Rufi from './rufi.js';
 const $=id=>document.getElementById(id);
-let pal={...Rufi.PALETTES.inkApricot}, palKey='inkApricot', ex='calm', stops=[];
+let pal={...Rufi.PALETTES.light}, palKey='light', ex='calm', stops=[];
 const light=c=>{const [r,g,b]=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));return (r*299+g*587+b*114)/1000>150;};
 function draw(){
   stops.forEach(f=>f());stops=[];
   const ground=$('ground').value, motion=$('motion').checked;
   $('stage').style.background=ground==='none'?pal.bg:'#fff';
   $('stage').innerHTML=Rufi.svg({palette:pal,expression:ex,size:280,ground,...(motion?{}:{motion:false})});
-  $('sizes').innerHTML=[256,128,64,32,16].map(n=>`<div>${Rufi.svg({palette:pal,expression:ex,size:n,ground:ground==="none"?"tile":ground,...(motion?{}:{motion:false})})}<br>${n}</div>`).join('');
+  $('sizes').innerHTML=[256,128,64,36,20,16].map(n=>`<div>${Rufi.svg({palette:pal,expression:ex,size:n,ground:ground==="none"?"tile":ground,...(motion?{}:{motion:false})})}<br>${n}</div>`).join('');
+  $('stencil').innerHTML=['ready','working','asleep'].flatMap(k=>[72,18].map(n=>`<div style="color:#1B2430">${Rufi.stencil(k,n)}<br>${k} ${n}</div>`)).join('');
   $('ex').innerHTML=Object.entries(Rufi.EXPRESSIONS).map(([k,e])=>`<div class="t ${k===ex?'on':''}" data-k="${k}" style="background:${pal.bg};color:${light(pal.bg)?'#1B2430':'#F6F4EF'}">${Rufi.svg({palette:pal,expression:k,size:150,...(motion?{}:{motion:false})})}<b>${e.name}</b><span>${e.use}</span></div>`).join('');
   document.querySelectorAll('.t').forEach(t=>t.onclick=()=>{ex=t.dataset.k;draw();});
-  // moving only with Motion on; each dog keeps its own expression (a card's own, the others the chosen one)
+  // moving only with Motion on; each mark keeps its own expression (a card's own, the others the chosen one)
   $('follow').disabled=!motion;
   if(motion) document.querySelectorAll('svg.rufi').forEach(el=>{const r=Rufi.live(el,{expression:el.closest('.t')?.dataset.k??ex,pointer:$('follow').checked});stops.push(()=>r.stop());});
   $('pals').innerHTML=Object.entries(Rufi.PALETTES).map(([k,p])=>`<div class="chip ${k===palKey?'on':''}" data-k="${k}">${[p.bg,p.paper,p.accent].map(c=>`<i class="dot" style="background:${c}"></i>`).join('')}${p.name}</div>`).join('');
