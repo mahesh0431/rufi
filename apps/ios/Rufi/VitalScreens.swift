@@ -129,12 +129,8 @@ struct VitalView: View {
                         }
                     }
                 } header: {
-                    HStack {
-                        Text("At home")
-                        Spacer()
-                        Text(vital.home.count > shown.count ? "Latest \(shown.count) of \(vital.home.count) readings"
-                            : Words.plural(vital.home.count, "reading", "readings"))
-                    }
+                    SectionTitle(title: "At home", note: vital.home.count > shown.count ? "Latest \(shown.count) of \(vital.home.count) readings"
+                        : Words.plural(vital.home.count, "reading", "readings"))
                 }
                 .listRowBackground(shell.theme.surface)
             }

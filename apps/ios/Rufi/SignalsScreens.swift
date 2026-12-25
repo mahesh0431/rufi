@@ -297,7 +297,8 @@ private struct SignalStrip: View {
             GeometryReader { geometry in
                 chart(days, gaps: gaps, size: geometry.size)
                     .contentShape(.rect)
-                    .gesture(scrub(width: geometry.size.width))
+                    .onTapGesture { pick(day(at: $0.x, width: geometry.size.width)) }
+                    .gesture(SidewaysPan { pick(day(at: $0, width: geometry.size.width)) })
             }
             .frame(height: 54)
             .accessibilityElement()
@@ -310,13 +311,8 @@ private struct SignalStrip: View {
         .padding(.vertical, 10)
     }
 
-    /// A tap or a sideways drag picks; an up or down one still scrolls.
-    private func scrub(width: CGFloat) -> some Gesture {
-        let index = { (x: CGFloat) in max(0, min(window.days.count - 1, Int(x / max(width, 1) * CGFloat(window.days.count)))) }
-        return SpatialTapGesture().onEnded { pick(index($0.location.x)) }
-            .simultaneously(with: DragGesture(minimumDistance: 14).onChanged { drag in
-                if abs(drag.translation.width) > abs(drag.translation.height) { pick(index(drag.location.x)) }
-            })
+    private func day(at x: CGFloat, width: CGFloat) -> Int {
+        max(0, min(window.days.count - 1, Int(x / max(width, 1) * CGFloat(window.days.count))))
     }
 
     private func chart(_ days: [Double?], gaps: [ClosedRange<Int>], size: CGSize) -> some View {
@@ -370,6 +366,31 @@ private struct SignalStrip: View {
     }
 }
 
+/// A drag that starts sideways; one up or down scrolls the page.
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    let moved: (CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let speed = pan.velocity(in: pan.view)
+            return abs(speed.x) > abs(speed.y)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        if recognizer.state == .began || recognizer.state == .changed { moved(context.converter.localLocation.x) }
+    }
+}
+
 /// The days under the four: weekdays in a week, else months.
 private struct SignalDates: View {
     let days: [String]
@@ -420,13 +441,20 @@ private struct SameDays: View {
                     Opens {
                         if let address = Words.address(of: row, person: shell.pairing.person.id) { Task { await shell.go(address) } }
                     } label: {
-                        RecordLine(title: row.reason ?? cells.title, detail: row.kind == "visit" ? cells.title : cells.detail, fact: cells.date)
+                        RecordLine(title: row.reason ?? cells.title, detail: row.kind == "visit" ? cells.title : cells.detail, fact: Self.dates(row))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 }
             }
             .focusCard(shell.theme)
         }
+    }
+
+    /// "7–13 Sep", "since 2 Apr", "9 Sep".
+    private static func dates(_ row: RecordRow) -> String {
+        guard let from = (row.kind == "visit" ? row.date : row.onset)?.date else { return "" }
+        if row.kind == "visit" { return Words.monthDay(String(from.prefix(10))) }
+        return row.ended.map { Words.days(from, $0.date) } ?? "since \(Words.monthDay(from))"
     }
 
     static func rows(_ shell: Shell, on window: SignalsWindow) -> [RecordRow] {
@@ -450,7 +478,8 @@ struct OtherSignals: View {
 
     var body: some View {
         let overview = shell.device?.overview
-        let core = Set(HealthBentoMetric.allCases.map(\.deviceMetricKey))
+        // The four above, and the ones Vitals has with the clinic's.
+        let core = Set(HealthBentoMetric.allCases.map(\.deviceMetricKey) + (shell.vitals ?? []).map(\.key))
         let sections = SignalSection.recorded((overview?.recordedKeys ?? []).subtracting(core))
         ForEach(sections) { section in
             VStack(alignment: .leading, spacing: 6) {

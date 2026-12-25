@@ -51,7 +51,7 @@ extension ThreadSummary {
             let name = row.kind == "visit" ? row.doctor ?? row.reason ?? "Visit" : row.title ?? "Follow-up"
             return [name, date.map { Words.monthDay(String($0.prefix(10))) }].compactMap(\.self).joined(separator: ", ")
         }
-        return [main?.test.name, next].compactMap(\.self).joined(separator: " · ")
+        return [main?.test.name == thread.name ? nil : main?.test.name, next].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -70,8 +70,8 @@ nonisolated struct ThreadMoment: Equatable, Identifiable, Sendable {
         let test = page.main?.test
         let values = (page.main?.line ?? []).map { value in
             ThreadMoment(id: "value-\(value.measured.date)-\(value.value)", date: value.measured.date,
-                         title: [test?.name, value.value].compactMap(\.self).joined(separator: " "),
-                         detail: [test?.unit, value.flag].compactMap(\.self).joined(separator: " · "), row: test)
+                         title: [test?.name, value.value, test?.unit].compactMap(\.self).joined(separator: " "),
+                         detail: value.flag ?? "", row: test)
         }
         let records = page.records.rows.compactMap { row -> ThreadMoment? in
             guard row.problem == nil else { return nil }
@@ -159,19 +159,6 @@ struct ThreadView: View {
 
     private func thread(_ page: ThreadPage) -> some View {
         List {
-            if !page.conditions.rows.isEmpty {
-                Section {
-                    ForEach(page.conditions.rows.filter { $0.problem == nil }) { condition in
-                        Text([condition.name, Words.printed(condition.recognised).map { "since \($0)" }]
-                            .compactMap(\.self).joined(separator: ", "))
-                            .font(.subheadline).foregroundStyle(theme.muted)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    .listRowSeparator(.hidden)
-                    .environment(\.defaultMinListRowHeight, 20)
-                }
-            }
             if let main = page.main, main.test.problem == nil {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
@@ -184,6 +171,11 @@ struct ThreadView: View {
                                  unit: main.test.unit, height: 210)
                     }
                     .padding(.vertical, 6)
+                } header: {
+                    let about = page.conditions.rows.filter { $0.problem == nil }.map { condition in
+                        [condition.name, Words.printed(condition.recognised).map { "since \($0)" }].compactMap(\.self).joined(separator: ", ")
+                    }
+                    if !about.isEmpty { Text(about.joined(separator: " · ")).font(.subheadline).foregroundStyle(theme.muted) }
                 }
                 .listRowBackground(theme.surface)
             }
@@ -246,7 +238,7 @@ private struct Timeline: View {
         VStack(alignment: .leading, spacing: 0) {
             if let next, next.problem == nil {
                 let words = next.kind == "visit" ? Words.visitWords(next, now: .now)
-                    : (title: Words.cells(next).title, detail: Words.cells(next).date)
+                    : (title: Words.cells(next).title, detail: due(next))
                 line(date: "Next", title: words.title, detail: words.detail, row: next, filled: false, last: moments.isEmpty)
             }
             ForEach(moments) { moment in
@@ -254,6 +246,12 @@ private struct Timeline: View {
                      row: moment.row, filled: true, last: moment == moments.last)
             }
         }
+    }
+
+    private func due(_ next: RecordRow) -> String {
+        let date = Words.cells(next).date
+        guard let day = next.due?.day, let today = shell.currentToday?.day, day < today.prefix(day.count) else { return date }
+        return "Was due \(date)"
     }
 
     private func line(date: String, title: String, detail: String, row: RecordRow?, filled: Bool, last: Bool) -> some View {

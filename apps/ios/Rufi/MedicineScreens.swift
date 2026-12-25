@@ -13,7 +13,9 @@ struct MedicinesView: View {
         Group {
             if let groups = (shell.pages[.medicines]?.value as? RecordPage)?.groups {
                 let rows = groups.flatMap(\.rows.rows)
-                let now = rows.filter { $0.problem == nil && $0.status == "current" }
+                let current = rows.filter { $0.problem == nil && $0.status == "current" }
+                // Those with a time first, then those taken as needed.
+                let now = current.filter { $0.times != nil } + current.filter { $0.times == nil }
                 let others = rows.filter { $0.problem != nil || $0.status != "current" }
                 if rows.isEmpty {
                     NothingYet(shell: shell)
@@ -31,11 +33,7 @@ struct MedicinesView: View {
                                     .askable(shell, row)
                             } header: {
                                 if row.id == now.first?.id {
-                                    HStack {
-                                        Text("Taking now")
-                                        Spacer()
-                                        if shell.doseHistory != nil { Text("Last 14 days") }
-                                    }
+                                    SectionTitle(title: "Taking now", note: shell.doseHistory == nil ? "" : "Last 14 days")
                                 }
                             }
                             .listRowBackground(theme.surface)
@@ -79,16 +77,21 @@ private struct MedicineCard: View {
                 Spacer(minLength: 4)
                 if row.times?.isEmpty == false {
                     let on = row.remind == true
-                    Label(on ? "On" : "Off", systemImage: on ? "bell" : "bell.slash")
+                    HStack(spacing: 4) {
+                        Image(systemName: on ? "bell" : "bell.slash")
+                        Text(on ? "On" : "Off")
+                    }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(on ? theme.accentInk : theme.muted)
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(on ? theme.accentSoft : theme.band, in: .capsule)
                         .fixedSize()
+                        .accessibilityElement(children: .ignore)
                         .accessibilityLabel(on ? "Reminders on" : "Reminders off")
                 }
             }
-            if let history = shell.doseHistory {
+            // One taken as needed has marks only once it is logged.
+            if let history = shell.doseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
                 DoseStrip(days: DoseDay.of(row, history), today: shell.currentToday?.day)
             }
         }
@@ -320,13 +323,15 @@ private struct DoseLine: View {
     }
 
     private func action(_ title: String, _ symbol: String, _ state: UnsentLog.State) -> some View {
-        Button(title, systemImage: symbol) {
+        Button {
             if state == .taken || state == .skipped { loggedHaptic += 1 }
             sending = true
             Task {
                 await log(state)
                 sending = false
             }
+        } label: {
+            CloseLabel(title, symbol)
         }
         .buttonStyle(.bordered)
         .disabled(sending)

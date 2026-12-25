@@ -99,7 +99,8 @@ struct LabChart: View {
             }
         }
         .chartXScale(domain: scaled.days)
-        .chartYScale(domain: scaled.values)
+        // Room over the highest value for its words.
+        .chartYScale(domain: scaled.values, range: .plotDimension(startPadding: 0, endPadding: 16))
         .chartYAxis {
             AxisMarks(position: .leading, values: scaled.ticks) { value in
                 AxisValueLabel {

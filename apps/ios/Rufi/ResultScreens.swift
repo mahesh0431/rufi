@@ -249,7 +249,7 @@ struct VisitView: View {
                     }
                     .listRowBackground(shell.theme.surface)
                     if let written = row.as_written {
-                        Section("The doctor's words") { Text(Words.markdown(written)) }
+                        Section("The doctor's words") { AsWritten(text: written) }
                             .listRowBackground(shell.theme.surface)
                     }
                     if let detail {

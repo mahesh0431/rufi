@@ -103,8 +103,6 @@ nonisolated struct SignalsWindow: Equatable, Sendable {
     /// "No data 4–5 Nov".
     func gapTitle(_ gap: ClosedRange<Int>) -> String {
         let (first, last) = (days[gap.lowerBound], days[gap.upperBound])
-        if first == last { return "No data \(Words.monthDay(first))" }
-        return first.prefix(7) == last.prefix(7) ? "No data \(Int(first.suffix(2)) ?? 0)–\(Words.monthDay(last))"
-            : "No data \(Words.monthDay(first)) – \(Words.monthDay(last))"
+        return "No data \(Words.days(first, last))"
     }
 }

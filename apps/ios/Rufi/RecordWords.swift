@@ -268,7 +268,7 @@ nonisolated enum Words {
             let title = joined([row.doctor, row.place])
             let date = row.ended.map { "\(printed(row.date) ?? "?") to \(printed($0.date))" } ?? printed(row.date) ?? ""
             return Cells(title: title.isEmpty ? row.reason ?? "Visit" : title,
-                         detail: joined([row.reason, row.cited.map { plural($0, "record", "records") + " from it" }]),
+                         detail: joined([row.reason, row.cited.flatMap { $0 > 0 ? plural($0, "record", "records") + " from it" : nil }]),
                          status: row.status == "planned" || row.status == "cancelled" ? state : row.setting ?? "", date: date)
         default:
             return Cells(title: row.name ?? row.title ?? "")

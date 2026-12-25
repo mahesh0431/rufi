@@ -1,3 +1,4 @@
+import MarkdownUI
 import SwiftUI
 
 // The parts My Health's pages share: a row, the lab's flag, a large value,
@@ -47,6 +48,21 @@ struct RecordLine<Fact: View>: View {
 extension RecordLine where Fact == Text {
     init(title: String, detail: String = "", fact: String = "") {
         self.init(title: title, detail: detail) { Text(fact) }
+    }
+}
+
+/// A section's title, with a quiet note on the right.
+struct SectionTitle: View {
+    let title: String
+    let note: String
+    @Environment(Theme.self) private var theme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer(minLength: 8)
+            Text(note).font(.footnote).fontWeight(.regular).foregroundStyle(theme.muted)
+        }
     }
 }
 
@@ -200,6 +216,12 @@ nonisolated extension Words {
             .trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
     }
 
+    /// Two days, in the fewest words: "7–13 Sep", "28 Sep – 4 Oct", "9 Sep".
+    static func days(_ first: String, _ last: String) -> String {
+        if first == last { return monthDay(first) }
+        return first.prefix(7) == last.prefix(7) ? "\(Int(first.suffix(2)) ?? 0)–\(monthDay(last))" : "\(monthDay(first)) – \(monthDay(last))"
+    }
+
     /// "2026-12-12" as "12 Dec".
     static func monthDay(_ day: String) -> String {
         weekdayDate(day).split(separator: " ").dropFirst().joined(separator: " ")
@@ -292,5 +314,33 @@ struct SourceChip: View {
         default:
             SourceLabel(symbol: "bubble.left", text: source.at.map { "Chat, \(Words.printedDay($0))" } ?? "Chat", opens: false)
         }
+    }
+}
+
+/// A button's words with its icon close to them: in a list, a `Label` puts
+/// it in the rows' icon column.
+struct CloseLabel: View {
+    let title: String
+    let symbol: String
+    let wide: Bool
+
+    init(_ title: String, _ symbol: String, wide: Bool = false) { (self.title, self.symbol, self.wide) = (title, symbol, wide) }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
+            Text(title)
+        }
+        .frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 32 : nil)
+    }
+}
+
+/// Words copied from a paper or a doctor, kept as Markdown: its headings and
+/// tables, and each line on its own as it was written.
+struct AsWritten: View {
+    let text: String
+
+    var body: some View {
+        RufiMarkdown(text: text, links: false).markdownSoftBreakMode(.lineBreak)
     }
 }

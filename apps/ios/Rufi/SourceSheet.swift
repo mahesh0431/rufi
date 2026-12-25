@@ -86,8 +86,7 @@ struct SourceSheet: View {
     }
 
     private func under(_ document: DocumentSummary) -> String {
-        let at = shown.flatMap(document.positions.firstIndex).map { "page \($0 + 1) of \(document.positions.count)" }
-        return [document.lab, document.date.map(Words.printed), at].compactMap(\.self).joined(separator: " · ")
+        [document.lab, document.date.map(Words.printed)].compactMap(\.self).joined(separator: " · ")
     }
 
     private func round(_ name: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -119,7 +118,7 @@ struct PagePager: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottom) {
             if pages.count > 1, let at = pages.firstIndex(of: shown ?? pages[0]) {
                 Text("\(at + 1) of \(pages.count)")
                     .font(.caption.weight(.semibold).monospacedDigit())

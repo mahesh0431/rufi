@@ -70,6 +70,8 @@ struct NativePageView: View {
         .listStyle(.insetGrouped)
         // Sections close together, as little space as iOS allows.
         .listSectionSpacing(.compact)
+        // The page runs softly under its title, with no line across it.
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .themed(shell.theme)
     }
 }
@@ -410,7 +412,7 @@ struct RowView: View {
         RecordRead(shell: shell, kind: kind, id: id) { row, detail, at in
             RowDetailList(shell: shell, row: row, detail: detail, now: at)
                 .onChange(of: row, initial: true) { _, row in
-                    shell.titled(screen, row.problem == nil ? Words.cells(row).title : "")
+                    shell.titled(screen, row.problem == nil ? row.display_name ?? Words.cells(row).title : "")
                 }
         }
     }

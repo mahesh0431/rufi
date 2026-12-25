@@ -311,16 +311,12 @@ private struct DocumentPage: View {
 
     private var heading: some View {
         Section {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(document.name).font(.title2.weight(.bold)).foregroundStyle(theme.ink)
-                Text([document.lab, document.date.map(Words.printed) ?? "added \(Words.printedDay(document.addedAt))"]
-                    .compactMap(\.self).joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(theme.muted)
-            }
-            .accessibilityElement(children: .combine)
+            Text([document.lab, document.date.map(Words.printed) ?? "Added \(Words.printedDay(document.addedAt))"]
+                .compactMap(\.self).joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(theme.muted)
         }
         .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
 
     /// Pages Rufi has no words from: why, and the one thing to do about it.
@@ -341,14 +337,14 @@ private struct DocumentPage: View {
                     }
                     if document.unreadable, document.isPhoto {
                         Menu { AddFrom.choices { retaking = $0 } } label: {
-                            Label("Retake", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 32)
+                            CloseLabel("Retake", "camera", wide: true).foregroundStyle(theme.onAccent)
                         }
                         .menuOrder(.fixed)
                         .buttonStyle(.borderedProminent)
                         .disabled(!shell.canAddDocuments)
                     } else if document.canRetry {
                         Button { Task { await retry(shell, document) } } label: {
-                            Label("Retry", systemImage: "arrow.clockwise").frame(maxWidth: .infinity, minHeight: 32)
+                            CloseLabel("Retry", "arrow.clockwise", wide: true)
                         }
                         .buttonStyle(.bordered)
                     }
@@ -387,9 +383,10 @@ private struct DocumentPage: View {
         }
     }
 
-    /// The words on it, as the reader copied them.
+    /// The words on the pages Rufi could read, as the reader copied them.
     @ViewBuilder private var words: some View {
-        let copies = (reading?.pages ?? []).filter { $0.copy?.isEmpty == false }
+        let read = Set(items.pages.filter { $0.state == "read" }.map(\.position))
+        let copies = (reading?.pages ?? []).filter { read.contains($0.position) && $0.copy?.isEmpty == false }
         if !copies.isEmpty {
             Section("What it says") {
                 ForEach(copies, id: \.position) { page in
@@ -397,7 +394,7 @@ private struct DocumentPage: View {
                         if copies.count > 1 {
                             Text("Page \(page.position)").font(.footnote).foregroundStyle(theme.muted)
                         }
-                        Text(page.copy ?? "").font(.subheadline).foregroundStyle(theme.ink).lineSpacing(3).textSelection(.enabled)
+                        AsWritten(text: page.copy ?? "")
                     }
                     .padding(.vertical, 4)
                 }
@@ -416,8 +413,7 @@ private struct DocumentPage: View {
                     let text = ([pending.count == 1 ? "Save this result." : "Save these \(pending.count) results."] + said).joined(separator: " ")
                     Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)], text: text) }
                 } label: {
-                    Label("Save \(Words.plural(pending.count, "result", "results"))", systemImage: "message")
-                        .fontWeight(.medium).frame(maxWidth: .infinity, minHeight: 32)
+                    CloseLabel("Save \(Words.plural(pending.count, "result", "results"))", "message", wide: true).fontWeight(.medium)
                 }
                 .disabled(waiting > 0)
             }
@@ -515,11 +511,11 @@ private struct CheckCard: View {
             ForEach(item.unsure, id: \.self) { Text($0).font(.subheadline).foregroundStyle(theme.muted) }
             HStack(spacing: 10) {
                 Button(action: agree) {
-                    Label("It's \(fields.value_text)", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: 32)
+                    CloseLabel("It's \(fields.value_text)", "checkmark", wide: true).foregroundStyle(theme.onAccent)
                 }
                 .buttonStyle(.borderedProminent)
                 Button(action: change) {
-                    Label("Change", systemImage: "pencil").frame(maxWidth: .infinity, minHeight: 32)
+                    CloseLabel("Change", "pencil", wide: true)
                 }
                 .buttonStyle(.bordered)
             }
