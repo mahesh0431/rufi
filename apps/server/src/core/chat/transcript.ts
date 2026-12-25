@@ -2698,7 +2698,12 @@ export function transcripts(
                 eb("t.id", "is", null),
                 eb.and([
                   eb("t.status", "!=", "running"),
-                  eb("t.agent_turn_id", "is not", null),
+                  // A thread also records that the reply reached the AI,
+                  // even without an activity ID. A file-only turn has neither.
+                  eb.or([
+                    eb("t.agent_turn_id", "is not", null),
+                    eb("t.thread_id", "is not", null),
+                  ]),
                 ]),
               ]),
             ]),

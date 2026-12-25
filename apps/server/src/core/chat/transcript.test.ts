@@ -42,6 +42,25 @@ beforeEach(async () => {
   });
 });
 
+it("keeps running replies and turns that ended before the AI out of new conversations", async () => {
+  await transcripts.appendReply(chat, "t-1", "reply-1", "Saved.", true);
+  const earlier = () => transcripts.lastMessages(chat, 10);
+  expect(await earlier()).toEqual([]);
+
+  await transcripts.endTurn(chat, "t-1", { status: "completed" });
+  // An agent turn without a thread pointer still reached the AI.
+  store.db.exec(
+    "UPDATE turns SET thread_id = NULL WHERE agent_turn_id = 't-1'",
+  );
+  expect(await earlier()).toEqual([{ from: "ai", text: "Saved." }]);
+
+  // Older turns that stopped while reading files have neither ID.
+  store.db.exec(
+    "UPDATE turns SET agent_turn_id = NULL WHERE agent_turn_id = 't-1'",
+  );
+  expect(await earlier()).toEqual([]);
+});
+
 describe("transcript structured receipts", () => {
   it("persists structured receipt data with sub-agent label and surfaces it on page and since", async () => {
     const beforePage = await transcripts.page(chat);

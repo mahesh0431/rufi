@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { briefText } from "../../web/src/brief-text.ts";
 import { listBriefs, readBrief } from "../src/core/briefs/briefs.ts";
 import { briefPdf } from "../src/core/briefs/pdf.ts";
+import { transcripts } from "../src/core/chat/transcript.ts";
 import { deviceOverview } from "../src/core/devices/browse.ts";
 import { readHealthHistory } from "../src/core/devices/history.ts";
 import { documents } from "../src/core/documents/documents.ts";
@@ -261,19 +262,53 @@ describe("Asha and Ravi’s demo", () => {
     });
   });
 
-  it("keeps both chats free of missing activity and machine dates", () => {
+  it.each(["asha", "ravi"])(
+    "gives a new conversation %s’s replies and saves without missing activity",
+    async (person) => {
+      const chats = transcripts(store);
+      const chat = await chats.chat(person);
+      assert(chat);
+      const { entries, turns } = await chats.page(chat);
+      expect(turns.some((turn) => turn.stepsGone)).toBe(false);
+      expect(
+        store.db
+          .prepare(
+            "SELECT id FROM turns WHERE person_id=? AND agent_turn_id IS NOT NULL",
+          )
+          .all(person),
+      ).toEqual([]);
+
+      const recent = await chats.lastMessages(chat, 10);
+      const reply = entries.findLast((entry) => entry.kind === "reply");
+      const receipt = entries.findLast((entry) => entry.kind === "receipt");
+      assert(reply && receipt);
+      expect(recent).toContainEqual({ from: "ai", text: reply.text });
+      expect(recent).toContainEqual({ from: "rufi", text: receipt.text });
+
+      if (person === "asha") {
+        // The question card and first brief precede the ten-message opening.
+        const history = await chats.lastMessages(chat, entries.length);
+        const question = entries.find((entry) => entry.kind === "question");
+        assert(question);
+        expect(
+          history.some(
+            (message) =>
+              message.from === "ai" && message.text.includes(question.id),
+          ),
+        ).toBe(true);
+        const briefs = entries.filter((entry) => entry.kind === "brief");
+        expect(briefs).toHaveLength(2);
+        for (const brief of briefs)
+          expect(history).toContainEqual({ from: "rufi", text: brief.text });
+      }
+    },
+  );
+
+  it("uses human dates in messages and follow-ups", () => {
     const { db } = store;
     expect(
       db.prepare("SELECT due_words FROM follow_ups WHERE due='2027-02'").get(),
     ).toEqual({ due_words: "February 2027" });
-    expect(
-      db
-        .prepare("SELECT DISTINCT person_id FROM turns ORDER BY person_id")
-        .all(),
-    ).toEqual([{ person_id: "asha" }, { person_id: "ravi" }]);
-    expect(
-      db.prepare("SELECT id FROM turns WHERE agent_turn_id IS NOT NULL").all(),
-    ).toEqual([]);
     expect(
       db
         .prepare(
