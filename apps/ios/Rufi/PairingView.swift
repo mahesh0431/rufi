@@ -14,7 +14,7 @@ struct PairingView: View {
     var body: some View {
         VStack(spacing: 16) {
             Spacer()
-            Image("Dog").resizable().scaledToFit().frame(width: 96, height: 96).clipShape(.rect(cornerRadius: 22))
+            Image(decorative: "Mark").resizable().scaledToFit().frame(width: 96, height: 96)
             Text("Rufi").font(.largeTitle.bold())
             Text("Rufi keeps your health record on your Mac. Pair this iPhone to open it here.")
                 .multilineTextAlignment(.center)

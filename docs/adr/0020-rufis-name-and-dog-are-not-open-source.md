@@ -15,3 +15,5 @@ Rejected:
 - **A change to `LICENSE`.** The licence stays the standard text; the note sits beside it.
 
 Registering the name and the dog as trademarks is a question for a lawyer before the public release.
+
+**25 Dec 2026: the mark is the living page.** The folded-paper dog is gone; Rufi's mark is a page that rises from the bottom edge, with one folded corner and two eyes (`packages/brand/DESIGN.md`). Everything above holds for it, in the same folder: where this decision says the dog, read the mark. The iPhone app's icon and pictures are the package's generated files too; the generator copies them into the app's asset catalogue, which reads only files of its own.

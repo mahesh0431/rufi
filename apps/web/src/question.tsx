@@ -1,5 +1,5 @@
 // Rufi AI's open question (docs/adr/0036), as Rufi draws it: the question
-// panel, in the box's place until the person answers. Rufi's dog peeks over
+// panel, in the box's place until the person answers. Rufi peeks over
 // its top; it says "Rufi asks" and the card's key, with Minimise, then the
 // details, the question, each answer as a raised button that sends it (a
 // short description under its label, and Recommended on one Rufi AI
@@ -34,10 +34,10 @@ import { type RefObject, useEffect, useId, useState } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { boxFor } from "./boxes.ts";
-import { ApricotDog } from "./dog.tsx";
 import { type Live, liveStore, loadOlder, retain } from "./live.ts";
 import { cardOf, openCardOf, useQuestionSheet } from "./question-card.ts";
 import { useSettings } from "./reads.ts";
+import { RufiBadge } from "./rufi-mark.tsx";
 import { Marked } from "./transcript.tsx";
 import { Button, IconButton } from "./ui.tsx";
 
@@ -88,7 +88,7 @@ export function QuestionPanel({
         }}
         className={`flex h-11 w-full cursor-pointer items-center gap-2 rounded-full pr-1.5 pl-2 text-left ${onOpen ? "" : "bg-side shadow-float"}`}
       >
-        <ApricotDog size={28} />
+        <RufiBadge size={28} />
         <Asks card={card} />
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface text-muted shadow-[0_0_0_1px_var(--line)]">
           <ChevronUp size={16} aria-hidden />
@@ -152,7 +152,7 @@ function Open({
       className="@container relative mt-3 flex flex-col gap-2.5 rounded-[22px] bg-side px-3 pt-2.5 pb-3 shadow-float"
     >
       <span className="absolute -top-3 left-3">
-        <ApricotDog size={30} />
+        <RufiBadge size={30} />
       </span>
       <div className="flex min-h-8 items-center gap-2 pl-9">
         <Asks id={name} card={card} />
@@ -381,7 +381,7 @@ function Sheet({
   return (
     <>
       <div className="flex items-center gap-2.5 border-b border-line px-4 py-2.5">
-        <ApricotDog size={24} />
+        <RufiBadge size={24} />
         <Dialog.Title className="min-w-0 flex-1 truncate text-muted">
           <span className="font-semibold text-ink">Rufi asked</span>
           {card && ` · ${card.key}`}

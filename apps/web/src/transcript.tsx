@@ -6,7 +6,7 @@
 // line of each visit brief, which opens it, and how a reply ended when it
 // didn't finish. Rufi AI's question cards aren't drawn here: the open one is
 // the question panel in the box's place (question.tsx). A message that
-// answers a card starts with its quote, Rufi's dog and the card's key, which
+// answers a card starts with its quote, Rufi's badge and the card's key, which
 // opens the whole question (QuestionSheet). A line between days, and a quiet line where a new AI thread
 // started, and where Codex compacts or compacted the chat history. Activity is what the AI's agent reported,
 // in order: its progress notes in full, its thinking headings and its steps,
@@ -87,7 +87,6 @@ import {
   sanitizeVisualAskPrompt,
 } from "./visual-actions.ts";
 import { askRufi } from "./panel.ts";
-import { ApricotDog } from "./dog.tsx";
 import { cardOf, openCardOf, openQuestion } from "./question-card.ts";
 import { dayLine, dayOf, printedTime } from "./dates.ts";
 import {
@@ -125,7 +124,7 @@ import {
   stepGelSpring,
   stopGelSpring,
 } from "./gel-spring.ts";
-import { Dog, LiveDog } from "./dog.tsx";
+import { LiveMark, RufiBadge, RufiMark } from "./rufi-mark.tsx";
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
 import { Receipt, ReceiptEntryView } from "./receipt-card.tsx";
@@ -1022,7 +1021,7 @@ export function TranscriptView({
         ) : status === "open" && blank ? (
           // A new chat: Rufi says hello over the box.
           <div className="flex h-full items-center justify-center">
-            <LiveDog size={80} />
+            <LiveMark size={80} />
           </div>
         ) : (
           <div
@@ -1201,7 +1200,7 @@ function StreamingTailView({
 }
 
 /**
- * The working line before a reply's first step: the thinking dog,
+ * The working line before a reply's first step: Rufi thinking,
  * Thinking, and how long since it started when known.
  */
 function ThinkingLine({
@@ -1217,7 +1216,7 @@ function ThinkingLine({
       className={`flex min-h-8 items-center gap-1.5 text-muted ${className ?? ""}`}
     >
       <span aria-hidden className="shrink-0">
-        <Dog mood="thinking" size={20} />
+        <RufiMark mood="thinking" size={20} />
       </span>
       <span className="tabular-nums">
         {elapsed === undefined ? "Thinking" : `Thinking · ${elapsed}`}
@@ -1336,7 +1335,7 @@ function MessageView({
           }}
           className="mb-1.5 flex w-full max-w-full cursor-pointer items-center gap-1.5 border-b border-line pb-1.5 text-left text-xs text-muted hover:text-ink"
         >
-          <ApricotDog size={16} />
+          <RufiBadge size={16} />
           <span className="min-w-0 truncate">{label}</span>
         </button>
       ))}
@@ -1543,7 +1542,7 @@ function ActivityView({
           >
             {running ? (
               <span aria-hidden className="shrink-0">
-                <Dog mood="thinking" size={20} />
+                <RufiMark mood="thinking" size={20} />
               </span>
             ) : (
               <ChevronRight

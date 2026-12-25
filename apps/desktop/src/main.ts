@@ -22,7 +22,7 @@ import { core, CoreError } from "./core.ts";
 import { medicinesText, noticeText, noticeTimer } from "./notices.ts";
 import { followAppearance, lockDown, openWindow } from "./window.ts";
 
-// The dog, from the brand package: the Dock's icon while Rufi runs.
+// Rufi's mark, from the brand package: the Dock's icon while Rufi runs.
 const ICON = fileURLToPath(
   import.meta.resolve("@rufi/brand/mark/assets/png/mac-icon-512.png"),
 );

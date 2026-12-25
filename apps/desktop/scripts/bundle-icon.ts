@@ -1,7 +1,7 @@
-// The icon of the Rufi app's bundle (`pnpm desktop` on the Mac): the dog's
+// The icon of the Rufi app's bundle (`pnpm desktop` on the Mac): Rufi's
 // Mac icon from the brand package, as the bundle's electron.icns. The bundle
 // keeps a hash of the picture its icon was made from, so a cached bundle gets
-// the new icon at the next start after the dog changes. When the Mac's
+// the new icon at the next start after the mark changes. When the Mac's
 // converter fails or takes too long, the bundle keeps the icon it had.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,7 +15,7 @@ const run = promisify(execFile);
 /** How long the Mac's converter may take for one icon. */
 const CONVERT_MS = 30_000;
 
-/** The dog on the Mac's icon grid, made by the brand package. */
+/** Rufi on the Mac's icon grid, made by the brand package. */
 const ICON = fileURLToPath(
   import.meta.resolve("@rufi/brand/mark/assets/png/mac-icon-512.png"),
 );

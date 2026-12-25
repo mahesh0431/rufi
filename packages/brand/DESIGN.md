@@ -1,8 +1,8 @@
 # Rufi's design
 
-How Rufi looks, for the people and the agents who build its screens and pages. The values are in `tokens.css` beside this file; the dog is in `mark/`. The app (`apps/web`, and the desktop window around it) and the website read them from here, so a colour changes in one place.
+How Rufi looks, for the people and the agents who build its screens and pages. The values are in `tokens.css` beside this file; Rufi's mark is in `mark/`. The app (`apps/web`, and the desktop window around it) and the website read them from here, so a colour changes in one place.
 
-The Rufi name and the dog, with everything in `mark/` (its code too), are not under the code's licence: see `TRADEMARKS.md` at the repository root. The tokens and this page are Apache 2.0 like the rest.
+The Rufi name and the mark, with everything in `mark/` (its code too), are not under the code's licence: see `TRADEMARKS.md` at the repository root. The tokens and this page are Apache 2.0 like the rest.
 
 ## Colour
 
@@ -36,20 +36,20 @@ Rufi's own colours, for light pages (the website); they have no dark values and 
 | Token                                | Its job                                                                  |
 | ------------------------------------ | ------------------------------------------------------------------------ |
 | `--body-text`                        | Running text on a reading page                                           |
-| `--apricot`                          | The dog's folds; dots and lines                                          |
+| `--apricot`                          | Dots and lines                                                           |
 | `--apricot-text`                     | Accent words in a large heading (large text only: it is 3.9:1)           |
 | `--apricot-icon` on `--apricot-tint` | An icon on a pale apricot square                                         |
-| `--periwinkle`                       | The ground under the dog on a light page                                 |
+| `--periwinkle`                       | A soft panel on a light page                                             |
 | `--facet`                            | The faint paper facets behind the website's first screen                 |
 | `--facet-deep`                       | The faint paper facets behind the website's first screen, the deeper one |
 
 Rules:
 
-- **The accent is for doing; apricot is Rufi.** The theme's accent (blue on the website and in Blue, black in White, plum in Plum, …) is for the main action and for what is selected. Apricot is only for Rufi itself: the dog's folds, and on the website the accent words in large headings, the dots and the pale icon squares. Never an apricot button.
+- **The accent is for doing; marigold is Rufi.** The theme's accent (blue on the website and in Blue, black in White, plum in Plum, …) is for the main action and for what is selected. Marigold is only the mark's fold: never a button, a chart or a result, and it has no token, so no screen can use it. On the website, apricot is for the accent words in large headings, the dots and the pale icon squares. Never an apricot button.
 - **No clinical colour.** No red, amber, orange, green or pink that could read as a health status (good, borderline, bad), in any theme: a theme's accent must never look like a result.
 - **One red, for one job:** the last step of a delete that can't be undone. Nowhere else on Rufi's own screens.
 - **A reply's visual starts from Rufi's theme.** The AI draws it in HTML, and Rufi gives it the theme's tokens by their own names (`--page`, `--surface`, `--side`, `--line`, `--ink`, `--muted`, `--accent`, `--accent-soft`, `--accent-ink`, `--on-accent`, `--chart-1` .. `--chart-6`, `--font-ui`), in light and dark, alongside Tailwind's full colour and shadow scales for visual hierarchy (ADR 0037). Rufi's own screens stay strictly tokenized with no clinical colour and the one red for deleting, and Rufi AI's instructions still forbid colouring any health value good or bad by its own judgement — lab flags are shown as printed.
-- **Calm greys, less black.** Pure ink is for the dog's dark ground only.
+- **Calm greys, less black.** Pure ink is for the mark's dark ground only.
 - **Contrast:** text keeps WCAG AA in every theme. Check a new pair before you use it.
 
 ## Type
@@ -64,90 +64,97 @@ Two font roles, as family stacks in the tokens; sizes and weights stay with each
 
 Lucide, everywhere (`lucide-react` in the app). One icon set, the same stroke; no second set beside it.
 
-## The dog
+## The mark
 
-Rufi is a dog folded from one sheet of white paper. The facets, the creases and the ear flaps make it look made with care, not a cartoon; keep the folded-paper language in everything new.
+Rufi is a living page: a rounded sheet of warm paper that rises from the bottom edge, its top right corner folded over, with two calm pill eyes. It has no mouth, no blush, no ears and no signs around it. What it says, it says with how far it stands up, how it leans, its fold and its eyes.
 
-**Draw it only from the source.** `mark/rufi.js` is the one source: `svg(options)` returns a complete SVG, named "Rufi" for screen readers. Import it (`@rufi/brand/mark`), or use the generated files in `mark/assets/`. Never redraw, trace or copy the shapes into another file or project. To change the dog, change `rufi.js` once; every palette, size and expression follows.
+**Draw it only from the source.** `mark/rufi.js` is the one source: `svg(options)` returns a complete SVG, named "Rufi" for screen readers. Import it (`@rufi/brand/mark`), or use the generated files in `mark/assets/`. Never redraw, trace or copy the shapes into another file or project. To change the mark, change `rufi.js` once; every palette, size and expression follows.
 
 ```js
-import { svg, live, follow } from "@rufi/brand/mark";
+import { svg, live, follow, stencil } from "@rufi/brand/mark";
 svg({
-  palette: "inkApricot", // or "onApricot", "onPeriwinkle"
+  palette: "light", // or "dark"
   expression: "calm", // see below
-  size: 256, // 32 px and below draws the small, flat version
-  ground: "tile", // "tile" (the app icon), "circle" (a badge) or "none"
+  size: 256,
+  ground: "tile", // "tile" (the app icon), "circle" (a badge), "square" (full-bleed, for a system that cuts its own shape) or "none"
   motion: false, // leave out for the expression's own motion
 });
-const rufi = live(svgElement, { expression: "calm" }); // the face moves: blinks, glances, follows the pointer
-rufi.set("thinking"); // the eyes and the mouth change shape smoothly into the new expression
+const rufi = live(svgElement, { expression: "calm" }); // it moves: blinks, glances, follows the pointer
+rufi.set("thinking"); // the page, the fold and the eyes move smoothly into the new expression
 rufi.stop();
 const stop = follow(svgElement); // or only the pointer: stop() ends it
+stencil("ready", 18); // one colour: "ready", "working" or "asleep"
 ```
 
-Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the drawing still moves by CSS alone (blinks, ears, looks); `live()` adds the smooth changes between expressions and the pointer, with one animation frame per screen refresh, so use it for a large dog people look at (an empty page, the website), not for a small one in a list or the sidebar. Under reduced motion both keep it still. At 32 px and below the source draws the flat version by itself and hides the signs.
+Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the drawing still moves by CSS alone (blinks, the fold, looks); `live()` adds the smooth changes between expressions and the pointer, with one animation frame per screen refresh, so use it for a large mark people look at (an empty page, the website), not for a small one in a list or the sidebar. Under reduced motion both keep it still.
+
+### The shape
+
+- **One fold, part of the page.** The crease is part of the page's outline, and the fold is cut by that outline, so it never sticks out, also while it moves.
+- **It comes from the edge.** On a ground, the page always reaches the bottom edge. It never floats.
+- **Two fuller eyes, a little left of the middle.** They are the only thing on the page.
 
 ### Palettes
 
-| Key            | Ground               | Use                                                                    |
-| -------------- | -------------------- | ---------------------------------------------------------------------- |
-| `inkApricot`   | ink `#1B2430`        | The main mark: the app icon, dark mode                                 |
-| `onPeriwinkle` | periwinkle `#C9D0FF` | On a light page: the first choice (the app's light theme, the website) |
-| `onApricot`    | apricot `#EE9A5B`    | On a light page: the second choice                                     |
+| Key     | Name                | Ground    | Page      | Fold      | Eyes      | Use                                          |
+| ------- | ------------------- | --------- | --------- | --------- | --------- | -------------------------------------------- |
+| `light` | Midnight & Marigold | `#1E2638` | `#FAF5EB` | `#F2AC3B` | `#1B2028` | The app icon, the light theme, paper, a page |
+| `dark`  | Quiet Paper         | `#10141C` | `#DFD7C8` | `#EDA434` | `#1B2028` | The dark app icon and the dark theme         |
 
-- Rufi is always the white paper dog. Its folds are apricot (a deeper apricot on an apricot ground).
-- On a dark ground it stands as it is. On a light page it sits on a colour: a tile, a badge or a panel, never straight on the page.
-- On light grounds its face is a soft ink, so the mark doesn't look heavy.
-- In the app the dog is `onPeriwinkle` in the light theme and `inkApricot` in the dark one, following the theme. In the dark, a 1px ring in `--line` keeps the ink tile's shape on the sidebar's grey.
+- In the dark Rufi is the same page, dimmed so it doesn't glare: never a dark page with light eyes.
+- On its dark ground a pale rim (white at 10%, at least a pixel wide) keeps the edge on a black screen. iOS draws that edge on its icons itself, so the iPhone's icon has none of its own.
+- In the app the mark sits on its ground, a tile or a badge, in the theme's palette. Without a ground, the light page needs something darker than white behind it.
 - No stethoscope or other medical sign: Rufi keeps the record and prepares a person for the doctor; it is not the doctor.
+
+### The stencil
+
+For a menu bar or a control: one colour on an 18 px grid, with the same page, fold and eyes over a line. `ready` stands on the line, `working` lifts off a broken line, `asleep` is low with its eyes shut. It takes the colour of the text around it and never moves.
 
 ### Expressions and motion
 
-The face reacts to Rufi's own work, never to a person's health: no sad or alarmed face about a result. The face is slim pill eyes, a rounded triangle nose and a line mouth (a smile, a small smile, a grin, a flat line, a small frown): no open mouth or tongue. The eyes blink, soften, squeeze or look; the ears fold, lift and twitch. The default face is the smile.
+The face reacts to Rufi's own work, never to a person's health: beside a result, high or low, it is `steady`, with calm eyes and the fold at rest. The eyes are open, a little lowered, or shut. They smile (^ ^) for about a second when Rufi found something or a job is done, then they are calm again.
 
-| Key         | When                                                 |
-| ----------- | ---------------------------------------------------- |
-| `calm`      | The logo; idle (a blink, an ear twitch now and then) |
-| `hello`     | First run, a new chat                                |
-| `listening` | The person is speaking                               |
-| `typing`    | The person is typing                                 |
-| `thinking`  | The AI is working (three dots)                       |
-| `reading`   | Reading a report the person added                    |
-| `found`     | Found something: curious, not alarmed (a sparkle)    |
-| `question`  | Rufi needs the person to decide (a ?)                |
-| `done`      | A job is finished (a check)                          |
-| `playful`   | A light moment; rarely                               |
-| `tip`       | A hint (a small sparkle)                             |
-| `steady`    | A serious topic: calm, the eyes a little down        |
-| `sorry`     | Rufi could not do it                                 |
-| `sleepy`    | About to pause                                       |
-| `resting`   | Paused or offline (z z)                              |
-| `alert`     | Something new came in                                |
+| Key         | When                                  | What it does                                |
+| ----------- | ------------------------------------- | ------------------------------------------- |
+| `calm`      | The logo; idle                        | Blinks, sometimes twice; the fold stirs     |
+| `hello`     | First run, a new chat                 | Rises; the fold perks up                    |
+| `listening` | The person is speaking                | Leans in; the fold moves with the voice     |
+| `typing`    | The person is typing                  | Looks down along a line                     |
+| `thinking`  | The AI is working                     | Leans the other way; looks up, side to side |
+| `reading`   | Reading a report the person added     | The eyes go along each line, left to right  |
+| `found`     | Found something: curious, not alarmed | ^ ^ for a second; the fold flutters         |
+| `question`  | Rufi needs the person to decide       | A curious lean, one eye a little taller     |
+| `done`      | A job is finished                     | ^ ^ for a second, a hop; the fold flutters  |
+| `playful`   | A light moment; rarely                | ^ ^ for a second, a lean; the fold flutters |
+| `tip`       | A hint                                | Glances up at its fold, which perks up      |
+| `steady`    | A serious topic, a result             | Only blinks                                 |
+| `sorry`     | Rufi could not do it                  | A little lower, the eyes down               |
+| `sleepy`    | About to pause                        | Low, the eyes shut; breathes                |
+| `resting`   | Paused or offline                     | Tucked at the edge, the eyes shut; breathes |
+| `alert`     | Something new came in                 | Rises; the fold perks up                    |
 
-- **Always respect reduced motion:** nothing moves and the eyes don't follow, also when the setting changes while the page is open (`motion.css` and `follow()` do this). The face still changes.
-- In the app, the sidebar's dog (36 px) shows what Rufi is doing, by one rule from what the app already knows, and the chat's AI can choose a face for a moment of the conversation (the `show_face` tool); it moves by CSS only. A large dog on an empty page or in the first run uses `live()`. The working line under a reply shows the thinking dog at 20 px.
-- On the website the eyes follow the pointer only with a mouse or trackpad. A click on Rufi plays a laugh and a hop, with no sign.
+- **Always respect reduced motion:** nothing moves and the eyes don't follow, also when the setting changes while the page is open (`motion.css` and `live()` do this). Rufi goes straight to each expression's settled pose, without the ^ ^.
+- In the app, the sidebar's mark (36 px) shows what Rufi is doing, by one rule from what the app already knows, and the chat's AI can choose a face for a moment of the conversation (the `show_face` tool); it moves by CSS only. A large mark on an empty page or in the first run uses `live()`. The working line under a reply shows Rufi thinking at 20 px.
 
 ### The generated files
 
-`mark/assets/` holds the files to use without code, kept in git: every palette as a still SVG (mark, small mark, app tile, badge), the moving expressions on ink and on apricot, the app icon PNGs (1024 to 16 px), the Mac icon on the Mac's icon grid (`png/mac-icon-512.png`, the desktop app's Dock and bundle icon), the apricot tile PNGs and the favicons. Never edit them by hand: change the source, then
+`mark/assets/` holds the files to use without code, kept in git: both palettes as SVGs (the page alone, the app tile, the badge, every expression moving), the app icon PNGs (1024 to 16 px, and dark), the Mac icon on the Mac's icon grid (`png/mac-icon-512.png`, the desktop app's Dock and bundle icon), the favicons, the stencil and the iPhone app's pictures (`ios/`: its light, dark and tinted icon, the mark, the badge and Rufi resting). Never edit them by hand: change the source, then
 
 ```sh
 pnpm --filter @rufi/brand regenerate
 ```
 
-It needs Playwright's Chromium (`pnpm exec playwright install chromium`); without it, it stops before it changes anything. `mark/preview.html` is a playground for palettes, expressions, grounds and motion: open it through a local server, because a browser won't load modules from a plain file.
+It also copies `ios/` into the iPhone app's asset catalogue. It needs Playwright's Chromium (`pnpm exec playwright install chromium`); without it, it stops before it changes anything. `mark/preview.html` is a playground for palettes, expressions, grounds and motion: open it through a local server, because a browser won't load modules from a plain file.
 
 ## Tried and dropped
 
 So nobody tries these again without a new reason:
 
-- A stethoscope on or around the dog, in any form.
-- A dark "ink dog" and monochrome versions.
-- An apricot-paper dog standing on a light page: put the white dog on a colour instead.
-- Ink (near-black) ear insides and faces on light grounds: too heavy.
-- Triangle `^` eyes and zigzag `w` mouths.
-- A flat cartoon dog head with ears stuck on, a full-body dog, and per-facet rounded corners (the folds look cut apart).
+- The folded-paper dog, Rufi's first mark, and every other animal: no snout, no ears.
+- A stethoscope on or around Rufi, in any form.
+- A mouth, a smile or blush on the page.
+- In the dark: a cyan page, or a dark page with light eyes.
+- Signs beside the mark (dots, a question mark, sparkles, z z).
 - A check mark sign when Rufi is clicked on the website.
 - Ink main buttons on the website and in Blue: the blue accent stays the action colour there. (White, a theme the person picks, has black ones.)
 - Warm cream backgrounds, and dark bands or a dark mode on the website. (Sand, a theme the person picks in the app, is warm on purpose.)

@@ -125,14 +125,14 @@ The AI's reply shows while it writes it, as you chose (see [While Rufi writes](#
 
 ### A question card
 
-When Rufi AI asks you to decide or answer something, such as whether to save results or which of two clinics to book, it asks last in its reply, with a question card. The card shows where you type, in place of the chat box, until you answer, with Rufi's dog at its top: "Rufi asks" and what it is about, such as "Lipid panel, 12 Aug 2026", a short line or list of exactly what you decide on, the question, a button for each answer, such as **Save** and **Not now**, and **Your own answer…**.
+When Rufi AI asks you to decide or answer something, such as whether to save results or which of two clinics to book, it asks last in its reply, with a question card. The card shows where you type, in place of the chat box, until you answer, with Rufi at its top: "Rufi asks" and what it is about, such as "Lipid panel, 12 Aug 2026", a short line or list of exactly what you decide on, the question, a button for each answer, such as **Save** and **Not now**, and **Your own answer…**.
 
 - **Click an answer**, or go to it with Tab and press Enter. It is your message, starting with the card's quote, and the AI answers it as it would your words; a save still shows Rufi's receipt. While the AI is still replying, it goes as Enter in the box would (see [While the AI replies](#while-the-ai-replies)).
 - An answer can have a short line under it, when its name alone doesn't say what it means. **Recommended** marks the answer Rufi AI recommends, when it recommends one.
 - **Your own answer…** answers in your own words, such as a date the buttons don't offer: type, then press Enter or click **Send**. It is your message, with the card's quote, like a click.
 - Once you answered, the chat box is back, with the words you were typing before. While your answer waits until the reply ends, it shows in the [waiting messages](#waiting-messages); remove it there and the card is back. If your answer couldn't reach Rufi, the card says **Not sent**: click **Retry**. If Rufi can't take it, the card says **Can't send**; signed out, it says so, with **Sign in**.
 - **Minimise** (the arrow down) folds the card to one line, so you can scroll and read the chat; click the line to open it again. On the pages where you read your health, the chat's bar is that line: click it to open the chat.
-- The card doesn't stay in the chat. The quote at the top of your answer, Rufi's dog and what the card was about, opens the whole question, with the answer you chose marked.
+- The card doesn't stay in the chat. The quote at the top of your answer, with Rufi beside it and what the card was about, opens the whole question, with the answer you chose marked.
 - To change your mind once you answered, type it. The AI sees each of your messages.
 
 ### While Rufi writes

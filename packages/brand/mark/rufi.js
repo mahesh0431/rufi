@@ -1,358 +1,341 @@
-// The Rufi dog. Not under the Apache License: the Rufi name and everything in
+// The Rufi mark. Not under the Apache License: the Rufi name and everything in
 // packages/brand/mark/ belong to mahesh0431. All rights reserved. See TRADEMARKS.md.
 
-// Rufi, the folded-paper dog: the one source for the mark.
-// Everything (palette, expression, size, ground) is an option; nothing is drawn twice.
+// Rufi, the living page: a sheet of paper that rises from the bottom edge, its top right corner folded over, with two calm eyes.
+// The one source for the mark: palette, expression, size and ground are options; nothing is drawn twice.
 // A plain ES module with no dependencies: the website, the app and the build script all import it.
-// The face: slim pill eyes, a rounded triangle nose and line mouths; the eyes and the mouth change shape smoothly between
-// expressions in live(). White paper with the folds in the fold colour; the head and ears are flat with a few quiet tones.
+// Everything is on a 120 grid. A pose is a few numbers, shape() turns them into paths, and live() moves the numbers with springs.
 
-// ---- palettes: the ground (bg), the paper, the folds (accent), the face (ink) and the signs ----
+// ---- palettes: the ground (bg), the page (paper), the fold (accent), the eyes (ink); rim: how strong the pale line at the ground's edge is ----
 const PALETTES = {
-  inkApricot:   { name: 'Ink & apricot', bg: '#1B2430', paper: '#F6F4EF', accent: '#EE9A5B', ink: '#1B2430', sign: '#EE9A5B' },
-  onApricot:    { name: 'On apricot',    bg: '#EE9A5B', paper: '#F8F5EF', accent: '#C9662E', ink: '#3A4556', sign: '#C9662E' },
-  onPeriwinkle: { name: 'On periwinkle', bg: '#C9D0FF', paper: '#FFFFFF', accent: '#EE9A5B', ink: '#3A4556', sign: '#EE9A5B' },
+  light: { name: 'Midnight & Marigold', bg: '#1E2638', paper: '#FAF5EB', accent: '#F2AC3B', ink: '#1B2028' },
+  dark:  { name: 'Quiet Paper',         bg: '#10141C', paper: '#DFD7C8', accent: '#EDA434', ink: '#1B2028', rim: 0.1 },
 };
 
-// ---- expressions: line mouths only, the smile by default ('flat' for serious moments) ----
-// eyeForm is a PILL form (both eyes, or [left, right]) and mouth a MOUTH form. live() also uses gaze (follow: the pointer, with
-// small glances when it rests; think, read, type: moves of their own), blink, and enter (a short first beat). motion: the CSS moves
-// (motion.css) of the ears and the whole mark, and of the eyes when live() is not running.
-const EXPRESSIONS = {
-  calm:      { name: 'Calm',            mouth: 'smile', motion: 'blink twitch', eyeForm: 'open', gaze: 'follow', blink: 1, use: 'The logo; idle' },
-  hello:     { name: 'Hello',           mouth: 'smile', motion: 'blink2',       eyeForm: 'open', gaze: 'follow', blink: 1, enter: { eyeForm: 'happy', mouth: 'grin', ms: 1100 }, use: 'First run, a new chat' },
-  listening: { name: 'Listening',       mouth: 'smile', motion: 'lift blink',   eyeForm: 'wide', gaze: 'follow', blink: 1, look: [0, -4], use: 'You are speaking' },
-  typing:    { name: 'You are typing',  mouth: 'small', motion: 'typing blink', eyeForm: 'open', gaze: 'type', blink: 1, look: [-6, 10], use: 'You are typing' },
-  thinking:  { name: 'Thinking',        mouth: 'flat',  motion: 'look',         eyeForm: 'soft', gaze: 'think', blink: 1, sign: 'dots', use: 'The AI is working' },
-  reading:   { name: 'Reading',         mouth: 'small', motion: 'read',         eyeForm: 'soft', gaze: 'read', blink: 1, use: 'Reading a report you added' },
-  found:     { name: 'Found something', mouth: 'grin',  motion: 'wide lift',    eyeForm: 'wide', gaze: 'follow', blink: 1, enter: { eyeForm: 'pop', ms: 420, bounce: 1 }, sign: 'sparkle', use: 'Curious, not alarmed' },
-  question:  { name: 'Question',        mouth: 'small', motion: 'curious tilt blink', eyeForm: ['wide', 'soft'], gaze: 'follow', blink: 1, look: [6, -6], sign: 'question', use: 'Rufi needs you to decide' },
-  done:      { name: 'Done',            mouth: 'grin',  motion: 'happy hop',    eyeForm: 'happy', use: 'A job is finished' },
-  playful:   { name: 'Playful',         mouth: 'grin',  motion: 'happy',        eyeForm: 'happy', gaze: 'follow', use: 'A light moment; rarely' },
-  tip:       { name: 'Tip',             mouth: 'smile', motion: 'wink',         eyeForm: ['open', 'happy'], look: [4, -3], sign: 'spark', use: 'A hint' },
-  steady:    { name: 'Steady',          mouth: 'flat',  motion: 'blink',        eyeForm: 'soft', blink: 1, look: [0, 12], use: 'A serious topic' },
-  sorry:     { name: 'Sorry',           mouth: 'frown', motion: 'earsdown blink', eyeForm: 'low', blink: 1, look: [-10, 14], use: 'Rufi could not do it' },
-  sleepy:    { name: 'Sleepy',          mouth: 'small', motion: 'sleepy',       eyeShape: 'lid', eyeForm: 'sleepy', blink: 'slow', look: [0, 6], use: 'About to pause' },
-  resting:   { name: 'Resting',         mouth: 'small', motion: 'earsdown breathe', eyeShape: 'closed', eyeForm: 'closed', sign: 'z', use: 'Paused or offline' },
-  alert:     { name: 'Alert',           mouth: 'smile', motion: 'blink oneear', eyeForm: 'open', gaze: 'follow', blink: 1, enter: { eyeForm: 'wide', ms: 700, bounce: 1 }, use: 'Something new came in' },
+// ---- the shape ----
+const G = {
+  left: 26, right: 94,      // the page's sides
+  corner: 17,               // the rounding of its free corner
+  end: 5,                   // the rounding of the crease's two ends
+  tip: 12,                  // the rounding of the folded corner's tip
+  bow: 0.95,                // how far the crease curves out
+  eyesX: 57, eyesApart: 11.5 * (1 + 0.24 * 0.35),
+  eyeWide: 1.24, eyeTall: 0.97,
+  stroke: 1.4,              // a line of the eyes' own colour around them, so a closed eye keeps a soft edge
 };
+
+// ---- eyes: each is five numbers, so any form can turn smoothly into any other ----
+// w: half the width; t, b: how far the top and the bottom are from the middle; d: how far the sides' middle sits below it; lid: how flat the top is
+const EYE = {
+  open:   { w: 3.6, t: 8.3, b: 8.3, d: 0, lid: 0 },
+  tall:   { w: 3.8, t: 10.6, b: 8.7, d: 0, lid: 0 },     // the nearer eye of a tilted head
+  calm:   { w: 3.6, t: 7.7, b: 8.2, d: 0, lid: 0.12 },
+  soft:   { w: 3.8, t: 5.4, b: 8.1, d: 0.5, lid: 0.5 },   // the lid a little down: reading, sorry
+  shut:   { w: 4.2, t: -4.6, b: 5.8, d: 5, lid: 0.9 },    // a blink, at its closed moment
+  closed: { w: 4.9, t: -3.5, b: 4.9, d: 1.8, lid: 0 },    // asleep: a flat slit
+  happy:  { w: 4.8, t: 4.4, b: -2.7, d: 2.8, lid: 0 },    // ^ ^, for a moment only
+};
+
+// ---- expressions ----
+// The pose: h: how far the page stands out of the edge; s: the fold's size; lift: how far the fold turns up; ey: the eyes below the
+// page's top; tilt, x: the lean; el: each eye's own height; look: where the eyes look. eye: an EYE form, or [left, right].
+// then: the form the eyes settle in after `after` ms, so ^ ^ never stays. motion: the CSS moves (motion.css) when live() is not running.
+// live() also uses gaze, blink, twitch, enter (a first beat of the fold) and quiet (nothing but a blink).
+const BASE = { h: 86, s: 23, lift: 0, ey: 42, tilt: 0, x: 0, el: [0, 0], look: [0, 0], eye: 'open' };
+const EXPRESSIONS = {
+  calm:      { name: 'Calm',            motion: 'blink twitch', gaze: 'follow', blink: 1, twitch: 1, use: 'The logo; idle' },
+  hello:     { name: 'Hello',           motion: 'blink perk rise', h: 98, s: 26, lift: 0.05, ey: 45, gaze: 'follow', blink: 1, enter: 'perk', use: 'First run, a new chat' },
+  listening: { name: 'Listening',       motion: 'blink voice rise', h: 101, s: 28, lift: 0.13, ey: 46, tilt: 4.6, eye: ['open', 'tall'], el: [0.5, -0.9], look: [1.4, -1.4], gaze: 'voice', blink: 1, enter: 'perk', use: 'You are speaking' },
+  typing:    { name: 'You are typing',  motion: 'blink type rise', h: 92, ey: 43, look: [-2, 3], gaze: 'type', blink: 1, use: 'You are typing' },
+  thinking:  { name: 'Thinking',        motion: 'blink think rise', h: 95, lift: 0.02, ey: 44, tilt: -4.4, eye: ['tall', 'open'], el: [-0.9, 0.5], gaze: 'think', blink: 1, use: 'The AI is working' },
+  reading:   { name: 'Reading',         motion: 'blink read rise', h: 100, ey: 44, eye: 'soft', look: [0, 3], gaze: 'read', blink: 1, use: 'Reading a report you added' },
+  found:     { name: 'Found something', motion: 'blink moment flutter rise', h: 102, s: 26, lift: 0.04, ey: 44, tilt: -4.4, x: -3, eye: 'happy', then: 'open', after: 1000, look: [1.5, 0], blink: 1, enter: 'flutter', use: 'Found the page: curious, not alarmed' },
+  question:  { name: 'Question',        motion: 'blink perk rise', h: 97, s: 26, lift: 0.08, ey: 45, tilt: 5.5, eye: ['open', 'tall'], el: [0.5, -0.9], look: [2, -2], gaze: 'follow', blink: 1, enter: 'perk', use: 'Rufi needs you to decide' },
+  done:      { name: 'Done',            motion: 'blink moment flutter hop', h: 97, s: 25, lift: 0.05, ey: 44, eye: 'happy', then: 'open', after: 1500, blink: 1, enter: 'hop', use: 'A job is finished' },
+  playful:   { name: 'Playful',         motion: 'blink moment flutter rise', h: 98, s: 27, lift: 0.08, ey: 45, tilt: 4.6, eye: 'happy', then: 'open', after: 1200, gaze: 'follow', blink: 1, twitch: 1, enter: 'flutter', use: 'A light moment; rarely' },
+  tip:       { name: 'Tip',             motion: 'blink perk rise', h: 94, s: 27, lift: 0.1, ey: 44, look: [4, -3], blink: 1, enter: 'perk', use: 'A hint' },
+  steady:    { name: 'Steady',          motion: 'blink', s: 22, eye: 'calm', blink: 1, quiet: 1, use: 'A serious topic, a result: the same for every number' },
+  sorry:     { name: 'Sorry',           motion: 'blink', h: 76, s: 20, ey: 40, eye: 'soft', look: [-2, 3], blink: 1, quiet: 1, use: 'Rufi could not do it' },
+  sleepy:    { name: 'Sleepy',          motion: 'breathe', h: 60, s: 20, ey: 35, eye: 'closed', gaze: 'sleep', quiet: 1, use: 'About to pause' },
+  resting:   { name: 'Resting',         motion: 'breathe', h: 37, s: 20, ey: 21, eye: 'closed', gaze: 'sleep', quiet: 1, use: 'Paused or offline' },
+  alert:     { name: 'Alert',           motion: 'blink perk rise', h: 97, s: 26, lift: 0.05, ey: 44, eye: 'tall', then: 'open', after: 900, gaze: 'follow', blink: 1, enter: 'perk', use: 'Something new came in' },
+};
+const poseOf = (x) => ({ ...BASE, ...x });
 
 // ---- helpers ----
 let uid = 0;
-const hex = (x) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
-const mix = (a, b, t) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');const mirror = (pts) => pts.map(([x, y]) => [1000 - x, y]);
-const poly = (pts) => 'M' + pts.map((p) => p.join(' ')).join('L') + 'Z';
-
-// r is the corner radius; with even = true, r is how far each corner is cut back instead, so wide corners soften as much as sharp ones
-function roundPoly(P, r, even = false) {
-  const n = P.length; let d = '';
-  for (let i = 0; i < n; i++) {
-    const p0 = P[(i - 1 + n) % n], p1 = P[i], p2 = P[(i + 1) % n];
-    const v1 = [p0[0] - p1[0], p0[1] - p1[1]], v2 = [p2[0] - p1[0], p2[1] - p1[1]];
-    const l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
-    const ang = Math.acos((v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2));
-    const t = Math.min(even ? r : r / Math.tan(ang / 2), l1 / 2, l2 / 2), rr = t * Math.tan(ang / 2);
-    const a = [p1[0] + v1[0] / l1 * t, p1[1] + v1[1] / l1 * t], b = [p1[0] + v2[0] / l2 * t, p1[1] + v2[1] / l2 * t];
-    const sweep = (v1[0] * v2[1] - v1[1] * v2[0]) < 0 ? 1 : 0;
-    d += (i ? 'L' : 'M') + a[0].toFixed(1) + ' ' + a[1].toFixed(1) + `A${rr.toFixed(1)} ${rr.toFixed(1)} 0 0 ${sweep} ${b[0].toFixed(1)} ${b[1].toFixed(1)}`;
-  }
-  return d + 'Z';
-}
-function squircle(cx, cy, r, n = 5) {
+const f = (n) => +n.toFixed(2);
+const at = (x, y) => f(x) + ' ' + f(y);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toward = ([ax, ay], [bx, by], r) => { const l = Math.hypot(bx - ax, by - ay) || 1; return [ax + (bx - ax) / l * r, ay + (by - ay) / l * r]; };
+const formsOf = (e) => (Array.isArray(e) ? e : [e, e]).map((k) => EYE[k]);
+const SQUIRCLE = (() => {
   let d = '';
-  for (let i = 0; i <= 360; i += 2) {
-    const t = i * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-    d += (i ? 'L' : 'M') + (cx + r * Math.sign(c) * Math.abs(c) ** (2 / n)).toFixed(1) + ' ' + (cy + r * Math.sign(s) * Math.abs(s) ** (2 / n)).toFixed(1);
+  for (let i = 0; i < 120; i++) {
+    const t = i / 60 * Math.PI, c = Math.cos(t), s = Math.sin(t);
+    d += (i ? 'L' : 'M') + at(60 + 60 * Math.sign(c) * Math.abs(c) ** 0.4, 60 + 60 * Math.sign(s) * Math.abs(s) ** 0.4);
   }
   return d + 'Z';
+})();
+const CIRCLE = 'M60 0A60 60 0 0 1 60 120A60 60 0 0 1 60 0Z';
+
+// a pill with straight sides and round caps; a lid flattens the top cap
+function eyePath(cx, cy, { w, t, b, d, lid }) {
+  const ey = cy + d, q = 0.4477;
+  const cap = (y, rx, s) => {
+    const H = y - ey, ry = Math.sign(H) * Math.min(rx, Math.abs(H)), e = y - ry;
+    return `L${at(cx - s * w, e)}C${at(cx - s * w, y - ry * q)} ${at(cx - s * (w - rx * q), y)} ${at(cx - s * (w - rx), y)}`
+      + `L${at(cx + s * (w - rx), y)}C${at(cx + s * (w - rx * q), y)} ${at(cx + s * w, y - ry * q)} ${at(cx + s * w, e)}L${at(cx + s * w, ey)}`;
+  };
+  return `M${at(cx - w, ey)}` + cap(cy - t, w * (1 - 0.6 * clamp(lid, 0, 1)), 1) + cap(cy + b, w, -1) + 'Z';
 }
 
-// ---- geometry, on the 1000 grid; the left side is drawn, the right is its mirror ----
-const G = {
-  flap: [[355, 155], [130, 290], [187, 462]],                 // the ear flap; its crease runs from the first to the last point
-  fold: [[355, 155], [187, 462], [280, 365], [362, 285]],     // the turned-over paper between the crease and the head
-  back: [[355, 155], [422, 220], [362, 285]],                 // the small facet behind the ear
-  body: [[355, 155], [422, 220], [578, 220], [645, 155], [813, 462], [720, 365], [750, 600], [576, 776], [424, 776], [250, 600], [280, 365], [187, 462]],
-  // the whole outline (body and both ear flaps); rounding this one shape keeps the ear tips clean
-  outline: [[355, 155], [422, 220], [578, 220], [645, 155], [870, 290], [813, 462], [720, 365], [750, 600], [576, 776], [424, 776], [250, 600], [280, 365], [187, 462], [130, 290]],
-  headL: [[422, 220], [500, 220], [500, 776], [424, 776], [250, 600], [280, 365]],
-  headR: [[500, 220], [578, 220], [720, 365], [750, 600], [576, 776], [500, 776]],
-  eyes: [387, 613], eyeY: 486,                         // the pill eyes' centres
-  nose: [[424, 568], [576, 568], [500, 660]],          // a small rounded triangle
-  stroke: 22, strokeSmall: 28,                          // the line under the nose and the smile; heavier in small icons
-};
+// ---- a pose's numbers as paths ----
+// n: the pose's h, s, lift, ey, tilt and x, with dx, dy (the look), el, forms (the eyes' numbers), and in live() turn (the fold
+// trailing a move, in degrees) and stretch (1: none)
+function shape(n) {
+  const { left: L, right: R } = G, { h, s, turn = 0, stretch = 1 } = n, y = 120 - h, small = clamp(s / 23, 0.3, 1);
+  const A = [R - s, y], B = [R, y + s], M = [R - s / 2, y + s / 2];   // the crease's ends and its middle
+  const K = [M[0] + Math.SQRT2 * G.bow, M[1] - Math.SQRT2 * G.bow], end = G.end * small, tip = G.tip * small;
+  // the page is one outline, with the crease as part of it
+  const page = `M${L} 240V${f(y + G.corner)}Q${at(L, y)} ${at(L + G.corner, y)}L${at(A[0] - end, y)}Q${at(...A)} ${at(...toward(A, K, end))}`
+    + `Q${at(...K)} ${at(...toward(B, K, end))}Q${at(...B)} ${at(R, B[1] + end)}V240Z`;
+  // the fold is the page's own corner turned over the crease. It is cut by the page's outline, so it never sticks out
+  const lift = clamp(n.lift, -0.03, 0.45), up = Math.max(0, lift), a = turn * Math.PI / 180, r = s / 2 * (1 - 2 * lift);
+  const T = [M[0] - r * Math.cos(a) - r * Math.sin(a), M[1] - r * Math.sin(a) + r * Math.cos(a)];
+  const fold = (X, Y) => {
+    const cut = (P) => { const l = Math.hypot(P[0] - X, P[1] - Y) || 1, k = Math.min(tip / l, 0.5); return [X + (P[0] - X) * k, Y + (P[1] - Y) * k]; };
+    const a1 = cut(A), b1 = cut(B), bow = up * s * 0.2;
+    return `M${at(...A)}L${at(R + 4, y - 4)}L${at(...B)}Q${at((B[0] + b1[0]) / 2, (B[1] + b1[1]) / 2 + bow)} ${at(...b1)}`
+      + `Q${at(X, Y)} ${at(...a1)}Q${at((A[0] + a1[0]) / 2 - bow, (A[1] + a1[1]) / 2)} ${at(...A)}Z`;
+  };
+  // looking to a side, both eyes get a little narrower, the far one more
+  const u = clamp(n.dx / 8, -1, 1);
+  const eyes = n.forms.map((e, i) => {
+    const tall = 1 + (G.eyeTall - 1) * clamp(Math.min(e.t, e.b) / 7, 0, 1), far = i ? u > 0 : u < 0;
+    const w = e.w * G.eyeWide * (1 - 0.07 * Math.abs(u) - (far ? 0.06 * Math.abs(u) : 0));
+    return eyePath(G.eyesX + (i ? 1 : -1) * G.eyesApart + n.dx, y + n.ey + n.dy + n.el[i], { ...e, w, t: e.t * tall, b: e.b * tall });
+  });
+  const wide = 1 / Math.sqrt(stretch);
+  const move = (n.x || n.tilt ? `translate(${f(n.x)} 0) rotate(${f(n.tilt)} 60 130)` : '')
+    + (stretch === 1 ? '' : ` translate(60 120) scale(${wide.toFixed(4)} ${stretch.toFixed(4)}) translate(-60 -120)`);
+  return { page, fold: fold(...T), shade: fold(T[0] - 1 - up * 4, T[1] + 1 + up * 6), shadeOpacity: f(0.14 + up * 0.08), eyes, move, middle: M };
+}
+const shapeOf = (p, eye = p.eye) => shape({ ...p, dx: p.look[0], dy: p.look[1], forms: formsOf(eye) });
 
-// ---- pill eyes: each eye is one path made from five numbers, so any form can turn smoothly into any other ----
-const PILL = {
-  open:   { w: 32, t: 54, b: 54, d: 0, k: 0.82, lid: 0 },
-  wide:   { w: 34, t: 59, b: 57, d: 0, k: 0.82, lid: 0 },     // attentive
-  pop:    { w: 37, t: 66, b: 61, d: 0, k: 0.82, lid: 0 },     // the first moment of a surprise
-  soft:   { w: 32, t: 40, b: 53, d: 4, k: 0.8, lid: 0.55 },   // the upper lid a little down: calm, busy
-  low:    { w: 33, t: 18, b: 48, d: 8, k: 0.8, lid: 1, tilt: 11 },    // sorry: heavy lids that droop to the outside
-  sleepy: { w: 33, t: 4, b: 48, d: 6, k: 0.8, lid: 1 },       // heavy lids
-  shut:   { w: 34, t: -22, b: 38, d: 24, k: 0.5, lid: 1 },    // a blink, at its closed moment: the upper lid comes down to a line low in the eye
-  closed: { w: 35, t: -24, b: 44, d: 14, k: 0.5, lid: 0.3 },  // closed and content, like a soft u
-  happy:  { w: 35, t: 36, b: -12, d: 22, k: 0.62, lid: 0 },   // smiling eyes, like an upside-down u
-};
-const PILL_DEPTH = 0.06;   // looking sideways, the far pill gets only this much narrower than the near one
-function pillPath(cx, cy, { w, t, b, d, k, lid = 0, tilt = 0 }, side = 1) {
-  const m = 0.56, ey = cy + d, ty = cy - t, by = cy + b, a = side * tilt * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-  const P = (x, y) => { const u = x - cx, v = y - cy; return (cx + u * ca - v * sa).toFixed(1) + ' ' + (cy + u * sa + v * ca).toFixed(1); };
-  const l = Math.sqrt(Math.max(0, lid)), kt = k * (1 - 0.9 * l), mt = m + 0.44 * l;   // the top: a lid gives it short corners and a flat middle;
-  // the square root makes the top go flat early in a change, before the eye gets small
-  return `M${P(cx - w, ey)}C${P(cx - w, ey + (ty - ey) * kt)} ${P(cx - w * mt, ty)} ${P(cx, ty)}C${P(cx + w * mt, ty)} ${P(cx + w, ey + (ty - ey) * kt)} ${P(cx + w, ey)}`
-    + `C${P(cx + w, ey + (by - ey) * k)} ${P(cx + w * m, by)} ${P(cx, by)}C${P(cx - w * m, by)} ${P(cx - w, ey + (by - ey) * k)} ${P(cx - w, ey)}Z`;
+// ---- the mark ----
+function mark(p, P, id) {
+  const s = shapeOf(p), [mx, my] = s.middle;
+  const eyes = (paths, cls, hidden) => `<g class="eyes${cls}"${hidden ? ' opacity="0"' : ''}>${paths.map((d) => `<path class="eye" d="${d}"/>`).join('')}</g>`;
+  // the CSS moves turn the fold about its crease: inside .flap, x runs along the crease and y across it
+  return `<g class="page"${s.move ? ` transform="${s.move}"` : ''}><g class="all"><path class="sheet" d="${s.page}" fill="${P.paper}"/>`
+    + `<g class="folded" clip-path="url(#${id}p)"><g transform="translate(${at(mx, my)}) rotate(45)"><g class="flap"><g transform="rotate(-45) translate(${at(-mx, -my)})">`
+    + `<path class="shade" d="${s.shade}" fill="${P.ink}" opacity="${s.shadeOpacity}"/><path class="fold" d="${s.fold}" fill="${P.accent}"/></g></g></g></g>`
+    + `<g fill="${P.ink}" stroke="${P.ink}" stroke-width="${G.stroke}" stroke-linejoin="round">`
+    + eyes(s.eyes, p.then ? ' moment' : '') + (p.then ? eyes(shapeOf(p, p.then).eyes, ' settled', true) : '') + `</g></g></g>`;
 }
-// eye i (0 left, 1 right) in form p, looking [lx, ly]: it moves that way and gets a little narrower or shorter, as the solid eyes do
-function pillAt(i, p, lx = 0, ly = 0) {
-  const [sx, sy] = turnScale(lx, ly, i, PILL_DEPTH);
-  return pillPath(G.eyes[i] + lx, G.eyeY + ly, { ...p, w: p.w * sx, t: p.t * sy, b: p.b * sy, d: p.d * sy }, i ? 1 : -1);
-}
-// ---- mouths: the line under the nose, then the mouth line. cw = half the width, yc = the corners' height, yb = the middle's, f = half the flat middle
-const MOUTH = {
-  smile: { cw: 70, yc: 678, yb: 706, f: 34 },
-  small: { cw: 58, yc: 688, yb: 704, f: 26 },
-  grin:  { cw: 80, yc: 668, yb: 716, f: 38 },
-  flat:  { cw: 52, yc: 702, yb: 702, f: 52 },
-  frown: { cw: 50, yc: 714, yb: 701, f: 22 },
-};
-function mouthPath({ cw, yc, yb, f }) {
-  const L = 500 - cw, A = 500 - f, n = (v) => v.toFixed(1);
-  const c1 = [L + (A - L) * 0.2, yc + (yb - yc) * 0.68], c2 = [A - (A - L) * 0.35, yb];
-  return `M500 650V${n(yb)}M${n(L)} ${n(yc)}C${n(c1[0])} ${n(c1[1])} ${n(c2[0])} ${n(yb)} ${n(A)} ${n(yb)}H${n(1000 - A)}`
-    + `C${n(1000 - c2[0])} ${n(yb)} ${n(1000 - c1[0])} ${n(c1[1])} ${n(1000 - L)} ${n(yc)}`;
-}
-// a form is a name or its numbers; eyes take one form for both, or [left, right]
-const formsOf = (f) => (Array.isArray(f) ? f : [f, f]).map((n) => ({ lid: 0, tilt: 0, ...(n && typeof n === 'object' ? n : PILL[n] || PILL.open) }));
-const mouthOf = (m) => (m && typeof m === 'object' ? m : MOUTH[m] || MOUTH.smile);
-// ---- the face: pill eyes, a triangle nose, line mouths ----
-// Looking at [lx, ly] (lx up to 18, ly up to 14) the eyes move that way and get a little narrower (sideways; the far eye more,
-// as when a head turns) or shorter (up or down); the nose and mouth follow by FEAT, so the whole face turns.
-const FEAT = 0.5, NARROW = 0.12, FLAT = 0.16;
-function turnScale(lx, ly, i, depth) {
-  let u = lx / 18, v = ly / 14; const m = Math.hypot(u, v); if (m > 1) { u /= m; v /= m; }
-  const far = i ? u > 0 : u < 0;
-  return [1 - NARROW * Math.abs(u) - (far ? depth * Math.abs(u) : 0), 1 - FLAT * Math.abs(v)];
-}
-function face(o, P) {
-  const e = P.ink, sw = o.small ? G.strokeSmall : G.stroke, st = `fill="none" stroke="${e}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"`;
-  const [lx, ly] = o.look || [0, 0], turn = !o.small, forms = formsOf(o.eyeForm);
-  let s = `<g class="eyes">`;
-  for (const i of [0, 1]) {
-    // the eye is drawn where it looks; live() redraws its path on every frame. In small icons it stays still.
-    s += `<g class="eye pill"><path${o.small ? '' : ` class="eye-shape" data-i="${i}"`} d="${o.small ? pillAt(i, forms[i]) : pillAt(i, forms[i], lx, ly)}" fill="${e}"/></g>`;
+const palette = (p) => ({ ...PALETTES.light, ...(typeof p === 'string' ? PALETTES[p] : p) });
+
+// ---- a complete <svg>. opts: { palette, expression, size, ground: 'none'|'tile'|'circle'|'square', motion }
+//      motion: false = still; a string of class names (e.g. 'blink perk') = your own motion; omitted = the expression's ----
+function svg({ palette: colours = 'light', expression = 'calm', size = 256, ground = 'none', motion } = {}) {
+  const x = EXPRESSIONS[expression] || EXPRESSIONS.calm, p = poseOf(x), P = palette(colours), id = 'rufi' + uid++;
+  const moves = motion === false ? '' : typeof motion === 'string' ? motion : x.motion;
+  const cls = ['rufi', ...moves.split(' ').filter(Boolean).map((m) => 'm-' + m)].join(' ');
+  const inner = mark(p, P, id), page = `<clipPath id="${id}p"><path class="cut" d="${shapeOf(p).page}"/></clipPath>`;
+  const open = (box, w) => `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="${box}" width="${w}" height="${size}" role="img" aria-label="Rufi">`;
+  if (ground === 'none') {
+    // the page alone, cut straight below the eyes; the box holds the whole pose, a leaning one too
+    const y = 120 - p.h, side = 4 + Math.abs(p.tilt) * 2 + Math.abs(p.x), top = f(Math.min(30, y - 4 - Math.abs(p.tilt) / 2)), low = f(Math.max(106, y + p.ey + 12));
+    const left = f(G.left - side), w = f(G.right - G.left + 2 * side), h = f(low - top);
+    return open(`${left} ${top} ${w} ${h}`, Math.round(size * w / h)) + `<defs>${page}</defs>${inner}</svg>`;
   }
-  s += `</g><g class="feat"${turn ? ` data-turn="${FEAT}"` : ''}${turn && (lx || ly) ? ` transform="translate(${lx * FEAT} ${ly * FEAT})"` : ''}>`;
-  s += `<path d="${roundPoly(G.nose, 18)}" fill="${e}"/>`;
-  s += `<path class="mouth" d="${mouthPath(mouthOf(o.mouth))}" ${st}/>`;
-  return s + '</g>';
+  const edge = ground === 'circle' ? CIRCLE : ground === 'square' ? 'M0 0H120V120H0Z' : SQUIRCLE;
+  // the rim stays at least a pixel wide, so a small dark mark keeps its edge too; a system that cuts a square one draws its own
+  const rim = P.rim && ground !== 'square' ? `<path class="rim" d="${edge}" fill="none" stroke="#FFFFFF" stroke-opacity="${P.rim}" stroke-width="${f(Math.max(2, 240 / size))}"/>` : '';
+  return open('0 0 120 120', size) + `<defs><clipPath id="${id}"><path d="${edge}"/></clipPath>${page}</defs>`
+    + `<g clip-path="url(#${id})"><path class="ground" d="M0 0H120V120H0Z" fill="${P.bg}"/>${inner}${rim}</g></svg>`;
 }
 
-// ---- signs, by the right ear (hidden at 32 px and below) ----
-function sign(k, c, inTile) {
-  const wrap = (g) => `<g transform="${inTile ? 'translate(840 222) scale(1.1)' : 'translate(880 182) scale(1.4)'} translate(-890 -168)">${g}</g>`;
-  const st = `fill="none" stroke="${c}" stroke-linecap="round" stroke-linejoin="round"`;
-  if (k === 'z') return wrap(`<g class="sign sign-z" ${st} stroke-width="14"><path class="z1" d="M836 250h36l-36 40h36"/><path class="z2" d="M884 168h26l-26 29h26" stroke-width="11"/></g>`);
-  if (k === 'question') return wrap(`<g class="sign sign-q"><path d="M864 116c0-22 17-37 38-37s38 15 38 35c0 26-36 29-36 54" ${st} stroke-width="16"/><circle cx="904" cy="210" r="11" fill="${c}"/></g>`);
-  if (k === 'dots') return wrap(`<g class="sign sign-dots" fill="${c}"><circle class="d1" cx="836" cy="186" r="15"/><circle class="d2" cx="884" cy="186" r="15"/><circle class="d3" cx="932" cy="186" r="15"/></g>`);
-  const star = (x, y, r) => `M${x} ${y - r}L${x + r * 0.28} ${y - r * 0.28}L${x + r} ${y}L${x + r * 0.28} ${y + r * 0.28}L${x} ${y + r}L${x - r * 0.28} ${y + r * 0.28}L${x - r} ${y}L${x - r * 0.28} ${y - r * 0.28}Z`;
-  if (k === 'sparkle') return wrap(`<g class="sign sign-sparkle" fill="${c}"><path class="s1" d="${star(880, 150, 44)}"/><path class="s2" d="${star(940, 238, 22)}"/></g>`);
-  if (k === 'spark') return wrap(`<g class="sign sign-sparkle" fill="${c}"><path class="s1" d="${star(890, 160, 36)}"/></g>`);
-  return '';
-}
-
-// ---- the mark: one folded sheet, flat, with a few quiet tones; light from the top left ----
-function mark(o = {}) {
-  const P = { ...PALETTES.inkApricot, ...(typeof o.palette === 'string' ? PALETTES[o.palette] : o.palette || {}) };
-  const id = 'v' + (uid++), flat = o.flat || o.small, K = '#000000';
-  const D = (t) => mix(P.paper, K, t), AD = (t) => mix(P.accent, K, t), AL = (t) => mix(P.accent, '#FFFFFF', t);
-  const F = (pts, fill, cls) => `<path${cls ? ` class="${cls}"` : ''}${cls === 'back' ? ' opacity="0"' : ''} d="${poly(pts)}" fill="${fill}" stroke="${fill}" stroke-width="1.2" stroke-linejoin="round"/>`;
-  const stop = (o, c) => `<stop offset="${o}" stop-color="${c}"/>`;
-  const grad = (n, x1, y1, x2, y2, a, b) => `<linearGradient id="${id}${n}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stop(0, a)}${stop(1, b)}</linearGradient>`;
-  const PF = (pts, t, cls) => F(pts, D(t), cls), PG = (pts, n, t) => (flat ? PF(pts, t) : F(pts, `url(#${id}${n})`));
-  const f = (n, solid) => (flat ? solid : `url(#${id}${n})`);
-  const R = o.round ?? 18;   // how far every corner of the outline is cut back: 18 is slightly soft (4 is sharp)
-  let s = `<defs><clipPath id="${id}c"><path d="${roundPoly(G.outline, R, true)}"/></clipPath>`
-    + `<clipPath id="${id}l"><path d="${poly(G.flap)}"/></clipPath><clipPath id="${id}r"><path d="${poly(mirror(G.flap))}"/></clipPath>`;
-  // only the folds and the facets behind the ears carry a soft gradient; everything else is flat
-  if (!flat) s += grad('kl', 250, 300, 330, 260, AD(0.08), AL(0.12)) + grad('kr', 729, 308, 669, 341, AD(0.16), AD(0.02))
-    + grad('bl', 360, 180, 400, 250, D(0.04), D(0.12)) + grad('br', 640, 180, 600, 250, D(0.08), D(0.16));
-  s += `</defs>`;
-  s += `<g class="under" opacity="0" clip-path="url(#${id}c)">${F(G.flap, AD(0.12))}${F(mirror(G.flap), AD(0.18))}</g>`;
-  s += `<g clip-path="url(#${id}c)">`
-    + F(G.fold, f('kl', P.accent)) + F(mirror(G.fold), f('kr', AD(0.08)))
-    + PF(G.headL, 0) + PF(G.headR, 0.04);
-  s += PG(G.back, 'bl', 0.04) + PG(mirror(G.back), 'br', 0.08);
-  s += `</g>`;
-  // each flap is cut by its own shape and by the rounded outline (which turns with the flap when it moves)
-  s += `<g class="flapL"><g clip-path="url(#${id}c)"><g clip-path="url(#${id}l)">${PF(G.flap, 0, 'front')}${F(G.flap, f('kl', P.accent), 'back')}</g></g></g>`;
-  s += `<g class="flapR"><g clip-path="url(#${id}c)"><g clip-path="url(#${id}r)">${PF(mirror(G.flap), 0.025, 'front')}${F(mirror(G.flap), f('kr', P.accent), 'back')}</g></g></g>`;
-  s += `<g class="face">${face(o, P)}</g>`;
-  if (!o.small) s += `<g class="signs" data-c="${P.sign || P.accent}"${o.inTile ? ' data-tile="1"' : ''}>${o.sign ? sign(o.sign, P.sign || P.accent, o.inTile) : ''}</g>`;
-  return s;
-}
-
-// ---- a complete <svg>. opts: { palette, expression, size, ground: 'none'|'tile'|'circle', ...mark options }
-//      motion: false = still; a string of class names (e.g. 'blink lift') = your own motion; omitted = the expression's ----
-function svg(opts = {}) {
-  const e = EXPRESSIONS[opts.expression || 'calm'] || {};
-  const moves = opts.motion === false ? '' : typeof opts.motion === 'string' ? opts.motion : e.motion || '';
-  const x = { ...e, ...opts };
-  const size = x.size || 256, small = x.small ?? size <= 32, ground = x.ground || 'none';
-  const P = { ...PALETTES.inkApricot, ...(typeof x.palette === 'string' ? PALETTES[x.palette] : x.palette || {}) };
-  const cls = ['rufi', ...moves.split(' ').filter(Boolean).map((c) => 'm-' + c), ...(moves && x.sign ? ['m-sign'] : [])].join(' ');
-  const inner = `<g class="all">${mark({ ...x, palette: P, small, inTile: ground !== 'none' })}</g>`;
-  if (ground === 'none') return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="60 40 920 800" width="${Math.round(size * 920 / 800)}" height="${size}" role="img" aria-label="Rufi">${inner}</svg>`;
-  const bg = ground === 'circle' ? `<circle class="ground" cx="500" cy="500" r="490" fill="${P.bg}"/>` : `<path class="ground" d="${squircle(500, 500, 490)}" fill="${P.bg}"/>`;
-  const k = small ? 1.14 : 1.02;
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 0 1000 1000" width="${size}" height="${size}" role="img" aria-label="Rufi">${bg}<g transform="translate(500 500) scale(${k}) translate(-500 -466)">${inner}</g></svg>`;
+// ---- the stencil: Rufi in one colour on an 18 px grid, for a menu bar or a control. state: 'ready', 'working' or 'asleep' ----
+function stencil(state = 'ready', size = 18) {
+  const y = { ready: 1.5, working: 0.5, asleep: 7.5 }[state], s = state === 'asleep' ? 3.5 : 4, low = state === 'working' ? 13.5 : 14.5;
+  const box = (x, top, w, h) => {
+    const q = Math.min(0.8, w / 2, h / 2);
+    return `M${f(x + q)} ${top}h${f(w - 2 * q)}q${q} 0 ${q} ${q}v${f(h - 2 * q)}q0 ${q} ${-q} ${q}h${f(2 * q - w)}q${-q} 0 ${-q} ${-q}v${f(2 * q - h)}q0 ${-q} ${q} ${-q}z`;
+  };
+  const eyes = { ready: [6, 7.5, 2, 4], working: [7, 7.5, 2, 3], asleep: [5.5, 12, 2.5, 1] }[state], [ex, ...rest] = eyes;
+  const page = `M7 ${y}H${14 - s}V${y + s}H14V${low}H4V${y + 3}Q4 ${y} 7 ${y}Z` + box(ex, ...rest) + box(ex + 4, ...rest);
+  const fold = `M${15 - s} ${y}Q${15 - s / 2} ${y + s / 2 - 1} 14 ${y + s - 1}H${16 - s}q-1 0 -1 -1Z`;
+  const ground = state === 'working' ? 'M1 15.5H5V17H1ZM7 15.5H11V17H7ZM13 15.5H17V17H13Z' : 'M1 15.5H17V17H1Z';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="${size}" height="${size}" fill="currentColor" role="img" aria-label="Rufi">`
+    + `<path fill-rule="evenodd" d="${page}"/><path d="${fold}"/><path d="${ground}"/></svg>`;
 }
 
 // ---- the eyes follow the pointer: live() for the expression the mark was drawn with. follow(svgElement) starts it and
 //      returns a function that stops it. Still under reduced motion. ----
-function follow(svgEl, { max = 18, expression = 'calm' } = {}) {
+function follow(svgEl, { max, expression = 'calm' } = {}) {
   if (!svgEl) return () => {};
   const r = live(svgEl, { expression, max });
   return () => r.stop();
 }
 
-// ---- live: one face that moves from expression to expression without a jump ----
-// Use it on an <svg> made by svg() with the pill eyes: const r = live(el, { expression: 'calm' }); r.set('thinking'); r.stop().
-// Every number of the eyes, the mouth and the gaze is a spring that moves toward its target, so a change of expression, a blink or a
-// look at the pointer can start at any moment and still look smooth. The ears and the whole mark keep their CSS moves (motion.css);
-// when they change, the old pose blends into the new move. With reduced motion the face changes at once and does nothing by itself,
-// also when the setting changes while the face is shown: it settles (a blend into new ear and mark moves ends too),
-// and moves again when the setting is turned off.
-const EYE_MOVES = new Set(['blink', 'blink2', 'look', 'read', 'happy', 'wink', 'sleepy', 'wide']);   // live() does these itself
-const SPEED = { eyes: 17, blink: 55, open: 26, mouth: 13, gaze: 17 };   // how fast each part follows (higher is faster)
-function live(svgEl, { expression = 'calm', pointer = true, max = 18 } = {}) {
-  const paths = [...svgEl.querySelectorAll('.eye-shape')], mouth = svgEl.querySelector('.mouth'), feat = svgEl.querySelector('.feat');
-  const eyesG = svgEl.querySelector('.eyes'), signs = svgEl.querySelector('.signs');
-  if (paths.length !== 2 || !mouth) return { set() {}, stop() {} };
+// ---- live: one page that moves from expression to expression without a jump ----
+// Use it on an <svg> made by svg(): const r = live(el, { expression: 'calm' }); r.set('thinking'); r.stop().
+// Every number of the pose is a spring that moves toward its target, so a change of expression, a blink or a look at the pointer can
+// start at any moment and still look smooth. With reduced motion Rufi goes straight to the settled pose (^ ^ is a moment, so it is
+// left out) and does nothing by itself, also when the setting changes while it is shown. stop() leaves it in that pose.
+const FORM = ['w', 't', 'b', 'd', 'lid'];
+function live(svgEl, { expression = 'calm', pointer = true, max = 7 } = {}) {
+  const part = (q) => svgEl.querySelector(q);
+  const el = { page: part('.page'), sheet: part('.sheet'), cut: part('.cut'), folded: part('.folded'), fold: part('.fold'), shade: part('.shade') };
+  const lids = [...svgEl.querySelectorAll('.eyes:not(.settled) .eye')];
+  if (Object.values(el).some((e) => !e) || lids.length !== 2) return { set() {}, stop() {}, expression: undefined };
+  part('.settled')?.remove();
+  // the same drawing can be on the page twice; the outline that moves here is this one's own
+  const id = 'rufi' + uid++ + 'p';
+  el.cut.parentNode.id = id; el.folded.setAttribute('clip-path', `url(#${id})`);
   const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined;
   let still = reduce?.matches ?? false;
-  const KE = ['w', 't', 'b', 'd', 'k', 'lid', 'tilt'], KM = ['cw', 'yc', 'yb', 'f'];
-  const ch = (v, w, z = 1) => ({ x: v, v: 0, to: v, w, z });   // one number; w: how fast, z: damping (1 = no overshoot)
-  const E = formsOf('open').map((f) => Object.fromEntries(KE.map((k) => [k, ch(f[k], SPEED.eyes)])));
-  const M = Object.fromEntries(KM.map((k) => [k, ch(MOUTH.smile[k], SPEED.mouth, 0.8)]));
-  const Z = [ch(0, SPEED.gaze), ch(0, SPEED.gaze)], all = [...E.flatMap(Object.values), ...Object.values(M), ...Z];
-  const [SHUT] = formsOf('shut'), [CLOSED] = formsOf('closed');
-  const val = (o) => Object.fromEntries(Object.entries(o).map(([k, c]) => [k, c.x]));
-  let x = {}, forms = formsOf('open'), shut = false, gazeTo = [0, 0], ptrAt = -1e9, timers = [], raf, last;
+
+  const spring = (x, w = 12, z = 1) => ({ x, v: 0, to: x, w, z });   // one number; w: how fast, z: damping (1 = no overshoot)
+  const go = (c, to, w = c.w, z = c.z) => Object.assign(c, { to, w, z });
+  const c = {
+    h: spring(0, 10, 0.62), s: spring(23, 15, 0.5), lift: spring(0, 20, 0.42), ey: spring(42, 12, 0.9), tilt: spring(0, 8.5, 0.52), x: spring(0, 8, 0.8),
+    dx: spring(0, 17), dy: spring(0, 17), turn: spring(0, 11, 0.34), stretch: spring(1, 19, 0.38), el0: spring(0, 11, 0.7), el1: spring(0, 11, 0.7),
+  };
+  const eyes = [0, 1].map(() => Object.fromEntries(FORM.map((k) => [k, spring(EYE.open[k], 17, 0.9)])));
+  const all = [...Object.values(c), ...eyes.flatMap(Object.values)];
+  let name, x, p, eye, shut = false, timers = [], raf, last, began = 0, ptrAt = -1e9;
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const quit = () => { timers.forEach(clearTimeout); timers = []; shut = false; };
   const rnd = (a, b) => a + Math.random() * (b - a);
-  const eyesTo = (f, w = SPEED.eyes, z = 1) => {
-    forms = formsOf(f);
-    E.forEach((e, i) => KE.forEach((k) => Object.assign(e[k], { to: (shut ? SHUT : forms[i])[k], w, z })));
-  };
-  const mouthTo = (m) => KM.forEach((k) => { M[k].to = mouthOf(m)[k]; });
-  const look = (g) => { gazeTo = g; Z[0].to = g[0]; Z[1].to = g[1]; };
-  const rest = () => x.look || [0, 0];
+  const look = (dx, dy, w = 17) => { go(c.dx, dx, w); go(c.dy, dy, w); };
+  const idle = () => performance.now() - ptrAt > 2500;
 
-  // a blink closes fast and opens a little slower, into whatever form the eyes have by then
-  function blink() {
-    if (shut) return;
-    shut = true; E.forEach((e) => KE.forEach((k) => Object.assign(e[k], { to: SHUT[k], w: SPEED.blink, z: 1 })));
-    setTimeout(() => { shut = false; E.forEach((e, i) => KE.forEach((k) => Object.assign(e[k], { to: forms[i][k], w: SPEED.open }))); }, 95);
+  const eyesTo = (forms, w, z) => eyes.forEach((e, i) => FORM.forEach((k) => go(e[k], forms[i][k], w, z)));
+  // the lids shut fast and open slower, with a little spring, into whatever form the eyes have by then
+  function close(back) {
+    shut = true; eyesTo(formsOf('shut'), 55, 1);
+    later(95, () => { shut = false; eyesTo(formsOf(eye), back, 0.72); });
   }
-  const blinkLoop = () => later(rnd(2400, 5600), () => {
-    if (x.blink === 'slow') { E.forEach((e) => KE.forEach((k) => Object.assign(e[k], { to: CLOSED[k], w: 6 }))); later(rnd(900, 1500), () => { eyesTo(x.eyeForm, 5); later(900, () => eyesTo(x.eyeForm)); }); }
-    else { blink(); if (Math.random() < 0.2) later(220, () => blink()); }
-    blinkLoop();
-  });
-  // looking by itself: a small glance now and then when the pointer rests (follow), or the moves of thinking
-  const glanceLoop = () => later(rnd(2600, 6000), () => {
-    if (performance.now() - ptrAt > 2500 && Math.random() < 0.55) {
-      const [bx, by] = rest(); look([bx + rnd(-14, 14), by + rnd(-9, 5)]);
-      if (x.blink && Math.random() < 0.35) blink();
-      later(rnd(700, 1500), () => { if (performance.now() - ptrAt > 2500) look(rest()); });
-    }
-    glanceLoop();
-  });
-  const THINK = [[13, -11], [-12, -10], [7, -13], [-4, -8]];
-  const thinkLoop = (n = 0) => { look(THINK[n % THINK.length]); if (n && Math.random() < 0.3) blink(); later(rnd(1300, 2100), () => thinkLoop(n + 1 + (Math.random() < 0.3 ? 1 : 0))); };
+  // smiling or sleeping eyes open through a blink, never by un-bending
+  function setEye(next, w = 17) {
+    const bent = eye === 'happy' || eye === 'closed', changed = eye !== next; eye = next;
+    if (bent && changed && !still) close(26); else if (!shut) eyesTo(formsOf(next), w, 0.9);
+  }
+  function blink(n = 1) {
+    if (shut || eye === 'closed' || eye === 'happy') return;
+    close(27); if (!x.quiet) c.stretch.v -= 0.5;
+    if (n > 1) later(240, () => blink(n - 1));
+  }
+  const blinks = () => later(rnd(2400, 5400), () => { blink(!x.quiet && Math.random() < 0.2 ? 2 : 1); blinks(); });
 
-  // the CSS moves of the ears and the whole mark; the pose they had blends into the new move instead of jumping
-  const parts = ['.all', '.flapL', '.flapR'].map((q) => svgEl.querySelector(q)).filter(Boolean);
-  // the blends running now, so reduced motion and stop() can end them at once
-  let blends = [];
-  const unblend = () => { blends.forEach((a) => a.cancel()); blends = []; };
-  function classes() {
-    const moves = (x.motion || '').split(' ').filter((m) => m && !EYE_MOVES.has(m));
-    const before = parts.map((el) => getComputedStyle(el).transform);
-    svgEl.setAttribute('class', ['rufi', ...moves.map((m) => 'm-' + m), ...(x.sign ? ['m-sign'] : [])].join(' '));
-    if (!still && parts[0].animate) parts.forEach((el, i) => {
-      if (getComputedStyle(el).transform === before[i]) return;
-      const a = el.animate([{ transform: before[i], offset: 0 }], { duration: 420, easing: 'ease-out' });
-      blends.push(a); a.onfinish = () => { blends = blends.filter((b) => b !== a); };
+  // the fold turns up and settles; the crease stays where it is
+  function flick(peak, ms, more = 4) {
+    go(c.lift, peak, 32, 0.62); c.s.to = p.s + more;
+    later(ms, () => { go(c.lift, p.lift, 21, 0.4); c.s.to = p.s; });
+  }
+  const flutter = () => { flick(0.42, 120, 5); later(285, () => flick(0.36, 110)); };
+  const twitch = () => later(rnd(4200, 8600), () => { flick(0.13, 90, 1.5); twitch(); });
+  const THINK = [[4.8, -4.2], [-4.8, -3.8], [2.5, -4.7]];
+  const think = (n = 0) => { look(...THINK[n % 3], 11); if (n % 2) blink(); later(rnd(1100, 1600), () => think(n + 1)); };
+  // a small glance now and then while the pointer rests
+  const glance = () => later(rnd(2800, 5600), () => {
+    if (idle()) { look(p.look[0] + rnd(-4, 4), p.look[1] + rnd(-2.5, 1.5)); later(rnd(700, 1300), () => { if (idle()) look(...p.look); }); }
+    glance();
+  });
+
+  // the pose, then the moves Rufi makes by itself: none while still
+  function settle() {
+    const nap = x.gaze === 'sleep';
+    for (const k of ['h', 's', 'lift', 'ey', 'tilt', 'x']) c[k].to = p[k];
+    go(c.h, p.h, nap ? 5 : 10, nap ? 1 : x.quiet ? 0.95 : 0.62); go(c.lift, p.lift, x.quiet ? 9 : 20, x.quiet ? 1 : 0.42);
+    c.tilt.w = nap ? 5 : 8.5; c.el0.to = p.el[0]; c.el1.to = p.el[1]; c.turn.to = 0; c.stretch.to = 1;
+    look(...p.look); began = performance.now();
+  }
+  function moves() {
+    if (still) return;
+    if (x.blink) blinks();
+    if (x.twitch) twitch();
+    if (x.gaze === 'think') think();
+    if (x.gaze === 'follow') glance();
+  }
+  function set(next) {
+    const woke = eye === 'closed';
+    name = EXPRESSIONS[next] ? next : 'calm'; x = EXPRESSIONS[name]; p = poseOf(x);
+    quit(); settle(); setEye(still && x.then ? x.then : p.eye, woke || x.gaze === 'sleep' ? 9 : 17);
+    if (still) return;
+    if (x.then) later(x.after, () => setEye(x.then));
+    if (x.enter === 'perk') flick(0.37, 130, 5);
+    if (x.enter === 'flutter') flutter();
+    if (x.enter === 'hop') { c.h.v += 150; c.stretch.v += 0.8; flutter(); }
+    moves();
+  }
+
+  function step(k, dt) {
+    if (still) { k.x = k.to; k.v = 0; return; }
+    if (k.v === 0 && k.x === k.to) return;
+    for (let n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n; n--;) { k.v += (k.w * k.w * (k.to - k.x) - 2 * k.z * k.w * k.v) * h; k.x += k.v * h; }
+    if (Math.abs(k.v) < 1e-4 && Math.abs(k.to - k.x) < 1e-4) { k.x = k.to; k.v = 0; }
+  }
+  function draw() {
+    const s = shape({
+      h: c.h.x, s: c.s.x, lift: c.lift.x, ey: c.ey.x, tilt: c.tilt.x, x: c.x.x, dx: c.dx.x, dy: c.dy.x + clamp(c.h.v * 0.011, -2, 2),
+      turn: c.turn.x, stretch: c.stretch.x, el: [c.el0.x, c.el1.x], forms: eyes.map((e) => Object.fromEntries(FORM.map((k) => [k, e[k].x]))),
     });
-    if (!signs) return;
-    for (const old of signs.children) { old.style.transition = 'opacity .2s'; old.style.opacity = 0; setTimeout(() => old.remove(), 220); }
-    if (x.sign) signs.insertAdjacentHTML('beforeend', sign(x.sign, signs.dataset.c, !!signs.dataset.tile));
+    el.page.setAttribute('transform', s.move); el.sheet.setAttribute('d', s.page); el.cut.setAttribute('d', s.page);
+    el.fold.setAttribute('d', s.fold); el.shade.setAttribute('d', s.shade); el.shade.setAttribute('opacity', s.shadeOpacity);
+    lids.forEach((e, i) => e.setAttribute('d', s.eyes[i]));
   }
-
-  // the face's own moves (thinking, glances, blinks): none while still
-  function loops() {
-    if (x.gaze === 'think' && !still) thinkLoop(); else look(rest());
-    if (x.gaze === 'follow' && !still) glanceLoop();
-    if (x.blink && !still) blinkLoop();
-  }
-
-  function set(name) {
-    x = EXPRESSIONS[name] || EXPRESSIONS.calm;
-    timers.forEach(clearTimeout); timers = [];
-    classes();
-    const base = () => { eyesTo(x.eyeForm); mouthTo(x.mouth); };
-    if (x.enter && !still) { eyesTo(x.enter.eyeForm || x.eyeForm, SPEED.open, x.enter.bounce ? 0.45 : 1); mouthTo(x.enter.mouth || x.mouth); later(x.enter.ms, () => eyesTo(x.eyeForm, SPEED.eyes, x.enter.bounce ? 0.6 : 1)); later(x.enter.ms, () => mouthTo(x.mouth)); }
-    else base();
-    loops();
-  }
-
-  // reduced motion turned on or off while the face is shown: everything pending stops, the face settles in the
-  // expression's pose, and its own moves start again only when motion is allowed
-  const onReduce = () => {
-    still = reduce.matches;
-    timers.forEach(clearTimeout); timers = []; if (still) unblend(); clearTimeout(move.t); shut = false;
-    eyesTo(x.eyeForm); mouthTo(x.mouth);
-    loops();
-  };
-  reduce?.addEventListener('change', onReduce);
-
-  // the pointer, as follow() does it
-  const move = (ev) => {
-    if (x.gaze !== 'follow' || still) return;
-    const r = eyesG.getBoundingClientRect(), dx = ev.clientX - (r.left + r.width / 2), dy = ev.clientY - (r.top + r.height / 2);
-    const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 260) * max;
-    look([dx / d * k, dy / d * k * 0.8]); ptrAt = performance.now();
-    clearTimeout(move.t); move.t = setTimeout(() => look(rest()), 2500);
-  };
-  if (pointer) addEventListener('pointermove', move, { passive: true });
-
-  const step = (c, dt) => { c.v += (c.w * c.w * (c.to - c.x) - 2 * c.z * c.w * c.v) * dt; c.x += c.v * dt; };
   function frame(now) {
-    const dt = Math.min(0.05, ((now - (last ?? now)) || 16) / 1000); last = now;
-    // reading: the eyes go slowly along a line, then quickly back and one line lower; typing: the same, short, where you type
-    if ((x.gaze === 'read' || x.gaze === 'type') && !still) {
-      const [len, back, x0, x1, y0] = x.gaze === 'read' ? [1500, 320, -15, 15, 8] : [1100, 260, -10, 3, 10];
-      const n = Math.floor(now / (len + back)), p = (now % (len + back)) / len;
-      Z[0].to = p < 1 ? x0 + (x1 - x0) * p : x0; Z[1].to = y0 + (n % 3) * 3;
+    const dt = Math.min(0.05, Math.max(0, now - (last ?? now - 16)) / 1000); last = now;
+    if (!still) {
+      let voice = 0;
+      // reading: the eyes go along a line, then quickly back, one line lower; typing: the same, short
+      if (x.gaze === 'read' || x.gaze === 'type') {
+        const [line, back, from, to] = x.gaze === 'read' ? [1080, 230, -5, 8] : [900, 240, -4, 1], t = Math.max(0, now - began - 420);
+        const n = Math.floor(t / (line + back)), u = (t % (line + back)) / line;
+        c.dx.to = u < 1 ? from + (to - from) * u : from; c.dy.to = p.look[1] - 0.8 + (n % 3) * 0.9;
+      }
+      if (x.gaze === 'voice') voice = Math.sin(now / 173) * Math.sin(now / 457) * 4;
+      c.stretch.to = x.gaze === 'sleep' ? 1 + Math.sin((now - began) / 620) * 0.05 : 1 + clamp(c.h.v * 0.0002, -0.035, 0.045);
+      // the fold trails the eyes, the rise and the lean; quiet ones keep it still
+      c.turn.to = x.quiet ? 0 : clamp(c.dx.x * 0.55 - c.dy.x * 0.3, -3.5, 3.5) + clamp(-c.h.v * 0.055, -6, 6) + clamp(-c.tilt.v * 0.14, -6, 6) + voice;
     }
-    for (const c of all) if (still) { c.x = c.to; c.v = 0; } else for (let s = 0; s < 3; s++) step(c, dt / 3);
-    const lx = Z[0].x, ly = Z[1].x;
-    paths.forEach((el, i) => el.setAttribute('d', pillAt(i, val(E[i]), lx, ly)));
-    mouth.setAttribute('d', mouthPath(val(M)));
-    if (feat) feat.setAttribute('transform', `translate(${(lx * FEAT).toFixed(1)} ${(ly * FEAT).toFixed(1)})`);
+    if (all.some((k) => k.v !== 0 || k.x !== k.to)) { all.forEach((k) => step(k, dt)); draw(); }
     raf = requestAnimationFrame(frame);
   }
-  // start from the face as it is drawn, so there is no jump at the start
+  // the settled pose at once: when reduced motion turns on, and for stop()
+  function land() {
+    quit(); settle(); eye = x.then || p.eye; eyesTo(formsOf(eye));
+    for (const k of all) { k.x = k.to; k.v = 0; }
+    draw();
+  }
+
+  const move = (ev) => {
+    if (x.gaze !== 'follow' || still) return;
+    const [a, b] = lids.map((e) => e.getBoundingClientRect()), dx = ev.clientX - (a.left + b.right) / 2, dy = ev.clientY - (a.top + a.bottom) / 2;
+    const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 280) * max;
+    look(dx / d * k, dy / d * k * 0.7); ptrAt = performance.now();
+    clearTimeout(move.t); move.t = setTimeout(() => look(...p.look), 2500);
+  };
+  const onReduce = () => { still = reduce.matches; clearTimeout(move.t); land(); moves(); };
+  reduce?.addEventListener('change', onReduce);
+  if (pointer) addEventListener('pointermove', move, { passive: true });
+
+  // start from the page as it is drawn, so there is no jump; from here the springs do every move, not the CSS
+  svgEl.setAttribute('class', 'rufi');
   set(expression);
-  for (const c of all) { c.x = c.to; c.v = 0; }
+  for (const k of ['h', 's', 'ey', 'tilt', 'x', 'dx', 'dy', 'el0', 'el1']) c[k].x = c[k].to;
+  c.lift.x = p.lift; for (const e of eyes) for (const k of FORM) e[k].x = e[k].to;
+  draw();
   raf = requestAnimationFrame(frame);
   return {
     set,
-    get expression() { return Object.keys(EXPRESSIONS).find((k) => EXPRESSIONS[k] === x); },
-    stop() { cancelAnimationFrame(raf); timers.forEach(clearTimeout); clearTimeout(move.t); removeEventListener('pointermove', move); reduce?.removeEventListener('change', onReduce); unblend(); },
+    get expression() { return name; },
+    stop() { cancelAnimationFrame(raf); clearTimeout(move.t); removeEventListener('pointermove', move); reduce?.removeEventListener('change', onReduce); land(); },
   };
 }
 
-export { PALETTES, EXPRESSIONS, G, PILL, MOUTH, mark, svg, follow, live, roundPoly, squircle, mix };
+export { PALETTES, EXPRESSIONS, svg, stencil, follow, live };
