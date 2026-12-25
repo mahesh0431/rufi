@@ -18,7 +18,7 @@ import { ApiError, read } from "./api.ts";
 import { AppearanceChoice } from "./appearance.tsx";
 import { ProfileFields } from "./profile.tsx";
 import { queries, saveSettings, useFirstRun, useSettings } from "./reads.ts";
-import { LiveMark } from "./rufi-mark.tsx";
+import { StandingRufi } from "./rufi-mark.tsx";
 import { SignIn, useSignInFlow } from "./signin.tsx";
 import { Button, ICON, Problem } from "./ui.tsx";
 
@@ -107,7 +107,7 @@ function StepTop({
         ))}
       </div>
       <div className="mt-4 mb-1">
-        <LiveMark mood={mood} size={64} />
+        <StandingRufi mood={mood} />
       </div>
     </>
   );

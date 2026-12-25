@@ -9,7 +9,7 @@ import {
   useId,
 } from "react";
 import { twMerge } from "tailwind-merge";
-import { LiveMark } from "./rufi-mark.tsx";
+import { StandingRufi } from "./rufi-mark.tsx";
 
 /** A Lucide icon, or one drawn the same way. */
 export type Icon = ComponentType<LucideProps>;
@@ -237,22 +237,29 @@ export function Problem({
 
 /**
  * A page with nothing on it yet: Rufi saying hello, a heading, a line and
- * one action, each only when the page has it.
+ * one action, each only when the page has it. `peeked`: Rufi peeks over the
+ * card already, so not inside it too.
  */
 export function EmptyState({
   title,
   children,
   action,
+  peeked = false,
 }: {
   title?: string;
   children?: ReactNode;
   action?: ReactNode;
+  peeked?: boolean;
 }) {
   return (
     <div className="flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed border-line bg-surface px-6 py-14 text-center">
-      <LiveMark size={64} />
+      {!peeked && <StandingRufi />}
       {title !== undefined && (
-        <h2 className="mt-3 text-[0.9375rem] font-semibold">{title}</h2>
+        <h2
+          className={`text-[0.9375rem] font-semibold ${peeked ? "" : "mt-3"}`}
+        >
+          {title}
+        </h2>
       )}
       {children !== undefined && (
         <p

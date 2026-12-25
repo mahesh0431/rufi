@@ -290,6 +290,23 @@ body {
 [data-mark] > svg {
   display: block;
 }
+/* Rufi with no tile behind it: a soft shadow lifts its pale page off a pale
+   screen. */
+.rufi-edge {
+  filter: drop-shadow(0 1px 1.5px var(--shade))
+    drop-shadow(0 7px 16px var(--shade));
+}
+
+/* The room under the chat's last message, for what stands over the box: it
+   opens and closes softly, so the words don't jump. */
+.chat-room {
+  transition: height 260ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-room {
+    transition: none;
+  }
+}
 
 /* How Rufi AI's reply sits in the chat, as Settings › Appearance chose
    (<html data-reply-shape>): flat on the chat's background; panel on its own

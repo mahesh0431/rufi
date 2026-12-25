@@ -1,7 +1,7 @@
 {
   "images": [
     {
-      "filename": "Mark.svg",
+      "filename": "PeekHanging.svg",
       "idiom": "universal"
     },
     {
@@ -11,7 +11,7 @@
           "value": "dark"
         }
       ],
-      "filename": "Mark-Dark.svg",
+      "filename": "PeekHanging-Dark.svg",
       "idiom": "universal"
     }
   ],

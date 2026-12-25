@@ -59,6 +59,8 @@ struct ChatView: View {
     /// Per-turn Activity expand/collapse overrides, keyed by turn ID, matching
     /// running state so an override resets automatically when a turn finishes.
     @State private var activityToggles: [String: (running: Bool, open: Bool)] = [:]
+    /// The transcript is at its end, not scrolled up to read.
+    @State private var following = true
 
     @Environment(\.chatKeyboardRaised) private var keyboardRaised
 
@@ -95,7 +97,13 @@ struct ChatView: View {
         )
         let topInset = sheet ? scrollInsets.top : max(shell.topInset, scrollInsets.top)
         let fallbackBottom = shell.indicator + (sheet ? 0 : BottomTabBar.height) + 64
-        let bottomInset = scrollInsets.bottom > 0 ? scrollInsets.bottom : fallbackBottom
+        // Rufi looks over its question's top: the chat's last words stay above it.
+        let asking = chat.openQuestion?.question != nil && !overBox
+        let bottomInset = (scrollInsets.bottom > 0 ? scrollInsets.bottom : fallbackBottom)
+            + (asking ? PeekingRufi.Pose.asking.height : 0)
+        let empty = chat.status == .open && lines.isEmpty && outgoing.isEmpty && chat.clock == nil
+        // On the page you see: every tab stays mounted.
+        let shown = sheet || shell.onChat
 
         ZStack {
             ChatCollectionView(
@@ -123,7 +131,8 @@ struct ChatView: View {
                 activityToggles: activityToggles,
                 onToggleActivity: { turnId, running, open in
                     activityToggles[turnId] = (running: running, open: open)
-                }
+                },
+                onFollowing: { following = $0 }
             )
             .ignoresSafeArea()
 
@@ -144,16 +153,9 @@ struct ChatView: View {
             switch chat.status {
             case .missing:
                 ContentUnavailableView("There is no chat here.", systemImage: "bubble.left.and.exclamationmark.bubble.right")
-            case .open where lines.isEmpty && outgoing.isEmpty && chat.clock == nil:
-                VStack(spacing: 14) {
-                    Image("Mark").resizable().scaledToFit().frame(width: 96).accessibilityLabel("Rufi")
-                    Disclaimer()
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .padding(.horizontal, 28)
-                }
             case .loading where lines.isEmpty && outgoing.isEmpty:
                 if shell.away {
-                    Image("Resting").resizable().scaledToFit().frame(width: 72).accessibilityLabel("Rufi, resting")
+                    Resting()
                 } else {
                     ProgressView()
                 }
@@ -173,9 +175,15 @@ struct ChatView: View {
                 // Rufi AI's open question takes the box's place.
                 if let entry = chat.openQuestion, let card = entry.question {
                     QuestionPanelView(shell: shell, chat: chat, entry: entry, card: card,
+                                      peeking: asking && following && shown,
                                       signIn: { signingIn = true }).id(entry.id)
                 } else {
-                    ChatBoxView(shell: shell, chat: chat, keyboardRaised: keyboardRaised, signIn: { signingIn = true })
+                    ChatBoxView(shell: shell, chat: chat, keyboardRaised: keyboardRaised,
+                                peeking: empty && !overBox && shown,
+                                signIn: { signingIn = true })
+                    if empty, !keyboardRaised {
+                        Disclaimer().dynamicTypeSize(...DynamicTypeSize.xxxLarge).padding(.horizontal, 14)
+                    }
                 }
             }
             .padding(.top, 4)
@@ -230,6 +238,14 @@ struct ChatView: View {
         }
         .environment(chat)
         .background(shell.theme.page)
+    }
+
+    /// Something else stands over the box, where Rufi would be: agents at
+    /// work, messages that wait, the reach pill or the box's own line.
+    private var overBox: Bool {
+        shell.reach != .reachable || chat.cached || chat.line != nil
+            || chat.agents.contains { $0.parent == nil && $0.working }
+            || !chat.waiting.isEmpty || chat.queueProblem != nil
     }
 
     private func openFromVisual(_ rawURL: String) {
@@ -1464,7 +1480,7 @@ struct QuietLine: View, Equatable {
     }
 }
 
-/// Rufi thinking, and for how long: "Thinking · 0:12".
+/// The AI thinking, and for how long: "Thinking · 0:12".
 struct ThinkingLine: View {
     let since: Date
     @Environment(\.isMeasuringRow) private var isMeasuringRow
@@ -1481,7 +1497,6 @@ struct ThinkingLine: View {
 
     private func content(now: Date) -> some View {
         HStack(spacing: 8) {
-            Image(decorative: "Mark").resizable().scaledToFit().frame(width: 20, height: 20)
             let seconds = now.timeIntervalSince(since)
             Text(seconds >= 1 ? "Thinking · \(Words.clock(seconds))" : "Thinking")
         }
@@ -1560,9 +1575,7 @@ struct ActivityView: View {
 
     private func header(unfolded: Bool, now: Date) -> some View {
         HStack(spacing: 6) {
-            if running {
-                Image(decorative: "Mark").resizable().scaledToFit().frame(width: 20, height: 20)
-            } else {
+            if !running {
                 Image(systemName: "chevron.right").rotationEffect(.degrees(unfolded ? 90 : 0))
                     .font(.caption.weight(.semibold))
             }

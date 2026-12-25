@@ -40,6 +40,7 @@ import {
   createContext,
   type ReactNode,
   use,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -124,7 +125,6 @@ import {
   stepGelSpring,
   stopGelSpring,
 } from "./gel-spring.ts";
-import { LiveMark, RufiBadge, RufiMark } from "./rufi-mark.tsx";
 import { effortName } from "./model-menu.tsx";
 import { settingsGroupOf, SettingsLink } from "./settings-link.tsx";
 import { Receipt, ReceiptEntryView } from "./receipt-card.tsx";
@@ -522,6 +522,7 @@ export function TranscriptView({
   className,
   inner,
   room = 0,
+  onFollowing,
 }: {
   live: StoreApi<Live>;
   /** Whose chat it is, for the links its lines open. */
@@ -533,6 +534,8 @@ export function TranscriptView({
   inner?: string;
   /** Room under the last message, for what floats over the chat's end. */
   room?: number;
+  /** Told when the view starts or stops following the chat's end. */
+  onFollowing: (following: boolean) => void;
 }) {
   const shown = useStore(live, useShallow(lines));
   const status = useStore(live, (state) => state.status);
@@ -608,6 +611,18 @@ export function TranscriptView({
     return live.subscribe(syncLive);
   }, [live]);
 
+  const syncFollowing = useCallback(
+    (following: boolean) => {
+      if (scroller.current) {
+        scroller.current.dataset["gelFollowing"] = String(following);
+      }
+      // You scroll now: coming back to the very end is yours, not the chat's.
+      if (!following) lastWrittenTopRef.current = null;
+      onFollowing(following);
+    },
+    [onFollowing],
+  );
+
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -615,9 +630,6 @@ export function TranscriptView({
     const isInteracting = () =>
       activePointerRef.current || activeTouchRef.current;
 
-    const syncFollowing = (following: boolean) => {
-      element.dataset["gelFollowing"] = following ? "true" : "false";
-    };
     const setTailYield = (px: number) => {
       if (px > 0.01) {
         element.style.setProperty("--gel-tail-yield", `${px.toFixed(2)}px`);
@@ -875,7 +887,7 @@ export function TranscriptView({
       changes.disconnect();
       resizes.disconnect();
     };
-  }, []);
+  }, [syncFollowing]);
   // What you send is followed, also if you had scrolled up before it.
   useEffect(() => {
     const element = scroller.current;
@@ -885,12 +897,12 @@ export function TranscriptView({
       stopChaseRef.current();
       liveActiveRef.current = false;
       pinned.current = true;
-      element.dataset["gelFollowing"] = "true";
+      syncFollowing(true);
       element.scrollTop = maxScrollTop(element);
       lastWrittenTopRef.current = element.scrollTop;
       seen.current = viewOf(element);
     });
-  }, [personId]);
+  }, [personId, syncFollowing]);
 
   // Near the top, the page before loads; again after each one, until the
   // view is full or the chat's start is there.
@@ -943,7 +955,7 @@ export function TranscriptView({
       stopChaseRef.current();
       liveActiveRef.current = false;
       pinned.current = true;
-      root.dataset["gelFollowing"] = "true";
+      syncFollowing(true);
       root.scrollTop = maxScrollTop(root);
       lastWrittenTopRef.current = root.scrollTop;
       seen.current = viewOf(root);
@@ -989,7 +1001,7 @@ export function TranscriptView({
         if (scrolledUp(seen.current, now)) {
           stopChaseRef.current();
           pinned.current = false;
-          element.dataset["gelFollowing"] = "false";
+          syncFollowing(false);
         } else if (
           !activePointerRef.current &&
           !activeTouchRef.current &&
@@ -997,7 +1009,7 @@ export function TranscriptView({
           now.height - now.top - now.view < 40
         ) {
           pinned.current = true;
-          element.dataset["gelFollowing"] = "true";
+          syncFollowing(true);
         }
         seen.current = now;
       }}
@@ -1008,22 +1020,15 @@ export function TranscriptView({
         wheelPauseUntilRef.current = performance.now() + 180;
         if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) {
           pinned.current = false;
-          event.currentTarget.dataset["gelFollowing"] = "false";
+          syncFollowing(false);
         }
       }}
     >
-      <div
-        ref={content}
-        className={`${inner ?? ""} ${status === "open" && blank ? "h-full" : ""}`}
-      >
+      <div ref={content} className={inner ?? ""}>
         {status === "missing" ? (
           <p className="text-muted">There is no chat here.</p>
-        ) : status === "open" && blank ? (
-          // A new chat: Rufi says hello over the box.
-          <div className="flex h-full items-center justify-center">
-            <LiveMark size={80} />
-          </div>
-        ) : (
+        ) : // A new chat: Rufi says hello from behind the box (chat-peek.tsx).
+        status === "open" && blank ? null : (
           <div
             ref={log}
             role="log"
@@ -1092,8 +1097,8 @@ export function TranscriptView({
             )}
           </div>
         )}
-        {status === "open" && !blank && room > 0 && (
-          <div aria-hidden style={{ height: room }} />
+        {status === "open" && !blank && (
+          <div aria-hidden className="chat-room" style={{ height: room }} />
         )}
       </div>
     </div>
@@ -1200,8 +1205,8 @@ function StreamingTailView({
 }
 
 /**
- * The working line before a reply's first step: Rufi thinking,
- * Thinking, and how long since it started when known.
+ * The working line before a reply's first step: Thinking, and how long
+ * since it started when known.
  */
 function ThinkingLine({
   since,
@@ -1212,12 +1217,7 @@ function ThinkingLine({
 }) {
   const elapsed = useElapsed(since);
   return (
-    <p
-      className={`flex min-h-8 items-center gap-1.5 text-muted ${className ?? ""}`}
-    >
-      <span aria-hidden className="shrink-0">
-        <RufiMark mood="thinking" size={20} />
-      </span>
+    <p className={`flex min-h-8 items-center text-muted ${className ?? ""}`}>
       <span className="tabular-nums">
         {elapsed === undefined ? "Thinking" : `Thinking · ${elapsed}`}
       </span>
@@ -1335,7 +1335,6 @@ function MessageView({
           }}
           className="mb-1.5 flex w-full max-w-full cursor-pointer items-center gap-1.5 border-b border-line pb-1.5 text-left text-xs text-muted hover:text-ink"
         >
-          <RufiBadge size={16} />
           <span className="min-w-0 truncate">{label}</span>
         </button>
       ))}
@@ -1540,17 +1539,11 @@ function ActivityView({
             }}
             className="flex min-h-8 w-fit max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left text-muted hover:text-ink"
           >
-            {running ? (
-              <span aria-hidden className="shrink-0">
-                <RufiMark mood="thinking" size={20} />
-              </span>
-            ) : (
-              <ChevronRight
-                size={ICON}
-                className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
-                aria-hidden
-              />
-            )}
+            <ChevronRight
+              size={ICON}
+              className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+              aria-hidden
+            />
             <span className="shrink-0 tabular-nums">{label}</span>
             {running && !open && latestText !== "" && (
               <>

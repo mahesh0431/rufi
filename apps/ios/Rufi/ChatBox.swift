@@ -10,6 +10,8 @@ struct ChatBoxView: View {
     let shell: Shell
     let chat: ChatModel
     let keyboardRaised: Bool
+    /// Rufi stands behind the box: the chat is empty.
+    var peeking = false
     var signIn: (() -> Void)?
     @Environment(Theme.self) private var theme
     @AppStorage(Self.showContextUsedKey) private var showContextUsed = false
@@ -69,6 +71,7 @@ struct ChatBoxView: View {
                         .strokeBorder(theme.accent, lineWidth: 2)
                 }
             }
+            .peeking(.greeting, up: peeking, x: 14)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 6)

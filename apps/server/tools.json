@@ -3207,7 +3207,7 @@
     },
     {
       "name": "rufi.show_face",
-      "description": "Optionally shows an expression on Rufi in the sidebar until your next reply: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
+      "description": "Optionally shows an expression on Rufi, behind the message box, until your reply ends: question, found, tip, playful, alert (last call wins). For conversational tone only — never react to a health value or result.",
       "callers": "model",
       "readOnly": true,
       "destructive": false,

@@ -514,6 +514,8 @@ struct ChatCollectionView: UIViewRepresentable {
     var onAskVisual: (String) -> Void = { _ in }
     var activityToggles: [String: (running: Bool, open: Bool)] = [:]
     var onToggleActivity: (String, Bool, Bool) -> Void = { _, _, _ in }
+    /// The view starts or stops following the chat's end.
+    var onFollowing: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -570,7 +572,16 @@ struct ChatCollectionView: UIViewRepresentable {
 
         // Scroll state owned strictly here (never SwiftUI @State).
         private(set) var isUserDragging = false
-        private(set) var isPinned = true
+        private(set) var isPinned = true {
+            didSet {
+                guard isPinned != oldValue else { return }
+                // After this update: SwiftUI may be the one updating the view now.
+                Task { [weak self] in
+                    guard let self else { return }
+                    parent.onFollowing(isPinned)
+                }
+            }
+        }
         private(set) var isTouchDown = false
         private var interactions = 0
         private var lastBottomKey: ChatBottomKey?

@@ -56,8 +56,6 @@ import { isPageKind, KIND_TITLES } from "./record-kinds.ts";
 import { RemindersMenu } from "./reminders.tsx";
 import { SearchDialog } from "./search.tsx";
 import { SettingsLink, useSettingsGroup } from "./settings-link.tsx";
-import { RufiMark } from "./rufi-mark.tsx";
-import { SidebarMark } from "./sidebar-mark.tsx";
 import { buttonLook, ICON, type Icon } from "./ui.tsx";
 
 const FirstRun = lazy(() =>
@@ -253,12 +251,7 @@ export function Frame() {
         data-sidebar=""
         className="flex w-[212px] shrink-0 flex-col gap-0.5 border-r border-line bg-side px-2 py-2.5"
       >
-        <div className="flex items-center gap-2 px-1.5 py-1">
-          {person ? (
-            <SidebarMark key={person.id} person={person} />
-          ) : (
-            <RufiMark size={36} />
-          )}
+        <div className="flex items-center px-1.5 py-1">
           {person ? (
             <SettingsLink
               group="general"
@@ -374,7 +367,11 @@ export function Frame() {
             </div>
           )
         )}
-        <Offline shown={offline} inFrame={showTopTitle} />
+        {/* The chat's page says it over the message box instead. */}
+        <Offline
+          shown={offline && !isChatPage(pathname)}
+          inFrame={showTopTitle}
+        />
         {/* With the bar, the page ends above the room it floats in, so it
             never covers a row or a button. Sub-pages pad below the frosted
             title header; pages that own their own <h1> start cleanly at the top. */}

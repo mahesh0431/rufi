@@ -15,7 +15,7 @@ If the record is missing from a data folder that had one, Rufi doesn't start: it
 
 While Rufi runs, run `pnpm start` again in another terminal. It doesn't start a second Rufi: it opens a new link to the Rufi that runs. Use it to open Rufi in a new tab, or after you closed the tab.
 
-If Rufi stops while a tab is open, the tab says "Rufi can't be reached" and keeps trying, in case Rufi was only busy. When you start Rufi again, use its new link: the old tab can't reach it.
+If Rufi stops while a tab is open, the tab says "Rufi can't be reached" (the chat says "Can't reach Rufi" over the message box) and keeps trying, in case Rufi was only busy. When you start Rufi again, use its new link: the old tab can't reach it.
 
 If a tab says "This session has ended", the link was already used, or Rufi was started again. Run `pnpm start` to open Rufi again.
 
@@ -98,24 +98,23 @@ Right-click a card and choose **Ask Rufi to change this** to start a draft about
 
 [Check the preview in chat](chat.md#change-focus-in-chat) and choose **Apply** or **Cancel**. Your paired iPhone shows the same layout. Hiding a block leaves your record and synced data intact.
 
-### Rufi's face
+### Where Rufi peeks out
 
-Rufi, at the top of the sidebar, shows what it is doing. When more than one thing is going on, the first line here that applies sets its face:
+Rufi is a sheet of paper with a folded corner and two eyes. It peeks out from behind the page you are on, one Rufi at a time:
 
-| When                                                                                                     | Rufi                                |
-| -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Rufi can't be reached, or the AI can't be used (Codex isn't signed in, or Rufi can't ask it)             | Asleep, tucked low                  |
-| Your last answer from the AI failed or broke off (not when you stopped it), until the next answer starts | Low, eyes down                      |
-| The AI chose a face in its last answer, until the next answer starts                                     | The AI's choice                     |
-| A document is being read in your reply                                                                   | Reads, line by line                 |
-| The AI is working on an answer                                                                           | Thinks, head tilted                 |
-| An answer or a reading just finished, for a few seconds                                                  | A hop and a brief smile of the eyes |
-| Your chat is new and empty                                                                               | Says hello                          |
-| Anything else                                                                                            | Calm                                |
+| When                                        | Rufi                                                              |
+| ------------------------------------------- | ----------------------------------------------------------------- |
+| Your chat is empty                          | Stands behind the message box                                     |
+| The AI is working on an answer              | Rises behind the message box, and its eyes go from left to right  |
+| Rufi asks you something                     | Looks over the top of the question, head tilted                   |
+| Rufi can't be reached                       | Tucks low behind the message box, eyes shut. Your draft stays     |
+| You have no documents yet, in **Documents** | Waits behind the empty card, and leans toward a file you drag in  |
+| Your iPhone isn't paired yet                | Looks over the pairing card on the iPhone                         |
+| You pull down **Focus** on the iPhone       | Comes down from the top of the screen until the page is refreshed |
 
-During a chat, the AI can choose Rufi's face for a moment of the conversation: asking you something, finding something worth a look, a tip, a light moment, or bringing up something new.
+Rufi never covers your words: it ducks when messages fill the chat, and when you scroll up to read. While an answer is on its way, the AI can choose Rufi's face for a moment: asking you something, finding something worth a look, a tip, a light moment, or bringing up something new.
 
-Rufi's face is about Rufi's own work and your conversation, never about your health results: it looks the same beside every number. When your Mac is set to reduce motion, Rufi doesn't move, but its face still changes.
+Rufi's face is about Rufi's own work and your conversation, never about your health results: it looks the same beside every number. When your Mac or iPhone is set to reduce motion, Rufi holds still.
 
 ## How Rufi looks
 

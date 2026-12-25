@@ -39,6 +39,8 @@ struct TodayScreen: View {
     // Scroll & edge auto-scroll state
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var scrollMetrics = ScrollMetrics.zero
+    /// Pulled down to refresh, until the page is read.
+    @State private var refreshing = false
     @State private var autoScrollTask: Task<Void, Never>?
     @State private var autoScrollSessionToken: UUID?
     @State private var autoScrollDriverID: UUID?
@@ -193,9 +195,27 @@ struct TodayScreen: View {
             cancelActiveDrag()
             settling = nil
         }
+        .refreshable {
+            let slide = reduceMotion ? Animation.easeOut(duration: 0.2) : Self.focusSpring
+            withAnimation(slide) { refreshing = true }
+            await shell.refreshPages()
+            withAnimation(slide) { refreshing = false }
+        }
+        // The page makes room, so Rufi hangs over no words.
+        .offset(y: pulled * 86)
+        .overlay(alignment: .top) {
+            HangingRufi(down: pulled).ignoresSafeArea(edges: .top)
+        }
         .background(theme.canvas)
         .toolbar(.hidden, for: .navigationBar)
-        .refreshable { await shell.refreshPages() }
+    }
+
+    /// How far Rufi hangs down, 0 to 1: with the finger, and all the way
+    /// while the page refreshes.
+    private var pulled: CGFloat {
+        if refreshing { return 1 }
+        guard dragSession == nil else { return 0 }
+        return min(1, max(0, -scrollMetrics.offsetY / 110))
     }
 
     private func revealAddedCard() {

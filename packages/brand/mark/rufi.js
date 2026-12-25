@@ -6,10 +6,11 @@
 // A plain ES module with no dependencies: the website, the app and the build script all import it.
 // Everything is on a 120 grid. A pose is a few numbers, shape() turns them into paths, and live() moves the numbers with springs.
 
-// ---- palettes: the ground (bg), the page (paper), the fold (accent), the eyes (ink); rim: how strong the pale line at the ground's edge is ----
+// ---- palettes: the ground (bg), the page (paper), the fold (accent), the eyes (ink); rim: how strong the pale line at the ground's edge is;
+// line, lineAt: the fine line around a page with no ground, and how strong it is ----
 const PALETTES = {
-  light: { name: 'Midnight & Marigold', bg: '#1E2638', paper: '#FAF5EB', accent: '#F2AC3B', ink: '#1B2028' },
-  dark:  { name: 'Quiet Paper',         bg: '#10141C', paper: '#DFD7C8', accent: '#EDA434', ink: '#1B2028', rim: 0.1 },
+  light: { name: 'Midnight & Marigold', bg: '#1E2638', paper: '#FAF5EB', accent: '#F2AC3B', ink: '#1B2028', line: '#D2C5A9', lineAt: 1 },
+  dark:  { name: 'Quiet Paper',         bg: '#10141C', paper: '#DFD7C8', accent: '#EDA434', ink: '#1B2028', rim: 0.1, line: '#F0E9DC', lineAt: 0.35 },
 };
 
 // ---- the shape ----
@@ -60,6 +61,21 @@ const EXPRESSIONS = {
   resting:   { name: 'Resting',         motion: 'breathe', h: 37, s: 20, ey: 21, eye: 'closed', gaze: 'sleep', quiet: 1, use: 'Paused or offline' },
   alert:     { name: 'Alert',           motion: 'blink perk rise', h: 97, s: 26, lift: 0.05, ey: 44, eye: 'tall', then: 'open', after: 900, gaze: 'follow', blink: 1, enter: 'perk', use: 'Something new came in' },
 };
+// ---- peeks: the poses behind an edge of the screen, for peek(): a message box, a card, the top of the phone. The edge meets the
+//      page at EDGE, so every expression the AI can choose fits there too ----
+const EDGE = 96;
+const PEEKS = {
+  ducked:       { name: 'Ducked',        motion: '', h: 0, eye: 'calm', quiet: 1, use: 'Down behind the edge' },
+  greeting:     { ...EXPRESSIONS.hello, name: 'Greeting', use: 'Behind the box of an empty chat, or the pairing card' },
+  asking:       { ...EXPRESSIONS.question, name: 'Asking', h: 92, tilt: 4, lift: 0.12, use: 'Over the rim of its own question' },
+  scanning:     { ...EXPRESSIONS.reading, name: 'Scanning', h: 96, gaze: 'scan', use: 'Behind the box while the AI works' },
+  tucked:       { ...EXPRESSIONS.resting, name: 'Tucked', h: 57, use: 'Behind the box while Rufi can\'t be reached' },
+  waiting:      { ...EXPRESSIONS.hello, name: 'Waiting', h: 95, tilt: 3, look: [1, 4], use: 'Behind the card that waits for a first document' },
+  reaching:     { ...EXPRESSIONS.hello, name: 'Reaching', h: 102, s: 28, lift: 0.14, tilt: 7, eye: 'tall', look: [7, 1], gaze: undefined, use: 'A file comes in on the right' },
+  reachingLeft: { ...EXPRESSIONS.hello, name: 'Reaching left', h: 102, s: 28, lift: 0.14, tilt: -7, eye: 'tall', look: [-7, 1], gaze: undefined, use: 'A file comes in on the left' },
+  hanging:      { ...EXPRESSIONS.calm, name: 'Hanging', s: 25, ey: 41, use: 'Down from the top of the phone, with hang' },
+};
+const ALL = { ...EXPRESSIONS, ...PEEKS };
 const poseOf = (x) => ({ ...BASE, ...x });
 
 // ---- helpers ----
@@ -157,6 +173,29 @@ function svg({ palette: colours = 'light', expression = 'calm', size = 256, grou
     + `<g clip-path="url(#${id})"><path class="ground" d="M0 0H120V120H0Z" fill="${P.bg}"/>${inner}${rim}</g></svg>`;
 }
 
+// ---- the page behind an edge of the screen. Put the drawing so its bottom (its top, when it hangs) is `depth` pixels behind the
+//      edge: the edge covers the cut. opts: { palette, expression (EXPRESSIONS or PEEKS), width: the page's own width in pixels,
+//      depth, hang: down from a top edge, its fold on the free lower corner and its eyes the right way up, part: 'page' (no eyes)
+//      or 'eyes' alone, for a screen that moves them itself }. It doesn't move without live() ----
+function peek({ palette: colours = 'light', expression = 'greeting', width = 176, depth = 20, hang = false, part } = {}) {
+  const x = ALL[expression] || PEEKS.greeting, p = poseOf(x), P = palette(colours), id = 'rufi' + uid++, scale = width / (G.right - G.left);
+  // a hanging page is drawn whole, down from its own cut
+  const top = hang ? 120 - p.h - 14 : -14, low = hang ? 130 : EDGE + depth / scale, w = 136, tall = low - top;
+  let inner = mark(p, P, id);
+  const at0 = inner.indexOf('<g fill='), faceless = inner.slice(0, at0), face = inner.slice(at0);
+  const cy = 120 - p.h + p.ey, eyes = hang ? `<g transform="translate(0 ${f(2 * cy)}) scale(1 -1)">${face.replace('</g></g></g>', '</g></g></g></g>')}` : face;
+  // the edge's soft shade on the paper, just above it
+  const shade = hang ? '' : `<rect x="-20" y="${EDGE - 8}" width="160" height="60" fill="url(#${id}s)"/>`;
+  const page = faceless.replace('<path class="sheet"', `<path class="sheet" stroke="${P.line}" stroke-opacity="${P.lineAt}" stroke-width="${f(1.3 / scale)}"`)
+    .replace(/(<g class="folded"[^>]*>)/, `$1${shade}`);
+  inner = part === 'page' ? page + '</g></g>' : part === 'eyes' ? faceless.slice(0, faceless.indexOf('<path class="sheet"')) + eyes : page + eyes;
+  const drawn = hang ? `<g transform="translate(0 ${f(top + low)}) scale(1 -1)">${inner}</g>` : inner;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="rufi" viewBox="-8 ${f(top)} ${w} ${f(tall)}" width="${f(w * scale)}" height="${f(tall * scale)}" role="img" aria-label="Rufi">`
+    + `<defs><clipPath id="${id}p"><path class="cut" d="${shapeOf(p).page}"/></clipPath>`
+    + `<linearGradient id="${id}s" x1="0" y1="${EDGE - 8}" x2="0" y2="${EDGE}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${P.ink}" stop-opacity="0"/><stop offset="1" stop-color="${P.ink}" stop-opacity="${P.rim ? 0.17 : 0.1}"/></linearGradient></defs>`
+    + drawn + '</svg>';
+}
+
 // ---- the stencil: Rufi in one colour on an 18 px grid, for a menu bar or a control. state: 'ready', 'working' or 'asleep' ----
 function stencil(state = 'ready', size = 18) {
   const y = { ready: 1.5, working: 0.5, asleep: 7.5 }[state], s = state === 'asleep' ? 3.5 : 4, low = state === 'working' ? 13.5 : 14.5;
@@ -181,7 +220,7 @@ function follow(svgEl, { max, expression = 'calm' } = {}) {
 }
 
 // ---- live: one page that moves from expression to expression without a jump ----
-// Use it on an <svg> made by svg(): const r = live(el, { expression: 'calm' }); r.set('thinking'); r.stop().
+// Use it on an <svg> made by svg() or peek(): const r = live(el, { expression: 'calm' }); r.set('thinking'); r.stop().
 // Every number of the pose is a spring that moves toward its target, so a change of expression, a blink or a look at the pointer can
 // start at any moment and still look smooth. With reduced motion Rufi goes straight to the settled pose (^ ^ is a moment, so it is
 // left out) and does nothing by itself, also when the setting changes while it is shown. stop() leaves it in that pose.
@@ -263,7 +302,7 @@ function live(svgEl, { expression = 'calm', pointer = true, max = 7 } = {}) {
   }
   function set(next) {
     const woke = eye === 'closed';
-    name = EXPRESSIONS[next] ? next : 'calm'; x = EXPRESSIONS[name]; p = poseOf(x);
+    name = ALL[next] ? next : 'calm'; x = ALL[name]; p = poseOf(x);
     quit(); settle(); setEye(still && x.then ? x.then : p.eye, woke || x.gaze === 'sleep' ? 9 : 17);
     if (still) return;
     if (x.then) later(x.after, () => setEye(x.then));
@@ -292,9 +331,10 @@ function live(svgEl, { expression = 'calm', pointer = true, max = 7 } = {}) {
     const dt = Math.min(0.05, Math.max(0, now - (last ?? now - 16)) / 1000); last = now;
     if (!still) {
       let voice = 0;
-      // reading: the eyes go along a line, then quickly back, one line lower; typing: the same, short
-      if (x.gaze === 'read' || x.gaze === 'type') {
-        const [line, back, from, to] = x.gaze === 'read' ? [1080, 230, -5, 8] : [900, 240, -4, 1], t = Math.max(0, now - began - 420);
+      // reading: the eyes go along a line, then quickly back, one line lower; scanning: the same, slower; typing: the same, short
+      const along = { read: [1080, 230, -5, 8], scan: [2100, 420, -5, 8], type: [900, 240, -4, 1] }[x.gaze];
+      if (along) {
+        const [line, back, from, to] = along, t = Math.max(0, now - began - 420);
         const n = Math.floor(t / (line + back)), u = (t % (line + back)) / line;
         c.dx.to = u < 1 ? from + (to - from) * u : from; c.dy.to = p.look[1] - 0.8 + (n % 3) * 0.9;
       }
@@ -338,4 +378,4 @@ function live(svgEl, { expression = 'calm', pointer = true, max = 7 } = {}) {
   };
 }
 
-export { PALETTES, EXPRESSIONS, svg, stencil, follow, live };
+export { PALETTES, EXPRESSIONS, PEEKS, svg, peek, stencil, follow, live };

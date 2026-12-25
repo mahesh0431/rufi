@@ -25,11 +25,15 @@ const PANEL =
   "fixed top-1/2 left-1/2 z-40 -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-surface shadow-menu outline-none";
 const BACKDROP = "fixed inset-0 z-40 bg-ink/25";
 
-/** The row above the box: Rufi AI's own agents that work now; none, no row. */
-export function AgentsAtWork({ personId }: { personId: string }) {
-  const agents = (useChatAgents(personId).data?.agents ?? []).filter(
+/** Rufi AI's own agents that work now. */
+export const useAgentsAtWork = (personId: string) =>
+  (useChatAgents(personId).data?.agents ?? []).filter(
     (agent) => agent.parent === null && working(agent),
   );
+
+/** The row above the box: Rufi AI's own agents that work now; none, no row. */
+export function AgentsAtWork({ personId }: { personId: string }) {
+  const agents = useAgentsAtWork(personId);
   if (agents.length === 0) return null;
   return (
     <ul aria-label="Agents at work" className="flex flex-wrap gap-1.5 pb-2">

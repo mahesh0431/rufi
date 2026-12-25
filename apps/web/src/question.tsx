@@ -1,6 +1,6 @@
 // Rufi AI's open question (docs/adr/0036), as Rufi draws it: the question
 // panel, in the box's place until the person answers. Rufi peeks over
-// its top; it says "Rufi asks" and the card's key, with Minimise, then the
+// its top (chat-peek.tsx); it says "Rufi asks" and the card's key, with Minimise, then the
 // details, the question, each answer as a raised button that sends it (a
 // short description under its label, and Recommended on one Rufi AI
 // recommends), and a field for the person's own answer. A click, or the
@@ -86,9 +86,8 @@ export function QuestionPanel({
           if (onOpen) onOpen();
           else setFolded(false);
         }}
-        className={`flex h-11 w-full cursor-pointer items-center gap-2 rounded-full pr-1.5 pl-2 text-left ${onOpen ? "" : "bg-side shadow-float"}`}
+        className={`flex h-11 w-full cursor-pointer items-center gap-2 rounded-full pr-1.5 pl-4 text-left ${onOpen ? "" : "bg-side shadow-float"}`}
       >
-        <RufiBadge size={28} />
         <Asks card={card} />
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface text-muted shadow-[0_0_0_1px_var(--line)]">
           <ChevronUp size={16} aria-hidden />
@@ -149,12 +148,9 @@ function Open({
   return (
     <section
       aria-labelledby={name}
-      className="@container relative mt-3 flex flex-col gap-2.5 rounded-[22px] bg-side px-3 pt-2.5 pb-3 shadow-float"
+      className="@container flex flex-col gap-2.5 rounded-[22px] bg-side px-3 pt-2.5 pb-3 shadow-float"
     >
-      <span className="absolute -top-3 left-3">
-        <RufiBadge size={30} />
-      </span>
-      <div className="flex min-h-8 items-center gap-2 pl-9">
+      <div className="flex min-h-8 items-center gap-2 pl-1">
         <Asks id={name} card={card} />
         <IconButton
           label="Minimise"

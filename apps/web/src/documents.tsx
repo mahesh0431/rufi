@@ -1,6 +1,7 @@
 // The Documents page: everything added for the person, newest first, with
 // a kind filter. Files are added from the button or by dropping them on the
-// page. Two or more photos first show "3 photos → one document", with a
+// page; with none yet, Rufi waits behind the empty card and leans toward a
+// file dragged in. Two or more photos first show "3 photos → one document", with a
 // switch to make them separate and their order to change; a PDF is always
 // a document of its own. A row opens the document's page; its original
 // opens from there in a popup: a PDF in the browser's own PDF viewer,
@@ -25,10 +26,11 @@ import { fetchFile } from "./api.ts";
 import { ACCEPT } from "./attach-choice.tsx";
 import { chooseFiles, showChat } from "./attach.tsx";
 import { AskRufi } from "./ask.tsx";
-import { askRufi, openPanel } from "./panel.ts";
+import { askRufi, openPanel, usePanel } from "./panel.ts";
 import { printedDate, printedDay } from "./dates.ts";
 import { useDocuments } from "./reads.ts";
 import { openReading, RetryButton } from "./reading.tsx";
+import { PeekingRufi } from "./rufi-mark.tsx";
 import { Button, DOT, EmptyState, IconButton, Problem, TOUCH } from "./ui.tsx";
 
 const KINDS: readonly { id: DocumentKind; name: string }[] = [
@@ -49,7 +51,8 @@ const isHeic = (type: string) => type === "image/heic" || type === "image/heif";
 export function DocumentsPage({ person }: { person: Person }) {
   const documents = useDocuments(person.id);
   const [kind, setKind] = useState<DocumentKind | "all">("all");
-  const [dragging, setDragging] = useState(false);
+  /** Files are over the page, and on which side of its middle. */
+  const [dragging, setDragging] = useState<"left" | "right" | null>(null);
   const navigate = useNavigate();
   const picker = useRef<HTMLInputElement | null>(null);
   const choose = (files: File[]) => {
@@ -72,15 +75,18 @@ export function DocumentsPage({ person }: { person: Person }) {
       onDragOver={(event: DragEvent) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
-        setDragging(true);
+        const page = event.currentTarget.getBoundingClientRect();
+        setDragging(
+          event.clientX < page.left + page.width / 2 ? "left" : "right",
+        );
       }}
       onDragLeave={(event: DragEvent) => {
-        if (event.currentTarget === event.target) setDragging(false);
+        if (event.currentTarget === event.target) setDragging(null);
       }}
       onDrop={(event: DragEvent) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
-        setDragging(false);
+        setDragging(null);
         choose([...event.dataTransfer.files]);
       }}
     >
@@ -124,7 +130,7 @@ export function DocumentsPage({ person }: { person: Person }) {
           retry={() => void documents.refetch()}
         />
       ) : documents.data === undefined ? null : list.length === 0 ? (
-        <Empty add={pick} />
+        <Empty add={pick} dragging={dragging} />
       ) : shown.length === 0 ? (
         <p className="text-muted">
           No {KINDS.find((k) => k.id === kind)?.name.toLowerCase()} yet.
@@ -133,18 +139,59 @@ export function DocumentsPage({ person }: { person: Person }) {
         <List personId={person.id} documents={shown} />
       )}
 
-      {dragging && (
-        <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft/90 text-[0.9375rem] font-semibold text-accent-ink">
-          Drop to add documents
-        </div>
+      {/* With no documents yet, the empty card says it. */}
+      {dragging && documents.data !== undefined && list.length > 0 && (
+        <DropHere className="inset-2 bg-accent-soft/90" />
       )}
     </div>
   );
 }
 
-function Empty({ add }: { add: () => void }) {
+/** Files are over the page: where they go. */
+function DropHere({ className }: { className: string }) {
+  return (
+    <div
+      className={`pointer-events-none absolute flex items-center justify-center rounded-xl border-2 border-dashed border-accent text-[0.9375rem] font-semibold text-accent-ink ${className}`}
+    >
+      Drop to add documents
+    </div>
+  );
+}
+
+/** No documents yet: Rufi waits behind the card, not while the chat is over it. */
+function Empty({
+  add,
+  dragging,
+}: {
+  add: () => void;
+  dragging: "left" | "right" | null;
+}) {
+  const chat = usePanel((state) => state.open);
+  const face =
+    dragging === null
+      ? "waiting"
+      : dragging === "left"
+        ? "reachingLeft"
+        : "reaching";
+  return (
+    <div className="relative mt-[180px]">
+      <PeekingRufi
+        face={chat ? undefined : face}
+        width={156}
+        className="left-1/2 -translate-x-1/2"
+      />
+      <div className="relative">
+        <EmptyCard add={add} />
+        {dragging && <DropHere className="inset-0 bg-accent-soft" />}
+      </div>
+    </div>
+  );
+}
+
+function EmptyCard({ add }: { add: () => void }) {
   return (
     <EmptyState
+      peeked
       title="No documents yet"
       // The page's main Add is above; this one is plain.
       action={
