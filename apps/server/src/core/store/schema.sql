@@ -395,11 +395,68 @@ CREATE TABLE follow_ups (
   due_words TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
   outcome TEXT,
-  linked_kind TEXT,
-  linked_id TEXT,
   removed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (person_id, id),
   CHECK ((due_kind = 'date') = (due_date IS NOT NULL))
+) STRICT;
+
+-- A health thread: one name for what belongs together, such as Thyroid, and
+-- the test its chart shows. A record like any other: only a save changes it.
+-- Its other records are in record_links; its latest value, medicine and next
+-- step are read from them, never stored here.
+CREATE TABLE threads (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  name TEXT NOT NULL,          -- 'Thyroid', in the person's or the AI's plain words
+  main_test_id TEXT,           -- the test it leads with; none for a thread without one
+  removed INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (person_id, id),
+  FOREIGN KEY (person_id, main_test_id) REFERENCES tests (person_id, id)
+) STRICT;
+
+-- Which records belong together: what a thread holds, what a follow-up or an
+-- appointment is about. A thread links tests, not each value, so a new value
+-- needs no new link. Each is added by a save and may be taken off by a later
+-- one (removed_by); it is never deleted.
+--
+-- The generated columns are only for SQLite: each holds the id when the end
+-- is of that kind, so a real (person_id, id) foreign key checks it. Code
+-- reads and writes from_kind, from_id, to_kind and to_id.
+CREATE TABLE record_links (
+  person_id TEXT NOT NULL,
+  from_kind TEXT NOT NULL CHECK (from_kind IN ('thread', 'follow_up', 'visit')),
+  from_id TEXT NOT NULL,
+  to_kind TEXT NOT NULL CHECK (to_kind IN ('test', 'result', 'medicine_use', 'symptom', 'condition', 'allergy', 'visit', 'care_event', 'follow_up')),
+  to_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,  -- the save that added it
+  removed_by TEXT,             -- the save that took it off
+  from_thread TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'thread' THEN from_id END) VIRTUAL,
+  from_follow_up TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'follow_up' THEN from_id END) VIRTUAL,
+  from_visit TEXT GENERATED ALWAYS AS (CASE from_kind WHEN 'visit' THEN from_id END) VIRTUAL,
+  to_test TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'test' THEN to_id END) VIRTUAL,
+  to_result TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'result' THEN to_id END) VIRTUAL,
+  to_medicine_use TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'medicine_use' THEN to_id END) VIRTUAL,
+  to_symptom TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'symptom' THEN to_id END) VIRTUAL,
+  to_condition TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'condition' THEN to_id END) VIRTUAL,
+  to_allergy TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'allergy' THEN to_id END) VIRTUAL,
+  to_visit TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'visit' THEN to_id END) VIRTUAL,
+  to_care_event TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'care_event' THEN to_id END) VIRTUAL,
+  to_follow_up TEXT GENERATED ALWAYS AS (CASE to_kind WHEN 'follow_up' THEN to_id END) VIRTUAL,
+  FOREIGN KEY (person_id, operation_id) REFERENCES operations (person_id, id),
+  FOREIGN KEY (person_id, removed_by) REFERENCES operations (person_id, id),
+  FOREIGN KEY (person_id, from_thread) REFERENCES threads (person_id, id),
+  FOREIGN KEY (person_id, from_follow_up) REFERENCES follow_ups (person_id, id),
+  FOREIGN KEY (person_id, from_visit) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, to_test) REFERENCES tests (person_id, id),
+  FOREIGN KEY (person_id, to_result) REFERENCES results (person_id, id),
+  FOREIGN KEY (person_id, to_medicine_use) REFERENCES medicine_uses (person_id, id),
+  FOREIGN KEY (person_id, to_symptom) REFERENCES symptoms (person_id, id),
+  FOREIGN KEY (person_id, to_condition) REFERENCES conditions (person_id, id),
+  FOREIGN KEY (person_id, to_allergy) REFERENCES allergies (person_id, id),
+  FOREIGN KEY (person_id, to_visit) REFERENCES visits (person_id, id),
+  FOREIGN KEY (person_id, to_care_event) REFERENCES care_events (person_id, id),
+  FOREIGN KEY (person_id, to_follow_up) REFERENCES follow_ups (person_id, id),
+  CHECK (NOT (from_kind = to_kind AND from_id = to_id))
 ) STRICT;
 
 -- The notices Rufi gave (docs/adr/0012, 0031): for a follow-up or an
@@ -892,7 +949,8 @@ CREATE INDEX operations_by_person ON operations (person_id, seq);
 CREATE INDEX changes_by_record ON record_changes (person_id, record_id);
 CREATE INDEX sources_by_record ON record_sources (person_id, record_id);
 CREATE INDEX sources_by_visit ON record_sources (person_id, visit_id);
-CREATE INDEX drafts_by_document ON draft_items (person_id, document_id, page, seq);
+CREATE UNIQUE INDEX links_live ON record_links (person_id, from_kind, from_id, to_kind, to_id) WHERE removed_by IS NULL; -- a link once at a time
+CREATE INDEX links_to ON record_links (person_id, to_kind, to_id); -- a record's threads and follow-ups
 CREATE UNIQUE INDEX device_sources_by_app ON device_sources (person_id, paired_app_id) WHERE paired_app_id IS NOT NULL;
 CREATE INDEX device_summaries_by_day ON device_summaries (person_id, metric, local_date) WHERE grain = 'day';
 CREATE INDEX device_summaries_by_time ON device_summaries (person_id, grain, start_ms);

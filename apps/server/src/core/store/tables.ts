@@ -260,8 +260,6 @@ export interface Tables {
     due_words: string | null;
     status: string;
     outcome: string | null;
-    linked_kind: string | null;
-    linked_id: string | null;
     removed: number;
   };
   home_layout_proposals: {
@@ -398,6 +396,15 @@ export interface Tables {
     after: string;
     source_entry_id: string | null;
   };
+  record_links: {
+    person_id: string;
+    from_kind: string;
+    from_id: string;
+    to_kind: string;
+    to_id: string;
+    operation_id: string;
+    removed_by: string | null;
+  };
   record_sources: {
     person_id: string;
     kind: string;
@@ -469,6 +476,13 @@ export interface Tables {
     section: string | null;
     unit: string | null;
     canonical_key: string | null;
+    removed: number;
+  };
+  threads: {
+    id: string;
+    person_id: string;
+    name: string;
+    main_test_id: string | null;
     removed: number;
   };
   tool_calls: {

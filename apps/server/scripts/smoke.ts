@@ -719,8 +719,8 @@ const SEEDS: Record<string, string> = {
     result("cr-may", "Creatinine", "1.02", "mg/dL", "2026-05-10"),
     result("hb-dup", "HbA1c", "5.6", "%", "2026-08-25"),
   ]),
-  follow_up_done: `INSERT INTO follow_ups (id, person_id, title, due_kind,due_date, due_words, linked_kind, linked_id) VALUES
-    ('fu-hba1c', 'asha', 'Recheck HbA1c', 'date','2026-10', 'in October', 'result', 'res-a1');`,
+  follow_up_done: `INSERT INTO follow_ups (id, person_id, title, due_kind,due_date, due_words) VALUES
+    ('fu-hba1c', 'asha', 'Recheck HbA1c', 'date','2026-10', 'in October');`,
   analysis: seeded([
     result("c1", "CRP", "<5", "mg/L", "2026-03-04", "<"),
     result("c2", "CRP", "8", "mg/L", "2026-05-06"),
@@ -924,7 +924,7 @@ function followUps(home: string) {
   if (!store) throw new Error("no database");
   const rows = store.db
     .prepare(
-      "SELECT id, title, due_date AS due, due_words, status, outcome, linked_kind, linked_id FROM follow_ups WHERE person_id = 'asha' AND removed = 0 ORDER BY rowid",
+      "SELECT id, title, due_date AS due, due_words, status, outcome, (SELECT to_kind FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_kind,(SELECT to_id FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_id FROM follow_ups WHERE person_id = 'asha' AND removed = 0 ORDER BY rowid",
     )
     .all() as {
     id: string;

@@ -87,7 +87,7 @@ function* rowsOf(db: DatabaseSync, table: TableInfo): Generator<Value[]> {
     return;
   }
   const statement = db.prepare(
-    `SELECT * FROM ${quoted(table.name)} ORDER BY ${table.columns.map((_, i) => String(i + 1)).join(", ")}`,
+    `SELECT ${table.columns.map(quoted).join(", ")} FROM ${quoted(table.name)} ORDER BY ${table.columns.map((_, i) => String(i + 1)).join(", ")}`,
   );
   statement.setReturnArrays(true);
   for (const row of statement.iterate() as Iterable<unknown[]>) {

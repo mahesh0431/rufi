@@ -1,3 +1,5 @@
+import { recentSaves } from "./read.ts";
+import { threadViews } from "./threads.ts";
 // Saving to the record (ADR 0005 / ADR 0006): atomic multi-record save +
 // receipt + undo, rollback on error, replay idempotency, person scope,
 // chat-only write boundary, clinical health safety rules, document-result
@@ -857,4 +859,44 @@ describe("save_changes", () => {
       ],
     });
   });
+});
+
+it("refuses cross-person links and restores ordered membership from the previous save", async () => {
+  await say("Keep thyroid results together");
+  const members = [{ kind: "test", id: "tst-ft4" }];
+  const add = await save([
+    {
+      kind: "thread",
+      action: "add",
+      fields: { name: "Thyroid", main_test: "tst-tsh", members },
+    },
+  ]);
+  expect(add.ok).toBe(true);
+  const id = add.body.result.changes[0]?.id ?? "";
+  const change = { kind: "thread", action: "change", id };
+  const foreign = await save(
+    [{ ...change, fields: { members: [{ kind: "test", id: "tst-ldl" }] } }],
+    "wrong",
+  );
+  expect(foreign.ok).toBe(false);
+  expect(() => {
+    store.db
+      .prepare("UPDATE record_links SET to_id='tst-ldl' WHERE from_id=?")
+      .run(id);
+  }).toThrow("FOREIGN KEY");
+  expect(
+    (await save([{ ...change, fields: { members: [] } }], "clear")).ok,
+  ).toBe(true);
+  const last = (await recentSaves(store, "asha"))[0]?.changes[0];
+  expect(last).toMatchObject({ before: { members }, after: { members: [] } });
+  if (!last || !("before" in last)) throw new Error("missing previous fields");
+  expect((await save([{ ...change, fields: last.before }], "undo")).ok).toBe(
+    true,
+  );
+  const views = threadViews(store);
+  expect(await views.thread("asha", id)).toMatchObject({
+    thread: { members },
+    main: { latest: { id: "res-a5" } },
+  });
+  expect(await views.thread("ravi", id)).toBeUndefined();
 });

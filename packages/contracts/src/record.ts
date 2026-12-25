@@ -98,10 +98,12 @@ export const MedicineUseRow = Schema.Struct({
 export type MedicineUseRow = typeof MedicineUseRow.Type;
 
 /** A visit that happened, with the doctor's words as written. */
+const RecordLink = Schema.Struct({ kind: Schema.String, id: Id });
 export const VisitRow = Schema.Struct({
   kind: Schema.Literal("visit"),
   id: Id,
   status: Schema.Literals(["planned", "completed", "cancelled"]),
+  about: Schema.optionalKey(Schema.Array(RecordLink)),
   setting: Schema.String,
   /** When it happened; a hospital stay's admission. */
   date: When,
@@ -178,7 +180,8 @@ export const FollowUpRow = Schema.Struct({
   due: Schema.optionalKey(Schema.Union([Dated, Schema.Literal("next_visit")])),
   status: Schema.Literals(["open", "done", "dropped"]),
   outcome: Text,
-  about: Schema.optionalKey(Schema.Struct({ kind: Schema.String, id: Id })),
+  about: Schema.optionalKey(RecordLink),
+  links: Schema.optionalKey(Schema.Array(RecordLink)),
 });
 export type FollowUpRow = typeof FollowUpRow.Type;
 
@@ -202,6 +205,14 @@ export const BadRow = Schema.Struct({
 });
 export type BadRow = typeof BadRow.Type;
 
+export const ThreadRow = Schema.Struct({
+  kind: Schema.Literal("thread"),
+  id: Id,
+  name: Schema.String,
+  main_test: Text,
+  members: Schema.Array(RecordLink),
+});
+export type ThreadRow = typeof ThreadRow.Type;
 /** One stored record, as the screens show it. */
 export const RecordRow = Schema.Union([
   ResultRow,
@@ -215,6 +226,7 @@ export const RecordRow = Schema.Union([
   NoneKnownRow,
   FollowUpRow,
   ProfileRow,
+  ThreadRow,
 ]);
 export type RecordRow = typeof RecordRow.Type;
 
@@ -401,6 +413,11 @@ export const RecordDetail = Schema.Struct({
   removed: Schema.Boolean,
   sources: Schema.Array(RecordSource),
   history: Schema.Array(RecordChange),
+  linked: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ kind: Schema.String, id: Id, label: Schema.String }),
+    ),
+  ),
   /** The earlier result this amended one replaces. */
   replaces: Schema.optionalKey(ShownRow),
   /** The amended result that replaces this one. */

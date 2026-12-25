@@ -1,3 +1,4 @@
+import { linkColumns, linksIn } from "./read.ts";
 import { parseReferenceRange } from "./ranges.ts";
 // A save to the record (docs/adr/0005): the AI's save_changes call, after
 // the user said yes in the chat, or what the person entered in a form (the
@@ -573,18 +574,29 @@ export async function saveChanges(
     for (const [name, value] of Object.entries(given)) {
       const field = kind.fields[name] as Field;
       const path = `${at}.fields.${name}`;
-      if (field.type === "link" && value !== null) {
-        const link = value as { kind: string; id: string };
-        const linked = kindNamed(link.kind) as Kind;
-        if (!(await recordOf(trx, linked, where.personId, link.id))) {
-          problem(
-            path,
-            value,
-            `No ${linked.noun} with this id is in this person's record.`,
-          );
+      if (field.type === "links") {
+        const links = linksIn({ links: value });
+        const seen = new Set<string>();
+        for (const link of links) {
+          const target = kindNamed(link.kind) as Kind;
+          const key = linkKey(link.kind, link.id);
+          if (
+            seen.has(key) ||
+            (kind.name === link.kind && change.id === link.id)
+          )
+            problem(path, link, "Give each other record once.");
+          else if (kind.name === "thread" && link.kind === "result")
+            problem(path, link, "Link the test so future values join it.");
+          else if (!(await recordOf(trx, target, where.personId, link.id)))
+            problem(
+              path,
+              link,
+              `No ${target.noun} with this id is in this person's record.`,
+            );
+          seen.add(key);
         }
       }
-      if (field.type === "test") {
+      if (field.type === "test" && value !== null) {
         const wrong = await testProblem(
           trx,
           where.personId,
@@ -926,10 +938,12 @@ async function recordOf(
   id: string,
 ): Promise<Row | undefined> {
   const { rows } =
-    await sql<Row>`SELECT r.* ${kind.name === "result" ? sql`, (SELECT category FROM tests t WHERE t.person_id=r.person_id AND t.id=r.test_id) AS category` : sql``} FROM ${sql.table(kind.table)} r WHERE r.person_id = ${personId} AND r.id = ${id}`.execute(
+    await sql<Row>`SELECT r.*${linkColumns(kind)} ${kind.name === "result" ? sql`, (SELECT category FROM tests t WHERE t.person_id=r.person_id AND t.id=r.test_id) AS category` : sql``} FROM ${sql.table(kind.table)} r WHERE r.person_id = ${personId} AND r.id = ${id}`.execute(
       trx,
     );
-  return rows[0];
+  const row = rows[0];
+  if (row && "links" in row) row.links = linksIn(row);
+  return row;
 }
 
 /** A result a save adds that is already in the record, and what the AI can do. */
@@ -1199,6 +1213,13 @@ async function write(
 ): Promise<Written> {
   const table = sql.table(change.kind.table);
   const columns: Row = { ...change.columns };
+  const previous = linksIn(change.before ?? {});
+  const requested = "links" in columns ? linksIn(columns) : previous;
+  const main = { ...change.before, ...columns }.main_test_id;
+  const next = requested.filter(
+    (link) => link.kind !== "test" || link.id !== main,
+  );
+  delete columns.links;
   if (change.kind.name === "result" && "reference_range" in columns) {
     const range = parseReferenceRange(columns.reference_range as string | null);
     columns.ref_low = range?.low ?? null;
@@ -1314,9 +1335,45 @@ async function write(
       const sets = Object.entries(columns).map(
         ([name, value]) => sql`${sql.ref(name)} = ${value}`,
       );
-      await sql`UPDATE ${table} SET ${sql.join(sets)} WHERE person_id = ${where.personId} AND id = ${id}`.execute(
-        trx,
-      );
+      if (sets.length)
+        await sql`UPDATE ${table} SET ${sql.join(sets)} WHERE person_id = ${where.personId} AND id = ${id}`.execute(
+          trx,
+        );
+    }
+  }
+  if (JSON.stringify(previous) !== JSON.stringify(next)) {
+    // Insertion order determines the first link. Keep the unchanged prefix.
+    let keep = 0;
+    while (
+      keep < previous.length &&
+      previous[keep]?.kind === next[keep]?.kind &&
+      previous[keep]?.id === next[keep]?.id
+    )
+      keep++;
+    for (const link of previous.slice(keep)) {
+      await trx
+        .updateTable("record_links")
+        .set({ removed_by: operation })
+        .where("person_id", "=", where.personId)
+        .where("from_kind", "=", change.kind.name)
+        .where("from_id", "=", id)
+        .where("to_kind", "=", link.kind)
+        .where("to_id", "=", link.id)
+        .where("removed_by", "is", null)
+        .execute();
+    }
+    for (const link of next.slice(keep)) {
+      await trx
+        .insertInto("record_links")
+        .values({
+          person_id: where.personId,
+          from_kind: change.kind.name,
+          from_id: id,
+          to_kind: link.kind,
+          to_id: link.id,
+          operation_id: operation,
+        })
+        .execute();
     }
   }
   // What the values now rest on: the user's message, the pages and Visits.
@@ -1513,7 +1570,12 @@ async function linksOf(
     const ids =
       kind.name === "test"
         ? [after["id"]]
-        : [before?.["test_id"], after["test_id"]];
+        : [
+            before?.["test_id"],
+            after["test_id"],
+            before?.main_test_id,
+            after.main_test_id,
+          ];
     for (const id of ids) {
       if (typeof id !== "string" || links.has(linkKey("test", id))) continue;
       const row = await recordOf(trx, test, personId, id);
@@ -1529,19 +1591,15 @@ async function linksOf(
       if (old) links.set(linkKey("replaces", replaced), result.label(old));
     }
     for (const row of [before, after]) {
-      const kind = row && kindNamed(String(row["linked_kind"]));
-      if (!row || !kind) continue;
-      const linked = await recordOf(
-        trx,
-        kind,
-        personId,
-        String(row["linked_id"]),
-      );
-      if (linked) {
-        links.set(
-          linkKey(row["linked_kind"], row["linked_id"]),
-          `${kind.noun} ${kind.label(linked)}`,
-        );
+      if (!row) continue;
+      for (const link of linksIn(row)) {
+        const kind = kindNamed(link.kind) as Kind;
+        const linked = await recordOf(trx, kind, personId, link.id);
+        if (linked)
+          links.set(
+            linkKey(link.kind, link.id),
+            `${kind.noun} ${kind.label(linked)}`,
+          );
       }
     }
   }
@@ -1551,13 +1609,11 @@ async function linksOf(
 /** A field's stored columns, to tell whether a change changed it. */
 const storedOf = (field: Field, row: Row) =>
   JSON.stringify(
-    field.type === "link"
-      ? [row["linked_kind"], row["linked_id"]]
-      : field.type === "date" || field.type === "due"
-        ? [row[field.column], row[wordsColumn(field)], row["due_kind"]]
-        : field.type === "amount"
-          ? [row[field.column], row[unitColumn(field)]]
-          : [row[field.column]],
+    field.type === "date" || field.type === "due"
+      ? [row[field.column], row[wordsColumn(field)], row["due_kind"]]
+      : field.type === "amount"
+        ? [row[field.column], row[unitColumn(field)]]
+        : [row[field.column]],
   );
 
 /** A field of a stored record, in full, as a receipt says it; undefined when unknown. */
@@ -1581,10 +1637,11 @@ function shownField(field: Field, row: Row, links: Links): string | undefined {
       const words = row[wordsColumn(field)];
       return `${shownDate(value as string)}${typeof words === "string" ? ` ("${words}")` : ""}`;
     }
-    case "link":
+    case "links":
       return (
-        links.get(linkKey(row["linked_kind"], value)) ??
-        `${kindNamed(String(row["linked_kind"]))?.noun ?? "record"} ${value as string}`
+        linksIn(row)
+          .map((link) => links.get(linkKey(link.kind, link.id)) ?? link.id)
+          .join(", ") || undefined
       );
     case "amount":
       return `${String(Number(value))} ${String(row[unitColumn(field)])}`;
@@ -1713,8 +1770,8 @@ function receiptText(written: readonly Written[], links: Links): string {
       let now = shownField(field, after, links) ?? "Not set";
       // Two linked records or tests of the same name are told apart by
       // their ids: a join of two Creatinine tests says which.
-      if (then === now && (field.type === "link" || field.type === "test")) {
-        const id = field.type === "link" ? "linked_id" : field.column;
+      if (then === now && field.type === "test") {
+        const id = field.column;
         then = `${then} (${String(before?.[id])})`;
         now = `${now} (${String(after[id])})`;
       }
@@ -1891,8 +1948,8 @@ function receiptDataOf(written: readonly Written[], links: Links): ReceiptData {
         }
         let then = (before && shownField(field, before, links)) ?? "Not set";
         let now = shownField(field, after, links) ?? "Not set";
-        if (then === now && (field.type === "link" || field.type === "test")) {
-          const col = field.type === "link" ? "linked_id" : field.column;
+        if (then === now && field.type === "test") {
+          const col = field.column;
           then = `${then} (${String(before?.[col])})`;
           now = `${now} (${String(after[col])})`;
         }

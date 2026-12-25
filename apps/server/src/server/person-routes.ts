@@ -1,3 +1,4 @@
+import type { threadViews } from "../core/record/threads.ts";
 // The routes of one person: their record, documents and chat, all under
 // /api/people/:personId. Every one is held to the person in its path, and
 // each object it reads or changes is checked to be that person's. A
@@ -98,8 +99,16 @@ export interface PersonDeps {
   ) => Promise<HealthHistory>;
   /** The record's pages, tests, rows and search, read only. */
   record: Pick<
-    RecordViews,
-    "page" | "labResults" | "test" | "detail" | "followUps" | "today" | "search"
+    RecordViews & ReturnType<typeof threadViews>,
+    | "threads"
+    | "thread"
+    | "page"
+    | "labResults"
+    | "test"
+    | "detail"
+    | "followUps"
+    | "today"
+    | "search"
   >;
   /** A person's profile with its history; what they enter in its form. */
   profile: {
@@ -363,6 +372,17 @@ export function personRoutes(
       await deps.record.labResults((await person(c)).id, includes(c, "values")),
     ),
   );
+  app.get("/api/people/:personId/threads", conditional, async (c) =>
+    c.json(await deps.record.threads((await person(c)).id)),
+  );
+  app.get("/api/people/:personId/threads/:threadId", async (c) => {
+    const found = await deps.record.thread(
+      (await person(c)).id,
+      c.req.param("threadId"),
+    );
+    if (!found) throw new HttpError(404, "Not found.");
+    return c.json(found);
+  });
   app.get("/api/people/:personId/tests/:testId", async (c) => {
     const found = await deps.record.test(
       (await person(c)).id,

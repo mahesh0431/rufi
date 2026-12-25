@@ -144,6 +144,7 @@
               "none_known",
               "profile",
               "test",
+              "thread",
               "follow_up"
             ]
           },
@@ -339,7 +340,7 @@
     },
     {
       "name": "rufi.save_changes",
-      "description": "Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.\n- changes: add, change (given fields only; null clears, status/certainty take \"unknown\"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref (\"v1\") lets later changes in this save cite {visit:{ref:\"v1\"}} or in_test:{ref:\"t1\"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from `from` — a bare yes is not a source). Tests need category (lab|measurement). Results need in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only in_test/test numbers in place; values/date change only by amendment. Tests are never removed.\n- items: draft items ({item,version} from get_documents) as new (needs in_test), another_source (record:{id,version} or {item} of a new item in this save; no in_test/fix), or correction (record:{id,version}; inherits in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.\n- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.\nDate format: {\"date\":\"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM\",\"words\":\"...\"} (local time, user precision; anchor relative dates like \"yesterday\" to the original message's read_chat.at, not the approval turn).\nmedicine_use: name, display_name, strength, amount, directions, times ([\"HH:MM\"]), days (calendar-day RFC 5545 rule: \"FREQ=WEEKLY;BYDAY=SU\", \"FREQ=MONTHLY;BYMONTHDAY=1\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day), route, purpose, status, started, until, ended, remind\nsymptom: name, status, onset, ended, severity, location, intermittent, details\ncondition: name, certainty, status, recognised, resolved, details\nallergy: substance, reaction, status, certainty, reacted\nresult: test, value, comparator, number, second_number, unit, range, flag, context, measured, replaces, in_test, test_number, test_second_number\nvisit: status, setting, date, ended, doctor, place, reason, as_written\ncare_event: type, name, status, date, provider, details\nnone_known: category\nprofile: name, birth_date, sex_for_ranges, blood_group, height\ntest: name, category, canonical_key, section, unit\nfollow_up: title, due, status, outcome, about",
+      "description": "Saves to the active person's record (all or nothing, no count limit, idempotent) only after explicit user yes to these exact changes in this chat. Never claim saved without this answer.\n- changes: add, change (given fields only; null clears, status/certainty take \"unknown\"), remove (kept in history), restore, link, or remove_source. id from get_overview/get_records (omit on add). ref (\"v1\") lets later changes in this save cite {visit:{ref:\"v1\"}} or in_test:{ref:\"t1\"} (add target first). from cites [{document,page}] or [{visit:id|{ref}}]. source is the read_chat position of an earlier user message with the facts (omit if in this turn or solely from `from` — a bare yes is not a source). Tests need category (lab|measurement). Results need in_test (test id or {ref}), and test_number/test_second_number in the test's unit (omit if unsure); amended results (replaces) inherit in_test unless given; re-give test_number (or null) if changing in_test or printed number. Document-sourced results change only in_test/test numbers in place; values/date change only by amendment. Tests are never removed.\n- items: draft items ({item,version} from get_documents) as new (needs in_test), another_source (record:{id,version} or {item} of a new item in this save; no in_test/fix), or correction (record:{id,version}; inherits in_test). Stored values/date apply automatically; pass value_number/comparator only if user edited value_text on the page; fix ({source?,fields}) only for chat corrections or a missing date. Already-saved current items return earlier save; dismissed/stale versions refuse all.\n- Duplicate guard: matching existing result (test, day, value+unit, and time if both have one) refuses with a warning; only after Rufi warns on this save, pass save_anyway:true for a distinct reading or user-agreed correction back to a prior value.\nDate format: {\"date\":\"YYYY|YYYY-MM|YYYY-MM-DD|YYYY-MM-DDTHH:MM\",\"words\":\"...\"} (local time, user precision; anchor relative dates like \"yesterday\" to the original message's read_chat.at, not the approval turn).\nmedicine_use: name, display_name, strength, amount, directions, times ([\"HH:MM\"]), days (calendar-day RFC 5545 rule: \"FREQ=WEEKLY;BYDAY=SU\", \"FREQ=MONTHLY;BYMONTHDAY=1\", \"DTSTART;VALUE=DATE:20261101\\nRRULE:FREQ=DAILY;INTERVAL=2\"; optional WKST, no COUNT/UNTIL or clock times — put course end in until; none: every day), route, purpose, status, started, until, ended, remind\nsymptom: name, status, onset, ended, severity, location, intermittent, details\ncondition: name, certainty, status, recognised, resolved, details\nallergy: substance, reaction, status, certainty, reacted\nresult: test, value, comparator, number, second_number, unit, range, flag, context, measured, replaces, in_test, test_number, test_second_number\nvisit: status, about, setting, date, ended, doctor, place, reason, as_written\ncare_event: type, name, status, date, provider, details\nnone_known: category\nprofile: name, birth_date, sex_for_ranges, blood_group, height\ntest: name, category, canonical_key, section, unit\nthread: name, main_test, members\nfollow_up: title, due, status, outcome, about",
       "callers": "model",
       "readOnly": false,
       "destructive": false,
@@ -1122,6 +1123,43 @@
                             "cancelled"
                           ]
                         },
+                        "about": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "test",
+                                      "result",
+                                      "medicine_use",
+                                      "symptom",
+                                      "condition",
+                                      "allergy",
+                                      "visit",
+                                      "care_event",
+                                      "follow_up"
+                                    ]
+                                  },
+                                  "id": {
+                                    "$ref": "#/$defs/Text"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "setting": {
                           "$ref": "#/$defs/Text"
                         },
@@ -1603,6 +1641,116 @@
                     "kind": {
                       "type": "string",
                       "enum": [
+                        "thread"
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "add",
+                        "change",
+                        "remove",
+                        "restore",
+                        "link",
+                        "remove_source"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "source": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/From"
+                      },
+                      "minItems": 1
+                    },
+                    "fields": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "$ref": "#/$defs/Text"
+                        },
+                        "main_test": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/TestRef"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "members": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "test",
+                                      "result",
+                                      "medicine_use",
+                                      "symptom",
+                                      "condition",
+                                      "allergy",
+                                      "visit",
+                                      "care_event",
+                                      "follow_up"
+                                    ]
+                                  },
+                                  "id": {
+                                    "$ref": "#/$defs/Text"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "action"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
                         "follow_up"
                       ]
                     },
@@ -1687,29 +1835,34 @@
                         "about": {
                           "anyOf": [
                             {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "medicine_use",
-                                    "visit",
-                                    "symptom",
-                                    "condition",
-                                    "allergy",
-                                    "result",
-                                    "care_event"
-                                  ]
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "test",
+                                      "result",
+                                      "medicine_use",
+                                      "symptom",
+                                      "condition",
+                                      "allergy",
+                                      "visit",
+                                      "care_event",
+                                      "follow_up"
+                                    ]
+                                  },
+                                  "id": {
+                                    "$ref": "#/$defs/Text"
+                                  }
                                 },
-                                "id": {
-                                  "$ref": "#/$defs/Text"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "id"
-                              ],
-                              "additionalProperties": false
+                                "required": [
+                                  "kind",
+                                  "id"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             {
                               "type": "null"
@@ -2734,6 +2887,7 @@
                     "none_known",
                     "profile",
                     "test",
+                    "thread",
                     "follow_up"
                   ]
                 },

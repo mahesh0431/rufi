@@ -13,12 +13,24 @@ import {
   type Field,
   type Kind,
   type Row,
+  type RecordLink,
 } from "./kinds.ts";
 
 /** Records of one kind shown at most; the tool's description says the same. */
 export const RECORDS_SHOWN = 50;
 /** Latest saves shown. */
 export const SAVES_SHOWN = 5;
+
+/** Ordered membership for a record aliased r, including in history snapshots. */
+export const linkColumns = (kind: Kind) =>
+  kind.fields.members || kind.fields.about
+    ? sql`,(SELECT json_group_array(json_object('kind',l.to_kind,'id',l.to_id) ORDER BY l.rowid) FROM record_links l WHERE l.person_id=r.person_id AND l.from_kind=${kind.name} AND l.from_id=r.id AND l.removed_by IS NULL) AS links`
+    : sql``;
+export function linksIn(row: Row): RecordLink[] {
+  return (
+    typeof row.links === "string" ? JSON.parse(row.links) : (row.links ?? [])
+  ) as RecordLink[];
+}
 
 /** A field of a stored record in the shape save_changes takes it. */
 function given(field: Field, row: Row): unknown {
@@ -36,8 +48,8 @@ function given(field: Field, row: Row): unknown {
       // A due date is a date, or the next visit.
       if (value === "next_visit") return value;
       return { date: value, words: row[wordsColumn(field)] ?? undefined };
-    case "link":
-      return { kind: row["linked_kind"], id: value };
+    case "links":
+      return linksIn(row);
     case "amount":
       return { value, unit: row[unitColumn(field)] ?? undefined };
     case "test":
@@ -104,7 +116,7 @@ export async function currentRecords(store: Store, personId: string) {
       continue;
     }
     const { rows } =
-      await sql<Row>`SELECT * FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ${kind.name === "visit" ? sql`AND r.status=${"completed"}` : sql``} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
+      await sql<Row>`SELECT r.*${linkColumns(kind)} FROM ${sql.table(kind.table)} r WHERE person_id = ${personId} AND ${isCurrent(kind, "r")} ${kind.name === "visit" ? sql`AND r.status=${"completed"}` : sql``} ORDER BY rowid DESC LIMIT ${RECORDS_SHOWN + 1}`.execute(
         store.query,
       );
     if (rows.length === 0) continue;

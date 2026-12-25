@@ -49,7 +49,7 @@ export interface Field {
   /**
    * How it is stored: as given; a yes/no as 1/0; a date with its words in
    * `<column>_words`; a due date or 'next_visit'; a link to another record
-   * in linked_kind and linked_id; a number with its unit in
+   * in record_links; a number with its unit in
    * `<column>_unit`; one of the person's tests, by its id or the ref of a
    * test the same save adds, in its column; times of day as a JSON array,
    * sorted and each once.
@@ -59,7 +59,7 @@ export interface Field {
     | "boolean"
     | "date"
     | "due"
-    | "link"
+    | "links"
     | "amount"
     | "test"
     | "times";
@@ -185,6 +185,28 @@ export function visitWords(row: Row, toShare = false): string {
     .filter((part) => typeof part === "string" && part !== "")
     .join(" · ");
 }
+
+const Link = Schema.Struct({
+  kind: Schema.Literals([
+    "test",
+    "result",
+    "medicine_use",
+    "symptom",
+    "condition",
+    "allergy",
+    "visit",
+    "care_event",
+    "follow_up",
+  ]),
+  id: Short,
+});
+export type RecordLink = typeof Link.Type;
+const links = (shown: string): Field => ({
+  column: "links",
+  shown,
+  input: Schema.Array(Link),
+  type: "links",
+});
 
 export const KINDS: readonly Kind[] = [
   {
@@ -340,6 +362,7 @@ export const KINDS: readonly Kind[] = [
     noun: "visit",
     fields: {
       status: state("status", ["planned", "completed", "cancelled"]),
+      about: links("about"),
       setting: {
         ...text("setting"),
         notNull: true,
@@ -457,6 +480,23 @@ export const KINDS: readonly Kind[] = [
     kept: true,
   },
   {
+    name: "thread",
+    table: "threads",
+    noun: "health thread",
+    fields: {
+      name: required(text("name")),
+      main_test: {
+        column: "main_test_id",
+        shown: "main test",
+        input: TestRef,
+        type: "test",
+      },
+      members: links("members"),
+    },
+    label: (row) => join(row.name),
+    inLabel: ["name"],
+  },
+  {
     name: "follow_up",
     table: "follow_ups",
     noun: "follow-up",
@@ -471,23 +511,7 @@ export const KINDS: readonly Kind[] = [
       },
       status: state("status", ["open", "done", "dropped"]),
       outcome: long("outcome"),
-      about: {
-        column: "linked_id",
-        shown: "about",
-        input: Schema.Struct({
-          kind: Schema.Literals([
-            "medicine_use",
-            "visit",
-            "symptom",
-            "condition",
-            "allergy",
-            "result",
-            "care_event",
-          ]),
-          id: Short,
-        }),
-        type: "link",
-      },
+      about: links("about"),
     },
     label: (row) => join(row["title"]),
     inLabel: ["title"],
@@ -534,10 +558,8 @@ export function columnsOf(field: Field, value: unknown): Row {
         [wordsColumn(field)]: said?.words ?? null,
       };
     }
-    case "link": {
-      const link = value as { kind: string; id: string } | null;
-      return { linked_kind: link?.kind ?? null, linked_id: link?.id ?? null };
-    }
+    case "links":
+      return { links: value ?? [] };
     case "amount": {
       const amount = value as { value: number; unit: string } | null;
       return {

@@ -1,3 +1,4 @@
+import { threadViews } from "../core/record/threads.ts";
 // The core: one long-lived process that holds rufi.lock, owns the database,
 // each person's chat and the agent system, and serves the local API on 127.0.0.1.
 // Each part is opened in a scope; closing it closes them all in reverse,
@@ -510,7 +511,10 @@ export const startCore = (options: CoreOptions) =>
     // The token is in the fragment: the browser never sends it in a request.
     const launchUrl = () =>
       `http://127.0.0.1:${String(port)}/#launch=${access.launch()}`;
-    const record = recordViews(reader ?? writer, clock);
+    const record = {
+      ...recordViews(reader ?? writer, clock),
+      ...threadViews(reader ?? writer),
+    };
     const personDocuments = documents(
       writer,
       home,

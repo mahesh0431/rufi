@@ -48,6 +48,7 @@ export { pageOf } from "./record-kinds.ts";
 
 const NOUNS: Record<RecordRow["kind"], string> = {
   result: "Result",
+  thread: "Health thread",
   test: "Test",
   medicine_use: "Medicine",
   visit: "Visit",
@@ -140,6 +141,8 @@ export function cellsOf(row: RecordRow, groupDate?: string): Cells {
           }),
       };
     }
+    case "thread":
+      return { title: row.name, detail: "" };
     case "test":
       return {
         title: row.name,

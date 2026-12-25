@@ -162,6 +162,10 @@ describe("open export", () => {
         INSERT INTO follow_ups (id, person_id, title, due_date, due_words)
           VALUES ('f1', 'asha', 'रक्त जाँच
 second line', NULL, '');
+        INSERT INTO operations(id,seq,person_id,origin,call_id,request,created_at) VALUES('op',1,'asha','profile','form','{}','2026-10-04');
+        INSERT INTO threads(id,person_id,name) VALUES('th','asha','Thyroid');
+        INSERT INTO record_links(person_id,from_kind,from_id,to_kind,to_id,operation_id)
+          VALUES ('asha','thread','th','follow_up','f1','op');
       `);
       const data = devices(store, () => "2026-10-08T09:00:00.000Z");
       const made = await data.addSource({
@@ -215,6 +219,12 @@ second line', NULL, '');
 
     const files = await unzipped();
 
+    const links = strFromU8(
+      files[`${FOLDER}/csv/record_links.csv`] ?? new Uint8Array(),
+    )
+      .trim()
+      .split("\r\n");
+    expect(links.map((line) => line.split(",").length)).toEqual([7, 7]);
     const followUps = JSON.parse(
       strFromU8(files[`${FOLDER}/json/follow_ups.json`] ?? new Uint8Array()),
     ) as { rows: Record<string, unknown>[] };

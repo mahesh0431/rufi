@@ -873,7 +873,9 @@ export function withPersonAnalysisDb<T>(
 
     followUpRows = sourceDb
       .prepare(
-        `SELECT id, title, CASE due_kind WHEN 'next_visit' THEN 'next_visit' ELSE due_date END AS due, status, outcome, linked_kind, linked_id, removed
+        `SELECT id, title, CASE due_kind WHEN 'next_visit' THEN 'next_visit' ELSE due_date END AS due, status, outcome,
+            (SELECT to_kind FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_kind,
+            (SELECT to_id FROM record_links l WHERE l.person_id=follow_ups.person_id AND l.from_kind='follow_up' AND l.from_id=follow_ups.id AND l.removed_by IS NULL ORDER BY l.rowid LIMIT 1) AS linked_id, removed
            FROM follow_ups
           WHERE person_id = ?${removedClause}
           ORDER BY due, id`,
