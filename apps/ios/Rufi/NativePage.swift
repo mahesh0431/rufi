@@ -34,8 +34,9 @@ nonisolated enum NativePage: Hashable, Sendable {
     case row(kind: String, id: String)
     case followUps
     case documents
-    /// A document's page: its pages, what was read from them.
-    case document(String)
+    /// A document's page: its pages, what was read from them; open on the one
+    /// a record cites, by its position.
+    case document(String, page: Int?)
     /// Visit briefs newest-first list.
     case briefs
     /// A visit brief's page: provenance, Markdown body, Copy, View PDF and Sources.
@@ -109,7 +110,7 @@ nonisolated enum NativePage: Hashable, Sendable {
         case ("documents", 1):
             return .documents
         case ("documents", 2) where !rest[1].isEmpty:
-            return .document(rest[1])
+            return .document(rest[1], page: query("page").flatMap(Int.init))
         case ("tests", 2) where !rest[1].isEmpty:
             return opened.map { .row(kind: "result", id: $0) } ?? .test(rest[1])
         case ("visits", 2) where !rest[1].isEmpty:

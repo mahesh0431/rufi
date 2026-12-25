@@ -982,10 +982,12 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
     return typeof found === "string" ? found : null;
   };
   const [medicineId, time, name] = ["medicineId", "time", "name"].map(word);
-  const strength = word("strength");
+  const [strength, amount] = ["strength", "amount"].map(word);
   const status = STATUS[word("state") ?? ""];
   if (!medicineId || !time || !name || status === undefined) return null;
-  const label = [name, strength].filter((part) => part !== null).join(" ");
+  const label = [[name, strength].filter(Boolean).join(" "), amount]
+    .filter(Boolean)
+    .join(" · ");
   const taken = status === "Undo";
   const live = taken || status === "Take";
   const tint = taken ? DOSE_COLOURS.undo : DOSE_COLOURS.take;
@@ -1050,7 +1052,7 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
         time={time}
         name={name}
         label={label}
-        strength={strength}
+        detail={[time, strength, amount].filter(Boolean).join(" · ")}
         home={home}
       />
       {live ? (
@@ -1088,7 +1090,7 @@ function Dose({ draw, at }: { draw: Draw; at: CSSProperties }) {
   );
 }
 
-/** As much as a row gives to a name, or to a time and strength. */
+/** As much as a row gives to a name, or to a time, strength and amount. */
 const TWO_LINES = {
   display: "-webkit-box",
   WebkitBoxOrient: "vertical",
@@ -1100,13 +1102,14 @@ function DoseWords({
   time,
   name,
   label,
-  strength,
+  detail,
   home,
 }: {
   time: string;
   name: string;
   label: string;
-  strength: string | null;
+  /** What goes under the name when one line can't hold it all. */
+  detail: string;
   home: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1156,7 +1159,7 @@ function DoseWords({
               fontSize: 11,
             }}
           >
-            {[time, strength].filter((part) => part !== null).join(" · ")}
+            {detail}
           </div>
         </>
       )}

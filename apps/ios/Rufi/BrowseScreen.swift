@@ -477,11 +477,11 @@ struct BrowseScreen: View {
 
     private var historyItems: [TileItem] {
         [
-            tileItem(for: .conditions, keywords: ["diagnosis", "problem", "illness"], symbol: "cross.case.fill", tint: .blue, empty: "No conditions"),
-            tileItem(for: .allergies, keywords: ["allergy", "reaction", "intolerance"], symbol: "exclamationmark.shield.fill", tint: .orange, empty: "No allergies"),
+            tileItem(for: .conditions, keywords: ["diagnosis", "problem", "illness"], symbol: "cross.case.fill", tint: .blue, empty: "None recorded"),
+            tileItem(for: .allergies, keywords: ["allergy", "reaction", "intolerance"], symbol: "exclamationmark.shield.fill", tint: .orange, empty: "None recorded"),
             TileItem(id: "procedures", title: "Procedures", keywords: ["surgery"], symbol: "cross.case.fill",
                      tint: .blue, value: nil, context: "Care events", path: Place.careEvents.path(person) + "?type=procedure"),
-            tileItem(for: .symptoms, keywords: ["pain", "symptom", "feel"], symbol: "heart.text.clipboard.fill", tint: .red, empty: "No symptoms"),
+            tileItem(for: .symptoms, keywords: ["pain", "symptom", "feel"], symbol: "heart.text.clipboard.fill", tint: .red, empty: "None recorded"),
             tileItem(for: .careEvents, keywords: ["vaccine", "immunisation"], symbol: "syringe.fill", tint: .mint, empty: "No care events"),
         ]
     }
@@ -516,30 +516,6 @@ struct BrowseScreen: View {
     private func tileItem(for place: Place, keywords: [String], symbol: String, tint: Color, empty: String) -> TileItem {
         let count = shell.counts?.of(place)
         let tile = overview?.tiles.first { $0.kind == place.rawValue }
-        let context: String = {
-            if place == .followUps {
-                if let count, count > 0 { return "\(count) open" }
-                return empty
-            }
-            if let tile {
-                if let none = tile.noneKnown {
-                    return none.isEmpty ? "None known" : "None known · \(Words.printed(none))"
-                }
-                if tile.count == 0 { return empty }
-                if let now = tile.now, place == .medicines || place == .allergies {
-                    return "\(now) active"
-                }
-                if let now = tile.now, place == .conditions {
-                    return "\(now) ongoing"
-                }
-                if let date = tile.latest?.date {
-                    return Words.printed(date)
-                }
-                return "\(tile.count) saved"
-            }
-            if let count, count > 0 { return "\(count) saved" }
-            return empty
-        }()
         return TileItem(
             id: place.rawValue,
             title: place == .measurements ? "Measurements" : place.title,
@@ -547,7 +523,7 @@ struct BrowseScreen: View {
             symbol: symbol,
             tint: tint,
             value: count.flatMap { $0 > 0 ? "\($0)" : nil },
-            context: context,
+            context: Words.tileContext(place, count: count, tile: tile, empty: empty),
             path: place.path(person)
         )
     }

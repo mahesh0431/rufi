@@ -35,6 +35,7 @@ const dose = (
   at: string,
   state?: "taken" | "skipped",
   past = false,
+  amount?: string,
 ): Dose => ({
   at,
   past,
@@ -45,6 +46,7 @@ const dose = (
     status: "current",
     remind: false,
     ...(id === "med-1" && { strength: "500 mg" }),
+    ...(amount !== undefined && { amount }),
   },
   ...(state && {
     logged: { state, loggedAt: "2026-10-14T06:00:00Z", by: "mac" },
@@ -194,6 +196,23 @@ describe("doses", () => {
         { id: "med-2@08:00", strength: null, state: "skipped" },
         { id: "med-1@13:00", state: "pending", past: true },
         { id: "med-1@20:00", state: "open", past: false },
+      ],
+    });
+  });
+
+  it("keeps the amount two doses of one medicine and strength differ in", () => {
+    const { "doses.today": doses } = read({
+      today: today(
+        dose("med-1", "08:00", undefined, false, "1 tablet"),
+        dose("med-1b", "20:00", undefined, false, "2 tablets"),
+        dose("med-1", "22:00"),
+      ),
+    });
+    expect(doses).toMatchObject({
+      items: [
+        { time: "08:00", amount: "1 tablet" },
+        { time: "20:00", amount: "2 tablets" },
+        { time: "22:00", amount: null },
       ],
     });
   });

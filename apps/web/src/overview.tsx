@@ -150,6 +150,14 @@ export function OverviewPage({ person }: { person: Person }) {
     (data?.openFollowUps ?? 0) > 0 ||
     (dosesDay?.upcoming ?? false);
 
+  // Only said once everything is read, and true whatever Focus shows.
+  const nothingWaiting =
+    data !== undefined &&
+    dosesDay !== undefined &&
+    !devices.isPending &&
+    !hasNeedsYou &&
+    dosesDay.doses.every((dose) => dose.logged !== undefined);
+
   const state = home.data;
   const blocks = state?.layout.blocks ?? [];
   const save = (next: readonly HomeBlock[]) => {
@@ -349,15 +357,9 @@ export function OverviewPage({ person }: { person: Person }) {
       {state &&
         (visible.length === 0 &&
         (editing || !state.isDefault || synced || hasClinicalRecords) ? (
-          data &&
-          dosesDay &&
-          !devices.isPending && (
-            <p className="text-muted">Nothing waiting today</p>
-          )
+          nothingWaiting && <p className="text-muted">Nothing waiting today</p>
         ) : visible.length === 0 ? (
-          data &&
-          dosesDay &&
-          !devices.isPending && (
+          nothingWaiting && (
             <section
               aria-label="Get started"
               className="rounded-[14px] border border-line bg-surface px-5 py-5"

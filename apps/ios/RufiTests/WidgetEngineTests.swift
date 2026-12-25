@@ -182,6 +182,38 @@ struct WidgetEngineTests {
         }
     }
 
+    @Test func aDoseRowSaysHowMuchToTake() throws {
+        func dose(_ amount: String?, strength: String = "500 mg") -> WidgetDose {
+            WidgetDose(medicineId: "1", time: "08:00", name: "Metformin", strength: strength, amount: amount, state: .open, scheduled: nil)
+        }
+        #expect(dose("2 tablets").label == "Metformin 500 mg · 2 tablets")
+        #expect(dose("2 tablets").detail == "08:00 · 2 tablets · 500 mg")
+        #expect(dose(nil).label == "Metformin 500 mg")
+        // What a row draws and logs is read back from its fields.
+        guard case .object(let fields) = dose("2 tablets").fields(day: "2026-10-06", at: .now) else { return #expect(Bool(false)) }
+        #expect(ExprContext(providers: [:], item: fields).dose == dose("2 tablets"))
+        // Each dose list draws one tablet and two differently, also beside a strength too long for its row.
+        let long = "metformin hydrochloride 500 mg (extended release) + glimepiride 2 mg + pioglitazone 15 mg + voglibose 0.2 mg"
+        for style in WidgetVisualStyle.allCases {
+            for kind in [RufiWidgetKind.doses, .morning] {
+                for family in kind.families {
+                    let spec = try WidgetSpecLibrary.load(try #require(kind.design(family, style: style)))
+                    func pixels(_ amount: String, _ strength: String) throws -> Data {
+                        let data = RufiWidgetSnapshot(ownerScope: "test", generatedAt: .now, day: "2026-10-06", zone: "GMT",
+                            midnight: .distantFuture, doses: [dose(amount, strength: strength)], signals: nil, comingUp: nil)
+                            .providers(at: .now).merging(family.rufiFlags) { _, flag in flag }
+                        let view = RufiWidgetView(spec: spec, providers: data, localState: [:], mode: .inApp(focus: false) { _ in })
+                            .frame(width: 338, height: family == .systemLarge ? 354 : 158)
+                        return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+                    }
+                    for strength in ["500 mg", long] {
+                        #expect(try pixels("1 tablet", strength) != pixels("2 tablets", strength), "\(spec.id)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func dosesKeepTheirOrderAndOpenOnTheFirstOneLeft() throws {
         func providers(_ states: [WidgetDose.State], held: Int? = nil, at date: Date = .now) -> [String: WidgetValue] {
             let doses = states.enumerated().map { i, state in
@@ -432,13 +464,14 @@ struct WidgetEngineTests {
             distanceMetersByDate: [:], sleepByDate: week([422, 387, 470, 410, 395, 426, 462]).mapValues(Int.init), workouts: [])
         let all = ["Vitamin D", "Metformin", "Calcium", "Iron", "Magnesium", "Vitamin B12", "Folic acid"].enumerated().map { i, name in
             WidgetDose(medicineId: String(i), time: String(format: "%02d:00", 7 + 2*i), name: name,
-                       strength: i == 1 ? "500 mg" : nil, state: i == 0 ? .taken : .open,
+                       strength: i == 1 ? "500 mg" : nil, amount: i == 1 ? "2 tablets" : i == 2 ? "1 tablet" : nil,
+                       state: i == 0 ? .taken : .open,
                        scheduled: now.addingTimeInterval(Double(2*i - 3) * 3600))
         }
         func data(_ count: Int, done: Bool = false, day: String = "2026-10-06") -> [String: WidgetValue] {
             let doses = all.prefix(count).map { dose in
                 done ? WidgetDose(medicineId: dose.medicineId, time: dose.time, name: dose.name, strength: dose.strength,
-                                  state: .taken, scheduled: dose.scheduled) : dose
+                                  amount: dose.amount, state: .taken, scheduled: dose.scheduled) : dose
             }
             return RufiWidgetSnapshot(ownerScope: "fixture", generatedAt: now, day: day, zone: "GMT",
                 midnight: now.addingTimeInterval(50400), doses: doses,

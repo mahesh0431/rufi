@@ -50,6 +50,10 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
         let kind: String
         let what: String
         let from: String
+        /// The same two without the person's chat words, for Copy. An earlier
+        /// Rufi on the Mac doesn't say them.
+        let whatToShare: String?
+        let fromToShare: String?
         let changedSince: Bool
         let record: Record?
 
@@ -145,13 +149,17 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
         }
     }
 
-    /// Plain text for Copy: provenance line, brief body, optional trends, and
-    /// Sources, matching `apps/web/src/brief.tsx`.
+    /// What the page, Copy and the PDF say once the record changed
+    /// (`BRIEF_CHANGED` in `packages/contracts/src/briefs.ts`).
+    static let changedNotice = "The record changed since this brief was made. The brief stays as it was; ask Rufi in the chat for a new one to include the changes."
+
+    /// Plain text for Copy: provenance line, record-changed notice, brief
+    /// body, optional trends, and Sources, matching `apps/web/src/brief-text.ts`.
+    /// It goes to other people, so a source never quotes the person's chat.
     var plainText: String {
-        var sections = [
-            "Visit brief\n\(origin)",
-            markdown,
-        ]
+        var sections = ["Visit brief\n\(origin)"]
+        if changedSince { sections.append(Self.changedNotice) }
+        sections.append(markdown)
         if let charts, !charts.isEmpty {
             let chartLines = charts.map { chart in
                 let unit = chart.unit.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
@@ -165,7 +173,12 @@ nonisolated struct VisitBrief: Decodable, Equatable, Sendable {
             }
             sections.append((["Trends"] + chartLines).joined(separator: "\n"))
         }
-        let lines = sources.map { "- \($0.kind): \($0.what) (\($0.from))" }
+        let lines = sources.map { source in
+            // Without the words to share, a visit's name can be the person's own.
+            let what = source.whatToShare ?? (source.kind == "Visit" ? nil : source.what)
+            return "- \(source.kind)" + (what.map { ": \($0)" } ?? "") + (source.changedSince ? ", changed since" : "")
+                + (source.fromToShare.map { " (\($0))" } ?? "")
+        }
         sections.append((["Sources"] + lines).joined(separator: "\n"))
         return sections.joined(separator: "\n\n")
     }
@@ -303,8 +316,7 @@ private struct BriefBody: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 if brief.changedSince {
-                    Label("The record changed since this brief was made. The brief stays as it was; ask Rufi in the chat for a new one to include the changes.",
-                          systemImage: "info.circle")
+                    Label(VisitBrief.changedNotice, systemImage: "info.circle")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

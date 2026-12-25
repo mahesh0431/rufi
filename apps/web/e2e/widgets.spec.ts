@@ -409,6 +409,56 @@ test("two medicines whose names begin alike are told apart, or can't be pressed"
   }
 });
 
+test("doses that differ only in how much to take say so in every dose widget", async ({
+  page,
+}) => {
+  const providers = {
+    ...usual,
+    "doses.today": dosesData(
+      [
+        { time: "08:00", amount: "1 tablet" },
+        { time: "20:00", amount: "2 tablets" },
+      ].map((dose) => ({
+        ...dose,
+        name: "Metformin",
+        strength: "500 mg",
+        state: "open" as const,
+        past: false,
+      })),
+    ),
+  };
+  const cards = await Promise.all(
+    ["minimal", "visual"].flatMap((style) =>
+      (["medium", "large"] as const).flatMap((size) =>
+        ["doses", "morning-brief"].map(async (widget): Promise<Card> => ({
+          spec: await shipped(`${style}-${widget}-${size}`),
+          size,
+          providers,
+        })),
+      ),
+    ),
+  );
+  await draw(page, cards);
+  for (const [at, { spec }] of cards.entries()) {
+    const card = page.locator(`[data-card="${String(at)}"]`);
+    const rows = card.locator("[data-dose]");
+    // The medium Morning Brief has room for one dose.
+    const shown = spec.id.endsWith("morning-brief-medium") ? 1 : 2;
+    await expect(rows).toHaveCount(shown);
+    for (const [index, amount] of ["1 tablet", "2 tablets"]
+      .slice(0, shown)
+      .entries()) {
+      const row = rows.nth(index);
+      await expect(row).toContainText(amount);
+      await expect(
+        row.getByRole("button", {
+          name: new RegExp(`^Metformin 500 mg · ${amount}, `),
+        }),
+      ).toBeEnabled();
+    }
+  }
+});
+
 test("what is painted over a button takes the press, and leads where the widget does", async ({
   page,
 }) => {

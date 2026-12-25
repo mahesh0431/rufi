@@ -80,6 +80,7 @@ struct RunHealthHookIntent: AppIntent {
     @Parameter(title: "Medicine") var medicineId: String
     @Parameter(title: "Name") var name: String
     @Parameter(title: "Strength") var strength: String?
+    @Parameter(title: "Amount") var amount: String?
     @Parameter(title: "Time") var time: String
     @Parameter(title: "State") var targetState: String
 
@@ -94,6 +95,7 @@ struct RunHealthHookIntent: AppIntent {
         medicineId = dose.medicineId
         name = dose.name
         strength = dose.strength
+        amount = dose.amount
         time = dose.time
         targetState = dose.action?.value ?? ""
     }

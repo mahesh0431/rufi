@@ -117,7 +117,7 @@ const SOURCES: Readonly<Record<string, [string, FieldKind][]>> = {
 export const DOSE_ROWS = "$doses.today.items";
 const ROW_FIELDS: Readonly<Record<string, string>> = {
   [DOSE_ROWS]:
-    "id medicineId doseAt time name strength past state taken pending open done statusText",
+    "id medicineId doseAt time name strength amount past state taken pending open done statusText",
 };
 
 /**

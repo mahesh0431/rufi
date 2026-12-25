@@ -5,6 +5,7 @@
 // Sources, with "Page N of M" at each page's foot.
 import { createRequire } from "node:module";
 import { svg } from "@rufi/brand/mark";
+import { BRIEF_CHANGED } from "@rufi/contracts/briefs";
 import type {
   List,
   PhrasingContent,
@@ -54,9 +55,7 @@ export async function briefPdf(
   personId: string,
   briefId: string,
 ): Promise<{ name: string; bytes: Uint8Array } | undefined> {
-  const brief = await readBrief(query, personId, briefId, {
-    includeMessageText: false,
-  });
+  const brief = await readBrief(query, personId, briefId);
   if (!brief) return undefined;
   const { display_name: name } = await query
     .selectFrom("people")
@@ -122,7 +121,7 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
       ...(brief.changedSince
         ? ([
             {
-              text: "The record changed since this brief was made. The brief stays as it was; ask Rufi in the chat for a new one to include the changes.",
+              text: BRIEF_CHANGED,
               fontSize: 9,
               margin: [0, 0, 0, 10],
             },
@@ -169,13 +168,13 @@ function sources(brief: Brief): Content {
           stack: [
             {
               text: [
-                source.what,
+                source.whatToShare,
                 ...(source.changedSince
                   ? [{ text: "  changed since", color: MUTED, fontSize: 8 }]
                   : []),
               ],
             },
-            { text: source.from, color: MUTED, fontSize: 8 },
+            { text: source.fromToShare, color: MUTED, fontSize: 8 },
           ],
         },
       ]),

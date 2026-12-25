@@ -1,5 +1,5 @@
 import type { Person } from "@rufi/contracts";
-import type { PageKind, Tile } from "@rufi/contracts/record";
+import type { PageKind } from "@rufi/contracts/record";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -43,6 +43,7 @@ import {
   type SignalKey,
 } from "./signal-catalog.ts";
 import { formatWorkoutLabel, plural } from "./signals.tsx";
+import { contextForTile } from "./tile-words.ts";
 import { ICON, type Icon, IconButton, Problem } from "./ui.tsx";
 
 interface HealthTileItem {
@@ -82,61 +83,6 @@ function HealthTile({ item }: { item: HealthTileItem }) {
       <span className="truncate text-xs text-muted">{item.context}</span>
     </Link>
   );
-}
-
-function contextForTile(tile: Tile | undefined, fallbackEmpty: string): string {
-  if (!tile) return fallbackEmpty;
-  if (tile.noneKnown !== undefined) {
-    return tile.noneKnown === ""
-      ? "None known"
-      : `None known · ${printedDate(tile.noneKnown)}`;
-  }
-  if (tile.count === 0) return fallbackEmpty;
-  const latest = tile.latest;
-  switch (tile.kind) {
-    case "lab_result":
-      return [
-        plural(tile.count, "test", "tests"),
-        latest?.date && printedDate(latest.date),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    case "medicine_use": {
-      const active = tile.now ?? 0;
-      return active > 0
-        ? `${String(active)} active`
-        : `${String(tile.count)} in history`;
-    }
-    case "condition":
-      return tile.now
-        ? `${String(tile.now)} ongoing`
-        : `${String(tile.count)} recorded`;
-    case "allergy":
-      return tile.now
-        ? `${String(tile.now)} active`
-        : `${String(tile.count)} recorded`;
-    case "visit":
-      return [
-        plural(tile.count, "visit", "visits"),
-        latest?.date && printedDate(latest.date),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    case "measurement":
-      return latest
-        ? [latest.label, latest.date && printedDate(latest.date)]
-            .filter(Boolean)
-            .join(" · ")
-        : plural(tile.count, "reading", "readings");
-    case "symptom":
-    case "care_event":
-      return [
-        plural(tile.count, "entry", "entries"),
-        latest?.date && printedDate(latest.date),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-  }
 }
 
 export function MyHealthPage({ person }: { person: Person }) {
@@ -227,9 +173,11 @@ export function MyHealthPage({ person }: { person: Person }) {
             title: "Follow-ups",
             value: countVal(openFollowUps),
             context:
-              openFollowUps > 0
-                ? `${String(openFollowUps)} open`
-                : "No open follow-ups",
+              overview.data === undefined
+                ? ""
+                : openFollowUps > 0
+                  ? `${String(openFollowUps)} open`
+                  : "No open follow-ups",
             dot: "bg-chart-2",
             icon: CalendarClock,
             href: `${base}/follow-ups`,
@@ -256,7 +204,7 @@ export function MyHealthPage({ person }: { person: Person }) {
             id: "allergy",
             title: "Allergies",
             value: countVal(tileOf("allergy")?.count ?? 0),
-            context: contextForTile(tileOf("allergy"), "No allergies recorded"),
+            context: contextForTile(tileOf("allergy"), "None recorded"),
             dot: "bg-chart-6",
             icon: ShieldAlert,
             href: `${base}/record/allergy`,

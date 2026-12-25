@@ -65,6 +65,10 @@ final class Shell {
     var pages: [OfflinePage: OfflinePage.Snapshot] = [:]
     var savedAt: [OfflinePage: Date] = [:]
     var pageProblems: [OfflinePage: String] = [:]
+    /// Today and Needs you while what is shown of them may be out of date: at
+    /// launch, after a change, and once Rufi couldn't be reached. Only a read
+    /// begun after the latest of these takes a page out.
+    var outdated: [OfflinePage: UUID] = [.today: UUID(), .overview: UUID()]
     var syncTask: Task<Void, Never>?
     var clock = Date.now
     /// The dose last tapped on a widget here or on the Home Screen, for a moment.
@@ -408,6 +412,7 @@ final class Shell {
     func lost() {
         guard !ended, reach != .away else { return }
         reach = .away
+        outdate([.today, .overview])
         // Abort any in-flight sync pass immediately so reconnect never stalls
         // behind timed-out pre-disconnect requests or flips back to offline.
         syncGeneration += 1

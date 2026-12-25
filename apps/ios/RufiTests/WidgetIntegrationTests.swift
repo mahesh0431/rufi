@@ -440,6 +440,22 @@ struct WidgetIntegrationTests {
         #expect(storage.state(for: snapshot.ownerScope).state(for: signals, on: snapshot.day)["tab"] == "hrv_sdnn")
     }
 
+    @Test func focusRejectsADoseWhoseAmountChangedSinceItWasDrawn() async throws {
+        Door.standIn = StandInDoor.self
+        defer { clean() }
+        let (shell, _, snapshot) = try fixture()
+        let today = try #require(shell.today)
+        let action = try #require(snapshot.doses?.last?.action)
+        let doses = today.doses.map { dose in
+            var medicine = dose.medicine
+            medicine.amount = "2 tablets"
+            return Today.Dose(at: dose.at, past: dose.past, medicine: medicine, logged: dose.logged)
+        }
+        shell.pages[.today] = .init(value: Today(day: today.day, zone: today.zone, doses: doses, upcoming: today.upcoming), at: now)
+        _ = await shell.logFocusDose(action, snapshot: snapshot, now: now)
+        #expect(shell.outbox.logs.isEmpty)
+    }
+
     @Test func focusRejectsAnAmbiguousDoseSlot() async throws {
         Door.standIn = StandInDoor.self
         defer { clean() }
@@ -471,6 +487,10 @@ struct WidgetIntegrationTests {
         let stronger = tap(evening)
         stronger.strength = "850 mg"
         #expect(try !publisher.apply(stronger, shell: shell, now: now))
+        #expect(evening.amount == "1 tablet")
+        let doubled = tap(evening)
+        doubled.amount = "2 tablets"
+        #expect(try !publisher.apply(doubled, shell: shell, now: now))
         let moved = tap(evening)
         moved.zone = "GMT"
         #expect(try !publisher.apply(moved, shell: shell, now: now))

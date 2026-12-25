@@ -16,6 +16,8 @@ interface ShownDose {
   time: string;
   name: string;
   strength: string | null;
+  /** How much to take: two doses can differ in this alone. */
+  amount: string | null;
   past: boolean;
   state: DoseShown;
 }
@@ -210,6 +212,7 @@ export function focusProviders(data: FocusData): Providers {
           time: at,
           name: medicine.name,
           strength: medicine.strength ?? null,
+          amount: medicine.amount ?? null,
           past,
           state: pending.includes(doseId(medicine.id, `${day}T${at}`))
             ? "pending"
@@ -237,7 +240,10 @@ const EXAMPLE: Providers = {
     [
       { medicineId: "a", time: "08:00", name: "Vitamin D", state: "taken" },
       { medicineId: "b", time: "19:00", name: "Calcium", state: "open" },
-    ].map((dose) => ({ ...dose, strength: null, past: false }) as ShownDose),
+    ].map(
+      (dose) =>
+        ({ ...dose, strength: null, amount: null, past: false }) as ShownDose,
+    ),
   ),
   "comingUp.next": {
     hasNext: true,

@@ -472,7 +472,7 @@ private struct DoseControl: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(dose.name).font(home ? .caption : .subheadline).fontWeight(home ? .medium : .semibold)
                 .fontWidth(home ? .standard : .condensed).lineLimit(home ? 1 : 2).allowsTightening(true)
-            Text([dose.time, dose.strength].compactMap { $0 }.joined(separator: " · "))
+            Text(dose.detail).lineLimit(2)
                 .font(home ? .caption2 : .caption).monospacedDigit().foregroundStyle(.primary.opacity(0.72))
         }
         .fixedSize(horizontal: false, vertical: true)

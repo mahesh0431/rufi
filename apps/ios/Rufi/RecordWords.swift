@@ -367,6 +367,24 @@ nonisolated enum Words {
         }
     }
 
+    /// What a My Health tile says under its title: nothing until the record
+    /// is read, and `empty` when it holds none. Only a "none known" the
+    /// person stated says there are none.
+    static func tileContext(_ place: Place, count: Int?, tile: Tile?, empty: String) -> String {
+        guard let count else { return "" }
+        if place == .followUps { return count > 0 ? "\(count) open" : empty }
+        guard let tile else { return count > 0 ? "\(count) saved" : empty }
+        if let none = tile.noneKnown {
+            return none.isEmpty ? "None known" : "None known · \(printed(none))"
+        }
+        if tile.count == 0 { return empty }
+        // An allergy that isn't known to be active isn't known to be over.
+        if let now = tile.now, place == .medicines || (place == .allergies && now > 0) { return "\(now) active" }
+        if let now = tile.now, place == .conditions { return "\(now) ongoing" }
+        if let date = tile.latest?.date { return printed(date) }
+        return "\(tile.count) saved"
+    }
+
     /// A page gets its tile when it has something in it; "none known" is something.
     static func hasTile(_ tile: Tile) -> Bool {
         tile.count > 0 || tile.noneKnown != nil

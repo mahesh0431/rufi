@@ -1,8 +1,10 @@
 // The Documents page on the real core: selecting and sending a PDF lists it,
 // opens its document page, and opens the original preview dialog.
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { pdfWithPages } from "../../server/tests/fixtures/pdf.ts";
 import { expect, FILE_WORK_MS, test } from "./rufi.ts";
 
 const FIXTURES = join(
@@ -88,4 +90,70 @@ test("adding and sending a PDF lists it in Documents and opens its document page
   const copy = popup.getByRole("link", { name: "Save a copy" });
   await expect(copy).toHaveAttribute("href", /^blob:/);
   await expect(copy).toHaveAttribute("download", "lipid.pdf");
+});
+
+test("each document of a split upload opens on its own first page, image and labels alike", async ({
+  page,
+  rufi,
+}) => {
+  const bytes = pdfWithPages(["one", "two", "three", "four"]);
+  const file = createHash("sha256").update(bytes).digest("hex");
+  const at = "2026-10-04T09:00:00Z";
+  await rufi.family(`
+    INSERT INTO files (id, size, media_type, created_at)
+      VALUES ('${file}', ${String(bytes.length)}, 'application/pdf', '${at}');
+    INSERT INTO documents (id, person_id, added_at, added_from, sent_at, from_document) VALUES
+      ('part-1', 'asha', '${at}', 'documents_page', '${at}', NULL),
+      ('part-2', 'asha', '${at}', 'documents_page', '${at}', 'part-1');
+    INSERT INTO document_pages (person_id, document_id, position, file_id, page_in_file, file_name) VALUES
+      ('asha', 'part-1', 1, '${file}', 1, 'both.pdf'),
+      ('asha', 'part-1', 2, '${file}', 2, 'both.pdf'),
+      ('asha', 'part-2', 3, '${file}', 3, 'both.pdf'),
+      ('asha', 'part-2', 4, '${file}', 4, 'both.pdf');
+    INSERT INTO record_sources (person_id, kind, record_id, type, document_id, page)
+      VALUES ('asha', 'medicine_use', 'med-a1', 'document_page', 'part-2', 4);`);
+  await writeFile(join(rufi.home, "files", file), bytes);
+  await rufi.start();
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const image = /documents\/(part-\d)\/pages\/(\d+)/.exec(request.url());
+    if (image) asked.push(`${String(image[1])} ${String(image[2])}`);
+  });
+  await page.goto(rufi.link());
+  const view = page.getByRole("region", { name: "Page", exact: true });
+  const shows = async (words: string, position: number, alt: string) => {
+    await expect(view).toContainText(
+      `${words}(page ${String(position)} of 4 in the file)`,
+    );
+    await expect(
+      view.getByRole("group", { name: `Page ${String(position)}` }),
+    ).toBeVisible();
+    await expect(view.getByRole("img", { name: alt })).toBeVisible({
+      timeout: FILE_WORK_MS,
+    });
+  };
+  const open = (id: string) =>
+    page.goto(`${new URL(page.url()).origin}/people/asha/documents/${id}`);
+
+  await open("part-2");
+  await shows("Page 1 of 2", 3, "Page 1 of 2");
+  await view.getByRole("button", { name: "Next page" }).click();
+  await shows("Page 2 of 2", 4, "Page 2 of 2");
+  expect(new Set(asked)).toEqual(new Set(["part-2 3", "part-2 4"]));
+
+  // A record's source opens on the page it cites.
+  await page.goto(
+    `${new URL(page.url()).origin}/people/asha/record/medicine_use?open=med-a1`,
+  );
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "both.pdf · page 4" })
+    .getByRole("link", { name: "Open" })
+    .click();
+  await shows("Page 2 of 2", 4, "Page 2 of 2");
+
+  await open("part-1");
+  await shows("Page 1 of 2", 1, "Page 1 of 2");
+  await view.getByRole("button", { name: "Next page" }).click();
+  await shows("Page 2 of 2", 2, "Page 2 of 2");
 });

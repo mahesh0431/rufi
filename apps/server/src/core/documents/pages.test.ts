@@ -9,6 +9,12 @@ import { forAgent } from "../tools/tools.ts";
 import { documents, type NewFile } from "./documents.ts";
 import { pages, type PageView } from "./pages.ts";
 import { addSent } from "../../../tests/sent.ts";
+import {
+  FONT,
+  pageOf,
+  pdfOf,
+  pdfWithPages,
+} from "../../../tests/fixtures/pdf.ts";
 
 const FIXTURES = join(import.meta.dirname, "../../../tests/fixtures/documents");
 const fixture = async (file: string): Promise<NewFile> => ({
@@ -16,29 +22,16 @@ const fixture = async (file: string): Promise<NewFile> => ({
   bytes: new Uint8Array(await readFile(join(FIXTURES, file))),
 });
 
-function brokenPdf(): NewFile {
-  const content = "BT /F1 12 Tf 40 800 Td (Fictional page one) Tj ET";
-  const objects = [
+/** Two pages, the second one missing. */
+const brokenPdf = (): NewFile => ({
+  name: "broken.pdf",
+  bytes: pdfOf([
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    `<< /Length ${String(content.length)} >>\nstream\n${content}\nendstream`,
-  ];
-  let text = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  for (const [index, object] of objects.entries()) {
-    offsets.push(text.length);
-    text += `${String(index + 1)} 0 obj\n${object}\nendobj\n`;
-  }
-  const xref = text.length;
-  text += `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n${offsets
-    .map((o) => `${String(o).padStart(10, "0")} 00000 n \n`)
-    .join(
-      "",
-    )}trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`;
-  return { name: "broken.pdf", bytes: new TextEncoder().encode(text) };
-}
+    "<< /Type /Pages /Kids [4 0 R 9 0 R] /Count 2 >>",
+    FONT,
+    ...pageOf("Fictional page one", 3, 5),
+  ]),
+});
 
 let home: string;
 let store: Store;
@@ -119,5 +112,39 @@ describe("document pages", () => {
       ok: false,
       reason: "couldnt_prepare",
     });
+  });
+
+  it("gives each part of a split upload its own pages, and an old step the page it named", async () => {
+    const lines = ["one", "two", "three", "four"].map(
+      (word) => `Fictional page ${word}`,
+    );
+    const [first = ""] = await add("asha", {
+      name: "both.pdf",
+      bytes: pdfWithPages(lines),
+    });
+    store.db.exec(`
+      INSERT INTO documents (id, person_id, added_at, added_from, sent_at, from_document)
+        SELECT 'second', person_id, added_at, added_from, sent_at, id FROM documents WHERE id = '${first}';
+      UPDATE document_pages SET document_id = 'second' WHERE position > 2;`);
+    const service = pages(store, home);
+    for (const [document, position, line] of [
+      [first, 1, lines[0]],
+      [first, 2, lines[1]],
+      ["second", 3, lines[2]],
+      ["second", 4, lines[3]],
+    ] as const) {
+      expect(await service.holder("asha", document, position)).toEqual({
+        document,
+      });
+      const page = ok(await service.page("asha", document, position));
+      expect(page).toMatchObject({ position, pages: 2, text: line });
+    }
+    // The second part has no page 1 of its own: only the upload does, which a
+    // step from before the split names.
+    expect(await service.page("asha", "second", 1)).toBeUndefined();
+    expect(await service.holder("asha", "second", 1)).toEqual({
+      document: first,
+    });
+    expect(await service.holder("ravi", "second", 3)).toBeUndefined();
   });
 });

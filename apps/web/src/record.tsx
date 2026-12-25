@@ -636,6 +636,7 @@ export function RowDetail({
                   <Link
                     to="/people/$personId/documents/$documentId"
                     params={{ personId, documentId: source.document }}
+                    search={{ page: source.page }}
                     className={buttonLook({ look: "quiet" })}
                   >
                     <ArrowUpRight size={ICON} aria-hidden />

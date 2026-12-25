@@ -462,7 +462,11 @@ struct TodayScreen: View {
             ?? settling?.settleCorrection ?? .zero
 
         if displayedBlocks.isEmpty {
-            if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
+            if shell.currentToday == nil {
+                Waiting(shell: shell, problem: shell.pageProblems[.today]).themed(theme).frame(height: 280)
+            } else if !shell.nothingWaiting {
+                EmptyView()
+            } else if !editing && home.isDefault && !hasSyncedSignals && !hasSavedClinicalRecords(in: shown) {
                 emptyFirstRunCard
             } else {
                 Text("Nothing waiting today").font(.subheadline).foregroundStyle(theme.muted)
@@ -1133,7 +1137,8 @@ extension Shell {
               let shown = snapshot.doses?.first(where: { $0.id == action.payload && $0.action == action }) else { return nil }
         let matches = today.doses.filter { $0.medicine.id == shown.medicineId && $0.at == shown.time }
         guard matches.count == 1, let dose = matches.first,
-              dose.medicine.name == shown.name, dose.medicine.strength == shown.strength else { return nil }
+              dose.medicine.name == shown.name, dose.medicine.strength == shown.strength,
+              dose.medicine.amount == shown.amount else { return nil }
         let state: UnsentLog.State
         switch (action.value, dose.shown(day: today.day, pairing: pairing, outbox: outbox).0) {
         case ("taken", .open): state = .taken

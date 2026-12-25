@@ -22,13 +22,21 @@ const isCalendarDate = (date: string): boolean =>
   /^\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2})?)?)?$/.test(date);
 
 /**
- * Whether a result is on its test's line: a calendar date and a number in
- * the test's unit. The others are only in the test's list of values.
+ * Whether a value can be compared with its test's others: a calendar date
+ * and a number in the test's unit. The one rule for every chart of a test,
+ * on its page and in a visit brief.
+ */
+export const isComparable = (
+  testNumber: number | null | undefined,
+  date: string | null | undefined,
+): boolean => typeof testNumber === "number" && !!date && isCalendarDate(date);
+
+/**
+ * Whether a result is on its test's line. The others are only in the test's
+ * list of values.
  */
 export const onTheLine = (row: ResultRow) =>
-  row.test_number !== undefined &&
-  row.measured !== undefined &&
-  isCalendarDate(row.measured.date);
+  isComparable(row.test_number, row.measured?.date);
 
 /**
  * Results as their test's line, in the order given (oldest first): each at

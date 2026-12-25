@@ -131,6 +131,8 @@ struct DocumentView: View {
     let shell: Shell
     let screen: Screen
     let id: String
+    /// The page a record cites, by its position.
+    let cited: Int?
 
     private var summary: DocumentSummary? { shell.documents?.first { $0.id == id } }
 
@@ -138,7 +140,8 @@ struct DocumentView: View {
         Reading(shell: shell, path: "documents/\(id)/items", again: { _ in summary?.status == "reading" }) {
             (items: DocumentItems, at: Date) in
             if let document = summary {
-                DocumentPage(shell: shell, screen: screen, document: document, items: items, at: at)
+                DocumentPage(shell: shell, screen: screen, document: document, items: items, at: at,
+                             shown: items.pages.contains { $0.position == cited } ? cited : nil)
             } else if shell.documents == nil {
                 Waiting(shell: shell, problem: shell.pageProblems[.documents])
             } else {
@@ -158,7 +161,7 @@ private struct DocumentPage: View {
     /// When it was read: a page image not read yet is tried again with it.
     let at: Date
     /// The page shown, by its position: an item tapped shows its own.
-    @State private var shown: Int?
+    @State var shown: Int?
     @State private var lookOnly = false
     @State private var viewing = false
     @State private var deleting = false
