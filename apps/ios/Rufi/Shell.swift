@@ -55,8 +55,6 @@ final class Shell {
     private(set) var navigator: Navigator
     /// Increments when tapping an already-active tab while at its root, so each screen can return to its newest content.
     private(set) var rootReselections: [Tab: Int] = [:]
-    /// Increments when jumping directly to `My Health › Signals` so active search clears and scrolls.
-    private(set) var signalsJump = 0
     /// Presents the Settings recovery sheet when connection/mismatch errors replace the tab shell.
     var profileSheetOpen = false
     let offline: OfflineStore
@@ -79,7 +77,9 @@ final class Shell {
     @ObservationIgnored var fullSync = false
     @ObservationIgnored var syncGeneration = 0
     var recordRevision = 0
+    var documentRevision = 0
     var searchRevision = 0
+    @ObservationIgnored var dosesGeneration = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
     private(set) var pendingLayout: HomeLayout?
@@ -103,6 +103,8 @@ final class Shell {
     var scanning = false
     /// The still photo camera is up.
     var photographing = false
+    /// The document the next photo or scan is a better one of.
+    @ObservationIgnored private var replacing: Chip?
     /// Files from `+` are being added.
     private(set) var adding = false
     /// Why files couldn't be added, in one line.
@@ -150,7 +152,13 @@ final class Shell {
         self.navigator = Navigator(person: pairing.person.id, at: .focus)
         if let widgets {
             outbox.didWrite = { [weak self] in
-                if let self { widgets.publish(self) }
+                guard let self else { return }
+                self.dosesGeneration += 1
+                widgets.publish(self)
+            }
+        } else {
+            outbox.didWrite = { [weak self] in
+                self?.dosesGeneration += 1
             }
         }
         chat.lost = { [weak self] in self?.lost() }
@@ -191,6 +199,47 @@ final class Shell {
     func titled(_ screen: Screen, _ title: String) {
         guard let page = navigator.page(screen), page.title != title else { return }
         navigator.drawn(screen.id, page.path, title)
+    }
+
+    /// The zones whose local midnight changes what is on screen (Mac's Today
+    /// zone, Signals history zone, and device overview reporting zone).
+    var dayZones: [TimeZone] {
+        var ids = Set<String>()
+        var zones: [TimeZone] = []
+        let add = { (zone: TimeZone?) in
+            guard let zone, ids.insert(zone.identifier).inserted else { return }
+            zones.append(zone)
+        }
+        add(today.flatMap { TimeZone(identifier: $0.zone) })
+        add(history.zone)
+        add(device.flatMap { TimeZone(identifier: $0.overview.reportingZone) })
+        return zones
+    }
+
+    /// The earliest upcoming local midnight after `now` across `zones`,
+    /// independent of whether any cached Today response has already expired.
+    nonisolated static func nextMidnight(after now: Date, in zones: [TimeZone]) -> Date? {
+        zones.compactMap { zone -> Date? in
+            let calendar = HealthDates.gregorian(in: zone)
+            let start = calendar.startOfDay(for: now)
+            return calendar.date(byAdding: .day, value: 1, to: start)
+        }
+        .filter { $0 > now }
+        .min()
+    }
+
+    /// Reconciles an accepted iPhone fix into any in-memory kept document read
+    /// so backing out and reopening offline in the same session keeps the fix.
+    func reconcile(document id: String, fixed: DraftItem) {
+        let itemsPath = "documents/\(id)/items"
+        if let keptRead = kept[itemsPath] as? KeptRead<DocumentRead> {
+            kept[itemsPath] = KeptRead(answer: keptRead.answer.applying(fixed), at: .now)
+        }
+        let readingPath = "documents/\(id)/reading"
+        if let keptRead = kept[readingPath] as? KeptRead<ReadingSheet.Read> {
+            let updated = ReadingSheet.Read(reading: keptRead.answer.reading, items: keptRead.answer.items.applying(fixed))
+            kept[readingPath] = KeptRead(answer: updated, at: .now)
+        }
     }
 
     /// Reads `path` under the person's routes for a page drawn here. Out of
@@ -290,7 +339,7 @@ final class Shell {
     }
 
     /// Posts for a page drawn here: a delete. Out of reach or unpaired, as a read.
-    func post<Answer: Decodable>(_ path: String, body: [String: String]) async throws(Door.Problem) -> Answer {
+    func post<Answer: Decodable>(_ path: String, body: any Encodable & Sendable) async throws(Door.Problem) -> Answer {
         do {
             return try await door.post(path, for: pairing.person.id, body: body)
         } catch {
@@ -504,8 +553,9 @@ final class Shell {
     }
 
     /// Scan Document: VisionKit document camera, where the iPhone has one.
-    func scan() {
+    func scan(replacing chip: Chip? = nil) {
         guard canAddDocuments else { return }
+        replacing = chip
         if DocumentCamera.available {
             scanning = true
         } else {
@@ -514,8 +564,9 @@ final class Shell {
     }
 
     /// Take Photo: system camera, where the iPhone has one.
-    func takePhoto() {
+    func takePhoto(replacing chip: Chip? = nil) {
         guard canAddDocuments else { return }
+        replacing = chip
         if PhotoCamera.available {
             photographing = true
         } else {
@@ -532,7 +583,7 @@ final class Shell {
         case let .pages(pages):
             await attach(pages.enumerated().map { index, page in
                 Door.Upload(name: "Scan page \(index + 1).jpg", type: "image/jpeg", data: page)
-            }, together: true)
+            }, together: true, replacing: replacing)
         }
     }
 
@@ -543,19 +594,21 @@ final class Shell {
         case .cancelled: return
         case .failed: addProblem = "The camera couldn't take that photo. Try again."
         case let .photo(data):
-            await attach([Door.Upload(name: "Photo.jpg", type: "image/jpeg", data: data)], together: true)
+            await attach([Door.Upload(name: "Photo.jpg", type: "image/jpeg", data: data)], together: true, replacing: replacing)
         }
     }
 
     /// Files from `+`: added with the key, as one document or each its own, and
-    /// their chips go in the box. When added from another tab, opens Chat cleanly.
-    func attach(_ files: [Door.Upload], together: Bool) async {
+    /// their chips go in the box, after the document's they replace, if any.
+    /// When added from another tab, opens Chat cleanly.
+    func attach(_ files: [Door.Upload], together: Bool, replacing old: Chip? = nil) async {
         guard !adding, !files.isEmpty else { return }
         adding = true
         defer { adding = false }
         do throws(Door.Problem) {
             let answer = try await door.add(person: pairing.person.id, files: files, together: together)
             guard let added = try? JSONDecoder().decode(Added.self, from: answer) else { throw Door.Problem.mismatch }
+            if let old { _ = chat.append("", [old]) }
             chat.added(added)
             changed(.documents)
             if !onChat { openChat() }
@@ -580,10 +633,20 @@ final class Shell {
         }
     }
 
-    /// A link in the chat to a page of the person's: opens on top.
+    /// The document page a reply cites, open over the chat.
+    var citation: CitedSource?
+
+    /// A link in the chat to a page of the person's: a document opens over
+    /// the chat on the page cited, so the conversation stays; any other page
+    /// opens on top.
     func follow(_ path: String, fromSheet: Bool = false) async {
         _ = fromSheet
-        await go(path)
+        if onChat, case let .document(id, page)? = NativePage.of(path, person: pairing.person.id) {
+            clearComposerFocus()
+            citation = CitedSource(document: id, page: page)
+        } else {
+            await go(path)
+        }
     }
 
     /// View original: fetches the document's files with the key and shows
@@ -664,12 +727,12 @@ final class Shell {
         }
     }
 
-    /// Opens My Health and scrolls smoothly to its Signals section.
+    /// Opens Signals on My Health, with Back to it.
     func openSignals() {
         clearComposerFocus()
         chat.clearPendingComposerFocus()
-        signalsJump += 1
         navigator.go(Navigator.myHealthPath(pairing.person.id))
+        navigator.go(Navigator.signalsPath(pairing.person.id))
     }
 
     /// Pushes a core synced metric detail onto the active tab's bound navigation stack.
@@ -838,15 +901,15 @@ struct ShellView: View {
         .onChange(of: app.health?.lastSyncAt) { _, synced in
             if synced != nil { shell.healthDidSync() }
         }
-        .task(id: shell.today?.day) {
-            guard let today = shell.today, let zone = TimeZone(identifier: today.zone),
-                  let start = HealthDates.startOfLocalDate(today.day, in: zone),
-                  let end = HealthDates.gregorian(in: zone).date(byAdding: .day, value: 1, to: start),
-                  end > .now else { return }
-            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
-            guard !Task.isCancelled else { return }
-            shell.clock = .now
-            shell.schedule()
+        .task(id: shell.dayZones.map(\.identifier).sorted()) {
+            while !Task.isCancelled {
+                let now = Date.now
+                guard let next = Shell.nextMidnight(after: now, in: shell.dayZones) else { return }
+                try? await Task.sleep(for: .seconds(max(0.5, next.timeIntervalSince(now) + 0.5)))
+                guard !Task.isCancelled else { return }
+                shell.clock = .now
+                shell.schedule()
+            }
         }
         .onChange(of: app.active) { _, active in
             if active { shell.appeared() }

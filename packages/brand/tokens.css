@@ -99,11 +99,10 @@
   }
 }
 
-/* The Mac and web app: slightly warm greys, and the parts its lists, panes
-   and charts draw with. The app is the page that names its theme (data-theme,
-   light or dark); the website never does. On top of the values above, which
-   the iPhone app still mirrors (apps/ios/Rufi/Theme.swift): once it takes
-   these too, they move up into the two blocks above. */
+/* The app, on the Mac, the web and the iPhone (apps/ios/Rufi/Theme.swift
+   mirrors it): slightly warm greys, and the parts its lists, panes and
+   charts draw with. The app is the page that names its theme (data-theme,
+   light or dark); the website never does, and keeps the values above. */
 :root[data-theme] {
   --page: #fbfaf8;
   --side: #f4f3f0;

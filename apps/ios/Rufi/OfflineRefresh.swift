@@ -20,11 +20,20 @@ extension Shell {
             if case .logged = $0.shown(day: today.day, pairing: pairing, outbox: outbox).0 { true } else { false }
         }
     }
-    var home: HomeLayoutState? { pages[.home]?.value as? HomeLayoutState }
+    var home: HomeLayoutState? {
+        guard var home = pages[.home]?.value as? HomeLayoutState else { return nil }
+        home.layout = home.layout.withOneSignalsCard
+        return home
+    }
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }
     var doseHistory: DoseHistory? { pages[.doses]?.value as? DoseHistory }
+    var effectiveDoseHistory: DoseHistory? {
+        doseHistory?.applying(pending: outbox.logs, stored: outbox.stored, pairing: pairing)
+    }
     var documents: [DocumentSummary]? { (pages[.documents]?.value as? DocumentList)?.documents }
+    var vitals: [Vitals.Vital]? { (pages[.vitals]?.value as? Vitals)?.vitals }
+    var threads: [ThreadSummary]? { (pages[.threads]?.value as? ThreadList)?.threads }
     var documentCount: Int? { documents?.count }
     var briefCount: Int? { (pages[.briefs]?.value as? BriefList)?.briefs.count }
     var counts: Door.Counts? {
@@ -59,7 +68,7 @@ extension Shell {
     }
 
     func healthDidSync() {
-        schedule([.history, .device])
+        schedule([.history, .device, .vitals])
     }
 
     /// What is shown of these pages may no longer be so, until they are read again.
@@ -77,6 +86,7 @@ extension Shell {
             schedule(OfflinePage.clinical.union([.overview, .today]))
         case .documents:
             outdate([.overview])
+            documentRevision += 1
             schedule([.documents, .overview])
         case .doses:
             outdate([.today])
@@ -173,6 +183,7 @@ extension Shell {
             }
             if page == .doses, today?.day == nil { return }
             let revision = recordRevision
+            let dosesGen = dosesGeneration
             let known = outdated[page]
             if page.metric != nil, pages[.history] == nil { return }
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
@@ -182,6 +193,12 @@ extension Shell {
             // A receipt during pagination invalidates the entire walk. Its
             // hint has already queued a new walk from the head.
             if OfflinePage.clinical.contains(page), revision != recordRevision { return }
+            // A dose log written or reconciled while history was in flight means
+            // this snapshot may be stale; re-queue instead of overwriting it.
+            if page == .doses, dosesGen != dosesGeneration {
+                schedule([.doses])
+                return
+            }
             if let layout = snapshot.value as? HomeLayoutState, layout.revision < (home?.revision ?? 0) { return }
             await install(snapshot, data, for: page, known: known)
         } catch {
@@ -220,16 +237,40 @@ extension Shell {
     }
 
     /// Only a real request begun after these acknowledgements can cover
-    /// them. Until its atomic replacement succeeds the overlays stay durable.
+    /// them. Until its atomic replacement succeeds — and any cached dose
+    /// history durably incorporates the retiring acknowledgements — the
+    /// overlays stay durable.
     @discardableResult
     func loadToday(_ fetch: () async throws -> Today?) async rethrows -> Today? {
         let covered = outbox.acknowledgements(for: pairing)
         let known = outdated[.today]
         guard let answer = try await todayReads.read(fetch), !ended,
               let data = try? JSONEncoder().encode(answer) else { return today }
-        if await install(.init(value: answer, at: .now), data, for: .today, known: known) {
-            outbox.retire(covered, through: answer.day)
+        guard await install(.init(value: answer, at: .now), data, for: .today, known: known) else {
+            return today
         }
+        guard !covered.isEmpty else { return today }
+        let retiring = outbox.stored.filter {
+            covered.contains($0.id) && $0.acknowledgedBy == pairing.app && $0.made.matches(pairing)
+                && String($0.doseAt.prefix(10)) <= answer.day
+        }
+        if !retiring.isEmpty {
+            if pages[.doses] == nil { await hydrate([.doses]) }
+            if let history = doseHistory {
+                let updated = history.applying(pending: [], stored: retiring, pairing: pairing)
+                let durable = savedAt[.doses] != nil && savedAt[.doses] == pages[.doses]?.at
+                if updated.doses != history.doses || !durable {
+                    guard let dosesData = try? JSONEncoder().encode(updated) else { return today }
+                    dosesGeneration += 1
+                    guard await install(.init(value: updated, at: .now), dosesData, for: .doses) else {
+                        return today
+                    }
+                }
+            } else if FileManager.default.fileExists(atPath: offline.file(.doses).path(percentEncoded: false)) {
+                return today
+            }
+        }
+        outbox.retire(covered, through: answer.day)
         return today
     }
 }

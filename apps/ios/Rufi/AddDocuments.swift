@@ -110,14 +110,16 @@ extension View {
     /// Photos and Files read what was chosen, two or more photos ask first
     /// whether they are one document, Scan opens the document camera, and
     /// Camera takes a photo.
-    func addingDocuments(shell: Shell, from: Binding<AddFrom?>) -> some View {
-        modifier(AddingDocuments(shell: shell, from: from))
+    /// `replacing`: the document a better photo is taken of.
+    func addingDocuments(shell: Shell, from: Binding<AddFrom?>, replacing: Chip? = nil) -> some View {
+        modifier(AddingDocuments(shell: shell, from: from, replacing: replacing))
     }
 }
 
 private struct AddingDocuments: ViewModifier {
     let shell: Shell
     @Binding var from: AddFrom?
+    let replacing: Chip?
     @State private var picked: [PhotosPickerItem] = []
     /// Two or more photos, waiting to be added as one document or each its own.
     @State private var grouping: [Door.Upload] = []
@@ -146,10 +148,10 @@ private struct AddingDocuments: ViewModifier {
                 switch now {
                 case .scan:
                     from = nil
-                    shell.scan()
+                    shell.scan(replacing: replacing)
                 case .camera:
                     from = nil
-                    shell.takePhoto()
+                    shell.takePhoto(replacing: replacing)
                 default:
                     break
                 }
@@ -188,7 +190,7 @@ private struct AddingDocuments: ViewModifier {
 
     private func add(_ files: [Door.Upload], together: Bool) {
         grouping = []
-        Task { await shell.attach(files, together: together) }
+        Task { await shell.attach(files, together: together, replacing: replacing) }
     }
 }
 

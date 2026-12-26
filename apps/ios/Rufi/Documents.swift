@@ -41,6 +41,11 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     let id: String
     let deleted: Bool?
     let addedAt: String
+    /// What it is called, and one line about it; none until it is read.
+    let title: String?
+    let summary: String?
+    /// The papers that came in one file share it.
+    let packet: String?
     let kind: String?
     let date: String?
     let lab: String?
@@ -58,7 +63,7 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
     let files: [File]
 
     private enum CodingKeys: String, CodingKey {
-        case id, deleted, addedAt, kind, date, lab, place, notSorted, status, statusLabel, canRetry, reader, reading, files
+        case id, deleted, addedAt, title, summary, packet, kind, date, lab, place, notSorted, status, statusLabel, canRetry, reader, reading, files
     }
 
     init(from decoder: any Decoder) throws {
@@ -66,6 +71,9 @@ nonisolated struct DocumentSummary: Decodable, Equatable, Identifiable, Sendable
         id = try c.decode(String.self, forKey: .id)
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted)
         addedAt = try c.decode(String.self, forKey: .addedAt)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        packet = try c.decodeIfPresent(String.self, forKey: .packet)
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
         date = try c.decodeIfPresent(String.self, forKey: .date)
         lab = try c.decodeIfPresent(String.self, forKey: .lab)
@@ -118,9 +126,60 @@ nonisolated struct DocumentItems: Decodable, Equatable, Sendable {
         let label: String
     }
 
+    /// What was read from a paper that isn't a lab report: a medicine, a visit.
+    struct Extract: Decodable, Equatable, Identifiable, Sendable {
+        struct Fields: Decodable, Equatable, Sendable {
+            let display_name: String?
+            let name: String?
+            let substance: String?
+            let title: String?
+            let doctor: String?
+            let place: String?
+            let reason: String?
+            let strength: String?
+            let amount: String?
+            let directions: String?
+            let reaction: String?
+            let severity: String?
+        }
+
+        let id: String
+        let kind: String
+        let page: Int
+        let status: String
+        let fields: Fields
+        let unsure: [String]
+        let outOfDate: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case id, kind, page, status, fields, unsure, outOfDate
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            kind = try c.decode(String.self, forKey: .kind)
+            page = try c.decode(Int.self, forKey: .page)
+            status = try c.decode(String.self, forKey: .status)
+            fields = try c.decode(Fields.self, forKey: .fields)
+            unsure = try c.decodeIfPresent([String].self, forKey: .unsure) ?? []
+            outOfDate = try c.decodeIfPresent(Bool.self, forKey: .outOfDate) ?? false
+        }
+    }
+
     let pages: [Page]
     let items: [DraftItem]
+    var extracts: [Extract]?
     let savedAs: [SavedAs]
+
+    /// Replaces the matching draft item when `fixed` is at least as new.
+    func applying(_ fixed: DraftItem) -> DocumentItems {
+        let updated = items.map { item in
+            guard item.id == fixed.id else { return item }
+            return (fixed.version ?? 0) >= (item.version ?? 0) ? fixed : item
+        }
+        return DocumentItems(pages: pages, items: updated, extracts: extracts, savedAs: savedAs)
+    }
 }
 
 /// What Rufi AI drafted from a page and the person hasn't saved yet: never
@@ -137,6 +196,8 @@ nonisolated struct DraftItem: Decodable, Equatable, Identifiable, Sendable {
     }
 
     let id: String
+    /// Its fixes so far: a fix names the one it was made on.
+    var version: Int?
     let page: Int
     /// pending, saved or dismissed.
     let status: String
@@ -148,6 +209,8 @@ nonisolated struct DraftItem: Decodable, Equatable, Identifiable, Sendable {
     let unsure: [String]
     /// The words it came from; none for an older reader's.
     let quote: String?
+    /// Where on its page, as parts of its width and height: x, y, width, height.
+    var bbox: [Double]?
     /// Its page was read again since: it can't be saved.
     let outOfDate: Bool
 }

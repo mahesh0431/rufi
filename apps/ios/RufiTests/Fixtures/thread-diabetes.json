@@ -1,0 +1,167 @@
+{
+  "thread": {
+    "kind": "thread",
+    "id": "thr-a1",
+    "name": "Diabetes",
+    "main_test": "tst-hba1c",
+    "members": [
+      { "kind": "condition", "id": "cond-a1" },
+      { "kind": "medicine_use", "id": "med-a1" },
+      { "kind": "test", "id": "tst-glucose" },
+      { "kind": "visit", "id": "vis-a1" }
+    ]
+  },
+  "main": {
+    "test": {
+      "kind": "test",
+      "id": "tst-hba1c",
+      "name": "HbA1c",
+      "category": "lab",
+      "section": "Sugar",
+      "unit": "%"
+    },
+    "latest": {
+      "kind": "result",
+      "id": "res-a1",
+      "test": "HbA1c",
+      "value": "6.8",
+      "category": "lab",
+      "document": "doc-asha-aug",
+      "number": 6.8,
+      "unit": "%",
+      "range": "4.0 - 5.6",
+      "flag": "High",
+      "measured": { "date": "2026-08-12" },
+      "in_test": "tst-hba1c",
+      "test_number": 6.8
+    },
+    "line": [
+      {
+        "value": "6.8",
+        "number": 6.8,
+        "flag": "High",
+        "range": "4.0 - 5.6 % · Sunrise Labs",
+        "measured": { "date": "2026-08-12" }
+      }
+    ]
+  },
+  "conditions": [
+    {
+      "kind": "condition",
+      "id": "cond-a1",
+      "name": "Type 2 diabetes",
+      "certainty": "diagnosed",
+      "status": "ongoing",
+      "recognised": { "date": "2024-03" },
+      "details": "Diet and Metformin"
+    }
+  ],
+  "medicines": [
+    {
+      "kind": "medicine_use",
+      "id": "med-a1",
+      "name": "Metformin",
+      "strength": "500 mg",
+      "amount": "1 tablet",
+      "directions": "twice a day",
+      "times": ["08:00", "20:00"],
+      "route": "by mouth",
+      "purpose": "blood sugar",
+      "status": "current",
+      "started": { "date": "2024-03" },
+      "remind": true
+    }
+  ],
+  "tests": [
+    {
+      "test": {
+        "kind": "test",
+        "id": "tst-hba1c",
+        "name": "HbA1c",
+        "category": "lab",
+        "section": "Sugar",
+        "unit": "%"
+      },
+      "latest": {
+        "kind": "result",
+        "id": "res-a1",
+        "test": "HbA1c",
+        "value": "6.8",
+        "category": "lab",
+        "document": "doc-asha-aug",
+        "number": 6.8,
+        "unit": "%",
+        "range": "4.0 - 5.6",
+        "flag": "High",
+        "measured": { "date": "2026-08-12" },
+        "in_test": "tst-hba1c",
+        "test_number": 6.8
+      },
+      "count": 1
+    },
+    {
+      "test": {
+        "kind": "test",
+        "id": "tst-glucose",
+        "name": "Glucose, fasting",
+        "category": "lab",
+        "section": "Sugar",
+        "unit": "mg/dL"
+      },
+      "latest": {
+        "kind": "result",
+        "id": "res-a2",
+        "test": "Glucose",
+        "value": "118",
+        "category": "lab",
+        "document": "doc-asha-aug",
+        "number": 118,
+        "unit": "mg/dL",
+        "range": "70 - 99",
+        "flag": "High",
+        "context": "Fasting",
+        "measured": { "date": "2026-08-12" },
+        "in_test": "tst-glucose",
+        "test_number": 118
+      },
+      "count": 1
+    }
+  ],
+  "records": [
+    {
+      "kind": "visit",
+      "id": "vis-a1",
+      "status": "completed",
+      "links": [],
+      "setting": "clinic",
+      "date": { "date": "2026-10-05" },
+      "doctor": "Dr A. Fictional",
+      "place": "Lakeview Family Clinic",
+      "reason": "Diabetes review",
+      "as_written": "**Diabetes review**\n\n- HbA1c 6.8 %, above target\n- Flu vaccine given today\n- Continue Metformin 500 mg twice a day"
+    },
+    {
+      "kind": "condition",
+      "id": "cond-a1",
+      "name": "Type 2 diabetes",
+      "certainty": "diagnosed",
+      "status": "ongoing",
+      "recognised": { "date": "2024-03" },
+      "details": "Diet and Metformin"
+    },
+    {
+      "kind": "medicine_use",
+      "id": "med-a1",
+      "name": "Metformin",
+      "strength": "500 mg",
+      "amount": "1 tablet",
+      "directions": "twice a day",
+      "times": ["08:00", "20:00"],
+      "route": "by mouth",
+      "purpose": "blood sugar",
+      "status": "current",
+      "started": { "date": "2024-03" },
+      "remind": true
+    }
+  ]
+}

@@ -45,9 +45,13 @@ struct NativePageView: View {
             case .profile: ThisIPhoneView(app: app, shell: shell)
             case .reminders: ProfileRemindersScreen(app: app, pairing: shell.pairing)
             case .procedures: RecordListView(shell: shell, kind: "care_event", proceduresOnly: true)
+            case .list("measurement"): VitalsView(shell: shell)
+            case .list("medicine_use"): MedicinesView(shell: shell)
             case let .list(kind): RecordListView(shell: shell, kind: kind)
             case .labResults: LabResultsView(shell: shell)
             case let .test(id): TestView(shell: shell, screen: screen, id: id)
+            case let .vital(id): VitalView(shell: shell, screen: screen, opened: id)
+            case let .thread(id): ThreadView(shell: shell, screen: screen, id: id)
             case let .visit(id): VisitView(shell: shell, screen: screen, id: id)
             case let .row(kind, id): RowView(shell: shell, screen: screen, kind: kind, id: id)
             case .followUps: FollowUpsView(shell: shell)
@@ -66,6 +70,8 @@ struct NativePageView: View {
         .listStyle(.insetGrouped)
         // Sections close together, as little space as iOS allows.
         .listSectionSpacing(.compact)
+        // The page runs softly under its title, with no line across it.
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .themed(shell.theme)
     }
 }
@@ -89,34 +95,39 @@ struct SavedList<Answer, Content: View>: View {
     }
 }
 
+/// A read kept in memory while Rufi is open.
+nonisolated struct KeptRead<Answer: Sendable>: Sendable {
+    let answer: Answer
+    let at: Date
+}
+
 /// Reads `path` for a page, again when Rufi is back and on a pull, and
 /// every 3 seconds while `again` says so (a document being read); the last
 /// read stays while Rufi can't be reached.
 struct Reading<Answer: Decodable & Sendable, Content: View>: View {
     let shell: Shell
     let path: String
+    var revision: Int = 0
     var again: (Answer) -> Bool = { _ in false }
     /// The read itself: `path` under the person's routes, unless a page reads more.
     var load: ((Shell) async throws(Door.Problem) -> Answer)?
-    @ViewBuilder let content: (Answer, Date) -> Content
-    @State private var read: Kept?
+    @ViewBuilder let content: (Answer, Date, @escaping (Answer) -> Void) -> Content
+    @State private var read: KeptRead<Answer>?
     @State private var problem: String?
-
-    /// A read and when it came.
-    private struct Kept: Sendable {
-        let answer: Answer
-        let at: Date
-    }
 
     var body: some View {
         Group {
-            if let shown = read ?? shell.kept[path] as? Kept {
-                content(shown.answer, shown.at)
+            if let shown = read ?? shell.kept[path] as? KeptRead<Answer> {
+                content(shown.answer, shown.at) { updated in
+                    let kept = KeptRead(answer: updated, at: .now)
+                    read = kept
+                    shell.kept[path] = kept
+                }
             } else {
                 Waiting(shell: shell, problem: problem)
             }
         }
-        .task(id: shell.fresh) { await read() }
+        .task(id: "\(shell.fresh):\(revision)") { await read() }
         .refreshable { await read() }
         // Each read that says so starts the next after a moment.
         .task(id: read?.at) {
@@ -129,8 +140,9 @@ struct Reading<Answer: Decodable & Sendable, Content: View>: View {
     private func read() async {
         do throws(Door.Problem) {
             let answer: Answer = if let load { try await load(shell) } else { try await shell.read(path) }
-            read = Kept(answer: answer, at: .now)
-            shell.kept[path] = read
+            let kept = KeptRead(answer: answer, at: .now)
+            read = kept
+            shell.kept[path] = kept
             problem = nil
         } catch {
             problem = error.shown ?? problem
@@ -205,20 +217,8 @@ struct RowCells: View {
     let cells: Words.Cells
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(cells.title).fontWeight(.semibold)
-                Spacer(minLength: 8)
-                if !cells.status.isEmpty {
-                    Text(cells.status).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            let under = [cells.detail, cells.date].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !under.isEmpty {
-                Text(under).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
+        RecordLine(title: cells.title, detail: [cells.detail, cells.date].filter { !$0.isEmpty }.joined(separator: " · "),
+                   fact: cells.status)
     }
 }
 
@@ -263,45 +263,20 @@ struct RecordListView: View {
             if let groups = (shell.pages[page]?.value as? RecordPage)?.groups {
                 let rows = groups.flatMap(\.rows.rows).filter { !proceduresOnly || $0.type == "procedure" }
                 if rows.isEmpty {
-                    // Over an empty list, so pulling down reads again.
-                    List {}.overlay {
-                        ContentUnavailableView {
-                            Text("Nothing here yet.")
-                        } actions: {
-                            AskRufiButton(shell: shell)
-                        }
-                    }
+                    NothingYet(shell: shell)
                 } else {
                     List {
-                        if kind == "medicine_use", let today = shell.currentToday {
-                            TodaySection(shell: shell, today: today)
+                        Section {
+                            ForEach(rows) { RowLine(shell: shell, row: $0) }
                         }
-                        if kind == "measurement" {
-                            // By the day they were taken, newest first.
-                            ForEach(groups) { group in
-                                let day = Words.day(group)
-                                Section {
-                                    ForEach(group.rows.rows) { RowLine(shell: shell, row: $0, day: group.date) }
-                                } header: {
-                                    Text("\(day.name) · \(day.detail)")
-                                }
-                                .listRowBackground(shell.theme.surface)
-                            }
-                        } else {
-                            Section {
-                                ForEach(rows) { RowLine(shell: shell, row: $0) }
-                            }
-                            .listRowBackground(shell.theme.surface)
-                        }
+                        .listRowBackground(shell.theme.surface)
                     }
                 }
             } else {
                 Waiting(shell: shell, problem: shell.pageProblems[page])
             }
         }
-        .refreshable {
-            await shell.refreshPages(page == .medicines ? [.medicines, .today, .doses] : [page])
-        }
+        .refreshable { await shell.refreshPages([page]) }
     }
 }
 
@@ -309,8 +284,6 @@ struct RecordListView: View {
 struct RowLine: View {
     let shell: Shell
     let row: RecordRow
-    /// A measurement's day, which its row doesn't say again.
-    var day: String??
 
     var body: some View {
         if row.problem != nil {
@@ -319,24 +292,13 @@ struct RowLine: View {
             Opens {
                 Task { await shell.go(address) }
             } label: {
-                RowCells(cells: cells)
+                RowCells(cells: Words.cells(row))
             }
             .asks(shell, Chip(record: row.kind, id: row.id, label: Words.cells(row).title))
         } else {
-            RowCells(cells: cells)
+            RowCells(cells: Words.cells(row))
                 .asks(shell, Chip(record: row.kind, id: row.id, label: Words.cells(row).title))
         }
-    }
-
-    private var cells: Words.Cells {
-        var cells = Words.cells(row)
-        if row.kind == "result" {
-            // A measurement: its name and value apart, its date only where its day's doesn't say it.
-            cells.title = [row.test, row.replaces == nil ? nil : "(amended)"].compactMap { $0 }.joined(separator: " ")
-            cells.status = [Words.value(of: row), cells.status].filter { !$0.isEmpty }.joined(separator: " · ")
-            if let day { cells.date = Words.measured(row, on: day) }
-        }
-        return cells
     }
 }
 
@@ -456,7 +418,7 @@ struct RowView: View {
         RecordRead(shell: shell, kind: kind, id: id) { row, detail, at in
             RowDetailList(shell: shell, row: row, detail: detail, now: at)
                 .onChange(of: row, initial: true) { _, row in
-                    shell.titled(screen, row.problem == nil ? Words.cells(row).title : "")
+                    shell.titled(screen, row.problem == nil ? row.display_name ?? Words.cells(row).title : "")
                 }
         }
     }
@@ -473,7 +435,9 @@ private struct RowDetailList: View {
 
     var body: some View {
         List {
-            Section {
+            if row.kind == "medicine_use", row.problem == nil {
+                MedicineSections(shell: shell, row: row, removed: detail?.removed == true, now: now)
+            } else { Section {
                 if row.problem != nil {
                     Text("Can't show this row.").foregroundStyle(.secondary)
                 } else {
@@ -488,14 +452,7 @@ private struct RowDetailList: View {
             } footer: {
                 if detail?.removed == true { Text("Removed from your health record.") }
             }
-            .listRowBackground(surface)
-            if row.kind == "medicine_use", row.problem == nil {
-                MedicineTiming(row: row, now: now).listRowBackground(surface)
-                if let doses = shell.doseHistory?.forMedicine(row.id),
-                   row.times != nil || !doses.doses.doses.isEmpty {
-                    MedicineDoses(doses: doses, today: shell.currentToday?.day).listRowBackground(surface)
-                }
-            }
+            .listRowBackground(surface) }
             if row.kind == "result", let test = row.in_test {
                 Section {
                     Opens { Task { await shell.go("/people/\(person)/tests/\(test)") } } label: {
@@ -531,7 +488,7 @@ struct DetailSections: View {
                     Text("None kept: saved before Rufi kept sources.").foregroundStyle(.secondary)
                 }
                 ForEach(Array(detail.sources.enumerated()), id: \.offset) { _, source in
-                    SourceLine(shell: shell, source: source)
+                    SourceRow(shell: shell, source: source)
                 }
             }
             .listRowBackground(surface)
@@ -566,43 +523,6 @@ struct DetailSections: View {
 
     private func version(_ row: RecordRow) -> String {
         row.problem == nil ? Words.cells(row).title : "Can't show this row."
-    }
-}
-
-/// Where a record came from, opening it when it's still there.
-struct SourceLine: View {
-    let shell: Shell
-    let source: RecordSource
-
-    private var person: String { shell.pairing.person.id }
-
-    var body: some View {
-        switch source.type {
-        case "document":
-            let place = "\(source.file ?? "") · page \(source.page ?? 0)"
-            if source.deleted == true {
-                Text("Document deleted (\(source.file ?? ""), page \(source.page ?? 0))").foregroundStyle(.secondary)
-            } else {
-                Opens { go("/people/\(person)/documents/\(source.document ?? "")\(source.page.map { "?page=\($0)" } ?? "")") } label: { Text(place) }
-            }
-        case "visit":
-            if source.removed == true {
-                Text("Visit removed (\(source.label ?? ""))").foregroundStyle(.secondary)
-            } else {
-                Opens { go("/people/\(person)/visits/\(source.visit ?? "")") } label: {
-                    Text("Visit · \(source.label ?? "")")
-                }
-            }
-        default:
-            VStack(alignment: .leading, spacing: 2) {
-                Text("You said: “\(source.text ?? "")”")
-                if let at = source.at { Text(Words.time(at)).font(.subheadline).foregroundStyle(.secondary) }
-            }
-        }
-    }
-
-    private func go(_ path: String) {
-        Task { await shell.go(path) }
     }
 }
 

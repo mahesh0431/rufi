@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import Rufi
 
-/// `Theme.light` and `Theme.dark` stay in lockstep with `packages/brand/tokens.css`,
-/// including the 6-colour chart palette.
+/// `Theme.light` and `Theme.dark` stay in lockstep with the Mac app's colours in
+/// `packages/brand/tokens.css`: its own values over the shared ones, including
+/// the 6-colour chart palette.
 @MainActor
 struct ThemeTests {
     @Test func lightAndDarkPalettesMatchBrandTokensCSS() throws {
@@ -14,17 +15,16 @@ struct ThemeTests {
             .deletingLastPathComponent() // repo root
         let css = try String(contentsOf: root.appending(path: "packages/brand/tokens.css"), encoding: .utf8)
 
-        let lightBlock = try #require(Self.block(in: css, matching: #":root\s*\{([^}]+)\}"#),
-                                      "missing :root light block")
-        let darkBlock = try #require(Self.block(in: css, matching: #":root\[data-theme="dark"\]\s*\{([^}]+)\}"#),
-                                     "missing :root[data-theme=\"dark\"] block")
+        let shared = try #require(Self.block(in: css, matching: #":root\s*\{([^}]+)\}"#))
+        let dark = try #require(Self.block(in: css, matching: #":root\[data-theme="dark"\]\s*\{([^}]+)\}"#))
+        let app = try #require(Self.block(in: css, matching: #":root\[data-theme\]\s*\{([^}]+)\}"#))
+        let appDark = try #require(Self.block(in: css, matching: #":root\[data-theme="dark"\]\[data-theme\]\s*\{([^}]+)\}"#))
 
-        #expect(Theme.light == Self.colours(from: lightBlock))
-        #expect(Theme.dark == Self.colours(from: darkBlock))
-        #expect(Theme.light.ink == "#2e2e32")
-        #expect(Theme.light.muted == "#6c6c75")
-        #expect(Theme.dark.ink == "#e7e7e9")
-        #expect(Theme.dark.muted == "#a1a1aa")
+        // As the cascade does: the app's value, else the one it is on top of.
+        #expect(Theme.light == Self.colours(from: app + shared))
+        #expect(Theme.dark == Self.colours(from: appDark + dark))
+        #expect(Theme.light.muted == "#5e6066")
+        #expect(Theme.dark.muted == "#a5a4a1")
     }
 
     @Test func visualThemeVariablesIncludeChartPaletteAndInkTokens() throws {
@@ -75,6 +75,10 @@ struct ThemeTests {
             accentSoft: token("accent-soft"),
             accentInk: token("accent-ink"),
             onAccent: token("on-accent"),
+            chosen: token("chosen"),
+            mark: token("mark"),
+            markInk: token("mark-ink"),
+            band: token("band"),
             charts: (1...6).map { token("chart-\($0)") }
         )
     }

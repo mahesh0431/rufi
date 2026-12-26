@@ -25,33 +25,30 @@ extension Words {
         return runs.map { $0 == $1 ? String($0) : "\($0)–\($1)" }.joined(separator: ", ")
     }
 
-    /// Its pages in what was added: "pages 3–4 of 5".
-    nonisolated static func place(_ place: DocumentSummary.Place) -> String {
-        "\(place.pages.count == 1 ? "page" : "pages") \(ranges(place.pages)) of \(place.of)"
+    /// What is left to do with a document: "1 to check · Paperboat Lab".
+    static func waits(_ document: DocumentSummary) -> String {
+        let what: String = if document.unreadable { document.summary ?? "Couldn't be read" }
+            else if let check = document.reading?.toCheck, check > 0 { "\(check) to check" }
+            else { document.statusLabel }
+        return [what, document.unreadable ? nil : document.lab].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// A document's name, and what more there is: its place, a PDF's pages,
-    /// or the other photos.
-    nonisolated static func describe(_ document: DocumentSummary) -> (name: String, more: String) {
-        let first = document.files.first
-        let photos = document.files.count
-        let more = if let place = document.place {
-            Words.place(place)
-        } else if first?.mediaType == "application/pdf" {
-            plural(first?.pages ?? 0, "page", "pages")
-        } else if photos > 1 {
-            "+ \(photos - 1) more \(photos == 2 ? "photo" : "photos")"
-        } else {
-            ""
-        }
-        return (first?.name ?? "Document", more)
-    }
-
-    /// Under a document's name: "Lab report · 2 pages · Sunrise Labs · 12 Aug 2026 · added 13 Aug 2026".
-    static func about(_ document: DocumentSummary, pages: Int, calendar: Calendar = .current) -> String {
-        ([document.kind.flatMap { kinds[$0] }, document.place.map(place) ?? plural(pages, "page", "pages"),
-          document.lab, document.date.map(printed)] + ["added \(printedDay(document.addedAt, calendar: calendar))"])
-            .compactMap { $0 }.joined(separator: " · ")
+    /// What was found in a paper that isn't a lab report: its name, how it is
+    /// written there, its status, and any uncertainty or stale-copy warnings.
+    nonisolated static func found(_ extract: DocumentItems.Extract) -> (title: String, detail: String, status: String, warnings: [String]) {
+        let fields = extract.fields
+        let title = fields.display_name ?? fields.name ?? fields.substance ?? fields.title ?? fields.reason ?? fields.doctor
+        let detail = [fields.strength, fields.amount, fields.directions, fields.reaction, fields.severity,
+                      fields.reason == title ? nil : fields.reason, fields.doctor == title ? nil : fields.doctor, fields.place]
+            .compactMap(\.self).joined(separator: " · ")
+        let status = extract.outOfDate ? "Out of date"
+            : extract.status == "saved" ? "Saved"
+            : extract.status == "dismissed" ? "Set aside"
+            : "Not saved"
+        var warnings: [String] = []
+        if extract.outOfDate { warnings.append("This page was read again") }
+        warnings.append(contentsOf: extract.unsure.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        return (title ?? noun(kind: extract.kind), detail, status, warnings)
     }
 
     /// Once nothing waits: whether anything was saved; none while something waits.
@@ -60,28 +57,6 @@ extension Words {
         if states.isEmpty || states.contains("pending") { return nil }
         return states.contains("saved") ? "These results were saved to your health record."
             : "Nothing from this document was saved to your health record."
-    }
-
-    /// What waits to be saved: "2 results"; none when nothing waits.
-    static func left(_ items: DocumentItems) -> String? {
-        let pending = items.items.filter { $0.status == "pending" && !$0.outOfDate }
-        guard !pending.isEmpty else { return nil }
-        return plural(pending.count, "result", "results")
-    }
-
-    /// Over the items: what was saved and set aside once nothing waits; else
-    /// what waits, how much is worth a look, and what she fixed.
-    static func counts(_ items: DocumentItems) -> String {
-        if settled(items) != nil {
-            let saved = items.items.count { $0.status == "saved" }
-            let aside = items.items.count { $0.status == "dismissed" }
-            return ((saved > 0 ? ["\(saved) saved"] : []) + (aside > 0 ? ["\(aside) set aside"] : [])).joined(separator: " · ")
-        }
-        let pending = items.items.filter { $0.status == "pending" && !$0.outOfDate }
-        let fixed = pending.count { drafted($0) != nil }
-        return ([plural(pending.count, "result", "results")]
-            + ["\(pending.count { !$0.unsure.isEmpty }) worth a look"] + (fixed > 0 ? ["\(fixed) fixed by you"] : []))
-            .joined(separator: " · ")
     }
 
     /// A delete's buttons: with saved records from it, whether they stay
@@ -99,23 +74,6 @@ extension Words {
         ]
     }
 
-    /// The pending current results Save in chat saves.
-    static func toSave(_ items: DocumentItems) -> Int {
-        items.items.filter { $0.status == "pending" && !$0.outOfDate }.count
-    }
-
-    /// A page's band: "read · 3 items", "couldn't be read: too dark".
-    static func page(_ page: DocumentItems.Page, items: Int) -> String {
-        switch page.state {
-        case nil: "not read yet"
-        case "read": "read · \(plural(items, "item", "items"))"
-        case "unreadable": page.why.map { "couldn't be read: \($0)" } ?? "couldn't be read"
-        case "nothing_here": "nothing here"
-        case "not_looked_at": "not looked at"
-        case let other?: other
-        }
-    }
-
     /// The fields a fix changed, as drafted: "Drafted: value 13.2".
     static func drafted(_ item: DraftItem) -> String? {
         let fields: [(String, (DraftItem.Fields) -> String?)] = [
@@ -126,13 +84,6 @@ extension Words {
         guard !fixed.isEmpty else { return nil }
         let words = fixed.map { "\($0.0) \($0.1(item.original) ?? "(empty)")" }.joined(separator: " · ")
         return "\(item.quote == nil ? "The reader read" : "Drafted"): \(words)"
-    }
-
-    /// An item's marks, in order: its flag, fixed by you, saved or set aside.
-    static func marks(_ item: DraftItem) -> [String] {
-        [item.fields.flag_text,
-         drafted(item) == nil ? nil : "fixed by you",
-         item.status == "saved" ? "saved" : item.status == "dismissed" ? "set aside" : nil].compactMap { $0 }
     }
 
     /// View reading's status: "reading · read 1 of 2", "read", "failed · read 1 of 2".

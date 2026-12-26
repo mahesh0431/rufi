@@ -1,38 +1,204 @@
 import SwiftUI
 
-// Medicines' Today, and a medicine's timing and doses, drawn here. A log
-// made on Today goes through the outbox a reminder's Taken uses (ADR 0033):
+// Medicines, and a medicine's page: its last 14 days as 14 marks, today's
+// doses, and how it is taken. A log made here goes through the outbox a reminder's Taken uses (ADR 0033):
 // kept on the iPhone first, sent under its own id, stored once on the Mac.
 
-/// Today on Medicines: each dose today, on the Mac's day, with Taken,
-/// Skipped or Undo. A log not on the Mac yet shows Pending.
-struct TodaySection: View {
+/// Medicines: today's doses to log, those taken now, each with its last 14 days, then the others.
+struct MedicinesView: View {
     let shell: Shell
-    let today: Today
+
+    var body: some View {
+        let theme = shell.theme
+        Group {
+            if let groups = (shell.pages[.medicines]?.value as? RecordPage)?.groups {
+                let rows = groups.flatMap(\.rows.rows)
+                let current = rows.filter { $0.problem == nil && $0.status == "current" }
+                // Those with a time first, then those taken as needed.
+                let now = current.filter { $0.times != nil } + current.filter { $0.times == nil }
+                let others = rows.filter { $0.problem != nil || $0.status != "current" }
+                if rows.isEmpty {
+                    NothingYet(shell: shell)
+                } else {
+                    List {
+                        if let today = shell.currentToday, !today.doses.isEmpty {
+                            Section { DosesCard(shell: shell, today: today) }
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                        }
+                        ForEach(now) { row in
+                            Section {
+                                Button { open(row) } label: { MedicineCard(shell: shell, row: row) }
+                                    .buttonStyle(.plain)
+                                    .askable(shell, row)
+                            } header: {
+                                if row.id == now.first?.id {
+                                    SectionTitle(title: "Taking now",
+                                                 note: shell.effectiveDoseHistory.map { DoseDay.heading(to: $0.day, today: shell.currentToday?.day) } ?? "")
+                                }
+                            }
+                            .listRowBackground(theme.surface)
+                        }
+                        if !others.isEmpty {
+                            Section("Not taken now") {
+                                ForEach(others) { RowLine(shell: shell, row: $0) }
+                            }
+                            .listRowBackground(theme.surface)
+                        }
+                    }
+                }
+            } else {
+                Waiting(shell: shell, problem: shell.pageProblems[.medicines])
+            }
+        }
+        .refreshable { await shell.refreshPages([.medicines, .today, .doses]) }
+    }
+
+    private func open(_ row: RecordRow) {
+        if let address = Words.address(of: row, person: shell.pairing.person.id) { Task { await shell.go(address) } }
+    }
+}
+
+/// A medicine taken now: its everyday name in full, how much and how to take
+/// it, whether it reminds, and its last 14 days.
+private struct MedicineCard: View {
+    let shell: Shell
+    let row: RecordRow
+
+    var body: some View {
+        let theme = shell.theme
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.display_name ?? row.name ?? "").font(.headline).foregroundStyle(theme.ink)
+                let much = Words.much(row)
+                if !much.isEmpty { Text(much).font(.footnote).foregroundStyle(theme.muted) }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.directions ?? row.times?.joined(separator: ", ") ?? "").font(.subheadline).foregroundStyle(theme.muted)
+                Spacer(minLength: 4)
+                if row.times?.isEmpty == false {
+                    let on = row.remind == true
+                    HStack(spacing: 4) {
+                        Image(systemName: on ? "bell" : "bell.slash")
+                        Text(on ? "On" : "Off")
+                    }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(on ? theme.accentInk : theme.muted)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(on ? theme.accentSoft : theme.band, in: .capsule)
+                        .fixedSize()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(on ? "Reminders on" : "Reminders off")
+                }
+            }
+            // One taken as needed has marks only once it is logged.
+            if let history = shell.effectiveDoseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
+                DoseStrip(days: DoseDay.of(row, history), today: shell.currentToday?.day)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 6)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the medicine")
+    }
+}
+
+/// A medicine's page: what it is, its last 14 days, today's doses to log,
+/// and how it is taken. Its full name from the label is at the end.
+struct MedicineSections: View {
+    let shell: Shell
+    let row: RecordRow
+    let removed: Bool
+    let now: Date
+    @State private var picked: String?
     /// Why the last log couldn't be kept, in a few words.
     @State private var problem: String?
 
     var body: some View {
-        if !today.doses.isEmpty || today.upcoming {
-            Section {
-                if today.doses.isEmpty {
-                    Text("Nothing to take today.").foregroundStyle(.secondary)
+        let theme = shell.theme
+        Section {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.display_name ?? row.name ?? "").font(.title2.weight(.bold)).foregroundStyle(theme.ink)
+                let much = Words.much(row)
+                if !much.isEmpty { Text(much).font(.subheadline).foregroundStyle(theme.muted) }
+                if row.status != "current" {
+                    Text([Words.status[row.status ?? ""], Words.span(row.started, row.ended)].compactMap(\.self).joined(separator: ", "))
+                        .font(.subheadline).foregroundStyle(theme.muted)
                 }
-                ForEach(today.doses, id: \.self.key) { dose in
-                    DoseLine(shell: shell, dose: dose, day: today.day) { state in
-                        // Past the Mac's midnight, this page is yesterday's: not
-                        // logged, so the person taps on today's.
-                        guard !today.isOver(at: .now) else { return }
-                        problem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
-                    }
-                }
-            } header: {
-                Text("Today · \(Words.day(of: today.day))")
-            } footer: {
-                if let problem { Text(problem) }
             }
-            .listRowBackground(shell.theme.surface)
+            .padding(.vertical, 4)
+        } footer: {
+            if removed { Text("Removed from your health record.") }
         }
+        .listRowBackground(theme.surface)
+        if let history = shell.effectiveDoseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
+            days(DoseDay.of(row, history), to: history.day)
+        }
+        if let today = shell.currentToday {
+            let doses = today.doses.filter { $0.medicine.id == row.id }
+            if !doses.isEmpty {
+                Section("Today") {
+                    ForEach(doses, id: \.key) { dose in
+                        DoseLine(shell: shell, dose: dose, day: today.day) { state in
+                            // Past the Mac's midnight, this page is yesterday's: not
+                            // logged, so the person taps on today's.
+                            guard !today.isOver(at: .now) else { return }
+                            problem = await shell.log(state, medicine: dose.medicine, doseAt: "\(today.day)T\(dose.at)")
+                        }
+                    }
+                    if let problem { Text(problem).font(.footnote).foregroundStyle(theme.muted) }
+                }
+                .listRowBackground(theme.surface)
+            }
+        }
+        Section {
+            LabeledContent("Directions", value: row.directions ?? "Not known")
+            if let purpose = row.purpose { LabeledContent("For", value: purpose) }
+            if row.status == "current", let since = Words.printed(row.started) { LabeledContent("Since", value: since) }
+            LabeledContent("Times", value: row.times?.joined(separator: ", ") ?? "Not set")
+            LabeledContent("Days", value: row.days_words ?? row.days ?? (row.times != nil ? "Every day" : "Not set"))
+            if let until = Words.until(row.until, now: now) { LabeledContent("Until", value: String(until.dropFirst(6))) }
+            LabeledContent("Reminders", value: row.remind == true ? "On" : "Off")
+            if row.display_name != nil, let name = row.name {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On the label").foregroundStyle(theme.ink)
+                    Text(name).foregroundStyle(theme.muted)
+                }
+            }
+            if let details = row.details { Text(details) }
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private func days(_ days: [DoseDay], to last: String) -> some View {
+        let theme = shell.theme
+        let shown = days.first { $0.day == picked } ?? days.last { $0.mark == .corrected || $0.mark == .skipped } ?? days.last
+        return Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(DoseDay.heading(to: last, today: shell.currentToday?.day)).font(.headline).foregroundStyle(theme.ink)
+                    Spacer()
+                    Text("\(days.count { $0.mark == .taken }) taken").font(.footnote).foregroundStyle(theme.muted)
+                }
+                DoseStrip(days: days, today: shell.currentToday?.day, picked: Binding { shown?.day } set: { picked = $0 })
+                    .padding(.horizontal, -8)
+                if let shown {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Words.weekdayDate(shown.day)).font(.subheadline.weight(.medium)).foregroundStyle(theme.ink)
+                        if shown.logs.isEmpty {
+                            Text(shown.mark.name).font(.subheadline).foregroundStyle(theme.muted)
+                        }
+                        ForEach(Array(shown.logs.enumerated()), id: \.offset) { _, log in
+                            Text(Words.dose(log)).font(.subheadline).foregroundStyle(theme.muted)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .listRowBackground(theme.surface)
     }
 }
 
@@ -119,16 +285,13 @@ private struct DoseLine: View {
 
     var body: some View {
         let medicine = dose.medicine
-        let detail = [medicine.amount, medicine.directions, Words.until(medicine.until, now: .now)]
-            .compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(dose.at).monospacedDigit().fontWeight(.semibold)
-                Text([medicine.name, medicine.strength].compactMap { $0 }.joined(separator: " ")).fontWeight(.semibold)
+                Text(Words.much(medicine))
             }
             .accessibilityElement(children: .combine)
             .accessibilityHint(dose.past ? "Earlier today" : "")
-            if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
             state
         }
         .padding(.vertical, 2)
@@ -161,55 +324,17 @@ private struct DoseLine: View {
     }
 
     private func action(_ title: String, _ symbol: String, _ state: UnsentLog.State) -> some View {
-        Button(title, systemImage: symbol) {
+        Button {
             if state == .taken || state == .skipped { loggedHaptic += 1 }
             sending = true
             Task {
                 await log(state)
                 sending = false
             }
+        } label: {
+            CloseLabel(title, symbol)
         }
         .buttonStyle(.bordered)
         .disabled(sending)
-    }
-}
-
-/// An opened medicine's directions and timing.
-struct MedicineTiming: View {
-    let row: RecordRow
-    let now: Date
-
-    var body: some View {
-        Section {
-            LabeledContent("Directions", value: row.directions ?? "Not known")
-            LabeledContent("Times", value: row.times?.joined(separator: ", ") ?? "Not set")
-            LabeledContent("Days", value: row.days_words ?? row.days ?? (row.times != nil ? "Every day" : "Not set"))
-            LabeledContent("Until", value: Words.until(row.until, now: now).map { String($0.dropFirst(6)) } ?? "No end set")
-            LabeledContent("Reminders", value: row.remind == true ? "On" : "Off")
-        }
-    }
-}
-
-/// A medicine's doses in the last 14 days, on the Mac's days: each day's
-/// logs as they were logged. A dose with no log has nothing.
-struct MedicineDoses: View {
-    let doses: DoseHistory
-    let today: String?
-
-    var body: some View {
-        Section(today == doses.day ? "Doses · last 14 days" : "Doses · 14 days to \(Words.printed(doses.day))") {
-            let days = Dictionary(grouping: doses.doses.doses) { String($0.doseAt.prefix(10)) }
-            if days.isEmpty {
-                Text("No doses logged in these 14 days.").foregroundStyle(.secondary)
-            }
-            ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(today.map { Words.doseDay(day, today: $0) } ?? Words.printed(day)).foregroundStyle(.secondary)
-                        .frame(width: 96, alignment: .leading)
-                    Text((days[day] ?? []).map { Words.dose($0) }.joined(separator: " · "))
-                }
-                .font(.subheadline)
-            }
-        }
     }
 }

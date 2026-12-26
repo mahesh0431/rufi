@@ -928,7 +928,8 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         napsByDate: [String: Int] = [:],
         workouts: [WorkoutSummary],
         monthCount: Int = 12,
-        weekCount: Int = 16
+        weekCount: Int = 16,
+        minDays: Int = 370
     ) -> HealthHistory {
         let cal = HealthDates.gregorian(in: zone)
         let todayStart = cal.startOfDay(for: now)
@@ -949,9 +950,10 @@ nonisolated struct HealthHistory: Equatable, Sendable {
         let earliestMonthStart = cal.date(byAdding: .month, value: -(max(1, monthCount) - 1), to: currentMonthStart)
             ?? todayStart
 
-        // Ensure we also cover at least `weekCount * 7` days if monthCount is smaller.
+        // Ensure we also cover at least `weekCount * 7` days and the full 52-week Signals year window.
         let earliestWeekStart = cal.date(byAdding: .day, value: -(max(1, weekCount) * 7 - 1), to: todayStart) ?? todayStart
-        let rangeStart = min(earliestMonthStart, earliestWeekStart)
+        let earliestYearStart = cal.date(byAdding: .day, value: -(max(1, minDays) - 1), to: todayStart) ?? todayStart
+        let rangeStart = min(earliestMonthStart, earliestWeekStart, earliestYearStart)
 
         var days: [DaySummary] = []
         var daysByDate: [String: DaySummary] = [:]

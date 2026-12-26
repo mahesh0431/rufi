@@ -56,6 +56,8 @@ struct ChatView: View {
     @State private var signingIn = false
     /// Expanded live interactive visual sheet.
     @State private var expandedVisual: ExpandedVisualItem?
+    /// The page a visual asked for, opened once its sheet has closed.
+    @State private var opensNext: String?
     /// Per-turn Activity expand/collapse overrides, keyed by turn ID, matching
     /// running state so an override resets automatically when a turn finishes.
     @State private var activityToggles: [String: (running: Bool, open: Bool)] = [:]
@@ -220,7 +222,14 @@ struct ChatView: View {
                 Task { await chat.readStatus(confirmed: ["codex"]) }
             }
         }
-        .sheet(item: $expandedVisual) { item in
+        .sheet(item: Binding { shown ? shell.citation : nil } set: { shell.citation = $0 }) {
+            SourceSheet(shell: shell, source: $0)
+        }
+        .sheet(item: $expandedVisual, onDismiss: {
+            guard let path = opensNext else { return }
+            opensNext = nil
+            Task { await shell.follow(path, fromSheet: sheet) }
+        }) { item in
             ExpandedVisualSheet(
                 html: item.html,
                 pages: chat.pages,
@@ -250,7 +259,12 @@ struct ChatView: View {
 
     private func openFromVisual(_ rawURL: String) {
         guard let path = VisualAction.openPath(for: rawURL, person: shell.pairing.person.id) else { return }
-        expandedVisual = nil
+        guard expandedVisual == nil else {
+            // One sheet at a time: the page opens once the visual's has closed.
+            opensNext = path
+            expandedVisual = nil
+            return
+        }
         Task { await shell.follow(path, fromSheet: sheet) }
     }
 
@@ -1115,7 +1129,7 @@ struct MessageBubble: View, Equatable {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(theme.accentSoft, in: .rect(cornerRadius: 16))
+            .background(theme.chosen, in: .rect(cornerRadius: 16))
             switch caption {
             case .pending: Label("Pending", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
             case nil: EmptyView()
@@ -1129,12 +1143,22 @@ struct MessageBubble: View, Equatable {
 /// A message's chips, as many to a line as fit.
 private struct FlowChips: View {
     let chips: [Chip]
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         // Wraps like words: one HStack per line would need measuring.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { ForEach(chips.indices, id: \.self) { ChipLabel(chip: chips[$0]) } }
-            VStack(alignment: .leading, spacing: 6) { ForEach(chips.indices, id: \.self) { ChipLabel(chip: chips[$0]) } }
+            HStack(spacing: 6) { ForEach(chips.indices, id: \.self) { label(chips[$0]) } }
+            VStack(alignment: .leading, spacing: 6) { ForEach(chips.indices, id: \.self) { label(chips[$0]) } }
+        }
+    }
+
+    /// A document's chip opens it, as its citation in a reply does.
+    @ViewBuilder private func label(_ chip: Chip) -> some View {
+        if chip.ref.type == "document", chip.deleted != true, let link = URL(string: "rufi:/documents/\(chip.ref.id)") {
+            Button { openURL(link) } label: { ChipLabel(chip: chip) }.buttonStyle(.plain)
+        } else {
+            ChipLabel(chip: chip)
         }
     }
 }
@@ -1271,7 +1295,7 @@ struct ReceiptView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.side, in: .rect(cornerRadius: 12))
+        .background(theme.surface, in: .rect(cornerRadius: 12))
         .clipShape(.rect(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
@@ -1282,31 +1306,17 @@ struct ReceiptView: View {
     @ViewBuilder
     private func receiptRow(_ item: ReceiptItem) -> some View {
         let target = ReceiptItem.pagePath(for: item.path, person: personId)
-        let rowBody = HStack(alignment: .center, spacing: 10) {
+        // A result by its test, with the value where the eye goes.
+        let result = item.name != nil && item.value != nil
+        let rowBody = HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.label)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(item.category)
-                            .font(.caption2)
-                            .foregroundStyle(theme.muted)
-                            .fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.label)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(item.category)
-                            .font(.caption2)
-                            .foregroundStyle(theme.muted)
-                    }
-                }
-                if let meta = item.metaLine {
-                    Text(meta)
+                Text(result ? item.name ?? "" : item.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                let under = [result ? nil : item.category, item.metaLine].compactMap(\.self).joined(separator: " · ")
+                if !under.isEmpty {
+                    Text(under)
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                         .multilineTextAlignment(.leading)
@@ -1315,17 +1325,16 @@ struct ReceiptView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(item.actionLabel)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(theme.surface, in: .rect(cornerRadius: 6))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(theme.hairline, lineWidth: 0.5)
-                }
-                .fixedSize()
+            if let action = item.actionLabel {
+                Text(action).font(.caption).foregroundStyle(theme.muted).fixedSize()
+            }
+            if result {
+                FlagWord(flag: item.flag)
+                Text(item.value ?? "")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.ink)
+                    .layoutPriority(1)
+            }
 
             if target != nil {
                 Image(systemName: "chevron.forward")

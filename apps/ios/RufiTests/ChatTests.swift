@@ -5433,7 +5433,8 @@ struct ChatTests {
         #expect(receipt.title == "Saved from annual-labs.pdf")
         #expect(receipt.by == "Lab helper")
         #expect(receipt.items.count == 3)
-        #expect(receipt.items[0].actionLabel == "Added")
+        // An add needs no word: the value is the news.
+        #expect(receipt.items[0].actionLabel == nil)
         #expect(receipt.items[0].metaLine == "measured 10 Oct 2026 · p. 1")
         #expect(receipt.items[1].actionLabel == "Changed")
         #expect(receipt.items[2].actionLabel == "Removed")

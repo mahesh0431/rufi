@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Rufi's calm light and dark colour tokens, matching `packages/brand/tokens.css`.
+/// Rufi's calm light and dark colour tokens, the Mac app's in `packages/brand/tokens.css`.
 @Observable
 final class Theme {
     /// One colour mode's hex tokens, as `#rrggbb`.
@@ -16,34 +16,50 @@ final class Theme {
         let accentSoft: String
         let accentInk: String
         let onAccent: String
+        /// The open or chosen one, and the period picked on a chart.
+        let chosen: String
+        /// Older or quieter marks: days before today, home readings.
+        let mark: String
+        /// A small chart's line, a ring, a quiet arrow.
+        let markInk: String
+        /// The lab's printed range, behind a line.
+        let band: String
         let charts: [String]
     }
 
     static let light = Colours(
-        page: "#fafafa",
-        side: "#f5f6f8",
+        page: "#fbfaf8",
+        side: "#f4f3f0",
         surface: "#ffffff",
-        line: "#e5e7eb",
-        ink: "#2e2e32",
-        muted: "#6c6c75",
+        line: "#e6e4de",
+        ink: "#22252b",
+        muted: "#5e6066",
         accent: "#1f7a8c",
-        accentSoft: "#e4f3f6",
+        accentSoft: "#e6f1f3",
         accentInk: "#17606e",
         onAccent: "#ffffff",
+        chosen: "#e9e7e4",
+        mark: "#cfccc4",
+        markInk: "#85837b",
+        band: "#f4f4f4",
         charts: ["#247b8c", "#4f46e5", "#c24a32", "#2b7a54", "#a66810", "#7c4d94"]
     )
 
     static let dark = Colours(
-        page: "#0e0e10",
-        side: "#16161a",
-        surface: "#1a1a1e",
-        line: "#2d2d34",
-        ink: "#e7e7e9",
-        muted: "#a1a1aa",
+        page: "#121213",
+        side: "#19191a",
+        surface: "#1c1c1e",
+        line: "#303033",
+        ink: "#ecebe7",
+        muted: "#a5a4a1",
         accent: "#5ac8d8",
-        accentSoft: "#14333a",
+        accentSoft: "#15323a",
         accentInk: "#7cd4e2",
         onAccent: "#0e0e10",
+        chosen: "#2f2f31",
+        mark: "#4b4b4e",
+        markInk: "#858482",
+        band: "#28282a",
         charts: ["#5ac8d8", "#818cf8", "#f08a73", "#5ac18e", "#eab354", "#b88cce"]
     )
 
@@ -59,6 +75,7 @@ final class Theme {
         let accentSoftUI: UIColor
         let accentInkUI: UIColor
         let onAccentUI: UIColor
+        let chosenUI: UIColor
         let hairlineUI: UIColor
         let tabPillUI: UIColor
 
@@ -72,6 +89,11 @@ final class Theme {
         let accentSoft: Color
         let accentInk: Color
         let onAccent: Color
+        let chosen: Color
+        let mark: Color
+        let markInk: Color
+        let band: Color
+        let canvas: Color
         let hairline: Color
         let tabPill: Color
 
@@ -116,6 +138,15 @@ final class Theme {
             accentSoft = Color(uiColor: accentSoftUI)
             accentInk = Color(uiColor: accentInkUI)
             onAccent = Color(uiColor: onAccentUI)
+            chosenUI = Self.dynamic(\.chosen)
+            chosen = Color(uiColor: chosenUI)
+            mark = Color(uiColor: Self.dynamic(\.mark))
+            markInk = Color(uiColor: Self.dynamic(\.markInk))
+            band = Color(uiColor: Self.dynamic(\.band))
+            let (behind, darkBehind) = (sideUI, pageUI)
+            canvas = Color(uiColor: UIColor { @Sendable traits in
+                (traits.userInterfaceStyle == .dark ? darkBehind : behind).resolvedColor(with: traits)
+            })
             hairline = Color(uiColor: hairlineUI)
             tabPill = Color(uiColor: tabPillUI)
         }
@@ -124,10 +155,16 @@ final class Theme {
     var page: Color { ResolvedPalette.shared.page }
     var side: Color { ResolvedPalette.shared.side }
     var surface: Color { ResolvedPalette.shared.surface }
+    var line: Color { ResolvedPalette.shared.line }
+    var chosen: Color { ResolvedPalette.shared.chosen }
+    var mark: Color { ResolvedPalette.shared.mark }
+    var markInk: Color { ResolvedPalette.shared.markInk }
+    var band: Color { ResolvedPalette.shared.band }
     var ink: Color { ResolvedPalette.shared.ink }
     var muted: Color { ResolvedPalette.shared.muted }
-    /// The grouped canvas behind Bento cards, Browse groups, and This iPhone.
-    var canvas: Color { ResolvedPalette.shared.side }
+    /// Behind cards and groups: the warm grey in the light, the page itself in
+    /// the dark, so the cards on it stay lighter in both.
+    var canvas: Color { ResolvedPalette.shared.canvas }
     /// Elevated card fill over `canvas`.
     var card: Color { ResolvedPalette.shared.surface }
     /// Crisp subtle border around cards and visual frames.
@@ -142,7 +179,6 @@ final class Theme {
     var uiPage: UIColor { ResolvedPalette.shared.pageUI }
     var uiSide: UIColor { ResolvedPalette.shared.sideUI }
     var uiSurface: UIColor { ResolvedPalette.shared.surfaceUI }
-    var uiLine: UIColor { ResolvedPalette.shared.lineUI }
     var uiInk: UIColor { ResolvedPalette.shared.inkUI }
     var uiMuted: UIColor { ResolvedPalette.shared.mutedUI }
     var uiCard: UIColor { ResolvedPalette.shared.surfaceUI }
@@ -150,6 +186,7 @@ final class Theme {
     var uiAccent: UIColor { ResolvedPalette.shared.accentUI }
     var uiAccentSoft: UIColor { ResolvedPalette.shared.accentSoftUI }
     var uiAccentInk: UIColor { ResolvedPalette.shared.accentInkUI }
+    var uiChosen: UIColor { ResolvedPalette.shared.chosenUI }
     var uiOnAccent: UIColor { ResolvedPalette.shared.onAccentUI }
 
     /// The 6 soothing multi-series chart hex colours for `dark` or light mode.
@@ -170,10 +207,10 @@ extension UIColor {
 }
 
 extension View {
-    /// A settings sheet in the theme, grouped as iOS draws it: the
-    /// sidebar's colour behind, its rows on the surface's.
+    /// A page or sheet in the theme, grouped as iOS draws it: the canvas
+    /// behind, its rows on the surface's colour.
     func themed(_ theme: Theme) -> some View {
         scrollContentBackground(.hidden)
-            .background(theme.side)
+            .background(theme.canvas)
     }
 }

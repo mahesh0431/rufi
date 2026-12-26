@@ -3,7 +3,6 @@ import SwiftUI
 /// Search and browse records, recorded signals and files.
 struct BrowseScreen: View {
     private static let topAnchorID = "my-health-top"
-    private static let signalsSectionID = "my-health-signals"
 
     @Bindable var shell: Shell
     let health: HealthSync?
@@ -16,24 +15,18 @@ struct BrowseScreen: View {
     @State private var searching = false
     @State private var searchFailed = false
     @State private var matchTapHaptic = 0
-    @State private var lastHandledSignalsJump = 0
-    @State private var pendingScrollToSignals = false
     @FocusState private var searchFocused: Bool
 
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var overview: Overview? { shell.overview }
 
-    private struct TileItem: Identifiable {
-        let id: String
-        let title: String
+    /// A page of the record, by its row: its name and one fact.
+    private struct Page: Identifiable {
+        let place: Place
         let keywords: [String]
-        let symbol: String
-        let tint: Color
-        let value: String?
-        let context: String
-        let path: String
+        let fact: String
+        var id: String { place.rawValue }
     }
 
     struct SignalCatalogHit: Identifiable {
@@ -42,7 +35,6 @@ struct BrowseScreen: View {
         let title: String
         let subtitle: String
         let symbol: String
-        let tint: Color
         let keywords: [String]
     }
 
@@ -54,19 +46,17 @@ struct BrowseScreen: View {
                     searchField
 
                     if trimmedQuery.isEmpty {
-                        recordsContent
-
-                        SignalsTilesSection(shell: shell, health: health)
-                            .id(Self.signalsSectionID)
-                            .onAppear {
-                                if pendingScrollToSignals {
-                                    pendingScrollToSignals = false
-                                    withAnimation(.snappy(duration: 0.3)) {
-                                        proxy.scrollTo(Self.signalsSectionID, anchor: .top)
-                                    }
-                                }
+                        if SignalsCard.has(shell.history, now: shell.clock) {
+                            SignalsCard(shell: shell)
+                        } else if SignalsCard.hasAny(shell.history, device: shell.device?.overview, vitals: shell.vitals) {
+                            row("waveform.path.ecg", "Signals", "") {
+                                Task { await shell.go(Navigator.signalsPath(person)) }
                             }
-                        recordGroup("Files", items: filesItems)
+                            .focusCard(theme)
+                        }
+                        ThreadsCard(shell: shell)
+                        pagesCard(pages)
+                        if let health, shell.device?.overview.sources.isEmpty == true { AppleHealthRow(shell: shell, health: health) }
                     } else {
                         searchResultsContent
                     }
@@ -79,12 +69,6 @@ struct BrowseScreen: View {
             .background(theme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.45), trigger: matchTapHaptic)
-            .onAppear {
-                handlePendingSignalsJump(using: proxy)
-            }
-            .onChange(of: shell.signalsJump) { _, _ in
-                handlePendingSignalsJump(using: proxy)
-            }
             .onChange(of: shell.rootReselections[.myHealth]) { _, _ in
                 withAnimation(.snappy(duration: 0.3)) {
                     proxy.scrollTo(Self.topAnchorID, anchor: .top)
@@ -110,26 +94,6 @@ struct BrowseScreen: View {
         }
     }
 
-    private func handlePendingSignalsJump(using proxy: ScrollViewProxy) {
-        guard shell.signalsJump != lastHandledSignalsJump else { return }
-        lastHandledSignalsJump = shell.signalsJump
-        let wasSearching = !trimmedQuery.isEmpty
-        searchGeneration += 1
-        query = ""
-        results = []
-        resultsQuery = ""
-        searching = false
-        searchFailed = false
-        searchFocused = false
-        if wasSearching {
-            pendingScrollToSignals = true
-        } else {
-            withAnimation(.snappy(duration: 0.3)) {
-                proxy.scrollTo(Self.signalsSectionID, anchor: .top)
-            }
-        }
-    }
-
     // MARK: - Header
 
     private var header: some View {
@@ -143,38 +107,38 @@ struct BrowseScreen: View {
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Records (4 Calm Groups Using One Generic Tile Primitive)
+    // MARK: - Pages
 
-    private var recordsContent: some View {
-        return VStack(alignment: .leading, spacing: 16) {
-            recordGroup("Results", items: resultsItems)
-            recordGroup("Care", items: careItems)
-            recordGroup("Health history", items: historyItems)
+    private func pagesCard(_ pages: [Page]) -> some View {
+        card(pages) { page in
+            row(page.place.symbol, page.place.title, page.fact) { Task { await shell.go(page.place.path(person)) } }
         }
     }
 
-    private func recordGroup(
-        _ title: String,
-        items: [TileItem]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(title)
-            LazyVGrid(columns: MyHealthTile.columns, spacing: 11) {
-                ForEach(items) { tile in
-                    MyHealthTile(
-                        title: tile.title,
-                        value: tile.value,
-                        context: tile.context,
-                        symbol: tile.symbol,
-                        tint: tile.tint,
-                        theme: theme
-                    ) {
-                        searchFocused = false
-                        Task { await shell.go(tile.path) }
-                    }
-                }
+    /// Rows in one card, a line between them.
+    private func card<Item: Identifiable>(_ items: [Item], @ViewBuilder row: @escaping (Item) -> some View) -> some View {
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                if item.id != items.first?.id { Divider().padding(.leading, 62) }
+                row(item)
             }
         }
+        .focusCard(theme)
+    }
+
+    private func row(_ symbol: String, _ title: String, detail: String = "", _ fact: String, open: @escaping () -> Void) -> some View {
+        Opens {
+            searchFocused = false
+            open()
+        } label: {
+            HStack(spacing: 12) {
+                RowIcon(symbol: symbol).accessibilityHidden(true)
+                RecordLine(title: title, detail: detail, fact: fact)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+        .frame(minHeight: 48)
     }
 
     // MARK: - Search Bar & Unified Results
@@ -184,7 +148,7 @@ struct BrowseScreen: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField("Search records, briefs, or signals", text: $query)
+            TextField("Search", text: $query)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -224,12 +188,18 @@ struct BrowseScreen: View {
 
         if !signals.isEmpty {
             sectionHeader("Signals")
-            signalHitsCard(signals)
+            card(signals) { hit in
+                row(hit.symbol, hit.title, detail: hit.subtitle, "") {
+                    matchTapHaptic += 1
+                    query = ""
+                    Task { await shell.go(Navigator.signalPath(person, metric: hit.metricKey)) }
+                }
+            }
         }
 
         if !categories.isEmpty {
             sectionHeader("Categories")
-            categoryHitsCard(categories)
+            pagesCard(categories)
         }
 
         if loading && grouped.isEmpty {
@@ -246,7 +216,13 @@ struct BrowseScreen: View {
 
         ForEach(grouped, id: \.title) { section in
             sectionHeader(section.title)
-            searchResultGroup(section.items)
+            card(section.items.map(Found.init)) { found in
+                row(Self.symbol(for: found.item.kind), found.item.title, detail: found.item.subtitle ?? "", "") {
+                    guard NativePage.of(found.item.path, person: person) != nil else { return }
+                    matchTapHaptic += 1
+                    Task { await shell.go(found.item.path) }
+                }
+            }
         }
 
         if !loading, signals.isEmpty, categories.isEmpty, grouped.isEmpty {
@@ -261,131 +237,15 @@ struct BrowseScreen: View {
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
+            .foregroundStyle(theme.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
     }
 
-    private func signalHitsCard(_ hits: [SignalCatalogHit]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
-                if index > 0 { Divider().padding(.leading, 56) }
-                Button {
-                    searchFocused = false
-                    matchTapHaptic += 1
-                    query = ""
-                    Task { await shell.go(Navigator.signalPath(person, metric: hit.metricKey)) }
-                } label: {
-                    HStack(spacing: 12) {
-                        IconBadge(symbol: hit.symbol, tint: hit.tint, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(hit.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(theme.ink)
-                            Text(hit.subtitle)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .background(theme.card, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    private func categoryHitsCard(_ items: [TileItem]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
-                if index > 0 { Divider().padding(.leading, 56) }
-                Button {
-                    searchFocused = false
-                    matchTapHaptic += 1
-                    Task { await shell.go(row.path) }
-                } label: {
-                    HStack(spacing: 12) {
-                        IconBadge(symbol: row.symbol, tint: row.tint, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(theme.ink)
-                            Text(row.context)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        if let value = row.value {
-                            Text(value)
-                                .font(.subheadline)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .background(theme.card, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-    }
-
-    private func searchResultGroup(_ items: [Door.SearchItem]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.path) { index, match in
-                if index > 0 { Divider().padding(.leading, 56) }
-                let style = Self.style(for: match.kind)
-                Button {
-                    guard NativePage.of(match.path, person: person) != nil else { return }
-                    searchFocused = false
-                    matchTapHaptic += 1
-                    Task { await shell.go(match.path) }
-                } label: {
-                    HStack(spacing: 12) {
-                        IconBadge(symbol: style.symbol, tint: style.tint, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(match.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(theme.ink)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            if let subtitle = match.subtitle, !subtitle.isEmpty {
-                                Text(subtitle)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .background(theme.card, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
+    /// A search result by its address: a record is on one page only.
+    private struct Found: Identifiable {
+        let item: Door.SearchItem
+        var id: String { item.path }
     }
 
     private struct SearchKey: Equatable {
@@ -442,7 +302,7 @@ struct BrowseScreen: View {
 
     private var groupedResults: [(title: String, items: [Door.SearchItem])] {
         let order = [
-            "Medicines", "Labs", "Vitals", "Conditions", "Allergies",
+            "Threads", "Medicines", "Labs", "Vitals", "Conditions", "Allergies",
             "Visits", "Symptoms", "Care events", "Follow-ups", "Documents",
             "Visit briefs",
         ]
@@ -460,99 +320,41 @@ struct BrowseScreen: View {
 
     // MARK: - Group Items & Signal Catalog Matching
 
-    private var resultsItems: [TileItem] {
+    /// The record's pages, in the order they are read most.
+    private var pages: [Page] {
         [
-            tileItem(for: .labResults, keywords: ["lab", "blood", "test", "result"], symbol: "flask.fill", tint: .teal, empty: "No lab results yet"),
-            tileItem(for: .measurements, keywords: ["vital", "measurement", "bp", "blood pressure", "weight"], symbol: "waveform.path.ecg", tint: .pink, empty: "No measurements yet"),
+            page(.labResults, ["lab", "blood", "test", "result"]),
+            page(.measurements, ["vital", "measurement", "bp", "blood pressure", "weight"]),
+            page(.medicines, ["medication", "pill", "rx", "dose"]),
+            page(.visits, ["doctor", "clinic", "appointment", "hospital"]),
+            page(.conditions, ["diagnosis", "problem", "illness"]),
+            page(.allergies, ["allergy", "reaction", "intolerance"]),
+            page(.symptoms, ["pain", "symptom", "feel"]),
+            page(.careEvents, ["vaccine", "immunisation", "procedure", "surgery"]),
+            page(.documents, ["document", "file", "pdf", "report", "scan", "photo"]),
+            page(.briefs, ["visit brief", "brief", "summary", "doctor prep"]),
+            page(.followUps, ["followup", "reminder", "todo", "recheck"]),
         ]
     }
 
-    private var careItems: [TileItem] {
-        [
-            tileItem(for: .medicines, keywords: ["medication", "pill", "rx", "dose"], symbol: "pills.fill", tint: .purple, empty: "No medicines yet"),
-            tileItem(for: .visits, keywords: ["doctor", "clinic", "appointment", "hospital"], symbol: "stethoscope", tint: .indigo, empty: "No visits yet"),
-            tileItem(for: .followUps, keywords: ["followup", "reminder", "todo", "recheck"], symbol: "clock.fill", tint: .green, empty: "No open follow-ups"),
-        ]
+    private func page(_ place: Place, _ keywords: [String]) -> Page {
+        Page(place: place, keywords: keywords, fact: shell.fact(of: place))
     }
 
-    private var historyItems: [TileItem] {
-        [
-            tileItem(for: .conditions, keywords: ["diagnosis", "problem", "illness"], symbol: "cross.case.fill", tint: .blue, empty: "None recorded"),
-            tileItem(for: .allergies, keywords: ["allergy", "reaction", "intolerance"], symbol: "exclamationmark.shield.fill", tint: .orange, empty: "None recorded"),
-            TileItem(id: "procedures", title: "Procedures", keywords: ["surgery"], symbol: "cross.case.fill",
-                     tint: .blue, value: nil, context: "Care events", path: Place.careEvents.path(person) + "?type=procedure"),
-            tileItem(for: .symptoms, keywords: ["pain", "symptom", "feel"], symbol: "heart.text.clipboard.fill", tint: .red, empty: "None recorded"),
-            tileItem(for: .careEvents, keywords: ["vaccine", "immunisation"], symbol: "syringe.fill", tint: .mint, empty: "No care events"),
-        ]
-    }
-
-    private var filesItems: [TileItem] {
-        let docCount = shell.documentCount
-        let briefCount = shell.briefCount
-        return [
-            TileItem(
-                id: "documents",
-                title: Place.documents.title,
-                keywords: ["document", "file", "pdf", "report", "scan", "photo"],
-                symbol: "doc.text.fill",
-                tint: .blue,
-                value: docCount.flatMap { $0 > 0 ? "\($0)" : nil },
-                context: docCount.map { $0 > 0 ? Words.plural($0, "document", "documents") : "No documents yet" } ?? "Reports & photos",
-                path: Place.documents.path(person)
-            ),
-            TileItem(
-                id: "briefs",
-                title: Place.briefs.title,
-                keywords: ["visit brief", "brief", "summary", "doctor prep"],
-                symbol: "doc.richtext.fill",
-                tint: .teal,
-                value: briefCount.flatMap { $0 > 0 ? "\($0)" : nil },
-                context: briefCount.map { $0 > 0 ? Words.plural($0, "brief", "briefs") : "No visit briefs yet" } ?? "Prepared summaries",
-                path: Place.briefs.path(person)
-            ),
-        ]
-    }
-
-    private func tileItem(for place: Place, keywords: [String], symbol: String, tint: Color, empty: String) -> TileItem {
-        let count = shell.counts?.of(place)
-        let tile = overview?.tiles.first { $0.kind == place.rawValue }
-        return TileItem(
-            id: place.rawValue,
-            title: place == .measurements ? "Measurements" : place.title,
-            keywords: keywords,
-            symbol: symbol,
-            tint: tint,
-            value: count.flatMap { $0 > 0 ? "\($0)" : nil },
-            context: Words.tileContext(place, count: count, tile: tile, empty: empty),
-            path: place.path(person)
-        )
-    }
-
-    private func matchingCategories(for term: String) -> [TileItem] {
+    private func matchingCategories(for term: String) -> [Page] {
         let needle = term.lowercased()
-        let all = resultsItems + careItems + historyItems + filesItems
-        return all.filter { item in
-            item.title.lowercased().contains(needle)
-                || item.keywords.contains(where: { $0.contains(needle) })
+        return pages.filter { page in
+            page.place.title.lowercased().contains(needle) || page.keywords.contains { $0.contains(needle) }
         }
     }
 
     private static let signalCatalog: [SignalCatalogHit] = SignalCatalogItem.all.map { item in
-        let tint: Color = switch item.chartColorIndex {
-        case 0: .teal
-        case 1: .indigo
-        case 2: .pink
-        case 3: .green
-        case 4: .orange
-        default: .purple
-        }
-        return SignalCatalogHit(
+        SignalCatalogHit(
             id: "sig-\(item.key)",
             metricKey: item.key,
             title: item.title,
             subtitle: item.subtitle,
             symbol: item.symbol,
-            tint: tint,
             keywords: item.keywords + [item.shortTitle.lowercased()]
         )
     }
@@ -566,6 +368,7 @@ struct BrowseScreen: View {
 
     private static func groupTitle(for kind: String) -> String {
         switch kind {
+        case "thread": "Threads"
         case "medicine_use": "Medicines"
         case "test", "lab_result": "Labs"
         case "measurement": "Vitals"
@@ -581,216 +384,43 @@ struct BrowseScreen: View {
         }
     }
 
-    private static func style(for kind: String) -> (symbol: String, tint: Color) {
+    private static func symbol(for kind: String) -> String {
         switch kind {
-        case "medicine_use": ("pills.fill", .purple)
-        case "test", "lab_result": ("flask.fill", .teal)
-        case "measurement": ("waveform.path.ecg", .pink)
-        case "condition": ("cross.case.fill", .blue)
-        case "allergy", "none_known": ("exclamationmark.shield.fill", .orange)
-        case "visit": ("calendar", .indigo)
-        case "symptom": ("heart.text.clipboard.fill", .red)
-        case "care_event": ("syringe.fill", .mint)
-        case "follow_up": ("clock.fill", .green)
-        case "document": ("doc.text.fill", .blue)
-        case "brief": ("doc.richtext.fill", .teal)
-        default: ("doc.text", .secondary)
+        case "thread": "point.topleft.down.to.point.bottomright.curvepath"
+        case "test", "lab_result": Place.labResults.symbol
+        case "none_known": Place.allergies.symbol
+        case "follow_up": Place.followUps.symbol
+        case "document": Place.documents.symbol
+        case "brief": Place.briefs.symbol
+        default: Place(rawValue: kind)?.symbol ?? "doc.text"
         }
     }
 }
 
-// MARK: - Generic Responsive Tile Primitive (My Health › Records)
-
-private struct MyHealthTile: View {
-    static let columns = [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)]
-    @ScaledMetric(relativeTo: .subheadline) private var tileHeight: CGFloat = 92
-    let title: String
-    let value: String?
-    let context: String
-    let symbol: String
-    let tint: Color
-    let theme: Theme
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    IconBadge(symbol: symbol, tint: tint, size: 28)
-                    Spacer(minLength: 4)
-                    if let value {
-                        Text(value)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(theme.muted.opacity(0.55))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(context)
-                        .font(.caption)
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: tileHeight, maxHeight: tileHeight, alignment: .topLeading)
-            .background(theme.card, in: .rect(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-            .contentShape(.rect)
+extension Shell {
+    /// The one fact My Health says of a page: what is current, or how many.
+    func fact(of place: Place) -> String {
+        let count = counts?.of(place)
+        let rows = { (page: OfflinePage) in ((self.pages[page]?.value as? RecordPage)?.groups ?? []).flatMap(\.rows.rows) }
+        switch place {
+        case .labResults:
+            let tests = (pages[.labs]?.value as? LabResults)?.sections.reduce(0) { $0 + $1.tests.count } ?? 0
+            return tests > 0 ? Words.plural(tests, "test", "tests") : ""
+        case .measurements:
+            let newest = vitals?.first?.newest
+            return [newest?.text, newest?.unit].compactMap(\.self).joined(separator: " ")
+        case .medicines:
+            return overview?.tiles.first { $0.kind == place.rawValue }?.now.flatMap { $0 > 0 ? "\($0) current" : nil } ?? ""
+        case .symptoms:
+            let ongoing = rows(.symptoms).count { $0.status == "ongoing" }
+            return ongoing > 0 ? "\(ongoing) ongoing" : count.map { $0 > 0 ? String($0) : "" } ?? ""
+        case .visits: return count.map { $0 > 0 ? Words.plural($0, "visit", "visits") : "" } ?? ""
+        case .documents: return documentCount.map { $0 > 0 ? String($0) : "" } ?? ""
+        case .briefs: return briefCount.map { $0 > 0 ? String($0) : "" } ?? ""
+        case .followUps: return count.map { $0 > 0 ? "\($0) open" : "" } ?? ""
+        case .conditions, .allergies, .careEvents:
+            return Words.fact(place, count: count, tile: overview?.tiles.first { $0.kind == place.rawValue })
+        case .chat, .overview: return ""
         }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Signals Route Screen (`/people/:personId/signals`)
-
-struct SignalsScreen: View {
-    let shell: Shell
-    let health: HealthSync?
-
-    @State private var sourcesSheetOpen = false
-
-    private var sourceCount: Int { shell.device?.overview.sources.count ?? 0 }
-
-    var body: some View {
-        ScrollView {
-            SignalsTilesSection(shell: shell, health: health)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 20)
-        }
-        .background(shell.theme.canvas)
-        .navigationTitle("Signals")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if sourceCount > 1 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        sourcesSheetOpen = true
-                    } label: {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(shell.theme.ink)
-                    }
-                    .accessibilityLabel("Sources")
-                }
-            }
-        }
-        .sheet(isPresented: $sourcesSheetOpen) {
-            DeviceSourcesSheet(shell: shell, health: health) { metric, srcId, prodId in
-                Task {
-                    await shell.go(
-                        Navigator.signalPath(
-                            shell.pairing.person.id,
-                            metric: metric,
-                            source: srcId,
-                            producer: prodId
-                        )
-                    )
-                }
-            }
-        }
-        .refreshable { await shell.refreshPages([.device]) }
-    }
-}
-
-// MARK: - Simplified Tile-Only Signals Section (My Health & Signals Route)
-
-struct SignalsTilesSection: View {
-    let shell: Shell
-    let health: HealthSync?
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var person: String { shell.pairing.person.id }
-    private var theme: Theme { shell.theme }
-
-    var body: some View {
-        let overview = shell.device?.overview
-        let sections = SignalSection.recorded(overview?.recordedKeys ?? [])
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(sections) { section in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(section.title)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .padding(.horizontal, 4)
-                    LazyVGrid(columns: MyHealthTile.columns, spacing: 11) {
-                        ForEach(section.keys, id: \.self) { key in
-                            if let overview, let item = SignalCatalogItem.byKey(key) {
-                                signalTile(item, overview: overview)
-                            }
-                        }
-                    }
-                }
-            }
-            if let health, overview?.sources.isEmpty == true, sections.isEmpty {
-                appleHealthConnectionRow(health: health)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func signalTile(_ item: SignalCatalogItem, overview: DeviceOverviewPayload) -> some View {
-        if item.key == "workout", let workout = overview.recentWorkouts.first {
-            tile(item, value: SignalCatalogItem.formatActiveMinutes(workout.activeMin),
-                 date: SignalCatalogItem.localDatePart(workout.startedAt),
-                 caption: SignalCatalogItem.formatWorkoutActivity(workout.activity))
-        } else if let latest = overview.metrics.first(where: { $0.key == item.key })?.latest {
-            tile(item, value: SignalCatalogItem.formatValue(key: item.key, value: latest.value,
-                 value2: latest.value2, label: latest.label, compact: true),
-                 date: latest.date, caption: item.key == "blood_pressure" ? "mmHg" : nil)
-        }
-    }
-
-    private func tile(_ item: SignalCatalogItem, value: String, date: String, caption: String?) -> some View {
-        let when = date == shell.device?.overview.today ? "Today" : Words.printed(date)
-        return MyHealthTile(title: item.shortTitle, value: value, context: [when, caption].compactMap { $0 }.joined(separator: " · "),
-                            symbol: item.symbol, tint: item.tintColor(dark: colorScheme == .dark), theme: theme) {
-            Task { await shell.go(Navigator.signalPath(person, metric: item.key)) }
-        }
-    }
-
-    private func appleHealthConnectionRow(health: HealthSync) -> some View {
-        let status = health.connected
-            ? (health.compactStatusText.isEmpty ? "Connected" : health.compactStatusText)
-            : "Not connected"
-        return Button {
-            Task { await shell.go(Navigator.healthPath(person)) }
-        } label: {
-            HStack(spacing: 12) {
-                IconBadge(symbol: "heart.fill", tint: .pink, size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Apple Health")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                    Text(health.connected ? status : "Connect to sync sleep, heart rate, steps & workouts")
-                        .font(.footnote)
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(theme.card, in: .rect(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.hairline, lineWidth: 0.75) }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 }

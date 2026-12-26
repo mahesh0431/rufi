@@ -72,13 +72,13 @@ struct OfflineTests {
         let shell = shell()
         await shell.start()
         await shell.syncTask?.value
-        #expect(shell.pages.count == 21)
+        #expect(shell.pages.count == 23)
         #expect(shell.pageProblems.isEmpty)
         let warm = calls.withLock { urls in
             defer { urls.removeAll() }
             return urls
         }
-        #expect(warm.count == 21)
+        #expect(warm.count == 23)
         let history = try #require(warm.first { $0.lastPathComponent == "doses" })
         #expect(history.query() == "from=2026-09-23&to=2026-10-06")
         #expect(shell.doseHistory?.forMedicine("med-a1").doses.doses.count == 5)
@@ -88,8 +88,8 @@ struct OfflineTests {
         #expect(shell.history.todayLocalDate == "2026-10-06")
         let cold = self.shell()
         let elapsed = await ContinuousClock().measure { await cold.hydrate() }
-        print("Fictional 21-page cold read: \(elapsed)")
-        #expect(cold.pages.count == 21)
+        print("Fictional 23-page cold read: \(elapsed)")
+        #expect(cold.pages.count == 23)
         #expect(cold.overview == shell.overview)
         #expect(cold.history == shell.history)
         #expect(cold.doseHistory?.doses == shell.doseHistory?.doses)
@@ -98,6 +98,8 @@ struct OfflineTests {
         #expect(test.line?.first?.number == 4.6)
         #expect(cold.row("result", "res-a5")?.value == "4.6")
         #expect(cold.row("visit", "vis-a1")?.as_written != nil)
+        // A thread is found by its name, and opens on its page.
+        #expect(cold.localSearch("diabetes").contains { $0.kind == "thread" && $0.path == "/people/asha/threads/thr-a1" })
         let brief = try #require(cold.pages[.briefs]?.index.briefs["brief-a1"])
         #expect(brief.markdown == "## Autumn visit" && brief.changedSince)
         #expect(brief.charts?.first?.points.count == 2)
@@ -131,7 +133,9 @@ struct OfflineTests {
         // appearance task is observable, as well as one in navigation itself.
         let screens: [AnyView] = [
             AnyView(TodayScreen(shell: shell)), AnyView(BrowseScreen(shell: shell, health: nil)),
-            AnyView(RecordListView(shell: shell, kind: "medicine_use")),
+            AnyView(MedicinesView(shell: shell)), AnyView(VitalsView(shell: shell)),
+            AnyView(VitalView(shell: shell, screen: Screen(), opened: "tst-weight")), AnyView(DocumentsView(shell: shell)),
+            AnyView(ThreadView(shell: cold, screen: Screen(), id: "thr-a1")),
             AnyView(RecordListView(shell: shell, kind: "condition")),
             AnyView(SignalsScreen(shell: shell, health: nil)),
             AnyView(TestView(shell: cold, screen: Screen(), id: "tst-tsh")),
@@ -170,7 +174,7 @@ struct OfflineTests {
         shell.chat.take(.documents)
         #expect(await paths() == ["documents", "overview"])
         shell.healthDidSync()
-        #expect(await paths() == ["active_energy", "device-data", "health-history", "heart_rate", "sleep", "steps"])
+        #expect(await paths() == ["active_energy", "device-data", "health-history", "heart_rate", "sleep", "steps", "vitals"])
     }
 
     @Test func searchReadsTheWholeListAndMergesByNativeDestination() async throws {
@@ -252,7 +256,7 @@ struct OfflineTests {
         let deadline = ContinuousClock.now + .seconds(2)
         while live.homeBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(live.pendingLayout == nil)
-        #expect(live.home == home)
+        #expect(live.home?.layout == home.layout.withOneSignalsCard)
         #expect(live.homeNotice != nil && live.homeNoticeFor == nil)
         live.lost()
         live.saveHome(wide, baseRevision: home.revision)
@@ -872,5 +876,170 @@ struct OfflineTests {
         let unpaired = Outbox(file: file)
         #expect(unpaired.stored.isEmpty)
         #expect(unpaired.logs == [refused, log])
+    }
+
+    @Test func documentEventsBumpRevisionAndFixReconcilesKeptDocumentForOfflineReopen() throws {
+        defer { clean() }
+        let shell = shell()
+        let before = shell.documentRevision
+        shell.changed(.documents)
+        #expect(shell.documentRevision == before + 1)
+
+        let v1 = try JSONDecoder().decode(DraftItem.self, from: Data(#"""
+        {"id":"item-1","version":1,"page":1,"status":"pending",
+         "fields":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "original":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "unsure":["Smudged"],"quote":"LDL | 9[8?] | mg/dL","outOfDate":false}
+        """#.utf8))
+        let v2 = try JSONDecoder().decode(DraftItem.self, from: Data(#"""
+        {"id":"item-1","version":2,"page":1,"status":"pending",
+         "fields":{"test_name":"LDL","value_text":"93","unit":"mg/dL"},
+         "original":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "unsure":["Smudged"],"quote":"LDL | 9[8?] | mg/dL","outOfDate":false}
+        """#.utf8))
+        let initial = DocumentRead(items: DocumentItems(pages: [], items: [v1], extracts: [], savedAs: []), reading: nil)
+        shell.kept["documents/doc-1/items"] = KeptRead(answer: initial, at: .now)
+        shell.reconcile(document: "doc-1", fixed: v2)
+        let kept = try #require(shell.kept["documents/doc-1/items"] as? KeptRead<DocumentRead>)
+        #expect(kept.answer.items.items.first?.fields.value_text == "93")
+        #expect(kept.answer.items.items.first?.version == 2)
+    }
+
+    @Test func shellEffectiveDoseHistoryReflectsOfflineUndoAndReconnect() async throws {
+        defer { clean() }
+        let medicine = try JSONDecoder().decode(Rows.self, from: Data(
+            #"[{"kind":"medicine_use","id":"med-a1","status":"current","times":["08:00"],"started":{"date":"2026-09-20","words":""}}]"#.utf8)).rows[0]
+        let takenLogs = (0..<14).reversed().compactMap { offset -> String? in
+            guard let day = Words.days(before: "2026-10-06", offset) else { return nil }
+            return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
+        }
+        let doses14 = try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(takenLogs.joined(separator: ","))]}"#.utf8))
+        let history14 = DoseHistory(day: "2026-10-06", doses: doses14)
+        let today = Today(day: "2026-10-06", zone: "UTC", doses: [
+            Today.Dose(at: "08:00", past: true, medicine: medicine, logged: nil)
+        ], upcoming: true)
+        #expect(await store.save(try JSONEncoder().encode(history14), for: .doses))
+        #expect(await store.save(try JSONEncoder().encode(today), for: .today))
+
+        let live = shell()
+        defer { live.end() }
+        await live.hydrate()
+        #expect(DoseDay.of(medicine, try #require(live.effectiveDoseHistory)).count { $0.mark == .taken } == 14)
+
+        // Offline Undo drops count from 14 to 13 while pending.
+        let undo = UnsentLog(id: "undo-offline", made: .init(pairing), medicine: "med-a1", label: "Medicine",
+                             doseAt: "2026-10-06T08:00", state: .cleared, loggedAt: "2026-10-06T09:00:00Z")
+        try live.outbox.add([undo])
+        let pendingDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(pendingDays.last?.mark == .notLogged && pendingDays.count { $0.mark == .taken } == 13)
+
+        // Reconnect: outbox delivers and stores acknowledgement.
+        try await live.outbox.send(to: pairing) { _ in .stored }
+        let ackedDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(ackedDays.last?.mark == .notLogged && ackedDays.count { $0.mark == .taken } == 13)
+
+        // Today saves first and retires the acknowledgement while Mac doses fails:
+        // count must stay 13 (never revert to 14), including after an offline relaunch.
+        await live.loadToday { today }
+        #expect(live.outbox.stored.isEmpty)
+        let afterRetire = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(afterRetire.last?.mark == .notLogged && afterRetire.count { $0.mark == .taken } == 13)
+
+        let dosesResponse = Mutex<(Int, String)>((503, ""))
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            if url.lastPathComponent == "doses" { return dosesResponse.withLock { $0 } }
+            return Self.answer(url)
+        }
+        await live.check()
+        await live.refreshPages([.doses])
+        let afterFailedDoses = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(afterFailedDoses.last?.mark == .notLogged && afterFailedDoses.count { $0.mark == .taken } == 13)
+
+        // Offline relaunch reads the durable reconciled dose history.
+        let cold = shell()
+        await cold.hydrate()
+        let reopenedDays = DoseDay.of(medicine, try #require(cold.effectiveDoseHistory))
+        #expect(reopenedDays.last?.mark == .notLogged && reopenedDays.count { $0.mark == .taken } == 13)
+
+        // Subsequent successful Mac doses refresh replaces the local copy (distinct receivedAt) and keeps count at 13.
+        let serverUndo = #"{"id":"undo-offline","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"2026-10-06T08:00","state":"cleared","loggedAt":"2026-10-06T09:00:00Z","receivedAt":"2026-10-06T09:01:00Z","by":"app:app-1"}"#
+        dosesResponse.withLock { $0 = (200, #"{"doses":[\#((takenLogs + [serverUndo]).joined(separator: ","))]}"#) }
+        await live.refreshPages([.doses])
+        let syncedHistory = try #require(live.effectiveDoseHistory)
+        let syncedDays = DoseDay.of(medicine, syncedHistory)
+        #expect(syncedDays.last?.mark == .notLogged && syncedDays.count { $0.mark == .taken } == 13)
+        #expect(syncedHistory.doses.doses.first { $0.id == "undo-offline" }?.receivedAt == "2026-10-06T09:01:00Z")
+    }
+
+    @Test func failedDoseHistoryWriteKeepsUndoAcrossRepeatedTodaySavesUntilDurable() async throws {
+        defer { clean() }
+        let medicine = try JSONDecoder().decode(Rows.self, from: Data(
+            #"[{"kind":"medicine_use","id":"med-a1","status":"current","times":["08:00"],"started":{"date":"2026-09-20","words":""}}]"#.utf8)).rows[0]
+        let takenLogs = (0..<14).reversed().compactMap { offset -> String? in
+            guard let day = Words.days(before: "2026-10-06", offset) else { return nil }
+            return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
+        }
+        let history14 = DoseHistory(day: "2026-10-06", doses: try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(takenLogs.joined(separator: ","))]}"#.utf8)))
+        let oldDosesData = try JSONEncoder().encode(history14)
+        let today = Today(day: "2026-10-06", zone: "UTC", doses: [
+            Today.Dose(at: "08:00", past: true, medicine: medicine, logged: nil)
+        ], upcoming: true)
+        #expect(await store.save(oldDosesData, for: .doses))
+        #expect(await store.save(try JSONEncoder().encode(today), for: .today))
+
+        let live = shell()
+        defer { live.end() }
+        await live.hydrate()
+        let undo = UnsentLog(id: "undo-durable", made: .init(pairing), medicine: "med-a1", label: "Medicine",
+                             doseAt: "2026-10-06T08:00", state: .cleared, loggedAt: "2026-10-06T09:00:00Z")
+        try live.outbox.add([undo])
+        try await live.outbox.send(to: pairing) { _ in .stored }
+
+        // Block atomic replacement of the doses file with a directory.
+        let dosesFile = store.file(.doses)
+        try FileManager.default.removeItem(at: dosesFile)
+        try FileManager.default.createDirectory(at: dosesFile, withIntermediateDirectories: false)
+
+        // First Today save fails to persist doses: acknowledgement must stay on disk.
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.map(\.id) == ["undo-durable"])
+        #expect(DoseDay.of(medicine, try #require(live.effectiveDoseHistory)).count { $0.mark == .taken } == 13)
+
+        // A second Today save while doses still cannot be written must STILL keep the acknowledgement.
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.map(\.id) == ["undo-durable"])
+
+        // Restore the old 14-dose file on disk and let Today save again on the same shell:
+        // reconciled doses now persists durably and retires the acknowledgement.
+        try FileManager.default.removeItem(at: dosesFile)
+        try oldDosesData.write(to: dosesFile, options: .atomic)
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.isEmpty)
+
+        // Fresh offline shell before any history fetch must still read 13 taken and last day cleared.
+        let cold = shell()
+        await cold.hydrate()
+        let reopenedDays = DoseDay.of(medicine, try #require(cold.effectiveDoseHistory))
+        #expect(reopenedDays.last?.mark == .notLogged && reopenedDays.count { $0.mark == .taken } == 13)
+    }
+
+    @Test func dayZonesScheduleReportingMidnightWithExpiredToday() throws {
+        defer { clean() }
+        let shell = shell()
+        // Expired Today in New York + history in Los Angeles.
+        let expiredToday = Today(day: "2026-12-17", zone: "America/New_York", doses: [], upcoming: false)
+        let laHistory = try JSONDecoder().decode(SyncedHistory.self, from: Data(#"""
+        {"from":"2026-01-01","to":"2026-12-19","reportingZone":"America/Los_Angeles",
+         "days":[{"date":"2026-12-19","steps":8400,"workouts":[]}]}
+        """#.utf8)).history()
+        shell.pages[.today] = .init(value: expiredToday, at: .now)
+        shell.pages[.history] = .init(value: laHistory, at: .now)
+        let zones = shell.dayZones
+        #expect(zones.map(\.identifier).contains("America/New_York"))
+        #expect(zones.map(\.identifier).contains("America/Los_Angeles"))
+        // At 23:59 LA on 19 Dec (02:59 NY on 20 Dec), next midnight is 00:00 LA (08:00Z) even though Today expired.
+        let beforeLA = try Date("2026-12-20T07:59:00Z", strategy: .iso8601)
+        #expect(Shell.nextMidnight(after: beforeLA, in: zones) == (try Date("2026-12-20T08:00:00Z", strategy: .iso8601)))
     }
 }

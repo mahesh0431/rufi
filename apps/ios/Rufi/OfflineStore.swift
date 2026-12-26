@@ -8,7 +8,7 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
     case history = "health-history", device = "device-data"
     case measurements = "record/measurement", visits = "record/visit", conditions = "record/condition"
     case allergies = "record/allergy", symptoms = "record/symptom", care = "record/care_event"
-    case labs = "lab-results", followUps = "follow-ups", documents, briefs, doses
+    case labs = "lab-results", vitals, threads, followUps = "follow-ups", documents, briefs, doses
 
     case sleep = "device-data/sleep", steps = "device-data/steps"
     case energy = "device-data/active_energy", pulse = "device-data/heart_rate"
@@ -18,7 +18,7 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
     }
 
     static let priority: [Self] = [.overview, .today, .home, .medicines, .history, .device]
-    static let clinical = Set(allCases.filter { $0.rawValue.hasPrefix("record/") } + [.labs, .followUps, .briefs])
+    static let clinical = Set(allCases.filter { $0.rawValue.hasPrefix("record/") } + [.labs, .vitals, .threads, .followUps, .briefs])
 
     struct Device: Sendable {
         let overview: DeviceOverviewPayload
@@ -68,6 +68,8 @@ nonisolated enum OfflinePage: String, CaseIterable, Sendable {
         case .device: try Device(overview: decoder.decode(DeviceOverviewPayload.self, from: data),
                                  focus: decoder.decode(FocusSignals.self, from: data))
         case .labs: try decoder.decode(LabResults.self, from: data)
+        case .vitals: try decoder.decode(Vitals.self, from: data)
+        case .threads: try decoder.decode(ThreadList.self, from: data)
         case .followUps: try decoder.decode(FollowUps.self, from: data)
         case .documents: try decoder.decode(DocumentList.self, from: data)
         case .briefs: try decoder.decode(BriefList.self, from: data)
