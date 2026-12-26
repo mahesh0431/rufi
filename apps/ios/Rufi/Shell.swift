@@ -77,6 +77,7 @@ final class Shell {
     @ObservationIgnored var fullSync = false
     @ObservationIgnored var syncGeneration = 0
     var recordRevision = 0
+    var documentRevision = 0
     var searchRevision = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
@@ -191,6 +192,20 @@ final class Shell {
     func titled(_ screen: Screen, _ title: String) {
         guard let page = navigator.page(screen), page.title != title else { return }
         navigator.drawn(screen.id, page.path, title)
+    }
+
+    /// Reconciles an accepted iPhone fix into any in-memory kept document read
+    /// so backing out and reopening offline in the same session keeps the fix.
+    func reconcile(document id: String, fixed: DraftItem) {
+        let itemsPath = "documents/\(id)/items"
+        if let keptRead = kept[itemsPath] as? KeptRead<DocumentRead> {
+            kept[itemsPath] = KeptRead(answer: keptRead.answer.applying(fixed), at: .now)
+        }
+        let readingPath = "documents/\(id)/reading"
+        if let keptRead = kept[readingPath] as? KeptRead<ReadingSheet.Read> {
+            let updated = ReadingSheet.Read(reading: keptRead.answer.reading, items: keptRead.answer.items.applying(fixed))
+            kept[readingPath] = KeptRead(answer: updated, at: .now)
+        }
     }
 
     /// Reads `path` under the person's routes for a page drawn here. Out of

@@ -185,9 +185,31 @@ private func retry(_ shell: Shell, _ document: DocumentSummary) async {
 
 /// What its page reads: what was read from it, and for any paper but a lab
 /// report's results, the reader's copy of its words.
-private nonisolated struct DocumentRead: Sendable, Decodable {
+nonisolated struct DocumentRead: Sendable, Decodable {
     let items: DocumentItems
     let reading: ReadingView?
+
+    func applying(_ fixed: DraftItem) -> DocumentRead {
+        DocumentRead(items: items.applying(fixed), reading: reading)
+    }
+}
+
+/// One confirmation of a drafted result, bound to the exact revision and
+/// fields the person confirmed so a newer version never inherits it.
+nonisolated struct DraftConfirmation: Equatable, Sendable {
+    let version: Int?
+    let value: String
+    let fields: DraftItem.Fields
+
+    init(_ item: DraftItem) {
+        version = item.version
+        value = item.fields.value_text
+        fields = item.fields
+    }
+
+    func matches(_ item: DraftItem) -> Bool {
+        item.savable && version == item.version && value == item.fields.value_text && fields == item.fields
+    }
 }
 
 /// A document's page: the original, what was read from it and what is left
@@ -202,15 +224,20 @@ struct DocumentView: View {
     private var summary: DocumentSummary? { shell.document(id) }
 
     var body: some View {
-        Reading(shell: shell, path: "documents/\(id)/items", again: { _ in summary?.status == "reading" },
+        Reading(shell: shell, path: "documents/\(id)/items", revision: shell.documentRevision,
+                again: { _ in summary?.status == "reading" },
                 load: { shell async throws(Door.Problem) -> DocumentRead in
                     let items: DocumentItems = try await shell.read("documents/\(id)/items")
                     let words = shell.document(id)?.kind != "lab_report" || items.items.isEmpty
                     let reading: ReadingView? = words ? try await shell.read("documents/\(id)/reading") : nil
                     return DocumentRead(items: items, reading: reading)
-                }) { (read: DocumentRead, _: Date) in
+                }) { (read: DocumentRead, _: Date, update: @escaping (DocumentRead) -> Void) in
             if let document = summary {
                 DocumentPage(shell: shell, screen: screen, document: document, items: read.items, reading: read.reading,
+                             reconcile: { fixed in
+                                 update(read.applying(fixed))
+                                 shell.reconcile(document: id, fixed: fixed)
+                             },
                              shown: document.opening(on: cited))
             } else if shell.documents == nil {
                 Waiting(shell: shell, problem: shell.pageProblems[.documents])
@@ -229,10 +256,11 @@ private struct DocumentPage: View {
     let document: DocumentSummary
     let items: DocumentItems
     let reading: ReadingView?
+    let reconcile: (DraftItem) -> Void
     /// The page shown, by its position: a result tapped shows its own.
     @State var shown: Int?
-    /// The results the person says are right as read.
-    @State private var sure: Set<String> = []
+    /// The results the person confirmed, bound to the exact revision and fields seen.
+    @State private var sure: [String: DraftConfirmation] = [:]
     /// The ones changed here, until the page is read again.
     @State private var fixed: [String: DraftItem] = [:]
     @State private var changing: DraftItem?
@@ -241,10 +269,11 @@ private struct DocumentPage: View {
     @State private var retaking: AddFrom?
 
     private var theme: Theme { shell.theme }
+    private func confirmed(_ item: DraftItem) -> Bool { sure[item.id]?.matches(item) == true }
 
     var body: some View {
         let results = items.items.map { item in fixed[item.id].map { ($0.version ?? 0) > (item.version ?? 0) ? $0 : item } ?? item }
-        let checks = results.filter { $0.toCheck && !sure.contains($0.id) }
+        let checks = results.filter { $0.toCheck && !confirmed($0) }
         ScrollViewReader { scroll in
             List {
                 if checks.isEmpty { original }
@@ -253,7 +282,9 @@ private struct DocumentPage: View {
                 if !checks.isEmpty {
                     ForEach(checks) { item in
                         Section {
-                            CheckCard(shell: shell, document: document.id, item: item) { sure.insert(item.id) } change: { changing = item }
+                            CheckCard(shell: shell, document: document.id, item: item) {
+                                sure[item.id] = DraftConfirmation(item)
+                            } change: { changing = item }
                         }
                         .listRowBackground(theme.surface)
                     }
@@ -262,7 +293,7 @@ private struct DocumentPage: View {
                 if !clear.isEmpty {
                     Section {
                         ForEach(clear) { item in
-                            ResultLine(item: item, sure: sure.contains(item.id))
+                            ResultLine(item: item, sure: confirmed(item))
                                 .contentShape(.rect)
                                 .onTapGesture {
                                     shown = item.page
@@ -281,12 +312,24 @@ private struct DocumentPage: View {
                 if !checks.isEmpty { original }
             }
         }
+        .onChange(of: items.items) { _, latest in
+            let byID = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
+            sure = sure.filter { id, confirmation in byID[id].map(confirmation.matches) == true }
+            fixed = fixed.filter { id, item in
+                guard let current = byID[id] else { return false }
+                return (item.version ?? 0) > (current.version ?? 0)
+            }
+        }
         .onChange(of: document.name, initial: true) { _, name in shell.titled(screen, name) }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
         .sheet(isPresented: $viewing) { ReadingSheet(shell: shell, document: document) }
         .sheet(isPresented: $deleting) { DeleteSheet(shell: shell, document: document) }
         .sheet(item: $changing) { item in
-            ChangeSheet(shell: shell, document: document.id, item: item) { fixed[item.id] = $0 }
+            ChangeSheet(shell: shell, document: document.id, item: item) { updated in
+                sure[updated.id] = nil
+                fixed[updated.id] = updated
+                reconcile(updated)
+            }
         }
         .addingDocuments(shell: shell, from: $retaking,
                          replacing: Chip(type: "document", id: document.id, label: document.name))
@@ -363,10 +406,16 @@ private struct DocumentPage: View {
             Section("Found in it") {
                 ForEach(extracts) { extract in
                     let words = Words.found(extract)
-                    HStack(spacing: 12) {
+                    HStack(alignment: words.warnings.isEmpty ? .center : .top, spacing: 12) {
                         RowIcon(symbol: Place(rawValue: extract.kind)?.symbol ?? "text.document").accessibilityHidden(true)
-                        RecordLine(title: words.title, detail: words.detail, fact: extract.status == "saved" ? "Saved" : "Not saved")
+                        VStack(alignment: .leading, spacing: 3) {
+                            RecordLine(title: words.title, detail: words.detail, fact: words.status)
+                            ForEach(words.warnings, id: \.self) { warning in
+                                Text(warning).font(.footnote).foregroundStyle(theme.muted)
+                            }
+                        }
                     }
+                    .opacity(extract.outOfDate ? 0.6 : 1)
                     .contentShape(.rect)
                     .onTapGesture { shown = extract.page }
                 }
@@ -409,7 +458,7 @@ private struct DocumentPage: View {
         if !pending.isEmpty {
             Section {
                 Button {
-                    let said = pending.filter { sure.contains($0.id) }.map { "I checked \($0.fields.test_name), it says \($0.fields.value_text)." }
+                    let said = pending.filter { confirmed($0) }.map { "I checked \($0.fields.test_name), it says \($0.fields.value_text)." }
                     let text = ([pending.count == 1 ? "Save this result." : "Save these \(pending.count) results."] + said).joined(separator: " ")
                     Task { await shell.ask([Chip(type: "document", id: document.id, label: document.name)], text: text) }
                 } label: {
@@ -457,8 +506,8 @@ private struct DocumentPage: View {
 extension DraftItem {
     /// It waits to be saved, and can be.
     nonisolated var savable: Bool { status == "pending" && !outOfDate }
-    /// The reader wasn't sure of it, and no one changed it since.
-    nonisolated var toCheck: Bool { savable && !unsure.isEmpty && fields == original }
+    /// The reader wasn't sure of its value, and the value hasn't been changed since.
+    nonisolated var toCheck: Bool { savable && !unsure.isEmpty && fields.value_text == original.value_text }
 
     /// Its value as the reader copied it, with the part it wasn't sure of:
     /// "9[8?]" is ("9", "8?", ""). None when it marked no part.
@@ -668,13 +717,13 @@ struct ReadingSheet: View {
         NavigationStack {
             // Read again every 3 seconds while a reader is at work on it, or
             // an older one's reading goes on.
-            Reading(shell: shell, path: "documents/\(id)/reading",
+            Reading(shell: shell, path: "documents/\(id)/reading", revision: shell.documentRevision,
                     again: { $0.reading.status == "reading" || current.status == "reading" },
                     load: { shell async throws(Door.Problem) -> Read in
                         let reading: ReadingView = try await shell.read("documents/\(id)/reading")
                         let items: DocumentItems = try await shell.read("documents/\(id)/items")
                         return Read(reading: reading, items: items)
-                    }) { (read: Read, _: Date) in
+                    }) { (read: Read, _: Date, _: @escaping (Read) -> Void) in
                 pages(read.reading, read.items, current)
             }
             .navigationTitle(document.name)

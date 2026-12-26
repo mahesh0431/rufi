@@ -404,6 +404,32 @@ nonisolated struct DoseHistory: Codable, Sendable {
     func forMedicine(_ id: String) -> DoseHistory {
         DoseHistory(day: day, doses: Doses(doses: doses.doses.filter { $0.medicine.id == id }))
     }
+
+    /// Applies this pairing's waiting and recently acknowledged iPhone logs so
+    /// offline logs and undos update marks and totals immediately.
+    func applying(pending: [UnsentLog], stored: [UnsentLog], pairing: Pairing) -> DoseHistory {
+        let ids = Set(doses.doses.map(\.id))
+        let acked = stored.filter { $0.made.matches(pairing) && $0.acknowledgedBy == pairing.app && !ids.contains($0.id) }
+            .map { log in
+                Doses.Log(medicine: .init(id: log.medicine), id: log.id, doseAt: log.doseAt, state: log.state.rawValue,
+                          takenAt: log.takenAt, loggedAt: log.loggedAt, receivedAt: log.loggedAt, by: "app:\(pairing.app)")
+            }
+        let waiting = pending.filter { $0.made.matches(pairing) && $0.refused == nil && !ids.contains($0.id) }
+            .map { log in
+                Doses.Log(medicine: .init(id: log.medicine), id: log.id, doseAt: log.doseAt, state: log.state.rawValue,
+                          takenAt: log.takenAt, loggedAt: log.loggedAt, receivedAt: log.loggedAt, by: "iPhone, pending")
+            }
+        guard !acked.isEmpty || !waiting.isEmpty else { return self }
+        let synced = (doses.doses.enumerated().map { ($0.offset, $0.element) }
+            + acked.enumerated().map { (doses.doses.count + $0.offset, $0.element) })
+            .sorted { left, right in
+                let a = Words.instant(left.1.loggedAt) ?? .distantPast
+                let b = Words.instant(right.1.loggedAt) ?? .distantPast
+                return a == b ? left.0 < right.0 : a < b
+            }
+            .map(\.1)
+        return DoseHistory(day: day, doses: Doses(doses: synced + waiting))
+    }
 }
 
 /// A medicine's dose log on some days, by dose, then in the order logged.

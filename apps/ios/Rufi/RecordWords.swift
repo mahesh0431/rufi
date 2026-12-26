@@ -407,6 +407,29 @@ nonisolated enum Words {
         return ((row.comparator ?? "") + numbers, unit, "written as \(value(of: row))")
     }
 
+    /// Whether two unit strings name the same unit (case- and space-insensitive).
+    static func sameUnit(_ a: String?, _ b: String?) -> Bool {
+        let plain = { (unit: String?) in (unit ?? "").trimmingCharacters(in: .whitespaces).lowercased() }
+        let left = plain(a), right = plain(b)
+        return !left.isEmpty && left == right
+    }
+
+    /// The shared unit already visible in the page's headline when every shown
+    /// result uses it; nil when rows mix units or there is no common visible unit.
+    static func commonRowUnit(_ rows: [RecordRow], testUnit: String?, visibleUnit: String?) -> String? {
+        guard let visibleUnit, !visibleUnit.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let units = rows.filter { $0.problem == nil && $0.kind == "result" }.map { inTest($0, unit: testUnit).unit }
+        guard !units.isEmpty, units.allSatisfy({ sameUnit($0, visibleUnit) }) else { return nil }
+        return visibleUnit
+    }
+
+    /// The unit a history row prints beside its value: omitted only when it
+    /// matches a common unit already visible on the page.
+    static func rowUnit(shown: String?, common: String?) -> String? {
+        guard let shown, !shown.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return sameUnit(shown, common) ? nil : shown
+    }
+
     /// "Measured 12 Aug 2026 · entered in Rufi at 09:01 on 13 Aug 2026".
     static func entered(_ row: RecordRow, at entered: String?) -> String {
         [row.measured.map { "Measured \(printed($0.date))" }, entered.map { "entered in Rufi \(time($0))" }]

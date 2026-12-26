@@ -149,12 +149,37 @@ nonisolated struct DocumentItems: Decodable, Equatable, Sendable {
         let status: String
         let fields: Fields
         let unsure: [String]
+        let outOfDate: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case id, kind, page, status, fields, unsure, outOfDate
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            kind = try c.decode(String.self, forKey: .kind)
+            page = try c.decode(Int.self, forKey: .page)
+            status = try c.decode(String.self, forKey: .status)
+            fields = try c.decode(Fields.self, forKey: .fields)
+            unsure = try c.decodeIfPresent([String].self, forKey: .unsure) ?? []
+            outOfDate = try c.decodeIfPresent(Bool.self, forKey: .outOfDate) ?? false
+        }
     }
 
     let pages: [Page]
     let items: [DraftItem]
     var extracts: [Extract]?
     let savedAs: [SavedAs]
+
+    /// Replaces the matching draft item when `fixed` is at least as new.
+    func applying(_ fixed: DraftItem) -> DocumentItems {
+        let updated = items.map { item in
+            guard item.id == fixed.id else { return item }
+            return (fixed.version ?? 0) >= (item.version ?? 0) ? fixed : item
+        }
+        return DocumentItems(pages: pages, items: updated, extracts: extracts, savedAs: savedAs)
+    }
 }
 
 /// What Rufi AI drafted from a page and the person hasn't saved yet: never

@@ -76,6 +76,18 @@ nonisolated struct DoseDay: Equatable, Identifiable, Sendable {
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 
+    /// "Last 14 days" when ending on `today`, else "14 days to 24 Dec 2026".
+    static func heading(to last: String, today: String?) -> String {
+        today == last ? "Last 14 days" : "14 days to \(Words.printed(last))"
+    }
+
+    /// What VoiceOver says for a 14-day strip: speaks the actual end date when
+    /// the cached history ends before today.
+    static func spoken(_ days: [DoseDay], today: String?, summary: Bool = true) -> String {
+        let span = days.last.map { heading(to: $0.day, today: today) } ?? "Last 14 days"
+        return summary ? "\(span). \(said(days))" : span
+    }
+
     /// What stands out, under the strip: "Skipped Sun 20", "Corrected Tue 22".
     static func note(_ days: [DoseDay]) -> String? {
         let odd = days.filter { $0.mark == .skipped || $0.mark == .corrected }

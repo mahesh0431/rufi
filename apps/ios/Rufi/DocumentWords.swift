@@ -33,14 +33,22 @@ extension Words {
         return [what, document.unreadable ? nil : document.lab].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// What was found in a paper that isn't a lab report: its name, and how
-    /// it is written there.
-    static func found(_ extract: DocumentItems.Extract) -> (title: String, detail: String) {
+    /// What was found in a paper that isn't a lab report: its name, how it is
+    /// written there, its status, and any uncertainty or stale-copy warnings.
+    nonisolated static func found(_ extract: DocumentItems.Extract) -> (title: String, detail: String, status: String, warnings: [String]) {
         let fields = extract.fields
         let title = fields.display_name ?? fields.name ?? fields.substance ?? fields.title ?? fields.reason ?? fields.doctor
         let detail = [fields.strength, fields.amount, fields.directions, fields.reaction, fields.severity,
                       fields.reason == title ? nil : fields.reason, fields.doctor == title ? nil : fields.doctor, fields.place]
-        return (title ?? noun(kind: extract.kind), detail.compactMap(\.self).joined(separator: " · "))
+            .compactMap(\.self).joined(separator: " · ")
+        let status = extract.outOfDate ? "Out of date"
+            : extract.status == "saved" ? "Saved"
+            : extract.status == "dismissed" ? "Set aside"
+            : "Not saved"
+        var warnings: [String] = []
+        if extract.outOfDate { warnings.append("This page was read again") }
+        warnings.append(contentsOf: extract.unsure.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        return (title ?? noun(kind: extract.kind), detail, status, warnings)
     }
 
     /// Once nothing waits: whether anything was saved; none while something waits.

@@ -95,34 +95,39 @@ struct SavedList<Answer, Content: View>: View {
     }
 }
 
+/// A read kept in memory while Rufi is open.
+nonisolated struct KeptRead<Answer: Sendable>: Sendable {
+    let answer: Answer
+    let at: Date
+}
+
 /// Reads `path` for a page, again when Rufi is back and on a pull, and
 /// every 3 seconds while `again` says so (a document being read); the last
 /// read stays while Rufi can't be reached.
 struct Reading<Answer: Decodable & Sendable, Content: View>: View {
     let shell: Shell
     let path: String
+    var revision: Int = 0
     var again: (Answer) -> Bool = { _ in false }
     /// The read itself: `path` under the person's routes, unless a page reads more.
     var load: ((Shell) async throws(Door.Problem) -> Answer)?
-    @ViewBuilder let content: (Answer, Date) -> Content
-    @State private var read: Kept?
+    @ViewBuilder let content: (Answer, Date, @escaping (Answer) -> Void) -> Content
+    @State private var read: KeptRead<Answer>?
     @State private var problem: String?
-
-    /// A read and when it came.
-    private struct Kept: Sendable {
-        let answer: Answer
-        let at: Date
-    }
 
     var body: some View {
         Group {
-            if let shown = read ?? shell.kept[path] as? Kept {
-                content(shown.answer, shown.at)
+            if let shown = read ?? shell.kept[path] as? KeptRead<Answer> {
+                content(shown.answer, shown.at) { updated in
+                    let kept = KeptRead(answer: updated, at: .now)
+                    read = kept
+                    shell.kept[path] = kept
+                }
             } else {
                 Waiting(shell: shell, problem: problem)
             }
         }
-        .task(id: shell.fresh) { await read() }
+        .task(id: "\(shell.fresh):\(revision)") { await read() }
         .refreshable { await read() }
         // Each read that says so starts the next after a moment.
         .task(id: read?.at) {
@@ -135,8 +140,9 @@ struct Reading<Answer: Decodable & Sendable, Content: View>: View {
     private func read() async {
         do throws(Door.Problem) {
             let answer: Answer = if let load { try await load(shell) } else { try await shell.read(path) }
-            read = Kept(answer: answer, at: .now)
-            shell.kept[path] = read
+            let kept = KeptRead(answer: answer, at: .now)
+            read = kept
+            shell.kept[path] = kept
             problem = nil
         } catch {
             problem = error.shown ?? problem

@@ -163,7 +163,7 @@ struct DoseStrip: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .accessibilityElement(children: picked == nil ? .ignore : .contain)
-        .accessibilityLabel(picked == nil ? "Last 14 days. \(DoseDay.said(days))" : "Last 14 days")
+        .accessibilityLabel(DoseDay.spoken(days, today: today, summary: picked == nil))
     }
 
     private func column(_ day: DoseDay, chosen: Bool) -> some View {

@@ -46,7 +46,14 @@ struct BrowseScreen: View {
                     searchField
 
                     if trimmedQuery.isEmpty {
-                        if SignalsCard.has(shell.history) { SignalsCard(shell: shell) }
+                        if SignalsCard.has(shell.history, now: shell.clock) {
+                            SignalsCard(shell: shell)
+                        } else if SignalsCard.hasAny(shell.history, device: shell.device?.overview) {
+                            row("waveform.path.ecg", "Signals", "") {
+                                Task { await shell.go(Navigator.signalsPath(person)) }
+                            }
+                            .focusCard(theme)
+                        }
                         ThreadsCard(shell: shell)
                         pagesCard(pages)
                         if let health, shell.device?.overview.sources.isEmpty == true { AppleHealthRow(shell: shell, health: health) }

@@ -163,8 +163,9 @@ struct ThreadView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         if let latest = main.shown {
-                            HeroValue(value: latest.value ?? "", unit: latest.unit, flag: latest.flag,
-                                      under: [main.test.name, Words.printed(latest.measured)].compactMap(\.self).joined(separator: " · "))
+                            let shown = Words.inTest(latest, unit: main.test.unit)
+                            HeroValue(value: shown.value, unit: shown.unit, flag: latest.flag,
+                                      under: [main.test.name, Words.printed(latest.measured), shown.written].compactMap(\.self).joined(separator: " · "))
                         }
                         LabChart(input: ChartInput(points: ChartMath.points(main.line), range: main.range, marks: page.marks,
                                                    tracks: page.tracks, today: shell.currentToday?.day),

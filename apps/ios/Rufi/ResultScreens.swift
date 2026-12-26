@@ -80,8 +80,11 @@ struct TestView: View {
             VitalView(shell: shell, screen: screen, opened: id)
         } else {
             let rows = page.values.map(\.row)
+            let latest = rows.first(where: { $0.problem == nil && $0.kind == "result" })
+            let visibleUnit = latest.map { Words.inTest($0, unit: page.test.unit).unit } ?? nil
+            let common = Words.commonRowUnit(rows, testUnit: page.test.unit, visibleUnit: visibleUnit)
             List {
-                if let latest = rows.first(where: { $0.problem == nil && $0.kind == "result" }) {
+                if let latest {
                     let shown = Words.inTest(latest, unit: page.test.unit)
                     Section {
                         VStack(alignment: .leading, spacing: 12) {
@@ -101,7 +104,7 @@ struct TestView: View {
                     if page.values.isEmpty {
                         Text("No values in your health record now.").foregroundStyle(.secondary)
                     }
-                    ForEach(page.values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: page.test.unit) }
+                    ForEach(page.values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: page.test.unit, commonUnit: common) }
                 } header: {
                     Text(Words.plural(page.values.count, "value", "values"))
                 }
@@ -125,6 +128,7 @@ struct ValueLine: View {
     let shell: Shell
     let value: TestPage.Value
     let unit: String?
+    var commonUnit: String?
     @State private var read: RecordDetail?
     @State private var first: RecordDetail?
     @State private var opened = true
@@ -136,6 +140,7 @@ struct ValueLine: View {
             Text("Can't show this row.").foregroundStyle(.secondary)
         } else {
             let shown = Words.inTest(row, unit: unit)
+            let rowUnit = Words.rowUnit(shown: shown.unit, common: commonUnit)
             let source = Self.source(read)
             VStack(alignment: .leading, spacing: 6) {
                 ViewThatFits(in: .horizontal) {
@@ -143,13 +148,13 @@ struct ValueLine: View {
                         date(row)
                         from(row, source)
                         Spacer(minLength: 6)
-                        ValueText(value: shown.value, unit: nil, flag: row.flag)
+                        ValueText(value: shown.value, unit: rowUnit, flag: row.flag)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             date(row)
                             Spacer(minLength: 6)
-                            ValueText(value: shown.value, unit: nil, flag: row.flag)
+                            ValueText(value: shown.value, unit: rowUnit, flag: row.flag)
                         }
                         from(row, source)
                     }

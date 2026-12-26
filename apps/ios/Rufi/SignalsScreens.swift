@@ -23,39 +23,82 @@ extension HealthBentoMetric {
     }
 }
 
+/// The 7-day summary for the shared Signals card, aligned to the live
+/// reporting day rather than the cached history's end date.
+nonisolated struct SignalsSummary: Equatable, Sendable {
+    struct Metric: Equatable, Sendable {
+        let metric: HealthBentoMetric
+        let values: [Double?]
+        let latest: Double?
+        let latestDay: String?
+        let isToday: Bool
+    }
+
+    let today: String
+    let days: [String]
+    let metrics: [Metric]
+
+    var hasData: Bool { metrics.contains { $0.latest != nil } }
+    var hasToday: Bool { metrics.contains(where: \.isToday) }
+
+    init(history: HealthHistory, now: Date) {
+        let today = HealthDates.localDate(of: now, in: history.zone)
+        self.today = today
+        let days = (0..<7).reversed().compactMap { Words.days(before: today, $0) }
+        self.days = days
+        metrics = HealthBentoMetric.allCases.map { metric in
+            let values = days.map { history.daysByDate[$0]?.value(for: metric) }
+            let latestIndex = values.lastIndex { $0 != nil }
+            let latest = latestIndex.flatMap { values[$0] }
+            let latestDay = latestIndex.map { days[$0] }
+            return Metric(metric: metric, values: values, latest: latest, latestDay: latestDay, isToday: latestDay == today)
+        }
+    }
+
+    func metric(_ metric: HealthBentoMetric) -> Metric {
+        metrics.first { $0.metric == metric }
+            ?? Metric(metric: metric, values: Array(repeating: nil, count: 7), latest: nil, latestDay: nil, isToday: false)
+    }
+}
+
 /// Sleep, resting heart rate, steps and active energy on one card, on Focus
 /// and My Health: today's value and the last 7 days of each.
 struct SignalsCard: View {
     let shell: Shell
     @Environment(\.dynamicTypeSize) private var size
 
-    /// Whether any of the four was measured in the last 7 days.
-    static func has(_ history: HealthHistory) -> Bool {
-        history.days.suffix(7).contains { day in HealthBentoMetric.allCases.contains { day.value(for: $0) != nil } }
+    /// Whether any of the four was measured in the last 7 days ending on `now`.
+    static func has(_ history: HealthHistory, now: Date = .now) -> Bool {
+        SignalsSummary(history: history, now: now).hasData
+    }
+
+    /// Whether there is any browsable signal history or recorded device metric.
+    static func hasAny(_ history: HealthHistory, device: DeviceOverviewPayload?) -> Bool {
+        history.hasAnyData || !(device?.recordedKeys.isEmpty ?? true)
     }
 
     var body: some View {
         let theme = shell.theme
-        let days = Array(shell.history.days.suffix(7))
+        let summary = SignalsSummary(history: shell.history, now: shell.clock)
         Button { Task { await shell.go(Navigator.signalsPath(shell.pairing.person.id)) } } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Text("Signals").font(.headline).foregroundStyle(theme.ink)
                     Spacer()
-                    Text("Today").font(.footnote).foregroundStyle(theme.muted)
+                    Text(summary.hasToday ? "Today" : "Last 7 days").font(.footnote).foregroundStyle(theme.muted)
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
                 Divider()
                 if size.isAccessibilitySize {
                     ForEach(HealthBentoMetric.allCases) { metric in
-                        cell(metric, days: days)
+                        cell(summary.metric(metric), today: summary.today)
                         if metric != HealthBentoMetric.allCases.last { Divider() }
                     }
                 } else {
-                    row(.sleep, .restingHR, days: days)
+                    row(summary.metric(.sleep), summary.metric(.restingHR), today: summary.today)
                     Divider()
-                    row(.steps, .activeEnergy, days: days)
+                    row(summary.metric(.steps), summary.metric(.activeEnergy), today: summary.today)
                 }
             }
             .contentShape(.rect)
@@ -65,32 +108,29 @@ struct SignalsCard: View {
         .accessibilityHint("Opens Signals")
     }
 
-    private func row(_ first: HealthBentoMetric, _ second: HealthBentoMetric, days: [DaySummary]) -> some View {
+    private func row(_ first: SignalsSummary.Metric, _ second: SignalsSummary.Metric, today: String) -> some View {
         HStack(spacing: 0) {
-            cell(first, days: days)
+            cell(first, today: today)
             Divider()
-            cell(second, days: days)
+            cell(second, today: today)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func cell(_ metric: HealthBentoMetric, days: [DaySummary]) -> some View {
+    private func cell(_ item: SignalsSummary.Metric, today: String) -> some View {
         let theme = shell.theme
-        let values = days.map { $0.value(for: metric) }
-        // Today's, else the latest day's with its date.
-        let latest = days.last { $0.value(for: metric) != nil }
-        let parts = metric.parts(latest?.value(for: metric))
+        let parts = item.metric.parts(item.latest)
         return VStack(alignment: .leading, spacing: 4) {
-            Text(metric.fullTitle).font(.footnote).foregroundStyle(theme.muted)
+            Text(item.metric.fullTitle).font(.footnote).foregroundStyle(theme.muted)
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 Text("\(Text(parts.value).font(.title3.weight(.semibold)).foregroundStyle(theme.ink)) \(Text(parts.unit).font(.caption).foregroundStyle(theme.muted))")
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 2)
-                MiniDays(values: values, line: metric.usesLineChart)
+                MiniDays(values: item.values, line: item.metric.usesLineChart)
             }
-            if let latest, latest.localDate != shell.history.todayLocalDate {
-                Text(Words.monthDay(latest.localDate)).font(.caption2).foregroundStyle(theme.muted)
-            } else if latest == nil {
+            if let latestDay = item.latestDay, latestDay != today {
+                Text(Words.monthDay(latestDay)).font(.caption2).foregroundStyle(theme.muted)
+            } else if item.latestDay == nil {
                 Text("No data").font(.caption2).foregroundStyle(theme.muted)
             }
         }
@@ -173,12 +213,13 @@ struct SignalsScreen: View {
     private var history: HealthHistory { shell.history }
 
     var body: some View {
-        let shown = window ?? SignalsWindow(.quarter, today: history.todayLocalDate)
+        let liveToday = HealthDates.localDate(of: shell.clock, in: history.zone)
+        let shown = window ?? SignalsWindow(.quarter, today: liveToday)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if history.hasAnyData {
                     Picker("Period", selection: Binding { shown.range } set: {
-                        window = SignalsWindow($0, today: history.todayLocalDate)
+                        window = SignalsWindow($0, today: liveToday)
                     }) {
                         ForEach(SignalsWindow.Range.allCases) { Text($0.title).tag($0) }
                     }
@@ -427,7 +468,7 @@ private struct SignalDates: View {
 
 /// The symptoms and visits on the days picked, as the record has them, side
 /// by side and with nothing said of cause.
-private struct SameDays: View {
+struct SameDays: View {
     let shell: Shell
     let days: SignalsWindow
 
@@ -451,19 +492,50 @@ private struct SameDays: View {
     }
 
     /// "7–13 Sep", "since 2 Apr", "9 Sep".
-    private static func dates(_ row: RecordRow) -> String {
-        guard let from = (row.kind == "visit" ? row.date : row.onset)?.date else { return "" }
-        if row.kind == "visit" { return Words.monthDay(String(from.prefix(10))) }
-        return row.ended.map { Words.days(from, $0.date) } ?? "since \(Words.monthDay(from))"
+    nonisolated static func dates(_ row: RecordRow) -> String {
+        guard let from = (row.kind == "visit" ? row.date : row.onset)?.date, from.count >= 10 else { return "" }
+        let start = String(from.prefix(10))
+        if let ended = row.ended?.date, ended.count >= 10 {
+            return Words.days(start, String(ended.prefix(10)))
+        }
+        if row.kind == "symptom", row.status == "ongoing" {
+            return "since \(Words.monthDay(start))"
+        }
+        return Words.monthDay(start)
     }
 
     static func rows(_ shell: Shell, on window: SignalsWindow) -> [RecordRow] {
-        guard window.picked != nil, let first = window.pickedDays.first, let last = window.pickedDays.last else { return [] }
         let all = [OfflinePage.symptoms, .visits].flatMap { ((shell.pages[$0]?.value as? RecordPage)?.groups ?? []).flatMap(\.rows.rows) }
-        return all.filter { row in
-            guard row.problem == nil, row.status != "planned", let from = (row.kind == "visit" ? row.date : row.onset)?.date, from.count >= 10 else { return false }
-            let to = row.kind == "visit" ? from : row.ended?.date ?? from
-            return String(from.prefix(10)) <= last && String(to.prefix(10)) >= first
+        return matching(all, on: window)
+    }
+
+    /// Completed visits over their recorded interval, and symptoms over their
+    /// recorded interval (extending explicitly ongoing ones through the
+    /// reporting day, while keeping unknown dates uncertain).
+    nonisolated static func matching(_ rows: [RecordRow], on window: SignalsWindow) -> [RecordRow] {
+        guard window.picked != nil, let first = window.pickedDays.first, let last = window.pickedDays.last else { return [] }
+        return rows.filter { row in
+            guard row.problem == nil, row.removed != true else { return false }
+            switch row.kind {
+            case "visit":
+                guard row.status == "completed", let from = row.date?.date, from.count >= 10 else { return false }
+                let start = String(from.prefix(10))
+                let end = (row.ended?.date).flatMap { $0.count >= 10 ? max(start, String($0.prefix(10))) : nil } ?? start
+                return start <= last && end >= first
+            case "symptom":
+                guard let from = row.onset?.date, from.count >= 10 else { return false }
+                let start = String(from.prefix(10))
+                let end: String = if let ended = row.ended?.date, ended.count >= 10 {
+                    max(start, String(ended.prefix(10)))
+                } else if row.status == "ongoing" {
+                    max(start, window.today)
+                } else {
+                    start
+                }
+                return start <= last && end >= first
+            default:
+                return false
+            }
         }
     }
 }
@@ -496,6 +568,11 @@ struct OtherSignals: View {
         if let health, overview?.sources.isEmpty == true, sections.isEmpty { AppleHealthRow(shell: shell, health: health) }
     }
 
+    nonisolated static func dayLabel(_ date: String, reportingZone: String, now: Date) -> String {
+        let zone = TimeZone(identifier: reportingZone) ?? .current
+        return date == HealthDates.localDate(of: now, in: zone) ? "Today" : Words.printed(date)
+    }
+
     @ViewBuilder private func line(_ item: SignalCatalogItem, _ overview: DeviceOverviewPayload) -> some View {
         let workout = item.key == "workout" ? overview.recentWorkouts.first : nil
         let latest = overview.metrics.first { $0.key == item.key }?.latest
@@ -503,7 +580,7 @@ struct OtherSignals: View {
         let value = workout.map { "\(SignalCatalogItem.formatWorkoutActivity($0.activity)) · \(SignalCatalogItem.formatActiveMinutes($0.activeMin))" }
             ?? SignalCatalogItem.formatValue(key: item.key, value: latest?.value, value2: latest?.value2, label: latest?.label)
         Opens { Task { await shell.go(Navigator.signalPath(person, metric: item.key)) } } label: {
-            RecordLine(title: item.title, detail: date.map { $0 == overview.today ? "Today" : Words.printed($0) } ?? "") {
+            RecordLine(title: item.title, detail: date.map { Self.dayLabel($0, reportingZone: overview.reportingZone, now: shell.clock) } ?? "") {
                 Text(value).foregroundStyle(theme.ink).monospacedDigit().multilineTextAlignment(.trailing)
             }
         }

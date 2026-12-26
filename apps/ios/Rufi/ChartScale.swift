@@ -130,6 +130,20 @@ nonisolated enum ChartMath {
         let end = min(to, days.upperBound, now ?? to)
         return end < start ? nil : start...end
     }
+
+    /// Places a track's bar on `plot`: draws the exact span when wide enough,
+    /// or a centered 5-point dot when subpixel so it never stretches past its stop.
+    static func trackSpan(_ bar: ClosedRange<Double>, over days: ClosedRange<Double>, in plot: CGRect) -> (x: CGFloat, width: CGFloat, dot: Bool) {
+        let range = max(days.upperBound - days.lowerBound, 1e-9)
+        let start = plot.minX + CGFloat((bar.lowerBound - days.lowerBound) / range) * plot.width
+        let end = plot.minX + CGFloat((bar.upperBound - days.lowerBound) / range) * plot.width
+        let span = max(0, end - start)
+        if span < 5 {
+            let x = min(max((start + end) / 2 - 2.5, plot.minX), max(plot.minX, plot.maxX - 5))
+            return (x, 5, true)
+        }
+        return (start, span, false)
+    }
 }
 
 /// A chart placed on its axes, whatever its size.

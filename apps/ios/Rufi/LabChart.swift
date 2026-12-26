@@ -264,10 +264,16 @@ private struct Tracks: View {
             ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
                 VStack(alignment: .leading, spacing: 4) {
                     if let bar = ChartMath.bar(track, over: days, today: today), plot.width > 0 {
-                        let start = place(bar.lowerBound, days, plot)
-                        Capsule().fill(theme.markInk)
-                            .frame(width: max(6, place(bar.upperBound, days, plot) - start), height: 5)
-                            .offset(x: start)
+                        let placed = ChartMath.trackSpan(bar, over: days, in: plot)
+                        if placed.dot {
+                            Circle().fill(theme.markInk)
+                                .frame(width: placed.width, height: 5)
+                                .offset(x: placed.x)
+                        } else {
+                            Capsule().fill(theme.markInk)
+                                .frame(width: placed.width, height: 5)
+                                .offset(x: placed.x)
+                        }
                     }
                     Text("\(Text(track.name).fontWeight(.medium).foregroundStyle(theme.ink)) \(Text(track.note).foregroundStyle(theme.muted))")
                         .font(.caption)

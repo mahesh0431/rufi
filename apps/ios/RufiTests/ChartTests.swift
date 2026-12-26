@@ -181,4 +181,207 @@ struct ChartTests {
         let chosen = try layout(#"{"v":1,"blocks":[{"kind":"signal","metric":"sleep","when":"always"},{"kind":"signal","metric":"steps","when":"available"}]}"#)
         #expect(chosen.withOneSignalsCard == chosen)
     }
+
+    // MARK: P1 & P2 regression coverage
+
+    @Test func offlineUndoBlocksTakenEveryDayAndMidnightSpeaksEndDate() throws {
+        let pairing = Pairing(origin: URL(string: "https://example.test")!, app: "app-1",
+                              person: .init(id: "asha", name: "Asha"), mac: "Mac", folder: "folder-1")
+        let other = Pairing(origin: URL(string: "https://example.test")!, app: "app-2",
+                            person: .init(id: "other", name: "Other"), mac: "Mac", folder: "folder-1")
+        let medicine = try rows(#"[{"kind":"medicine_use","id":"m","status":"current","times":["08:00"],"started":{"date":"2026-12-01","words":""}}]"#)[0]
+        let logs = (0..<14).reversed().compactMap { offset -> String? in
+            guard let day = Words.days(before: "2026-12-25", offset) else { return nil }
+            return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"m"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
+        }.joined(separator: ",")
+        let doses = try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(logs)]}"#.utf8))
+        let history = DoseHistory(day: "2026-12-25", doses: doses)
+
+        // All 14 taken while synced through today.
+        let synced = DoseDay.of(medicine, history)
+        #expect(synced.count { $0.mark == .taken } == 14)
+        #expect(DoseDay.spoken(synced, today: "2026-12-25") == "Last 14 days. Taken every day")
+
+        // Offline midnight: cache ends yesterday, so VoiceOver speaks the actual end date.
+        #expect(DoseDay.heading(to: "2026-12-25", today: "2026-12-26") == "14 days to 25 Dec 2026")
+        #expect(DoseDay.spoken(synced, today: "2026-12-26") == "14 days to 25 Dec 2026. Taken every day")
+        #expect(DoseDay.spoken(synced, today: nil) == "14 days to 25 Dec 2026. Taken every day")
+
+        // Offline Undo for today (even with slight clock skew) must clear today's mark.
+        let undo = UnsentLog(id: "undo-1", made: .init(pairing), medicine: "m", label: "Med",
+                             doseAt: "2026-12-25T08:00", state: .cleared, loggedAt: "2026-12-25T08:04:00Z")
+        var refused = UnsentLog(id: "refused-1", made: .init(pairing), medicine: "m", label: "Med",
+                                doseAt: "2026-12-24T08:00", state: .cleared, loggedAt: "2026-12-24T09:00:00Z")
+        refused.refused = "Already used"
+        let foreign = UnsentLog(id: "other-1", made: .init(other), medicine: "m", label: "Med",
+                                doseAt: "2026-12-23T08:00", state: .cleared, loggedAt: "2026-12-23T09:00:00Z")
+        let effective = history.applying(pending: [undo, refused, foreign], stored: [], pairing: pairing)
+        let afterUndo = DoseDay.of(medicine, effective)
+        #expect(afterUndo.last?.mark == .notLogged)
+        #expect(afterUndo.count { $0.mark == .taken } == 13)
+        #expect(!DoseDay.said(afterUndo).contains("every day"))
+        #expect(!DoseDay.spoken(afterUndo, today: "2026-12-25").contains("every day"))
+
+        // Reconnect: acknowledged in stored before doses refreshes, then present in server payload.
+        var acked = undo
+        acked.acknowledgedBy = pairing.app
+        let ackedWithNewerTime = UnsentLog(id: acked.id, made: acked.made, medicine: acked.medicine, label: acked.label,
+                                           doseAt: acked.doseAt, state: .cleared, loggedAt: "2026-12-25T08:10:00Z", acknowledgedBy: pairing.app)
+        let afterAck = DoseDay.of(medicine, history.applying(pending: [], stored: [ackedWithNewerTime], pairing: pairing))
+        #expect(afterAck.last?.mark == .notLogged && afterAck.count { $0.mark == .taken } == 13)
+    }
+
+    @Test func draftConfirmationInvalidatesOnChangeAndUnrelatedEditKeepsToCheck() throws {
+        func draft(version: Int, value: String, unit: String = "mg/dL", originalValue: String = "98",
+                   originalUnit: String = "mg/dL", status: String = "pending", outOfDate: Bool = false) throws -> DraftItem {
+            try JSONDecoder().decode(DraftItem.self, from: Data(#"""
+            {"id":"d1","version":\#(version),"page":1,"status":"\#(status)",
+             "fields":{"test_name":"LDL","value_text":"\#(value)","unit":"\#(unit)"},
+             "original":{"test_name":"LDL","value_text":"\#(originalValue)","unit":"\#(originalUnit)"},
+             "unsure":["Smudged digit"],"quote":"LDL | 9[8?] | mg/dL","outOfDate":\#(outOfDate)}
+            """#.utf8))
+        }
+        let v1 = try draft(version: 1, value: "98")
+        let confirmation = DraftConfirmation(v1)
+        #expect(confirmation.matches(v1))
+        // Mac changes LDL from 98 -> 93 (version 2): confirmation must not apply.
+        let v2Changed = try draft(version: 2, value: "93")
+        #expect(!confirmation.matches(v2Changed))
+        // Same value on a fresh version or out-of-date item: confirmation must not carry over.
+        #expect(!confirmation.matches(try draft(version: 2, value: "98")))
+        #expect(!confirmation.matches(try draft(version: 1, value: "98", outOfDate: true)))
+        #expect(!confirmation.matches(try draft(version: 1, value: "98", status: "saved")))
+        // An unrelated field edit (unit capitalization) must not suppress checking an uncertain digit.
+        let unitFixed = try draft(version: 2, value: "98", unit: "mg/dL", originalValue: "98", originalUnit: "mg/dl")
+        #expect(unitFixed.toCheck)
+        #expect(!v2Changed.toCheck)
+        // Reconciling a newer fixed item replaces the kept draft item; an older one does not.
+        let items = DocumentItems(pages: [], items: [v1], extracts: [], savedAs: [])
+        #expect(items.applying(v2Changed).items.first?.fields.value_text == "93")
+        #expect(items.applying(v2Changed).applying(v1).items.first?.fields.value_text == "93")
+    }
+
+    @Test func convertedClinicVitalAndUnconvertedHistoryUnitsStayExact() throws {
+        // Mixed-unit clinic-only weight: 154 lb converted to 69.85 kg, plus 70 kg.
+        let converted = try rows(#"""
+        [{"kind":"result","id":"w1","value":"154","number":154,"unit":"lb","test_number":69.85},
+         {"kind":"result","id":"w2","value":"70","number":70,"unit":"kg","test_number":70}]
+        """#)
+        let hero = Words.inTest(converted[0], unit: "kg")
+        #expect(hero.value == "69.85" && hero.unit == "kg" && hero.written == "written as 154 lb")
+        let commonConverted = Words.commonRowUnit(converted, testUnit: "kg", visibleUnit: hero.unit)
+        #expect(commonConverted == "kg")
+        #expect(Words.rowUnit(shown: hero.unit, common: commonConverted) == nil)
+
+        // Unconverted clinic row (no test_number) beside a kg row: no common unit, preserve both units!
+        let unconverted = try rows(#"""
+        [{"kind":"result","id":"w1","value":"154","number":154,"unit":"lb"},
+         {"kind":"result","id":"w2","value":"70","number":70,"unit":"kg","test_number":70}]
+        """#)
+        let rawHero = Words.inTest(unconverted[0], unit: "kg")
+        #expect(rawHero.value == "154" && rawHero.unit == "lb" && rawHero.written == nil)
+        let commonMixed = Words.commonRowUnit(unconverted, testUnit: "kg", visibleUnit: rawHero.unit)
+        #expect(commonMixed == nil)
+        #expect(Words.rowUnit(shown: Words.inTest(unconverted[0], unit: "kg").unit, common: commonMixed) == "lb")
+        #expect(Words.rowUnit(shown: Words.inTest(unconverted[1], unit: "kg").unit, common: commonMixed) == "kg")
+        // With no visible unit at all, row unit is preserved.
+        #expect(Words.rowUnit(shown: "kg", common: nil) == "kg")
+    }
+
+    @Test func cachedSignalsRollOverAfterReportingZoneMidnight() throws {
+        let history = try JSONDecoder().decode(SyncedHistory.self, from: Data(#"""
+        {"from":"2026-01-01","to":"2026-12-19","reportingZone":"America/Los_Angeles",
+         "days":[{"date":"2026-12-19","steps":8400,"restingHrBpm":62,"workouts":[]}]}
+        """#.utf8)).history()
+        // Saturday evening in Los Angeles (UTC 2026-12-20T06:00Z = Sat 2026-12-19 22:00 PST).
+        let saturday = try Date("2026-12-20T06:00:00Z", strategy: .iso8601)
+        let onSat = SignalsSummary(history: history, now: saturday)
+        #expect(onSat.today == "2026-12-19" && onSat.hasToday && onSat.hasData)
+        #expect(onSat.metric(.steps).isToday && onSat.metric(.steps).values.last == 8400)
+        // Sunday morning in Los Angeles (UTC 2026-12-20T16:00Z = Sun 2026-12-20 08:00 PST).
+        let sunday = try Date("2026-12-20T16:00:00Z", strategy: .iso8601)
+        let onSun = SignalsSummary(history: history, now: sunday)
+        #expect(onSun.today == "2026-12-20" && !onSun.hasToday && onSun.hasData)
+        #expect(onSun.days.last == "2026-12-20")
+        #expect(onSun.metric(.steps).values[6] == nil && onSun.metric(.steps).values[5] == 8400)
+        #expect(onSun.metric(.steps).latestDay == "2026-12-19" && !onSun.metric(.steps).isToday)
+        #expect(OtherSignals.dayLabel("2026-12-19", reportingZone: "America/Los_Angeles", now: saturday) == "Today")
+        #expect(OtherSignals.dayLabel("2026-12-19", reportingZone: "America/Los_Angeles", now: sunday) == "19 Dec 2026")
+        // Older than 7 days: 7-day card hides, but Signals remains browsable via hasAny.
+        let tenDaysLater = try Date("2026-12-30T16:00:00Z", strategy: .iso8601)
+        #expect(!SignalsCard.has(history, now: tenDaysLater))
+        #expect(SignalsCard.hasAny(history, device: nil))
+    }
+
+    @Test func prescriptionExtractsPreserveUncertaintyAndStaleCopyWarnings() throws {
+        let items = try JSONDecoder().decode(DocumentItems.self, from: Data(#"""
+        {"pages":[{"position":1,"state":"read","why":null}],
+         "items":[{"id":"bp-1","version":1,"page":1,"status":"pending",
+                   "fields":{"test_name":"Blood pressure","value_text":"138/86","unit":"mmHg"},
+                   "original":{"test_name":"Blood pressure","value_text":"138/86","unit":"mmHg"},
+                   "unsure":[],"quote":"BP 138/86","outOfDate":false}],
+         "extracts":[
+           {"id":"ex-fresh","kind":"medicine_use","page":1,"status":"pending",
+            "fields":{"name":"Amlodipine","strength":"5 mg","directions":"Once daily"},
+            "unsure":["Strength digit blurred"],"outOfDate":false},
+           {"id":"ex-stale","kind":"medicine_use","page":1,"status":"saved",
+            "fields":{"name":"Amlodipine","strength":"10 mg","directions":"Twice daily"},
+            "unsure":["From earlier scan"],"outOfDate":true}
+         ],
+         "savedAs":[]}
+        """#.utf8))
+        let extracts = try #require(items.extracts)
+        #expect(extracts.count == 2 && !extracts[0].outOfDate && extracts[1].outOfDate)
+        let fresh = Words.found(extracts[0])
+        #expect(fresh.status == "Not saved" && fresh.warnings == ["Strength digit blurred"])
+        let stale = Words.found(extracts[1])
+        #expect(stale.status == "Out of date" && stale.warnings == ["This page was read again", "From earlier scan"])
+    }
+
+    @Test func signalsSameDaysExcludesCancelledVisitsAndKeepsOngoingSymptoms() throws {
+        let records = try rows(#"""
+        [{"kind":"visit","id":"v-cancelled","status":"cancelled","date":{"date":"2026-09-09","words":""},"doctor":"Dr Rao","reason":"Cardiology"},
+         {"kind":"visit","id":"v-planned","status":"planned","date":{"date":"2026-09-10","words":""},"doctor":"Dr Iyer","reason":"Check-up"},
+         {"kind":"visit","id":"v-done","status":"completed","date":{"date":"2026-09-09","words":""},"doctor":"Dr Patel","reason":"Follow-up"},
+         {"kind":"visit","id":"v-stay","status":"completed","date":{"date":"2026-09-05","words":""},"ended":{"date":"2026-09-08","words":""},"place":"City Hospital","reason":"Observation"},
+         {"kind":"symptom","id":"s-ongoing","status":"ongoing","name":"Fatigue","onset":{"date":"2026-09-01","words":""}},
+         {"kind":"symptom","id":"s-resolved-no-end","status":"resolved","name":"Fever","onset":{"date":"2026-09-01","words":""}},
+         {"kind":"symptom","id":"s-unknown","status":"unknown","name":"Dizziness","onset":{"date":"2026-09-01","words":""}},
+         {"kind":"symptom","id":"s-resolved-ended","status":"resolved","name":"Cough","onset":{"date":"2026-09-01","words":""},"ended":{"date":"2026-09-05","words":""}}]
+        """#)
+        var window = SignalsWindow(.month, today: "2026-09-16")
+        window.pick(try #require(window.days.firstIndex(of: "2026-09-10"))) // 7–13 Sep 2026
+        let matched = SameDays.matching(records, on: window)
+        #expect(matched.map(\.id) == ["v-done", "v-stay", "s-ongoing"])
+        #expect(SameDays.dates(matched[0]) == "9 Sep")
+        #expect(SameDays.dates(matched[1]) == "5–8 Sep")
+        #expect(SameDays.dates(matched[2]) == "since 1 Sep")
+        #expect(SameDays.dates(records[5]) == "1 Sep")
+    }
+
+    @Test func yearHistoryRetainsLeftEdgeOf52WeekWindowAndShortBarsStayBounded() throws {
+        // P2 #3: On Sunday 1 March 2026, 52-week window starts 3 March 2025.
+        let history = try JSONDecoder().decode(SyncedHistory.self, from: Data(#"""
+        {"from":"2025-02-24","to":"2026-03-01","reportingZone":"UTC",
+         "days":[{"date":"2025-03-03","steps":9100,"workouts":[]},{"date":"2026-03-01","steps":5100,"workouts":[]}]}
+        """#.utf8)).history()
+        let year = SignalsWindow(.year, today: "2026-03-01")
+        #expect(year.days.first == "2025-03-03")
+        #expect(history.daysByDate["2025-03-03"]?.steps == 9100)
+        #expect(year.values(.steps, in: history).first == 9100)
+        #expect(SignalsWindow.average(year.values(.steps, in: history)) == 7100)
+
+        // P2 #4: A 1-day medicine bar on a 2-year 300pt plot draws a centered 5pt dot, never stretching right.
+        let day = { (date: String) in try #require(ChartMath.day(date)) }
+        let spanDays = try day("2024-01-01")...day("2026-01-01")
+        let plot = CGRect(x: 20, y: 0, width: 300, height: 100)
+        let oneDay = try day("2025-01-01")...day("2025-01-02")
+        let short = ChartMath.trackSpan(oneDay, over: spanDays, in: plot)
+        #expect(short.dot && short.width == 5)
+        let exactStart = plot.minX + CGFloat((oneDay.lowerBound - spanDays.lowerBound) / (spanDays.upperBound - spanDays.lowerBound)) * plot.width
+        #expect(abs((short.x + short.width / 2) - exactStart) < 1)
+        let sixtyDays = try day("2025-01-01")...day("2025-03-02")
+        let long = ChartMath.trackSpan(sixtyDays, over: spanDays, in: plot)
+        #expect(!long.dot && long.width > 20)
+    }
 }

@@ -98,8 +98,11 @@ struct VitalView: View {
 
     private func page(_ vital: Vitals.Vital) -> some View {
         let values = vital.values ?? []
+        let rows = values.map(\.row)
+        let visibleUnit = vital.clinic.map { Words.inTest($0, unit: vital.unit).unit } ?? (vital.home.isEmpty ? nil : vital.unit)
+        let common = Words.commonRowUnit(rows, testUnit: vital.unit, visibleUnit: visibleUnit)
         let input = ChartInput(points: ChartMath.points(vital.line ?? []), home: vital.homePoints,
-                               range: ChartMath.range(values.map(\.row), unit: vital.unit))
+                               range: ChartMath.range(rows, unit: vital.unit))
         return List {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
@@ -116,7 +119,7 @@ struct VitalView: View {
             .listRowBackground(shell.theme.surface)
             if !values.isEmpty {
                 Section(vital.both ? "At the clinic" : Words.plural(values.count, "value", "values")) {
-                    ForEach(values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: vital.unit) }
+                    ForEach(values, id: \.row.id) { ValueLine(shell: shell, value: $0, unit: vital.unit, commonUnit: common) }
                 }
                 .listRowBackground(shell.theme.surface)
             }
@@ -139,8 +142,9 @@ struct VitalView: View {
 
     @ViewBuilder private func heroes(_ vital: Vitals.Vital) -> some View {
         if let clinic = vital.clinic {
-            HeroValue(value: clinic.value ?? "", unit: clinic.unit, flag: clinic.flag,
-                      under: [vital.both ? "Clinic" : nil, Words.printed(clinic.measured)].compactMap(\.self).joined(separator: " · "))
+            let shown = Words.inTest(clinic, unit: vital.unit)
+            HeroValue(value: shown.value, unit: shown.unit, flag: clinic.flag,
+                      under: [vital.both ? "Clinic" : nil, Words.printed(clinic.measured), shown.written].compactMap(\.self).joined(separator: " · "))
         }
         if let home = vital.home.first {
             HeroValue(value: home.text, unit: vital.unit, under: "Home · \(Words.printed(String(home.at.prefix(10))))")

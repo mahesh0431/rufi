@@ -311,7 +311,7 @@ struct TodayScreen: View {
     private func visible(_ block: HomeBlock, in shown: Overview) -> Bool {
         switch block.kind {
         // The Signals card waits for something to show; a widget is as added.
-        case "widget": !block.isOwnSignals || SignalsCard.has(history)
+        case "widget": !block.isOwnSignals || SignalsCard.has(history, now: now)
         case "doses": !(shell.currentToday?.doses.isEmpty ?? true)
         case "needs": !shown.needsYou.documents.isEmpty || shown.needsYou.followUps.contains { $0.state != "coming_up" }
         case "upcoming": !shown.needsYou.upcoming.isEmpty

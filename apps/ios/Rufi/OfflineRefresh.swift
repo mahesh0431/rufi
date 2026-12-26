@@ -28,6 +28,9 @@ extension Shell {
     var history: HealthHistory { pages[.history]?.value as? HealthHistory ?? emptyHistory }
     var device: OfflinePage.Device? { pages[.device]?.value as? OfflinePage.Device }
     var doseHistory: DoseHistory? { pages[.doses]?.value as? DoseHistory }
+    var effectiveDoseHistory: DoseHistory? {
+        doseHistory?.applying(pending: outbox.logs, stored: outbox.stored, pairing: pairing)
+    }
     var documents: [DocumentSummary]? { (pages[.documents]?.value as? DocumentList)?.documents }
     var vitals: [Vitals.Vital]? { (pages[.vitals]?.value as? Vitals)?.vitals }
     var threads: [ThreadSummary]? { (pages[.threads]?.value as? ThreadList)?.threads }
@@ -65,7 +68,7 @@ extension Shell {
     }
 
     func healthDidSync() {
-        schedule([.history, .device])
+        schedule([.history, .device, .vitals])
     }
 
     /// What is shown of these pages may no longer be so, until they are read again.
@@ -83,6 +86,7 @@ extension Shell {
             schedule(OfflinePage.clinical.union([.overview, .today]))
         case .documents:
             outdate([.overview])
+            documentRevision += 1
             schedule([.documents, .overview])
         case .doses:
             outdate([.today])

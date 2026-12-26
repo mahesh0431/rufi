@@ -174,7 +174,7 @@ struct OfflineTests {
         shell.chat.take(.documents)
         #expect(await paths() == ["documents", "overview"])
         shell.healthDidSync()
-        #expect(await paths() == ["active_energy", "device-data", "health-history", "heart_rate", "sleep", "steps"])
+        #expect(await paths() == ["active_energy", "device-data", "health-history", "heart_rate", "sleep", "steps", "vitals"])
     }
 
     @Test func searchReadsTheWholeListAndMergesByNativeDestination() async throws {
@@ -876,5 +876,56 @@ struct OfflineTests {
         let unpaired = Outbox(file: file)
         #expect(unpaired.stored.isEmpty)
         #expect(unpaired.logs == [refused, log])
+    }
+
+    @Test func documentEventsBumpRevisionAndFixReconcilesKeptDocumentForOfflineReopen() throws {
+        defer { clean() }
+        let shell = shell()
+        let before = shell.documentRevision
+        shell.changed(.documents)
+        #expect(shell.documentRevision == before + 1)
+
+        let v1 = try JSONDecoder().decode(DraftItem.self, from: Data(#"""
+        {"id":"item-1","version":1,"page":1,"status":"pending",
+         "fields":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "original":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "unsure":["Smudged"],"quote":"LDL | 9[8?] | mg/dL","outOfDate":false}
+        """#.utf8))
+        let v2 = try JSONDecoder().decode(DraftItem.self, from: Data(#"""
+        {"id":"item-1","version":2,"page":1,"status":"pending",
+         "fields":{"test_name":"LDL","value_text":"93","unit":"mg/dL"},
+         "original":{"test_name":"LDL","value_text":"98","unit":"mg/dL"},
+         "unsure":["Smudged"],"quote":"LDL | 9[8?] | mg/dL","outOfDate":false}
+        """#.utf8))
+        let initial = DocumentRead(items: DocumentItems(pages: [], items: [v1], extracts: [], savedAs: []), reading: nil)
+        shell.kept["documents/doc-1/items"] = KeptRead(answer: initial, at: .now)
+        shell.reconcile(document: "doc-1", fixed: v2)
+        let kept = try #require(shell.kept["documents/doc-1/items"] as? KeptRead<DocumentRead>)
+        #expect(kept.answer.items.items.first?.fields.value_text == "93")
+        #expect(kept.answer.items.items.first?.version == 2)
+    }
+
+    @Test func shellEffectiveDoseHistoryReflectsOfflineUndoAndReconnect() async throws {
+        defer { clean() }
+        let shell = shell()
+        let medicine = try JSONDecoder().decode(Rows.self, from: Data(
+            #"[{"kind":"medicine_use","id":"med-a1","status":"current","times":["08:00"],"started":{"date":"2026-09-20","words":""}}]"#.utf8)).rows[0]
+        let logs = (0..<14).reversed().compactMap { offset -> String? in
+            guard let day = Words.days(before: "2026-10-06", offset) else { return nil }
+            return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
+        }.joined(separator: ",")
+        let doses = try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(logs)]}"#.utf8))
+        shell.pages[.doses] = .init(value: DoseHistory(day: "2026-10-06", doses: doses), at: .now)
+
+        let undo = UnsentLog(id: "undo-offline", made: .init(pairing), medicine: "med-a1", label: "Medicine",
+                             doseAt: "2026-10-06T08:00", state: .cleared, loggedAt: "2026-10-06T09:00:00Z")
+        try shell.outbox.add([undo])
+        let pendingDays = DoseDay.of(medicine, try #require(shell.effectiveDoseHistory))
+        #expect(pendingDays.last?.mark == .notLogged && pendingDays.count { $0.mark == .taken } == 13)
+
+        // Reconnect: outbox delivers and stores acknowledgement before Mac doses payload refreshes.
+        try await shell.outbox.send(to: pairing) { _ in .stored }
+        let ackedDays = DoseDay.of(medicine, try #require(shell.effectiveDoseHistory))
+        #expect(ackedDays.last?.mark == .notLogged && ackedDays.count { $0.mark == .taken } == 13)
     }
 }

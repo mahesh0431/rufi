@@ -33,7 +33,8 @@ struct MedicinesView: View {
                                     .askable(shell, row)
                             } header: {
                                 if row.id == now.first?.id {
-                                    SectionTitle(title: "Taking now", note: shell.doseHistory == nil ? "" : "Last 14 days")
+                                    SectionTitle(title: "Taking now",
+                                                 note: shell.effectiveDoseHistory.map { DoseDay.heading(to: $0.day, today: shell.currentToday?.day) } ?? "")
                                 }
                             }
                             .listRowBackground(theme.surface)
@@ -91,7 +92,7 @@ private struct MedicineCard: View {
                 }
             }
             // One taken as needed has marks only once it is logged.
-            if let history = shell.doseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
+            if let history = shell.effectiveDoseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
                 DoseStrip(days: DoseDay.of(row, history), today: shell.currentToday?.day)
             }
         }
@@ -131,7 +132,7 @@ struct MedicineSections: View {
             if removed { Text("Removed from your health record.") }
         }
         .listRowBackground(theme.surface)
-        if let history = shell.doseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
+        if let history = shell.effectiveDoseHistory, row.times != nil || !history.forMedicine(row.id).doses.doses.isEmpty {
             days(DoseDay.of(row, history), to: history.day)
         }
         if let today = shell.currentToday {
@@ -176,7 +177,7 @@ struct MedicineSections: View {
         return Section {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(shell.currentToday?.day == last ? "Last 14 days" : "14 days to \(Words.printed(last))").font(.headline).foregroundStyle(theme.ink)
+                    Text(DoseDay.heading(to: last, today: shell.currentToday?.day)).font(.headline).foregroundStyle(theme.ink)
                     Spacer()
                     Text("\(days.count { $0.mark == .taken }) taken").font(.footnote).foregroundStyle(theme.muted)
                 }
