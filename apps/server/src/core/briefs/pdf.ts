@@ -3,8 +3,8 @@
 // brief came from, the record-changed line, the AI's Markdown laid out as
 // the page lays it out (headings, paragraphs, lists, tables) and the
 // Sources, with "Page N of M" at each page's foot.
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { svg } from "@rufi/brand/mark";
 import { BRIEF_CHANGED } from "@rufi/contracts/briefs";
 import type {
   List,
@@ -75,13 +75,13 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
     .use(remarkParse)
     .use(remarkGfm)
     .parse(brief.markdown);
-  const mark = svg({
-    palette: "light",
-    expression: "calm",
-    size: 24,
-    ground: "tile",
-    motion: false,
-  });
+  // pdfmake clips the glass and loses the fold when it draws the SVG.
+  const mark = await readFile(
+    new URL(
+      import.meta.resolve("@rufi/brand/mark/assets/png/app-icon-128.png"),
+    ),
+    "base64",
+  );
   const doc: Definition = {
     pageSize: "A4",
     pageMargins: [16 * MM, 16 * MM, 16 * MM, 18 * MM],
@@ -102,7 +102,12 @@ async function drawn(brief: Brief, title: string): Promise<Uint8Array> {
     content: [
       {
         columns: [
-          { svg: mark, width: 20, height: 20, margin: [0, 2, 0, 0] },
+          {
+            image: `data:image/png;base64,${mark}`,
+            width: 20,
+            height: 20,
+            margin: [0, 2, 0, 0],
+          },
           {
             stack: [
               { text: "Visit brief", style: "title" },
