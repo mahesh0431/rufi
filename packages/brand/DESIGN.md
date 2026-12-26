@@ -107,8 +107,8 @@ Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the dra
 ### The shape
 
 - **One fold, part of the page.** The crease is part of the page's outline, and the fold is cut by that outline, so it never sticks out, also while it moves.
-- **It comes from the edge.** On a ground, the page always reaches the bottom edge. It never floats.
-- **Two fuller eyes, a little left of the middle.** They are the only thing on the page.
+- **It comes from the edge.** In the app, Rufi always rises from behind an edge, and on the round badge the page reaches the bottom. Only the app icon shows the whole page, with even margins and its eyes in the middle, and it keeps still.
+- **Two fuller eyes, a little left of the middle** (centred on the app icon). They are the only thing on the page.
 
 ### Palettes
 
