@@ -77,7 +77,7 @@ try {
   // the iPhone app. Its icon is square and full-bleed, as iOS cuts the shape: light, dark, and grey on nothing for iOS to tint
   await png(still({ size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon.png', { opaque: true });
   await png(still({ palette: 'dark', size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Dark.png', { opaque: true });
-  const TINT = { bg: 'none', paper: '#F2F2F2', accent: '#A6A6A6', ink: '#1F1F1F' };
+  const TINT = { bg: 'none', paper: '#F2F2F2', accent: '#A6A6A6', ink: '#1F1F1F', cast: '#000000', castAt: 0.35, foldAt: 0.3 };
   await png(still({ palette: TINT, size: 1024, ground: 'square' }), 1024, 'ios/AppIcon.appiconset/AppIcon-Tinted.png');
   // at the sizes and depths PeekingRufi.swift draws them
   const PEEKS = {

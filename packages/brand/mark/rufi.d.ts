@@ -15,6 +15,10 @@ export interface Palette {
   /** The fine line around a page with no ground, and how strong it is, 0 to 1. */
   line?: string;
   lineAt?: number;
+  /** The app icon's soft shadow, and how strong it is under the page and under the fold, 0 to 1. */
+  cast?: string;
+  castAt?: number;
+  foldAt?: number;
 }
 
 export type PaletteKey = "light" | "dark";
@@ -61,7 +65,7 @@ export interface SvgOptions {
   expression?: ExpressionKey;
   /** Pixels: the height. */
   size?: number;
-  /** tile: the rounded app icon; circle: a badge; square: full-bleed, for a system that cuts its own shape; none: the page alone. */
+  /** tile: the rounded app icon; circle: a badge; square: full-bleed, for a system that cuts its own shape; none: the page alone. Calm on a tile or a square is the app icon: the whole page, still. */
   ground?: "none" | "tile" | "circle" | "square";
   /** false: still; class names such as "blink perk": that motion; left out: the expression's own. */
   motion?: false | string;
