@@ -430,6 +430,15 @@ nonisolated enum Words {
         return sameUnit(shown, common) ? nil : shown
     }
 
+    /// The unit a chart should show at rest: `chartUnit` whenever it is non-empty
+    /// and the headline above doesn't unambiguously supply that same unit.
+    static func chartUnitLabel(chartUnit: String?, headlineUnits: [String?]) -> String? {
+        guard let chartUnit, !chartUnit.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let shown = headlineUnits.compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !shown.isEmpty, shown.allSatisfy({ sameUnit($0, chartUnit) }) else { return chartUnit }
+        return nil
+    }
+
     /// "Measured 12 Aug 2026 · entered in Rufi at 09:01 on 13 Aug 2026".
     static func entered(_ row: RecordRow, at entered: String?) -> String {
         [row.measured.map { "Measured \(printed($0.date))" }, entered.map { "entered in Rufi \(time($0))" }]

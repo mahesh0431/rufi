@@ -162,6 +162,7 @@ struct ThreadView: View {
             if let main = page.main, main.test.problem == nil {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
+                        let headlineUnit = main.shown.flatMap { Words.inTest($0, unit: main.test.unit).unit }
                         if let latest = main.shown {
                             let shown = Words.inTest(latest, unit: main.test.unit)
                             HeroValue(value: shown.value, unit: shown.unit, flag: latest.flag,
@@ -169,7 +170,9 @@ struct ThreadView: View {
                         }
                         LabChart(input: ChartInput(points: ChartMath.points(main.line), range: main.range, marks: page.marks,
                                                    tracks: page.tracks, today: shell.currentToday?.day),
-                                 unit: main.test.unit, height: 210)
+                                 unit: main.test.unit,
+                                 showUnit: Words.chartUnitLabel(chartUnit: main.test.unit, headlineUnits: [headlineUnit]) != nil,
+                                 height: 210)
                     }
                     .padding(.vertical, 6)
                 } header: {

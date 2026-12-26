@@ -7,6 +7,8 @@ import SwiftUI
 struct LabChart: View {
     let input: ChartInput
     var unit: String?
+    /// Show `unit` in the resting key when the headline above doesn't supply it.
+    var showUnit = false
     var height: CGFloat = 190
     /// What the clinic's line is called next to home's.
     var both = false
@@ -14,6 +16,11 @@ struct LabChart: View {
     @ScaledMetric(relativeTo: .caption) private var scale = 1.0
     @State private var plot = CGRect.zero
     @State private var picked: Double?
+
+    private var restingUnit: String? {
+        guard showUnit, let unit, !unit.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return unit
+    }
 
     var body: some View {
         if let scaled = ChartScale(input) {
@@ -37,6 +44,9 @@ struct LabChart: View {
             if let tip = tip(scaled) {
                 Text(tip).fontWeight(.semibold).foregroundStyle(theme.ink)
             } else {
+                if let restingUnit {
+                    Text("Chart in \(restingUnit)")
+                }
                 if let range = input.range {
                     HStack(spacing: 5) {
                         RoundedRectangle(cornerRadius: 2).fill(theme.band)
@@ -61,7 +71,7 @@ struct LabChart: View {
         .foregroundStyle(theme.muted)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .frame(minHeight: input.range != nil || both || picked != nil ? 16 * scale : 0)
+        .frame(minHeight: input.range != nil || both || restingUnit != nil || picked != nil ? 16 * scale : 0)
     }
 
     private func tip(_ scaled: ChartScale) -> String? {

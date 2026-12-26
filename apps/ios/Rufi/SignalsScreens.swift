@@ -72,9 +72,9 @@ struct SignalsCard: View {
         SignalsSummary(history: history, now: now).hasData
     }
 
-    /// Whether there is any browsable signal history or recorded device metric.
-    static func hasAny(_ history: HealthHistory, device: DeviceOverviewPayload?) -> Bool {
-        history.hasAnyData || !(device?.recordedKeys.isEmpty ?? true)
+    /// Whether opening Signals would show any history charts or other signal sections.
+    static func hasAny(_ history: HealthHistory, device: DeviceOverviewPayload?, vitals: [Vitals.Vital]?) -> Bool {
+        history.hasAnyData || !OtherSignals.sections(overview: device, vitals: vitals).isEmpty
     }
 
     var body: some View {
@@ -248,6 +248,11 @@ struct SignalsScreen: View {
             }
         }
         .refreshable { await shell.refreshPages([.device, .history]) }
+        .onChange(of: liveToday) { _, next in
+            if let current = window {
+                window = SignalsWindow(current.range, today: next, back: current.back)
+            }
+        }
     }
 
     private func header(_ shown: SignalsWindow) -> some View {
@@ -548,11 +553,16 @@ struct OtherSignals: View {
     private var person: String { shell.pairing.person.id }
     private var theme: Theme { shell.theme }
 
+    /// The recorded signal sections shown below the four core charts, excluding
+    /// the four core signals and the measurements Vitals already displays.
+    nonisolated static func sections(overview: DeviceOverviewPayload?, vitals: [Vitals.Vital]?) -> [SignalSection] {
+        let core = Set(HealthBentoMetric.allCases.map(\.deviceMetricKey) + (vitals ?? []).map(\.key))
+        return SignalSection.recorded((overview?.recordedKeys ?? []).subtracting(core))
+    }
+
     var body: some View {
         let overview = shell.device?.overview
-        // The four above, and the ones Vitals has with the clinic's.
-        let core = Set(HealthBentoMetric.allCases.map(\.deviceMetricKey) + (shell.vitals ?? []).map(\.key))
-        let sections = SignalSection.recorded((overview?.recordedKeys ?? []).subtracting(core))
+        let sections = Self.sections(overview: overview, vitals: shell.vitals)
         ForEach(sections) { section in
             VStack(alignment: .leading, spacing: 6) {
                 Text(section.title).font(.footnote.weight(.semibold)).foregroundStyle(theme.muted).padding(.leading, 4)

@@ -93,7 +93,8 @@ struct TestView: View {
                                         .compactMap(\.self).joined(separator: " · "))
                             if let line = page.line, line.count > 1 {
                                 LabChart(input: ChartInput(points: ChartMath.points(line), range: ChartMath.range(rows, unit: page.test.unit)),
-                                         unit: page.test.unit)
+                                         unit: page.test.unit,
+                                         showUnit: Words.chartUnitLabel(chartUnit: page.test.unit, headlineUnits: [shown.unit]) != nil)
                             }
                         }
                         .padding(.vertical, 6)

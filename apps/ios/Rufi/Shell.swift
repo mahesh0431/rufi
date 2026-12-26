@@ -79,6 +79,7 @@ final class Shell {
     var recordRevision = 0
     var documentRevision = 0
     var searchRevision = 0
+    @ObservationIgnored var dosesGeneration = 0
     @ObservationIgnored private var inactiveAt: Date?
     private(set) var homeBusy = false
     private(set) var pendingLayout: HomeLayout?
@@ -151,7 +152,13 @@ final class Shell {
         self.navigator = Navigator(person: pairing.person.id, at: .focus)
         if let widgets {
             outbox.didWrite = { [weak self] in
-                if let self { widgets.publish(self) }
+                guard let self else { return }
+                self.dosesGeneration += 1
+                widgets.publish(self)
+            }
+        } else {
+            outbox.didWrite = { [weak self] in
+                self?.dosesGeneration += 1
             }
         }
         chat.lost = { [weak self] in self?.lost() }
@@ -192,6 +199,33 @@ final class Shell {
     func titled(_ screen: Screen, _ title: String) {
         guard let page = navigator.page(screen), page.title != title else { return }
         navigator.drawn(screen.id, page.path, title)
+    }
+
+    /// The zones whose local midnight changes what is on screen (Mac's Today
+    /// zone, Signals history zone, and device overview reporting zone).
+    var dayZones: [TimeZone] {
+        var ids = Set<String>()
+        var zones: [TimeZone] = []
+        let add = { (zone: TimeZone?) in
+            guard let zone, ids.insert(zone.identifier).inserted else { return }
+            zones.append(zone)
+        }
+        add(today.flatMap { TimeZone(identifier: $0.zone) })
+        add(history.zone)
+        add(device.flatMap { TimeZone(identifier: $0.overview.reportingZone) })
+        return zones
+    }
+
+    /// The earliest upcoming local midnight after `now` across `zones`,
+    /// independent of whether any cached Today response has already expired.
+    nonisolated static func nextMidnight(after now: Date, in zones: [TimeZone]) -> Date? {
+        zones.compactMap { zone -> Date? in
+            let calendar = HealthDates.gregorian(in: zone)
+            let start = calendar.startOfDay(for: now)
+            return calendar.date(byAdding: .day, value: 1, to: start)
+        }
+        .filter { $0 > now }
+        .min()
     }
 
     /// Reconciles an accepted iPhone fix into any in-memory kept document read
@@ -867,15 +901,15 @@ struct ShellView: View {
         .onChange(of: app.health?.lastSyncAt) { _, synced in
             if synced != nil { shell.healthDidSync() }
         }
-        .task(id: shell.today?.day) {
-            guard let today = shell.today, let zone = TimeZone(identifier: today.zone),
-                  let start = HealthDates.startOfLocalDate(today.day, in: zone),
-                  let end = HealthDates.gregorian(in: zone).date(byAdding: .day, value: 1, to: start),
-                  end > .now else { return }
-            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
-            guard !Task.isCancelled else { return }
-            shell.clock = .now
-            shell.schedule()
+        .task(id: shell.dayZones.map(\.identifier).sorted()) {
+            while !Task.isCancelled {
+                let now = Date.now
+                guard let next = Shell.nextMidnight(after: now, in: shell.dayZones) else { return }
+                try? await Task.sleep(for: .seconds(max(0.5, next.timeIntervalSince(now) + 0.5)))
+                guard !Task.isCancelled else { return }
+                shell.clock = .now
+                shell.schedule()
+            }
         }
         .onChange(of: app.active) { _, active in
             if active { shell.appeared() }

@@ -272,18 +272,25 @@ struct ChartTests {
         let commonConverted = Words.commonRowUnit(converted, testUnit: "kg", visibleUnit: hero.unit)
         #expect(commonConverted == "kg")
         #expect(Words.rowUnit(shown: hero.unit, common: commonConverted) == nil)
+        #expect(Words.chartUnitLabel(chartUnit: "kg", headlineUnits: [hero.unit]) == nil)
 
-        // Unconverted clinic row (no test_number) beside a kg row: no common unit, preserve both units!
+        // Unconverted newest clinic row (154 lb, no test_number) above TWO older plotted kg rows (69.85, 70):
+        // headline stays 154 lb, resting chart surfaces "kg", and every history row keeps its exact unit.
         let unconverted = try rows(#"""
         [{"kind":"result","id":"w1","value":"154","number":154,"unit":"lb"},
-         {"kind":"result","id":"w2","value":"70","number":70,"unit":"kg","test_number":70}]
+         {"kind":"result","id":"w2","value":"69.85","number":69.85,"unit":"kg","test_number":69.85},
+         {"kind":"result","id":"w3","value":"70","number":70,"unit":"kg","test_number":70}]
         """#)
         let rawHero = Words.inTest(unconverted[0], unit: "kg")
         #expect(rawHero.value == "154" && rawHero.unit == "lb" && rawHero.written == nil)
+        #expect(Words.chartUnitLabel(chartUnit: "kg", headlineUnits: [rawHero.unit]) == "kg")
+        #expect(Words.chartUnitLabel(chartUnit: "kg", headlineUnits: [rawHero.unit, "kg"]) == "kg")
+        #expect(Words.chartUnitLabel(chartUnit: "kg", headlineUnits: []) == "kg")
         let commonMixed = Words.commonRowUnit(unconverted, testUnit: "kg", visibleUnit: rawHero.unit)
         #expect(commonMixed == nil)
         #expect(Words.rowUnit(shown: Words.inTest(unconverted[0], unit: "kg").unit, common: commonMixed) == "lb")
         #expect(Words.rowUnit(shown: Words.inTest(unconverted[1], unit: "kg").unit, common: commonMixed) == "kg")
+        #expect(Words.rowUnit(shown: Words.inTest(unconverted[2], unit: "kg").unit, common: commonMixed) == "kg")
         // With no visible unit at all, row unit is preserved.
         #expect(Words.rowUnit(shown: "kg", common: nil) == "kg")
     }
@@ -310,7 +317,38 @@ struct ChartTests {
         // Older than 7 days: 7-day card hides, but Signals remains browsable via hasAny.
         let tenDaysLater = try Date("2026-12-30T16:00:00Z", strategy: .iso8601)
         #expect(!SignalsCard.has(history, now: tenDaysLater))
-        #expect(SignalsCard.hasAny(history, device: nil))
+        #expect(SignalsCard.hasAny(history, device: nil, vitals: nil))
+
+        // Weight-only or BP-only device data (shown in Vitals) must not offer a blank Signals fallback;
+        // workout-only data must keep Signals reachable.
+        let empty = HealthHistory.empty(zone: TimeZone(identifier: "UTC")!)
+        let weightVital = try JSONDecoder().decode(Vitals.self, from: Data(#"""
+        {"vitals":[{"key":"weight","name":"Weight","unit":"kg","home":[{"id":"w","at":"2026-12-19T08:00","value":70}]}]}
+        """#.utf8)).vitals
+        let weightOnly = try JSONDecoder().decode(DeviceOverviewPayload.self, from: Data(#"""
+        {"today":"2026-12-19","reportingZone":"UTC",
+         "sources":[{"id":"apple","name":"Apple Health","system":"apple_health","lastSyncAt":"2026-12-19T08:00:00Z","metrics":["weight"]}],
+         "metrics":[{"key":"weight","kind":"reading","unit":"kg","supports15m":false,"latest":{"date":"2026-12-19","value":70}}],
+         "recentWorkouts":[]}
+        """#.utf8))
+        #expect(!SignalsCard.hasAny(empty, device: weightOnly, vitals: weightVital))
+        let workoutOnly = try JSONDecoder().decode(DeviceOverviewPayload.self, from: Data(#"""
+        {"today":"2026-12-19","reportingZone":"UTC",
+         "sources":[{"id":"apple","name":"Apple Health","system":"apple_health","lastSyncAt":"2026-12-19T08:00:00Z","metrics":["workout"]}],
+         "metrics":[],
+         "recentWorkouts":[{"id":"wk-1","startedAt":"2026-12-19T07:00:00Z","endedAt":"2026-12-19T07:30:00Z","tzOffsetMin":0,"sourceId":"apple","producer":"Apple Watch","producerId":"watch-1","activity":"running","activeMin":30}]}
+        """#.utf8))
+        #expect(SignalsCard.hasAny(empty, device: workoutOnly, vitals: weightVital))
+
+        // Foreground midnight wake-up tracks both Mac and Signals reporting zones independently of Today.
+        let ny = try #require(TimeZone(identifier: "America/New_York"))
+        let la = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        // 23:59 EST on 19 Dec 2026 (20:59 PST) -> next midnight is 00:00 EST (05:00Z).
+        let beforeNY = try Date("2026-12-20T04:59:00Z", strategy: .iso8601)
+        #expect(Shell.nextMidnight(after: beforeNY, in: [ny, la]) == (try Date("2026-12-20T05:00:00Z", strategy: .iso8601)))
+        // 00:01 EST on 20 Dec 2026 (21:01 PST) -> next midnight is 00:00 PST (08:00Z), NOT 24h later in NY.
+        let afterNY = try Date("2026-12-20T05:01:00Z", strategy: .iso8601)
+        #expect(Shell.nextMidnight(after: afterNY, in: [ny, la]) == (try Date("2026-12-20T08:00:00Z", strategy: .iso8601)))
     }
 
     @Test func prescriptionExtractsPreserveUncertaintyAndStaleCopyWarnings() throws {

@@ -183,6 +183,7 @@ extension Shell {
             }
             if page == .doses, today?.day == nil { return }
             let revision = recordRevision
+            let dosesGen = dosesGeneration
             let known = outdated[page]
             if page.metric != nil, pages[.history] == nil { return }
             let (snapshot, data) = try await page.fetch(door, person: pairing.person.id,
@@ -192,6 +193,12 @@ extension Shell {
             // A receipt during pagination invalidates the entire walk. Its
             // hint has already queued a new walk from the head.
             if OfflinePage.clinical.contains(page), revision != recordRevision { return }
+            // A dose log written or reconciled while history was in flight means
+            // this snapshot may be stale; re-queue instead of overwriting it.
+            if page == .doses, dosesGen != dosesGeneration {
+                schedule([.doses])
+                return
+            }
             if let layout = snapshot.value as? HomeLayoutState, layout.revision < (home?.revision ?? 0) { return }
             await install(snapshot, data, for: page, known: known)
         } catch {
@@ -230,16 +237,37 @@ extension Shell {
     }
 
     /// Only a real request begun after these acknowledgements can cover
-    /// them. Until its atomic replacement succeeds the overlays stay durable.
+    /// them. Until its atomic replacement succeeds — and any cached dose
+    /// history durably incorporates the retiring acknowledgements — the
+    /// overlays stay durable.
     @discardableResult
     func loadToday(_ fetch: () async throws -> Today?) async rethrows -> Today? {
         let covered = outbox.acknowledgements(for: pairing)
         let known = outdated[.today]
         guard let answer = try await todayReads.read(fetch), !ended,
               let data = try? JSONEncoder().encode(answer) else { return today }
-        if await install(.init(value: answer, at: .now), data, for: .today, known: known) {
-            outbox.retire(covered, through: answer.day)
+        guard await install(.init(value: answer, at: .now), data, for: .today, known: known) else {
+            return today
         }
+        guard !covered.isEmpty else { return today }
+        let retiring = outbox.stored.filter {
+            covered.contains($0.id) && $0.acknowledgedBy == pairing.app && $0.made.matches(pairing)
+                && String($0.doseAt.prefix(10)) <= answer.day
+        }
+        if !retiring.isEmpty {
+            if pages[.doses] == nil { await hydrate([.doses]) }
+            if let history = doseHistory {
+                let updated = history.applying(pending: [], stored: retiring, pairing: pairing)
+                if updated.doses != history.doses {
+                    guard let dosesData = try? JSONEncoder().encode(updated) else { return today }
+                    dosesGeneration += 1
+                    guard await install(.init(value: updated, at: .now), dosesData, for: .doses) else {
+                        return today
+                    }
+                }
+            }
+        }
+        outbox.retire(covered, through: answer.day)
         return today
     }
 }

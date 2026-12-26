@@ -48,7 +48,7 @@ struct BrowseScreen: View {
                     if trimmedQuery.isEmpty {
                         if SignalsCard.has(shell.history, now: shell.clock) {
                             SignalsCard(shell: shell)
-                        } else if SignalsCard.hasAny(shell.history, device: shell.device?.overview) {
+                        } else if SignalsCard.hasAny(shell.history, device: shell.device?.overview, vitals: shell.vitals) {
                             row("waveform.path.ecg", "Signals", "") {
                                 Task { await shell.go(Navigator.signalsPath(person)) }
                             }

@@ -907,25 +907,85 @@ struct OfflineTests {
 
     @Test func shellEffectiveDoseHistoryReflectsOfflineUndoAndReconnect() async throws {
         defer { clean() }
-        let shell = shell()
         let medicine = try JSONDecoder().decode(Rows.self, from: Data(
             #"[{"kind":"medicine_use","id":"med-a1","status":"current","times":["08:00"],"started":{"date":"2026-09-20","words":""}}]"#.utf8)).rows[0]
-        let logs = (0..<14).reversed().compactMap { offset -> String? in
+        let takenLogs = (0..<14).reversed().compactMap { offset -> String? in
             guard let day = Words.days(before: "2026-10-06", offset) else { return nil }
             return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
-        }.joined(separator: ",")
-        let doses = try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(logs)]}"#.utf8))
-        shell.pages[.doses] = .init(value: DoseHistory(day: "2026-10-06", doses: doses), at: .now)
+        }
+        let doses14 = try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(takenLogs.joined(separator: ","))]}"#.utf8))
+        let history14 = DoseHistory(day: "2026-10-06", doses: doses14)
+        let today = Today(day: "2026-10-06", zone: "UTC", doses: [
+            Today.Dose(at: "08:00", past: true, medicine: medicine, logged: nil)
+        ], upcoming: true)
+        #expect(await store.save(try JSONEncoder().encode(history14), for: .doses))
+        #expect(await store.save(try JSONEncoder().encode(today), for: .today))
 
+        let live = shell()
+        defer { live.end() }
+        await live.hydrate()
+        #expect(DoseDay.of(medicine, try #require(live.effectiveDoseHistory)).count { $0.mark == .taken } == 14)
+
+        // Offline Undo drops count from 14 to 13 while pending.
         let undo = UnsentLog(id: "undo-offline", made: .init(pairing), medicine: "med-a1", label: "Medicine",
                              doseAt: "2026-10-06T08:00", state: .cleared, loggedAt: "2026-10-06T09:00:00Z")
-        try shell.outbox.add([undo])
-        let pendingDays = DoseDay.of(medicine, try #require(shell.effectiveDoseHistory))
+        try live.outbox.add([undo])
+        let pendingDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
         #expect(pendingDays.last?.mark == .notLogged && pendingDays.count { $0.mark == .taken } == 13)
 
-        // Reconnect: outbox delivers and stores acknowledgement before Mac doses payload refreshes.
-        try await shell.outbox.send(to: pairing) { _ in .stored }
-        let ackedDays = DoseDay.of(medicine, try #require(shell.effectiveDoseHistory))
+        // Reconnect: outbox delivers and stores acknowledgement.
+        try await live.outbox.send(to: pairing) { _ in .stored }
+        let ackedDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
         #expect(ackedDays.last?.mark == .notLogged && ackedDays.count { $0.mark == .taken } == 13)
+
+        // Today saves first and retires the acknowledgement while Mac doses fails:
+        // count must stay 13 (never revert to 14), including after an offline relaunch.
+        await live.loadToday { today }
+        #expect(live.outbox.stored.isEmpty)
+        let afterRetire = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(afterRetire.last?.mark == .notLogged && afterRetire.count { $0.mark == .taken } == 13)
+
+        let dosesResponse = Mutex<(Int, String)>((503, ""))
+        StandInDoor.register(host: host) { request in
+            let url = request.url!
+            if url.lastPathComponent == "doses" { return dosesResponse.withLock { $0 } }
+            return Self.answer(url)
+        }
+        await live.check()
+        await live.refreshPages([.doses])
+        let afterFailedDoses = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(afterFailedDoses.last?.mark == .notLogged && afterFailedDoses.count { $0.mark == .taken } == 13)
+
+        // Offline relaunch reads the durable reconciled dose history.
+        let cold = shell()
+        await cold.hydrate()
+        let reopenedDays = DoseDay.of(medicine, try #require(cold.effectiveDoseHistory))
+        #expect(reopenedDays.last?.mark == .notLogged && reopenedDays.count { $0.mark == .taken } == 13)
+
+        // Subsequent successful Mac doses refresh keeps count at 13.
+        let serverUndo = #"{"id":"undo-offline","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"2026-10-06T08:00","state":"cleared","loggedAt":"2026-10-06T09:00:00Z","receivedAt":"2026-10-06T09:01:00Z","by":"app:app-1"}"#
+        dosesResponse.withLock { $0 = (200, #"{"doses":[\#((takenLogs + [serverUndo]).joined(separator: ","))]}"#) }
+        await live.refreshPages([.doses])
+        let syncedDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        #expect(syncedDays.last?.mark == .notLogged && syncedDays.count { $0.mark == .taken } == 13)
+    }
+
+    @Test func dayZonesScheduleReportingMidnightWithExpiredToday() throws {
+        defer { clean() }
+        let shell = shell()
+        // Expired Today in New York + history in Los Angeles.
+        let expiredToday = Today(day: "2026-12-17", zone: "America/New_York", doses: [], upcoming: false)
+        let laHistory = try JSONDecoder().decode(SyncedHistory.self, from: Data(#"""
+        {"from":"2026-01-01","to":"2026-12-19","reportingZone":"America/Los_Angeles",
+         "days":[{"date":"2026-12-19","steps":8400,"workouts":[]}]}
+        """#.utf8)).history()
+        shell.pages[.today] = .init(value: expiredToday, at: .now)
+        shell.pages[.history] = .init(value: laHistory, at: .now)
+        let zones = shell.dayZones
+        #expect(zones.map(\.identifier).contains("America/New_York"))
+        #expect(zones.map(\.identifier).contains("America/Los_Angeles"))
+        // At 23:59 LA on 19 Dec (02:59 NY on 20 Dec), next midnight is 00:00 LA (08:00Z) even though Today expired.
+        let beforeLA = try Date("2026-12-20T07:59:00Z", strategy: .iso8601)
+        #expect(Shell.nextMidnight(after: beforeLA, in: zones) == (try Date("2026-12-20T08:00:00Z", strategy: .iso8601)))
     }
 }

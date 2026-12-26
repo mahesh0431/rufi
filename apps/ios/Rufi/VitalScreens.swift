@@ -99,8 +99,11 @@ struct VitalView: View {
     private func page(_ vital: Vitals.Vital) -> some View {
         let values = vital.values ?? []
         let rows = values.map(\.row)
-        let visibleUnit = vital.clinic.map { Words.inTest($0, unit: vital.unit).unit } ?? (vital.home.isEmpty ? nil : vital.unit)
+        let clinicUnit = vital.clinic.flatMap { Words.inTest($0, unit: vital.unit).unit }
+        let visibleUnit = clinicUnit ?? (vital.home.isEmpty ? nil : vital.unit)
+        let headlineUnits: [String?] = [clinicUnit, vital.home.isEmpty ? nil : vital.unit].filter { $0 != nil }
         let common = Words.commonRowUnit(rows, testUnit: vital.unit, visibleUnit: visibleUnit)
+        let showChartUnit = Words.chartUnitLabel(chartUnit: vital.unit, headlineUnits: headlineUnits) != nil
         let input = ChartInput(points: ChartMath.points(vital.line ?? []), home: vital.homePoints,
                                range: ChartMath.range(rows, unit: vital.unit))
         return List {
@@ -111,7 +114,7 @@ struct VitalView: View {
                         VStack(alignment: .leading, spacing: 10) { heroes(vital) }
                     }
                     if input.points.count + input.home.count > 1 {
-                        LabChart(input: input, unit: vital.unit, both: vital.both)
+                        LabChart(input: input, unit: vital.unit, showUnit: showChartUnit, both: vital.both)
                     }
                 }
                 .padding(.vertical, 6)
