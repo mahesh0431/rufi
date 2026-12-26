@@ -962,12 +962,66 @@ struct OfflineTests {
         let reopenedDays = DoseDay.of(medicine, try #require(cold.effectiveDoseHistory))
         #expect(reopenedDays.last?.mark == .notLogged && reopenedDays.count { $0.mark == .taken } == 13)
 
-        // Subsequent successful Mac doses refresh keeps count at 13.
+        // Subsequent successful Mac doses refresh replaces the local copy (distinct receivedAt) and keeps count at 13.
         let serverUndo = #"{"id":"undo-offline","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"2026-10-06T08:00","state":"cleared","loggedAt":"2026-10-06T09:00:00Z","receivedAt":"2026-10-06T09:01:00Z","by":"app:app-1"}"#
         dosesResponse.withLock { $0 = (200, #"{"doses":[\#((takenLogs + [serverUndo]).joined(separator: ","))]}"#) }
         await live.refreshPages([.doses])
-        let syncedDays = DoseDay.of(medicine, try #require(live.effectiveDoseHistory))
+        let syncedHistory = try #require(live.effectiveDoseHistory)
+        let syncedDays = DoseDay.of(medicine, syncedHistory)
         #expect(syncedDays.last?.mark == .notLogged && syncedDays.count { $0.mark == .taken } == 13)
+        #expect(syncedHistory.doses.doses.first { $0.id == "undo-offline" }?.receivedAt == "2026-10-06T09:01:00Z")
+    }
+
+    @Test func failedDoseHistoryWriteKeepsUndoAcrossRepeatedTodaySavesUntilDurable() async throws {
+        defer { clean() }
+        let medicine = try JSONDecoder().decode(Rows.self, from: Data(
+            #"[{"kind":"medicine_use","id":"med-a1","status":"current","times":["08:00"],"started":{"date":"2026-09-20","words":""}}]"#.utf8)).rows[0]
+        let takenLogs = (0..<14).reversed().compactMap { offset -> String? in
+            guard let day = Words.days(before: "2026-10-06", offset) else { return nil }
+            return #"{"id":"t-\#(day)","medicine":{"kind":"medicine_use","id":"med-a1"},"doseAt":"\#(day)T08:00","state":"taken","loggedAt":"\#(day)T08:05:00Z","receivedAt":"\#(day)T08:05:00Z","by":"mac"}"#
+        }
+        let history14 = DoseHistory(day: "2026-10-06", doses: try JSONDecoder().decode(Doses.self, from: Data(#"{"doses":[\#(takenLogs.joined(separator: ","))]}"#.utf8)))
+        let oldDosesData = try JSONEncoder().encode(history14)
+        let today = Today(day: "2026-10-06", zone: "UTC", doses: [
+            Today.Dose(at: "08:00", past: true, medicine: medicine, logged: nil)
+        ], upcoming: true)
+        #expect(await store.save(oldDosesData, for: .doses))
+        #expect(await store.save(try JSONEncoder().encode(today), for: .today))
+
+        let live = shell()
+        defer { live.end() }
+        await live.hydrate()
+        let undo = UnsentLog(id: "undo-durable", made: .init(pairing), medicine: "med-a1", label: "Medicine",
+                             doseAt: "2026-10-06T08:00", state: .cleared, loggedAt: "2026-10-06T09:00:00Z")
+        try live.outbox.add([undo])
+        try await live.outbox.send(to: pairing) { _ in .stored }
+
+        // Block atomic replacement of the doses file with a directory.
+        let dosesFile = store.file(.doses)
+        try FileManager.default.removeItem(at: dosesFile)
+        try FileManager.default.createDirectory(at: dosesFile, withIntermediateDirectories: false)
+
+        // First Today save fails to persist doses: acknowledgement must stay on disk.
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.map(\.id) == ["undo-durable"])
+        #expect(DoseDay.of(medicine, try #require(live.effectiveDoseHistory)).count { $0.mark == .taken } == 13)
+
+        // A second Today save while doses still cannot be written must STILL keep the acknowledgement.
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.map(\.id) == ["undo-durable"])
+
+        // Restore the old 14-dose file on disk and let Today save again on the same shell:
+        // reconciled doses now persists durably and retires the acknowledgement.
+        try FileManager.default.removeItem(at: dosesFile)
+        try oldDosesData.write(to: dosesFile, options: .atomic)
+        await live.loadToday { today }
+        #expect(Outbox(file: file).stored.isEmpty)
+
+        // Fresh offline shell before any history fetch must still read 13 taken and last day cleared.
+        let cold = shell()
+        await cold.hydrate()
+        let reopenedDays = DoseDay.of(medicine, try #require(cold.effectiveDoseHistory))
+        #expect(reopenedDays.last?.mark == .notLogged && reopenedDays.count { $0.mark == .taken } == 13)
     }
 
     @Test func dayZonesScheduleReportingMidnightWithExpiredToday() throws {

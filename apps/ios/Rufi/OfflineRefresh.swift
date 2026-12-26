@@ -258,13 +258,16 @@ extension Shell {
             if pages[.doses] == nil { await hydrate([.doses]) }
             if let history = doseHistory {
                 let updated = history.applying(pending: [], stored: retiring, pairing: pairing)
-                if updated.doses != history.doses {
+                let durable = savedAt[.doses] != nil && savedAt[.doses] == pages[.doses]?.at
+                if updated.doses != history.doses || !durable {
                     guard let dosesData = try? JSONEncoder().encode(updated) else { return today }
                     dosesGeneration += 1
                     guard await install(.init(value: updated, at: .now), dosesData, for: .doses) else {
                         return today
                     }
                 }
+            } else if FileManager.default.fileExists(atPath: offline.file(.doses).path(percentEncoded: false)) {
+                return today
             }
         }
         outbox.retire(covered, through: answer.day)
