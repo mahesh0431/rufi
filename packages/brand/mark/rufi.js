@@ -4,7 +4,7 @@
 // Rufi, the living page: a sheet of paper that rises from the bottom edge, its top right corner folded over, with two calm eyes.
 // The one source for the mark: palette, expression, size and ground are options; nothing is drawn twice.
 // A plain ES module with no dependencies: the website, the app and the build script all import it.
-// Everything is on a 120 grid. A pose is a few numbers, shape() turns them into paths, and live() moves the numbers with springs.
+// The moving page is on a 120 grid. A pose is a few numbers, shape() turns them into paths, and live() moves the numbers with springs.
 
 // ---- palettes: the ground (bg), the page (paper), the fold (accent), the eyes (ink); rim: how strong the pale line at the ground's edge is;
 // line, lineAt: the fine line around a page with no ground, and how strong it is; cast, castAt, foldAt: the app icon's soft shadow, how
@@ -16,8 +16,8 @@ const PALETTES = {
 
 // the app icon's light from above: a palette's colour and the two it runs between, top to bottom; any other colour stays flat
 const TONES = {
-  '#1E2638': ['#2D3854', '#171D2C'], '#FAF5EB': ['#FFFDF8', '#F3EBDC'], '#F2AC3B': ['#F8C061', '#EC9E28'],
-  '#10141C': ['#1D2331', '#090C12'], '#DFD7C8': ['#E9E2D5', '#D0C7B6'], '#EDA434': ['#F2B24C', '#DE9122'],
+  '#1E2638': ['#4DB8FF', '#1878F2'], '#FAF5EB': ['#FFFEFA', '#F7F0E3'], '#F2AC3B': ['#FFD257', '#F79A17'],
+  '#10141C': ['#103463', '#060D1C'], '#DFD7C8': ['#F7F1E6', '#DCD3C4'], '#EDA434': ['#FBC552', '#EC9420'],
   '#F2F2F2': ['#FAFAFA', '#DEDEDE'], '#A6A6A6': ['#A9A9A9', '#8C8C8C'],   // the greys iOS tints
 };
 
@@ -31,13 +31,6 @@ const G = {
   eyesX: 57, eyesApart: 11.5 * (1 + 0.24 * 0.35),
   eyeWide: 1.24, eyeTall: 0.97,
   stroke: 1.4,              // a line of the eyes' own colour around them, so a closed eye keeps a soft edge
-};
-
-// the app icon's own frame: the whole page, the same margin on every side. smooth: the radius of its three free corners, the icon's
-// own curve less the margin; eyeWide, eyeTall: half of each eye, which are plain pills here
-const ICON = {
-  left: 16, right: 104, top: 16, bottom: 104, smooth: 15.5, fold: 28, end: 5, tip: 13, bow: 0.95,
-  eyesX: 60, eyesY: 64, eyesApart: 16.8, eyeWide: 5.16 * 1.45, eyeTall: 8.76 * 1.45,
 };
 
 // ---- eyes: each is five numbers, so any form can turn smoothly into any other ----
@@ -129,15 +122,14 @@ function eyePath(cx, cy, { w, t, b, d, lid }) {
 
 // ---- a pose's numbers as paths ----
 // n: the pose's h, s, lift, ey, tilt and x, with dx, dy (the look), el, forms (the eyes' numbers), and in live() turn (the fold
-// trailing a move, in degrees) and stretch (1: none); F: the frame, G or the app icon's
-function shape(n, F = G) {
-  const { left: L, right: R } = F, { h, s, turn = 0, stretch = 1 } = n, y = 120 - h, small = clamp(s / 23, 0.3, 1);
+// trailing a move, in degrees) and stretch (1: none)
+function shape(n) {
+  const { left: L, right: R } = G, { h, s, turn = 0, stretch = 1 } = n, y = 120 - h, small = clamp(s / 23, 0.3, 1);
   const A = [R - s, y], B = [R, y + s], M = [R - s / 2, y + s / 2];   // the crease's ends and its middle
-  const K = [M[0] + Math.SQRT2 * F.bow, M[1] - Math.SQRT2 * F.bow], end = F.end * small, tip = F.tip * small;
+  const K = [M[0] + Math.SQRT2 * G.bow, M[1] - Math.SQRT2 * G.bow], end = G.end * small, tip = G.tip * small;
   // the page is one outline, with the crease as part of it
   const crease = `${at(A[0] - end, y)}Q${at(...A)} ${at(...toward(A, K, end))}Q${at(...K)} ${at(...toward(B, K, end))}Q${at(...B)} ${at(R, B[1] + end)}`;
-  const page = F.smooth ? `M${crease}${corners(L, y, R, F.bottom, F.smooth).slice(1).join('')}Z`
-    : `M${L} 240V${f(y + F.corner)}Q${at(L, y)} ${at(L + F.corner, y)}L${crease}V240Z`;
+  const page = `M${L} 240V${f(y + G.corner)}Q${at(L, y)} ${at(L + G.corner, y)}L${crease}V240Z`;
   // the fold is the page's own corner turned over the crease. It is cut by the page's outline, so it never sticks out
   const lift = clamp(n.lift, -0.03, 0.45), up = Math.max(0, lift), a = turn * Math.PI / 180, r = s / 2 * (1 - 2 * lift);
   const T = [M[0] - r * Math.cos(a) - r * Math.sin(a), M[1] - r * Math.sin(a) + r * Math.cos(a)];
@@ -173,38 +165,81 @@ function mark(p, P, id) {
     + eyes(s.eyes, p.then ? ' moment' : '') + (p.then ? eyes(shapeOf(p, p.then).eyes, ' settled', true) : '') + `</g></g></g>`;
 }
 
-// ---- the app icon: the whole page, still, with light from above and a soft shadow. Without a ground colour the ground stays see-through.
-//      The ground is drawn in its own shape (edge), not clipped to it: the PDF library puts a gradient inside a clip in the wrong place ----
-function icon(P, id, edge) {
-  const { top, bottom, fold: s, eyesX, eyesY, eyesApart, eyeWide: w, eyeTall: h } = ICON;
-  const { page, fold, middle: [mx, my] } = shape({ h: 120 - top, s, lift: 0, tilt: 0, x: 0, dx: 0, dy: 0, ey: 0, el: [], forms: [] }, ICON);
-  const light = (key, colour, x1, y1, x2, y2) => {
-    const [from, to] = TONES[colour.toUpperCase()] || [colour, colour];
-    return `<linearGradient id="${id}${key}" gradientUnits="userSpaceOnUse" x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient>`;
+// The still icon uses a 1024 grid. The paper ends inside the glass, so the sky shows through below it.
+function icon(P, id, tile) {
+  const dark = P.bg === PALETTES.dark.bg, tinted = P.bg === 'none';
+  const page = 'M182 950V346.2C182 245.164 255.164 172 356.2 172H602.44Q630 172 657.56 194.048Q748.72 265.28 819.952 356.44Q842 384 842 411.56V950Z';
+  const fold = 'M621.732 132V303.228C621.732 361.104 652.896 392.268 710.772 392.268H882V132Z';
+  const gradient = (key, [x1, y1, x2, y2], stops) => {
+    const colours = stops.map(([colour, opacity = 1, offset], i) =>
+      `<stop offset="${offset ?? i / (stops.length - 1)}" stop-color="${colour}" stop-opacity="${opacity}"/>`);
+    return `<linearGradient id="${id}${key}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${colours.join('')}</linearGradient>`;
   };
-  const blur = (key, by) => `<filter id="${id}${key}" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="${by}"/></filter>`;
-  const eye = (x) => `<rect x="${f(x - w)}" y="${f(eyesY - h)}" width="${f(2 * w)}" height="${f(2 * h)}" rx="${f(w)}"/>`;
-  const ground = P.bg === 'none' ? '' : `<path d="${edge}" fill="url(#${id}g)"/>`;
-  return {
-    defs: `<clipPath id="${id}p"><path d="${page}"/></clipPath>` + (ground && light('g', P.bg, 60, 0, 60, 120)) + light('s', P.paper, 60, top, 60, bottom)
-      + light('f', P.accent, mx + s * 0.1, my - s * 0.1, mx - s * 0.42, my + s * 0.42) + blur('c', 2.6) + blur('d', 1.3),
-    inner: ground + `<path d="${page}" transform="translate(0 2.4)" fill="${P.cast}" opacity="${P.castAt}" filter="url(#${id}c)"/><path d="${page}" fill="url(#${id}s)"/>`
-      + `<g clip-path="url(#${id}p)"><path d="${fold}" transform="translate(-0.9 1.5)" fill="${P.ink}" opacity="${P.foldAt}" filter="url(#${id}d)"/><path d="${fold}" fill="url(#${id}f)"/></g>`
-      + `<g fill="${P.ink}">${eye(eyesX - eyesApart)}${eye(eyesX + eyesApart)}</g>`,
-  };
+  const light = (key, line, colour) => gradient(key, line, (TONES[colour.toUpperCase()] || [colour, colour]).map((c) => [c]));
+  const filter = (key, effect) => `<filter id="${id}${key}" filterUnits="userSpaceOnUse" x="-300" y="-300" width="1624" height="1700" color-interpolation-filters="sRGB">${effect}</filter>`;
+  const shadow = (key, dy, blur, colour, opacity) => filter(key, `<feDropShadow dx="0" dy="${dy}" stdDeviation="${blur}" flood-color="${colour}" flood-opacity="${opacity}"/>`);
+  const ref = (key) => `url(#${id}${key})`;
+  const glow = dark ? '#3E9BFF' : '#D8F2FF';
+  const sky = (key) => `<rect x="-200" y="-200" width="1424" height="1424" fill="${ref(key)}"/>`;
+  const defs = [
+    light('paper', [0, 172, 0, 792], P.paper), light('fold', [757.2, 235.6, 621.732, 392.268], P.accent),
+    `<clipPath id="${id}page"><path d="${page}"/></clipPath>`,
+    shadow('corner', 9, 11, tinted ? P.cast : '#6B4300', 0.3),
+  ];
+  if (!tinted) defs.push(
+    light('sky', [0, 0, 0, 1024], P.bg),
+    `<radialGradient id="${id}glow" gradientUnits="userSpaceOnUse" cx="512" cy="60" r="760"><stop stop-color="${glow}" stop-opacity="${dark ? 0.3 : 0.55}"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>`,
+    shadow('shadow', 14, 26, dark ? '#000612' : '#083A8C', dark ? 0.6 : 0.3),
+    filter('cast', '<feGaussianBlur stdDeviation="26"/>'),
+  );
+  const scene = (tinted ? '' : sky('sky') + sky('glow'))
+    + `<path d="${page}" fill="${ref('paper')}"${tinted ? '' : ` filter="${ref('shadow')}"`}/>`
+    + `<g clip-path="${ref('page')}"><path d="${fold}" fill="${ref('fold')}" filter="${ref('corner')}"/></g>`;
+  const calm = poseOf(EXPRESSIONS.calm), eyes = shapeOf(calm).eyes;
+  const face = `<g transform="translate(512 582) scale(9.7) translate(${-G.eyesX} ${calm.h - 120 - calm.ey})" fill="${P.ink}" stroke="${P.ink}" stroke-width="${G.stroke}" stroke-linejoin="round">`
+    + eyes.map((d) => `<path d="${d}"/>`).join('') + '</g>';
+
+  // The glass casts a shadow above its rim. Below it, blur a slightly wider copy of the scene without the eyes.
+  const cast = tinted ? '' : `<rect x="-60" y="708" width="1144" height="400" fill="${dark ? '#000A1E' : '#0A3C92'}" opacity=".36" filter="${ref('cast')}"/>`;
+  const pane = tinted ? [['#EAEAEA', 0.65], ['#ACACAC', 0.6], ['#777777', 0.55]]
+    : dark ? [['#62AEFF', 0.52], ['#2F78D6', 0.58], ['#164A94', 0.7]] : [['#DCEBFF', 0.62], ['#96CAFF', 0.6], ['#3E9BFB', 0.62]];
+  const band = (height, key) => `<rect x="-60" y="712" width="1144" height="${height}" fill="${ref(key)}"/>`;
+  const side = dark ? 0.55 : 0.9, centre = dark ? 0.95 : 1;
+  defs.push(
+    `<clipPath id="${id}glass"><rect x="-60" y="712" width="1144" height="400"/></clipPath>`,
+    filter('frost', '<feGaussianBlur stdDeviation="46"/>'),
+    gradient('tint', [0, 712, 0, 1024], pane),
+    gradient('sheen', [0, 712, 0, 832], [['#fff', dark ? 0.3 : 0.6], ['#fff', dark ? 0.1 : 0.22, 0.34], ['#fff', 0]]),
+    gradient('lip', [0, 0, 1024, 0], [['#fff', side], ['#fff', centre, 0.3], ['#fff', centre, 0.7], ['#fff', side]]),
+  );
+  const glass = `<g clip-path="${ref('glass')}"><g filter="${ref('frost')}"><g transform="translate(512 712) scale(1.07 1) translate(-512 -712)">${scene}</g></g>`
+    + band(400, 'tint') + band(120, 'sheen') + band(12, 'lip')
+    + `<rect x="-60" y="724" width="1144" height="5" fill="${tinted ? '#888888' : dark ? '#0B3A78' : '#4FA9F5'}" opacity=".28"/></g>`;
+  // With no sky the blurred copy is translucent. Stop the sharp paper at the rim.
+  if (tinted) defs.push(`<clipPath id="${id}above"><rect width="1024" height="712"/></clipPath>`);
+  const above = tinted ? `<g clip-path="${ref('above')}">${scene}</g>` : scene;
+  let art = above + cast + face + glass;
+  if (tile) {
+    const edge = 'M' + corners(0, 0, 1024, 1024, 260).join('').slice(1) + 'Z';
+    defs.push(`<clipPath id="${id}tile"><path d="${edge}"/></clipPath>`,
+      gradient('rim', [0, 0, 0, 1024], [['#fff'], ['#888'], ['#fff']]));
+    art = `<g clip-path="${ref('tile')}">${art}<path d="${edge}" fill="none" stroke="${ref('rim')}" stroke-opacity=".28" stroke-width="10"/></g>`;
+  }
+  return `<defs>${defs.join('')}</defs>${art}`;
 }
 const palette = (p) => ({ ...PALETTES.light, ...(typeof p === 'string' ? PALETTES[p] : p) });
 
 // ---- a complete <svg>. opts: { palette, expression, size, ground: 'none'|'tile'|'circle'|'square', motion }
 //      motion: false = still; a string of class names (e.g. 'blink perk') = your own motion; omitted = the expression's.
-//      The calm mark on a tile or a square is the app icon: its own whole page, always still ----
+//      The calm mark on a tile or a square is the app icon: behind frosted glass, always still ----
 function svg({ palette: colours = 'light', expression = 'calm', size = 256, ground = 'none', motion } = {}) {
   const x = EXPRESSIONS[expression] || EXPRESSIONS.calm, p = poseOf(x), P = palette(colours), id = 'rufi' + uid++;
   const isIcon = x === EXPRESSIONS.calm && (ground === 'tile' || ground === 'square');
   const moves = motion === false || isIcon ? '' : typeof motion === 'string' ? motion : x.motion;
   const cls = ['rufi', ...moves.split(' ').filter(Boolean).map((m) => 'm-' + m)].join(' ');
-  const inner = mark(p, P, id), page = `<clipPath id="${id}p"><path class="cut" d="${shapeOf(p).page}"/></clipPath>`;
   const open = (box, w) => `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="${box}" width="${w}" height="${size}" role="img" aria-label="Rufi">`;
+  if (isIcon) return open('0 0 1024 1024', size) + icon(P, id, ground === 'tile') + '</svg>';
+  const inner = mark(p, P, id), page = `<clipPath id="${id}p"><path class="cut" d="${shapeOf(p).page}"/></clipPath>`;
   if (ground === 'none') {
     // the page alone, cut straight below the eyes; the box holds the whole pose, a leaning one too
     const y = 120 - p.h, side = 4 + Math.abs(p.tilt) * 2 + Math.abs(p.x), top = f(Math.min(30, y - 4 - Math.abs(p.tilt) / 2)), low = f(Math.max(106, y + p.ey + 12));
@@ -215,10 +250,6 @@ function svg({ palette: colours = 'light', expression = 'calm', size = 256, grou
   // the rim stays at least a pixel wide, so a small dark mark keeps its edge too; a system that cuts a square one draws its own
   const rim = P.rim && ground !== 'square' ? `<path class="rim" d="${edge}" fill="none" stroke="#FFFFFF" stroke-opacity="${P.rim}" stroke-width="${f(Math.max(2, 240 / size))}"/>` : '';
   const cut = `<clipPath id="${id}"><path d="${edge}"/></clipPath>`;
-  if (isIcon) {
-    const { defs, inner } = icon(P, id, edge);
-    return open('0 0 120 120', size) + `<defs>${rim && cut}${defs}</defs>${inner}${rim && `<g clip-path="url(#${id})">${rim}</g>`}</svg>`;
-  }
   return open('0 0 120 120', size) + `<defs>${cut}${page}</defs>`
     + `<g clip-path="url(#${id})"><path class="ground" d="M0 0H120V120H0Z" fill="${P.bg}"/>${inner}${rim}</g></svg>`;
 }

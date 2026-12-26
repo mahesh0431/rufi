@@ -107,19 +107,19 @@ Motion needs `@rufi/brand/mark/motion.css` on the page. Without `live()` the dra
 ### The shape
 
 - **One fold, part of the page.** The crease is part of the page's outline, and the fold is cut by that outline, so it never sticks out, also while it moves.
-- **It comes from the edge.** In the app, Rufi always rises from behind an edge, and on the round badge the page reaches the bottom. Only the app icon shows the whole page, with even margins and its eyes in the middle, and it keeps still.
+- **It comes from the edge.** In the app, Rufi always rises from behind an edge, and on the round badge the page reaches the bottom. On the app icon, Rufi looks over a full-width strip of frosted glass and stays still. The sky behind it is bright blue in light mode and deep blue in dark mode. The tinted iPhone icon is grey with a transparent sky.
 - **Two fuller eyes, a little left of the middle** (centred on the app icon). They are the only thing on the page.
 
 ### Palettes
 
-| Key     | Name                | Ground    | Page      | Fold      | Eyes      | Use                                          |
-| ------- | ------------------- | --------- | --------- | --------- | --------- | -------------------------------------------- |
-| `light` | Midnight & Marigold | `#1E2638` | `#FAF5EB` | `#F2AC3B` | `#1B2028` | The app icon, the light theme, paper, a page |
-| `dark`  | Quiet Paper         | `#10141C` | `#DFD7C8` | `#EDA434` | `#1B2028` | The dark app icon and the dark theme         |
+| Key     | Name                | Ground    | Page      | Fold      | Eyes      | Use                            |
+| ------- | ------------------- | --------- | --------- | --------- | --------- | ------------------------------ |
+| `light` | Midnight & Marigold | `#1E2638` | `#FAF5EB` | `#F2AC3B` | `#1B2028` | The light theme, paper, a page |
+| `dark`  | Quiet Paper         | `#10141C` | `#DFD7C8` | `#EDA434` | `#1B2028` | The dark theme                 |
 
 - In the dark Rufi is the same page, dimmed so it doesn't glare: never a dark page with light eyes.
-- On its dark ground a pale rim (white at 10%, at least a pixel wide) keeps the edge on a black screen. iOS draws that edge on its icons itself, so the iPhone's icon has none of its own.
-- The tile is for the app's icon and the favicon only, never on a screen of the app. The round badge is for a control or a sheet that names Rufi (Ask Rufi, a question opened again).
+- A pale rim keeps the dark badge and the app tile visible on black. iOS draws its own rim.
+- The tile is for the app icon, favicon and visit brief PDF. The round badge is for a control or a sheet that names Rufi (Ask Rufi, a question opened again).
 - Without a ground, `peek()` draws a fine warm line around the page (a pale one in the dark), and the screen adds a soft shadow, so the bone paper stays crisp on white.
 - No stethoscope or other medical sign: Rufi keeps the record and prepares a person for the doctor; it is not the doctor.
 

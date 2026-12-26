@@ -65,7 +65,7 @@ export interface SvgOptions {
   expression?: ExpressionKey;
   /** Pixels: the height. */
   size?: number;
-  /** tile: the rounded app icon; circle: a badge; square: full-bleed, for a system that cuts its own shape; none: the page alone. Calm on a tile or a square is the app icon: the whole page, still. */
+  /** tile: the rounded app icon; circle: a badge; square: full-bleed, for a system that cuts its own shape; none: the page alone. Calm on a tile or a square is the app icon: the still page behind frosted glass. */
   ground?: "none" | "tile" | "circle" | "square";
   /** false: still; class names such as "blink perk": that motion; left out: the expression's own. */
   motion?: false | string;
